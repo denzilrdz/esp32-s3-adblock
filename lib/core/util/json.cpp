@@ -354,7 +354,7 @@ bool JsonReader::skip() {
     case Type::kNull: return literal("null");
     case Type::kNumber: {
       // -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
-      auto digits = [&]() {
+      auto digits = [&] {
         const char* s = p_;
         while (p_ < end_ && *p_ >= '0' && *p_ <= '9') p_++;
         return p_ > s;
