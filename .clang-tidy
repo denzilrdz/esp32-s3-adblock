@@ -30,9 +30,12 @@ Checks: >
   -bugprone-assignment-in-if-condition,
   -bugprone-not-null-terminated-result,
   -cert-dcl50-cpp,
+  -bugprone-signed-bitwise,
 WarningsAsErrors: '*'
 HeaderFilterRegex: 'lib/core/.*'
 # Disabled on purpose: braces/const-correctness/enum-size are style choices that fight
 # the project style; err33 flags every ignored snprintf; not-null-terminated-result
 # misfires on binary buffers (file magic, DNS wire data); dcl50 flags the
-# printf-style logger, which is deliberate and format-checked by the compiler.
+# printf-style logger, which is deliberate and format-checked by the compiler;
+# signed-bitwise (clang-tidy 23) flags every literal shift count (`u32 << 8`) in
+# the byte-packing code.

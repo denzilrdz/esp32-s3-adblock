@@ -57,10 +57,8 @@ void StreamDeframer::dropOversizedHead() {
     const size_t frame = static_cast<size_t>(util::readU16Be(buf_)) + 2;
     if (frame <= cap_) return;
     if (len_ < 4 && cap_ >= 4) return;  // wait for its DNS ID (the frame can't fit anyway)
-    if (len_ >= 4) {
-      if (droppedCount_ < sizeof(droppedIds_) / sizeof(droppedIds_[0]))
-        droppedIds_[droppedCount_++] = util::readU16Be(buf_ + 2);
-    }
+    if (len_ >= 4 && droppedCount_ < sizeof(droppedIds_) / sizeof(droppedIds_[0]))
+      droppedIds_[droppedCount_++] = util::readU16Be(buf_ + 2);
     const size_t have = len_ < frame ? len_ : frame;
     memmove(buf_, buf_ + have, len_ - have);
     len_ -= have;
