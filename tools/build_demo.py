@@ -14,6 +14,7 @@ firmware serves, and writes into <out-dir>:
 Called by tools/build_site.sh (release.yml, pages.yml).
 """
 
+import html.parser
 import pathlib
 import re
 import sys
@@ -45,11 +46,41 @@ def dashboard() -> str:
     return m.group(1)
 
 
+class _InlineScripts(html.parser.HTMLParser):
+    """Collects the text of every <script> without a src attribute."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.scripts: list[str] = []
+        self._inside = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and not any(name == "src" for name, _ in attrs):
+            self._inside = True
+            self.scripts.append("")
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self._inside = False
+
+    def handle_data(self, data):
+        if self._inside:
+            self.scripts[-1] += data
+
+
+def inline_scripts(page: str) -> list[str]:
+    """Inline scripts of a page, parsed as a browser would (not with a regex)."""
+    p = _InlineScripts()
+    p.feed(page)
+    p.close()
+    return p.scripts
+
+
 def build(out: pathlib.Path, version: str) -> None:
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise SystemExit(f"bad version: {version}")
     html = dashboard()
-    scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+    scripts = inline_scripts(html)
     if len(scripts) != 1:
         raise SystemExit(
             f"expected one inline script in the dashboard, found {len(scripts)}"
