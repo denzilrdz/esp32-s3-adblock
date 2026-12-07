@@ -35,10 +35,15 @@ schema), MINOR (features), PATCH (fixes).
      warn in the release notes.
    - A future change to `update.json` that old dashboards can't read safely bumps
      `SCHEMA` in `tools/make_update_json.py`; dashboards refuse unknown schemas.
-5. Commit: `chore(release): vX.Y.Z` (signed).
-6. Tag (signed, annotated): `git tag -s vX.Y.Z -m "vX.Y.Z"`; check with
-   `git tag -v vX.Y.Z`.
-7. **Ask the user before pushing**: `git push origin main` then `git push origin vX.Y.Z`.
+5. On a branch `release/vX.Y.Z`, commit `chore(release): vX.Y.Z` (signed). **Ask the
+   user before pushing**, then push and open a PR titled `chore(release): vX.Y.Z`
+   (`main` takes no direct pushes). After CI passes, the user (or Claude, if asked)
+   squash-merges it.
+6. `git switch main && git pull --ff-only`; check `git log -1` is the release merge
+   and `FW_VERSION` matches. Tag that commit (signed, annotated):
+   `git tag -s vX.Y.Z -m "vX.Y.Z"`; check with `git tag -v vX.Y.Z`.
+7. **Ask the user before pushing the tag**: `git push origin vX.Y.Z` (tags are not
+   covered by the branch ruleset; the tag push starts `release.yml`).
 
 ## What `.github/workflows/release.yml` does on a `v*` tag
 

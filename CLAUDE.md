@@ -67,7 +67,8 @@ installer/     browser installer + 404 (esp-web-tools pinned by SHA-512), deploy
                demo/api.js = simulated device for the dashboard demo (site/demo/)
 docs/          ARCHITECTURE.md, ROUTER_SETUP.md
 .github/       CI (build.yml), release.yml (v* tags), pages.yml (manual Pages redeploy),
-               daily blocklist.yml, fuzz.yml (weekly + PRs on lib/core), scorecard.yml
+               daily blocklist.yml, fuzz.yml (weekly + PRs on lib/core), scorecard.yml,
+               codeql.yml (SAST; replaces CodeQL default setup, which must stay off)
 .claude/skills/ task playbooks (see list below)
 ```
 
@@ -117,7 +118,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
 
 ## Git rules
 
-- Commit directly on `main`; small, focused commits; Conventional Commits
+- `main` takes no direct pushes (ruleset, no bypass): work on a branch and open a PR;
+  it merges by squash once `quality`, `firmware (esp32s3)` and CodeQL pass, with
+  signed commits and linear history. Small, focused commits; Conventional Commits
   (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `ci:`, `refactor:`, `build:`).
 - All commits and tags are GPG-signed (configured in the local repo config).
 - Never change global git config. Never force-push without asking. Ask before pushing.

@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
   `lib/core` (DNS queries and answers, DoT/DoH framing, blocklist, settings and rule
   files), run weekly and on pull requests (`tools/fuzz.sh`, `fuzz/`).
 - OpenSSF Scorecard runs weekly; its badge is in the README.
+- CodeQL scans C/C++, Python, JavaScript and the workflows on every push and pull
+  request (`codeql.yml`).
+- `tools/setup-dev.sh` needs uv: the unpinned `pip` fallback is gone, so developer
+  tools are always installed from `uv.lock` with hash checks.
 - Releases now carry the signed build-provenance bundle
   (`firmware-esp32s3-vX.Y.Z.intoto.jsonl`) and are published as immutable releases.
 - CodeQL findings fixed: the IPv6 text formatter in DNS rewrites checks every
