@@ -9,6 +9,7 @@ running on a small ESP32-S3 board powered over USB.
 [![release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdenzilrdz.github.io%2Fesp32-s3-adblock%2Fupdate.json&query=%24.version&label=release&prefix=v&color=blue)](https://github.com/denzilrdz/esp32-s3-adblock/releases)
 [![board: ESP32-S3 N16R8](https://img.shields.io/badge/board-ESP32--S3%20N16R8-e7352c)](#hardware)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/denzilrdz/esp32-s3-adblock/badge)](https://scorecard.dev/viewer/?uri=github.com/denzilrdz/esp32-s3-adblock)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17652/badge)](https://www.bestpractices.dev/projects/17652)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [**Install from the browser**](https://denzilrdz.github.io/esp32-s3-adblock/) ·

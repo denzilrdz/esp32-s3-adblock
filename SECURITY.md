@@ -56,7 +56,8 @@ and a workflow audit (zizmor). The parsers of untrusted input (DNS queries and a
 DoT/DoH framing, blocklist, settings and rule files) are fuzzed with libFuzzer weekly and
 on pull requests that change them ([fuzz/](fuzz/), `tools/fuzz.sh`). CodeQL scans the code and the
 [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/denzilrdz/esp32-s3-adblock)
-tracks the project's security practices. Release files come with SHA-256 checksums and
+tracks the project's security practices; the project holds the
+[OpenSSF Best Practices passing badge](https://www.bestpractices.dev/projects/17652). Release files come with SHA-256 checksums and
 signed build-provenance attestations
 (`gh attestation verify <file> -R denzilrdz/esp32-s3-adblock`).
 
