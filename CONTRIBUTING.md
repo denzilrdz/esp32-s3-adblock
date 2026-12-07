@@ -4,6 +4,8 @@ Thanks for helping! Bug reports, blocklist ideas and pull requests are welcome.
 
 ## Getting started
 
+You need [uv](https://docs.astral.sh/uv/) (e.g. `brew install uv`) and git.
+
 ```bash
 git clone https://github.com/denzilrdz/esp32-s3-adblock && cd esp32-s3-adblock
 tools/setup-dev.sh            # pinned tools into .venv (uv) + git hooks

@@ -67,7 +67,8 @@ installer/     browser installer + 404 (esp-web-tools pinned by SHA-512), deploy
                demo/api.js = simulated device for the dashboard demo (site/demo/)
 docs/          ARCHITECTURE.md, ROUTER_SETUP.md
 .github/       CI (build.yml), release.yml (v* tags), pages.yml (manual Pages redeploy),
-               daily blocklist.yml, fuzz.yml (weekly + PRs on lib/core), scorecard.yml
+               daily blocklist.yml, fuzz.yml (weekly + PRs on lib/core), scorecard.yml,
+               codeql.yml (SAST; replaces CodeQL default setup, which must stay off)
 .claude/skills/ task playbooks (see list below)
 ```
 
