@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- The project earned the OpenSSF Best Practices passing badge (README, `SECURITY.md`).
+
 ## [0.8.1] - 2026-12-07
 
 Security hardening of the project around the firmware: fuzzing, CodeQL, OpenSSF

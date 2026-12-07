@@ -160,6 +160,9 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
 - [ ] Keep the OpenSSF Scorecard (`scorecard.yml`) checks green: pinned actions, minimal
       token permissions, no dangerous triggers, signed releases (`*.intoto.jsonl`).
       Findings show under _Security → Code scanning_.
+- [ ] A change to how the project is built, tested, released or how reports are handled
+      keeps the OpenSSF Best Practices answers true
+      (https://www.bestpractices.dev/projects/17652, passing): update them there too.
 - [ ] Known gap: the toolchain (pioarduino platform and packages) is fetched by URL
       without a hash check; a change there deserves a manual SHA-256 check.
 
