@@ -118,7 +118,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
 
 ## Git rules
 
-- Commit directly on `main`; small, focused commits; Conventional Commits
+- `main` takes no direct pushes (ruleset, no bypass): work on a branch and open a PR;
+  it merges by squash once `quality`, `firmware (esp32s3)` and CodeQL pass, with
+  signed commits and linear history. Small, focused commits; Conventional Commits
   (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `ci:`, `refactor:`, `build:`).
 - All commits and tags are GPG-signed (configured in the local repo config).
 - Never change global git config. Never force-push without asking. Ask before pushing.
