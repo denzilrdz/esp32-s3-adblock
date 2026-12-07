@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Fuzzing: libFuzzer targets (ASan + UBSan) for every parser of untrusted input in
+  `lib/core` (DNS queries and answers, DoT/DoH framing, blocklist, settings and rule
+  files), run weekly and on pull requests (`tools/fuzz.sh`, `fuzz/`).
+- OpenSSF Scorecard runs weekly; its badge is in the README.
+- Releases now carry the signed build-provenance bundle
+  (`firmware-esp32s3-vX.Y.Z.intoto.jsonl`) and are published as immutable releases.
+- `SECURITY.md` brought up to date (session login, the public `/api/health`,
+  certificate date checks) and now says how the code is checked.
+
 ## [0.8.0] - 2026-11-23
 
 Faster lookups after quiet periods, and a much more detailed health check for

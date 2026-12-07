@@ -21,6 +21,9 @@ network as hostile.
 - [ ] Downloaded blocklists pass the full validation in the `blocklist` skill
       **before** they replace anything.
 - [ ] Native tests cover malformed and truncated input for any parser you touched.
+- [ ] A new parser of untrusted input gets a libFuzzer target in `fuzz/` (and its name
+      in the `fuzz.yml` matrix); after changing one, run `tools/fuzz.sh <target> 300`
+      (Linux clang or Homebrew `llvm`). CI fuzzes PRs that touch `lib/core`.
 
 ## 2. Web dashboard / API
 
@@ -154,6 +157,9 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
 - [ ] No `pull_request_target`/`workflow_run` triggers; no untrusted `${{ }}` in `run:`.
 - [ ] A deploy job `needs:` every job whose failure should stop it (Pages after the
       release exists); attestation checks pin `--signer-workflow` and `--source-ref`.
+- [ ] Keep the OpenSSF Scorecard (`scorecard.yml`) checks green: pinned actions, minimal
+      token permissions, no dangerous triggers, signed releases (`*.intoto.jsonl`).
+      Findings show under _Security → Code scanning_.
 - [ ] Known gap: the toolchain (pioarduino platform and packages) is fetched by URL
       without a hash check; a change there deserves a manual SHA-256 check.
 
