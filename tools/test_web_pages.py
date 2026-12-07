@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import unittest
 
+from build_demo import inline_scripts
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGE_BUDGET = 64 * 1024  # bytes of flash for the dashboard page
 
@@ -71,7 +73,7 @@ class DashboardPageTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_script_parses(self):
-        scripts = re.findall(r"<script>(.*?)</script>", self.html, re.S)
+        scripts = inline_scripts(self.html)
         self.assertEqual(len(scripts), 1)
         with tempfile.TemporaryDirectory() as d:
             f = pathlib.Path(d) / "page.js"
@@ -318,7 +320,7 @@ class DemoSiteTest(unittest.TestCase):
             html.index("<script src=api.js>"), html.index("<script src=app.js>")
         )
         self.assertEqual(external_loads(html), [])
-        page_script = re.search(r"<script>(.*?)</script>", dashboard(), re.S).group(1)
+        page_script = inline_scripts(dashboard())[0]
         app = (self.out / "app.js").read_text(encoding="utf-8")
         self.assertEqual(app.strip(), page_script.strip())
 

@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
   tools are always installed from `uv.lock` with hash checks.
 - Releases now carry the signed build-provenance bundle
   (`firmware-esp32s3-vX.Y.Z.intoto.jsonl`) and are published as immutable releases.
+- CodeQL findings fixed: the IPv6 text formatter in DNS rewrites checks every
+  `snprintf` (it could not overflow, but nothing proved it), and the dashboard tools
+  find inline scripts with an HTML parser instead of a regex.
 - `SECURITY.md` brought up to date (session login, the public `/api/health`,
   certificate date checks) and now says how the code is checked.
 

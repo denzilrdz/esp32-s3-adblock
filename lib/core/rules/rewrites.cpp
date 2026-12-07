@@ -221,7 +221,11 @@ size_t formatIpv6(const uint8_t a[16], char* out, size_t cap) {
       k += bestLen - 1;
       continue;
     }
-    n += static_cast<size_t>(snprintf(buf + n, sizeof(buf) - n, "%x", g[k]));
+    // At most 39 characters in all, so this never truncates; checked anyway so a
+    // future change can't walk n past the buffer.
+    const int w = snprintf(buf + n, sizeof(buf) - n, "%x", g[k]);
+    if (w < 0 || static_cast<size_t>(w) >= sizeof(buf) - n) return 0;
+    n += static_cast<size_t>(w);
     if (k < 7) buf[n++] = ':';
   }
   buf[n] = 0;
