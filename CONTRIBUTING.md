@@ -21,6 +21,10 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing core logic or 
   (`pio test -e native`). Core logic lives in `lib/core` behind interfaces so it runs
   on your computer; ESP32-only glue lives in `src/`.
 - **DNS hot path:** no heap allocation, no blocking calls, no flash writes.
+- **Parsers of untrusted input** (DNS, framing, blocklist, settings and rule files)
+  have libFuzzer targets in [fuzz/](fuzz/): run `tools/fuzz.sh <target>` after
+  changing one (needs Linux clang or Homebrew `llvm`); CI fuzzes every PR that
+  touches `lib/core`.
 - **Style:** `tools/format.sh` (clang-format + black) and `tools/lint.sh`
   (clang-tidy) must be clean; the hooks run them for you.
 - **Commits:** small, focused, [Conventional Commits](https://www.conventionalcommits.org/)
@@ -32,7 +36,8 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing core logic or 
 
 ## Pull requests
 
-CI must pass (format, lint, tests, all three firmware builds). Describe what you
+CI must pass (format, lint, tests, the firmware builds, and fuzzing when `lib/core`
+changes). Describe what you
 tested; if you tested on hardware, say which board.
 
 By contributing you agree that your contributions are licensed under the MIT License,

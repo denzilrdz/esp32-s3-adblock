@@ -1,0 +1,51 @@
+name: fuzz
+
+# Coverage-guided fuzzing (libFuzzer + ASan + UBSan) of the lib/core code that reads
+# untrusted input: DNS queries and answers, DoT/DoH framing, blocklist files, settings
+# files and rule files (fuzz/, tools/fuzz.sh). Weekly, and on pull requests that change
+# lib/core. A crash fails the job and uploads the input; replay it locally with
+# tools/fuzz.sh <target> 0 <file>.
+on:
+  schedule:
+    - cron: "41 3 * * 0"
+  pull_request:
+    paths:
+      - lib/core/**
+      - fuzz/**
+      - tools/fuzz.sh
+      - .github/workflows/fuzz.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [dns_query, dns_response, stream, blocklist, settings, rules]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: libFuzzer runtime (clang 18)
+        run: sudo apt-get install -y --no-install-recommends clang-18 libclang-rt-18-dev
+      - name: Fuzz for 5 minutes
+        env:
+          TARGET: ${{ matrix.target }}
+          FUZZ_CXX: clang++-18
+        run: tools/fuzz.sh "$TARGET" 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: crash-${{ matrix.target }}
+          path: .pio/fuzz/crashes/

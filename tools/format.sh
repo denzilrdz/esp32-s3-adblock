@@ -8,11 +8,11 @@ CF=".venv/bin/clang-format"
 [ -x "$CF" ] || CF="clang-format"
 BLACK=".venv/bin/black"
 [ -x "$BLACK" ] || BLACK="black"
-mapfile_cpp() { git ls-files 'lib/core/**/*.cpp' 'lib/core/**/*.h' 'src/**/*.cpp' 'src/**/*.h' 'src/*.cpp' 'test/**/*.cpp' 'test/**/*.h' | grep -v 'src/secrets'; }
+mapfile_cpp() { git ls-files 'lib/core/**/*.cpp' 'lib/core/**/*.h' 'src/**/*.cpp' 'src/**/*.h' 'src/*.cpp' 'test/**/*.cpp' 'test/**/*.h' 'fuzz/*.cpp' | grep -v 'src/secrets'; }
 if [[ "${1:-}" == "--check" ]]; then
   mapfile_cpp | xargs "$CF" --dry-run --Werror
-  "$BLACK" --check --quiet tools
+  "$BLACK" --check --quiet tools fuzz
 else
   mapfile_cpp | xargs "$CF" -i
-  "$BLACK" --quiet tools
+  "$BLACK" --quiet tools fuzz
 fi
