@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Writes a small starting corpus for each fuzz target (tools/fuzz.sh).
+
+Seeds are generated rather than committed so the repository holds no binary files.
+Usage: python3 fuzz/make_seeds.py <out-dir>   (one sub-directory per target)
+"""
+
+import json
+import os
+import struct
+import sys
+
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
+)
+import build_blocklist  # noqa: E402
+
+
+def qname(name: str) -> bytes:
+    out = b""
+    for label in name.split("."):
+        out += bytes([len(label)]) + label.encode()
+    return out + b"\0"
+
+
+def query(name: str, qtype: int, edns: bool = False, flags: int = 0x0100) -> bytes:
+    msg = struct.pack(">HHHHHH", 0xBEEF, flags, 1, 0, 0, 1 if edns else 0)
+    msg += qname(name) + struct.pack(">HH", qtype, 1)
+    if edns:  # OPT: root name, type 41, 1232 bytes, DO=1, no options
+        msg += b"\0" + struct.pack(">HHIH", 41, 1232, 0x8000, 0)
+    return msg
+
+
+def response(name: str, qtype: int, rdata: bytes, opt: bool = False) -> bytes:
+    msg = struct.pack(">HHHHHH", 0x1234, 0x8180, 1, 1, 0, 1 if opt else 0)
+    msg += qname(name) + struct.pack(">HH", qtype, 1)
+    msg += b"\xc0\x0c" + struct.pack(">HHIH", qtype, 1, 300, len(rdata)) + rdata
+    if opt:
+        msg += b"\0" + struct.pack(">HHIH", 41, 1232, 0, 0)
+    return msg
+
+
+def nxdomain(name: str) -> bytes:
+    msg = struct.pack(">HHHHHH", 0x1234, 0x8183, 1, 0, 1, 0)
+    msg += qname(name) + struct.pack(">HH", 1, 1)
+    soa = qname("ns.example.com") + qname("admin.example.com")
+    soa += struct.pack(">IIIII", 1, 3600, 600, 86400, 60)
+    msg += b"\xc0\x0c" + struct.pack(">HHIH", 6, 1, 900, len(soa)) + soa
+    return msg
+
+
+def seeds():
+    a = response("example.com", 1, bytes([93, 184, 216, 34]))
+    aaaa = response("example.com", 28, bytes(15) + b"\1", opt=True)
+    doh_head = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\n"
+        b"Content-Length: %d\r\nConnection: keep-alive\r\n\r\n" % len(a)
+    )
+    settings = {
+        "format": "esp32-s3-adblock-settings",
+        "version": 1,
+        "firmware": "0.8.0",
+        "hostname": "s3adblock",
+        "exported": "2026-12-07 10:00",
+        "settings": {},
+        "blocklist": {"url": "https://example.com/list.bin", "time": "02:00"},
+        "rules": {"block": ["ads.example.com"], "allow": ["good.example.com"]},
+        "bans": ["192.168.1.50"],
+    }
+    return {
+        "dns_query": {
+            "a": query("example.com", 1),
+            "aaaa_edns": query("Ads.Example.COM", 28, edns=True),
+            "https_cd": query("tracker.example.net", 65, edns=True, flags=0x0110),
+        },
+        "dns_response": {
+            "a": b"\x00\x00" + a,
+            "aaaa_opt": b"\x19\x41" + aaaa,
+            "nxdomain": b"\x08\x80" + nxdomain("example.com"),
+        },
+        "stream": {
+            "dot": b"\x00\x00\x00\x00\x00" + struct.pack(">H", len(a)) + a,
+            "doh": b"\x00\x00\x00\x00\x00\x00\x00\x01" + doh_head + a,
+        },
+        "blocklist": {
+            "small": build_blocklist.encode_v2(
+                ["ads.example.com", "tracker.example.net"], 1767225600
+            ),
+        },
+        "settings": {"full": json.dumps(settings, indent=2).encode()},
+        "rules": {
+            "rewrites": b"\0nas.home 192.168.1.10 1767229200\n*.lab.home fd00::1 1767229200\n"
+            b"www.home nas.home 1767229200\n",
+            "bans": b"\x01192.168.1.50\n10.0.0.7\n",
+            "domains": b"\x02*.Ads.Example.com.\n  tracker.example.net \n",
+            "add": b"\x03nas.home 192.168.1.10",
+        },
+    }
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit("usage: make_seeds.py <out-dir>")
+    for target, files in seeds().items():
+        d = os.path.join(sys.argv[1], target)
+        os.makedirs(d, exist_ok=True)
+        for name, data in files.items():
+            with open(os.path.join(d, name), "wb") as f:
+                f.write(data)
+
+
+if __name__ == "__main__":
+    main()

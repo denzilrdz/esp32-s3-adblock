@@ -36,6 +36,7 @@ tools/format.sh [--check]                # clang-format (C/C++) + black (Python)
 npx --yes prettier@3.6.2 --write "**/*.{md,yml,yaml,json,html}"   # docs, workflows, JSON, installer
 uvx --from shfmt-py==3.12.0.2 shfmt -w tools/*.sh                   # shell scripts (.editorconfig)
 tools/lint.sh                            # clang-tidy on lib/core (.clang-tidy)
+tools/fuzz.sh [target|all] [seconds]     # libFuzzer targets in fuzz/ (Linux clang / brew llvm)
 .venv/bin/zizmor --persona=auditor .github/ && .venv/bin/actionlint   # workflow lint
 tools/make_factory.sh                    # merged image flashable at 0x0 (after a build)
 python3 tools/build_blocklist.py out.bin # build a format-v2 blocklist (stdlib only)
@@ -60,12 +61,13 @@ src/           ESP32-only: main.cpp (composition root), platform/ (HAL impls: TL
                app/ (blocklist manager, client table, DNS rewrites, DNS policy),
                web/ (dashboard REST API, page.h, Wi-Fi setup portal; skill web-ui)
 test/          Unity tests: test/test_<area>/test_main.cpp, fakes in test/fakes/
+fuzz/          libFuzzer targets for lib/core parsers (fuzz.yml; seeds from make_seeds.py)
 tools/         blocklist builder, factory image, setup/format/lint/coverage scripts
 installer/     browser installer + 404 (esp-web-tools pinned by SHA-512), deployed by CI;
                demo/api.js = simulated device for the dashboard demo (site/demo/)
 docs/          ARCHITECTURE.md, ROUTER_SETUP.md
 .github/       CI (build.yml), release.yml (v* tags), pages.yml (manual Pages redeploy),
-               daily blocklist.yml
+               daily blocklist.yml, fuzz.yml (weekly + PRs on lib/core), scorecard.yml
 .claude/skills/ task playbooks (see list below)
 ```
 
@@ -226,6 +228,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
 - **macOS:** `pio` is at `/opt/homebrew/bin/pio` (or `.venv/bin/pio`). Don't name test
   globals `clock`/`time` (libc clash), nor any identifier `unix` (a predefined macro on
   host compilers).
+- **Fuzzing:** Apple clang has no libFuzzer: `brew install llvm` (tools/fuzz.sh finds
+  it) or Docker `ubuntu:24.04` + `clang`. Harnesses must not feed a null pointer even
+  with length 0 (UBSan flags `memcpy(dst, nullptr, 0)`); the transports never do.
 - **New files:** `tools/format.sh` only formats files git tracks: `git add` new ones
   first, or the pre-commit format check fails on them.
 

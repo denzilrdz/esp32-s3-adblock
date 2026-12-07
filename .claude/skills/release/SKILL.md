@@ -47,6 +47,10 @@ schema), MINOR (features), PATCH (fixes).
   `firmware-esp32s3-vX.Y.Z.elf` (for crash decoding) and `SHA256SUMS` to the release.
 - Creates Sigstore build-provenance attestations for every `.bin`. Users verify a
   download with `gh attestation verify factory-esp32s3-vX.Y.Z.bin -R denzilrdz/esp32-s3-adblock`.
+  The signed bundle is attached as `firmware-esp32s3-vX.Y.Z.intoto.jsonl` (OpenSSF
+  Scorecard "Signed-Releases" looks for it).
+- Creates the release as a draft with every file, then publishes it: immutable
+  releases are on, so a published release's files can't be changed or added later.
 - Uses no caches (a poisoned cache can't reach release artifacts) and never cancels
   an in-progress release.
 - Publishes the dashboard update files to Pages: `firmware-esp32s3.bin` and
