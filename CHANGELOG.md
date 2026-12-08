@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The daily default blocklist stopped updating on 2026-12-07: the repository's
+  releases became immutable, so its release asset can't be replaced. It is now
+  published on the project's GitHub Pages site
+  (`https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin`), the new default
+  Blocklist URL. Boards using the default (including the old release URL) switch to it
+  with this firmware; a custom Blocklist URL is kept as it is.
+
 ### Security
 
 - The project earned the OpenSSF Best Practices passing badge (README, `SECURITY.md`).
