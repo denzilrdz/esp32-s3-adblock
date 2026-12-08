@@ -70,7 +70,10 @@ python3 -m unittest discover -s tools -p 'test_*.py'
   stays and boards skip the download.
 - **Every Pages deploy replaces the whole site**, so release.yml and a manual
   pages.yml run carry the published list over (`tools/site_blocklist.sh` without
-  `--rebuild`). A new workflow that deploys Pages must do the same, or boards get 404.
+  `--rebuild`), read inside the job that holds `pages-deploy` (a list read before
+  waiting could be older than one deployed meanwhile). A new workflow that deploys
+  Pages must do the same, or boards get 404. The frozen release asset stands in only
+  while Pages answers 404, and a rebuild is "unchanged" only against the Pages copy.
   Pages' ETag is mtime-size, so a redeploy makes boards fetch the same list once.
 - Not a release asset any more: the repo's releases are **immutable**, so
   `gh release upload --clobber` fails ("Cannot delete asset from an immutable

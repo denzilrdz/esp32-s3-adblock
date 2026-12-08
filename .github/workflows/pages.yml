@@ -19,10 +19,11 @@ on:
 permissions: {}
 
 jobs:
-  # Apart from the deploy job: it parses lists from third-party sources, so it gets no
-  # Pages or OIDC rights.
+  # Daily rebuild only, apart from the deploy job: it parses lists from third-party
+  # sources, so it gets no Pages or OIDC rights.
   blocklist:
     name: blocklist
+    if: inputs.rebuild-blocklist
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -39,16 +40,9 @@ jobs:
       # The builder only needs the Python standard library (runner's python3). Entries
       # that would block the update site, DNS or NTP are dropped with a warning on the
       # run's summary page.
-      - name: Default blocklist (tools/site_blocklist.sh, shared with release.yml)
+      - name: Build the default blocklist (tools/site_blocklist.sh)
         id: bl
-        env:
-          REBUILD: ${{ inputs.rebuild-blocklist }}
-        run: |
-          if [ "$REBUILD" = true ]; then
-            tools/site_blocklist.sh blocklist.bin --rebuild
-          else
-            tools/site_blocklist.sh blocklist.bin
-          fi
+        run: tools/site_blocklist.sh blocklist.bin --rebuild
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: blocklist
@@ -59,8 +53,12 @@ jobs:
   installer:
     name: installer
     # A rebuilt list equal to the published one: nothing to deploy (boards keep its ETag).
+    # No rebuild (manual run): the blocklist job is skipped and this job carries the
+    # published list over itself.
     needs: blocklist
-    if: needs.blocklist.outputs.changed == 'true'
+    if: >-
+      !cancelled() && (needs.blocklist.result == 'skipped' ||
+      (needs.blocklist.result == 'success' && needs.blocklist.outputs.changed == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -95,9 +93,15 @@ jobs:
           done
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.rebuild-blocklist
         with:
           name: blocklist
           path: site
+      # Read only now that this job holds pages-deploy: a list fetched before waiting for
+      # it could be older than one a deploy meanwhile published.
+      - name: Keep the default blocklist (tools/site_blocklist.sh, shared with release.yml)
+        if: ${{ !inputs.rebuild-blocklist }}
+        run: tools/site_blocklist.sh site/blocklist.bin
       - name: Assemble installer site (tools/build_site.sh, shared with release.yml)
         env:
           TAG: ${{ steps.rel.outputs.tag }}

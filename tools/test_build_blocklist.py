@@ -167,13 +167,17 @@ class BuildBlocklistTests(unittest.TestCase):
         # Every Pages deploy replaces the whole site, so each one carries the list.
         pages = (wf / "pages.yml").read_text(encoding="utf-8")
         self.assertIn("tools/site_blocklist.sh blocklist.bin --rebuild", pages)
-        self.assertIn("tools/site_blocklist.sh blocklist.bin\n", pages)
+        self.assertIn("tools/site_blocklist.sh site/blocklist.bin", pages)
         release = (wf / "release.yml").read_text(encoding="utf-8")
         self.assertIn("tools/site_blocklist.sh site/blocklist.bin", release)
         # Before the first deploy the script falls back to the old release asset, the
         # one the firmware maps to the default (config::kLegacyBlocklistUrl).
         script = (root / "tools/site_blocklist.sh").read_text(encoding="utf-8")
-        self.assertIn('github.io/${repo#*/}/blocklist.bin"', script)
+        self.assertIn(
+            'pages_url="https://${owner}.github.io/${repo#*/}/blocklist.bin"', script
+        )
+        # ...and only on a 404 from Pages: never carry the frozen list over a Pages outage.
+        self.assertIn('if [ "$code" != 404 ] && [ -z "$rebuild" ]; then', script)
         self.assertIn("releases/download/blocklist/blocklist.bin", script)
         backup = (root / "lib/core/config/backup.h").read_text(encoding="utf-8")
         self.assertIn(

@@ -235,6 +235,79 @@ static void test_default_blocklist_urls() {
       config::validBlocklistUrl(config::kLegacyBlocklistUrl, strlen(config::kLegacyBlocklistUrl), nullptr));
 }
 
+static const config::BlocklistUrlKeys kUrlKeys{"bl_url", "bl_etag"};
+static const char* const kDefaultUrl = "https://example.github.io/repo/blocklist.bin";
+
+static void test_blocklist_url_on_boot() {
+  char buf[config::kMaxBlocklistUrl + 1];
+  {  // nothing stored: the default, nothing written
+    MemKvStore kv;
+    kv.setString("bl_etag", "\"e1\"");
+    const size_t writes = kv.writes;
+    TEST_ASSERT_FALSE(config::loadBlocklistUrl(kv, kUrlKeys, kDefaultUrl, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING(kDefaultUrl, buf);
+    TEST_ASSERT_EQUAL(writes, kv.writes);
+    TEST_ASSERT_TRUE(kv.getString("bl_etag", buf, sizeof(buf)));  // its ETag stays
+  }
+  {  // a custom URL is kept with its ETag
+    MemKvStore kv;
+    kv.setString("bl_url", "https://example.com/list.bin");
+    kv.setString("bl_etag", "\"e1\"");
+    TEST_ASSERT_FALSE(config::loadBlocklistUrl(kv, kUrlKeys, kDefaultUrl, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("https://example.com/list.bin", buf);
+    TEST_ASSERT_TRUE(kv.getString("bl_url", buf, sizeof(buf)));
+    TEST_ASSERT_TRUE(kv.getString("bl_etag", buf, sizeof(buf)));
+  }
+  {  // the frozen release URL: moved to the default, its key and ETag erased
+    MemKvStore kv;
+    kv.setString("bl_url", config::kLegacyBlocklistUrl);
+    kv.setString("bl_etag", "\"e1\"");
+    TEST_ASSERT_TRUE(config::loadBlocklistUrl(kv, kUrlKeys, kDefaultUrl, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING(kDefaultUrl, buf);
+    TEST_ASSERT_FALSE(kv.getString("bl_url", buf, sizeof(buf)));
+    TEST_ASSERT_FALSE(kv.getString("bl_etag", buf, sizeof(buf)));
+  }
+  {  // the current default's text: key erased (follow later moves), ETag kept
+    MemKvStore kv;
+    kv.setString("bl_url", kDefaultUrl);
+    kv.setString("bl_etag", "\"e1\"");
+    TEST_ASSERT_FALSE(config::loadBlocklistUrl(kv, kUrlKeys, kDefaultUrl, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING(kDefaultUrl, buf);
+    TEST_ASSERT_FALSE(kv.getString("bl_url", buf, sizeof(buf)));
+    TEST_ASSERT_TRUE(kv.getString("bl_etag", buf, sizeof(buf)));
+  }
+}
+
+static void test_blocklist_url_save() {
+  char buf[config::kMaxBlocklistUrl + 1];
+  MemKvStore kv;
+  // A custom URL is stored; switching to it drops the default list's ETag.
+  kv.setString("bl_etag", "\"e1\"");
+  const char* custom = "https://example.com/list.bin";
+  TEST_ASSERT_EQUAL_STRING(
+      custom, config::saveBlocklistUrl(kv, kUrlKeys, kDefaultUrl, custom, strlen(custom), kDefaultUrl));
+  TEST_ASSERT_TRUE(kv.getString("bl_url", buf, sizeof(buf)));
+  TEST_ASSERT_EQUAL_STRING(custom, buf);
+  TEST_ASSERT_FALSE(kv.getString("bl_etag", buf, sizeof(buf)));
+  // Saving the same URL again keeps its ETag.
+  kv.setString("bl_etag", "\"e2\"");
+  config::saveBlocklistUrl(kv, kUrlKeys, kDefaultUrl, custom, strlen(custom), custom);
+  TEST_ASSERT_TRUE(kv.getString("bl_etag", buf, sizeof(buf)));
+  // "", the default's text and the legacy URL all mean the default: nothing stored.
+  for (const char* u : {"", kDefaultUrl, config::kLegacyBlocklistUrl}) {
+    kv.setString("bl_url", custom);
+    kv.setString("bl_etag", "\"e3\"");
+    TEST_ASSERT_EQUAL_STRING(kDefaultUrl,
+                             config::saveBlocklistUrl(kv, kUrlKeys, kDefaultUrl, u, strlen(u), custom));
+    TEST_ASSERT_FALSE_MESSAGE(kv.getString("bl_url", buf, sizeof(buf)), u);
+    TEST_ASSERT_FALSE_MESSAGE(kv.getString("bl_etag", buf, sizeof(buf)), u);  // URL changed
+  }
+  // Already on the default: saving it again keeps the ETag.
+  kv.setString("bl_etag", "\"e4\"");
+  config::saveBlocklistUrl(kv, kUrlKeys, kDefaultUrl, "", 0, kDefaultUrl);
+  TEST_ASSERT_TRUE(kv.getString("bl_etag", buf, sizeof(buf)));
+}
+
 static void test_missing_sections_leave_the_device_unchanged() {
   AppConfig current;
   config::setField(current, "up_pri", "quad9");
@@ -413,6 +486,8 @@ int main(int, char**) {
   RUN_TEST(test_export_import_round_trip);
   RUN_TEST(test_export_of_defaults_and_empty_lists_round_trips);
   RUN_TEST(test_default_blocklist_urls);
+  RUN_TEST(test_blocklist_url_on_boot);
+  RUN_TEST(test_blocklist_url_save);
   RUN_TEST(test_missing_sections_leave_the_device_unchanged);
   RUN_TEST(test_settings_values_accept_text_too);
   RUN_TEST(test_rules_are_normalised_and_deduplicated);

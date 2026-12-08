@@ -369,6 +369,31 @@ bool isDefaultBlocklistUrl(const char* url, size_t len, const char* defaultUrl) 
   return len == 0 || is(defaultUrl) || is(kLegacyBlocklistUrl);
 }
 
+bool loadBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
+                      char* out, size_t cap) {
+  if (kv.getString(keys.url, out, cap) && !isDefaultBlocklistUrl(out, strlen(out), defaultUrl)) return false;
+  bool moved = false;
+  if (kv.getString(keys.url, out, cap)) {  // the default's text, old or current: store nothing
+    moved = strcmp(out, kLegacyBlocklistUrl) == 0;
+    if (moved) kv.erase(keys.etag);  // that ETag is for the old list
+    kv.erase(keys.url);
+  }
+  snprintf(out, cap, "%s", defaultUrl);
+  return moved;
+}
+
+const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
+                             const char* url, size_t len, const char* current) {
+  const bool isDefault = isDefaultBlocklistUrl(url, len, defaultUrl);
+  const char* next = isDefault ? defaultUrl : url;
+  if (!current || strcmp(next, current) != 0) kv.erase(keys.etag);  // that ETag is for the old list
+  if (isDefault)
+    kv.erase(keys.url);  // nothing stored = the default, wherever a later firmware moves it
+  else
+    kv.setString(keys.url, url);
+  return next;
+}
+
 bool parseBackup(const char* text, size_t len, const AppConfig& current, Backup& out, char* why,
                  size_t whyCap) {
   char dummy[4];

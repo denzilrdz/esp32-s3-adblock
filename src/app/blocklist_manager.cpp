@@ -3,7 +3,6 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#include <cstring>
 #include <memory>
 
 #include "config/backup.h"
@@ -26,6 +25,7 @@ constexpr const char* kKeyMinute = "bl_min";
 constexpr const char* kKeyResult = "bl_res";
 constexpr const char* kKeyOk = "bl_ok";  // kept with bl_res: a restart showed "updated" as failed
 constexpr const char* kKeyAttempt = "bl_at";
+constexpr config::BlocklistUrlKeys kUrlKeys{kKeyUrl, update::BlocklistUpdater::kEtagKey};
 
 // Published daily by .github/workflows/blocklist.yml (on GitHub Pages: release assets
 // can't be replaced once the repo's releases are immutable).
@@ -61,18 +61,9 @@ BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http,
 
 void BlocklistManager::begin() {
   char buf[200];
-  url_ = DEFAULT_BLOCKLIST_URL;
-  if (kv_.getString(kKeyUrl, buf, sizeof(buf))) {
-    if (!config::isDefaultBlocklistUrl(buf, strlen(buf), DEFAULT_BLOCKLIST_URL)) {
-      url_ = buf;
-    } else {  // older firmware stored the default's text: follow the default from now on
-      if (strcmp(buf, config::kLegacyBlocklistUrl) == 0) {
-        kv_.erase(update::BlocklistUpdater::kEtagKey);  // that ETag is for the old list
-        log_.log(LogLevel::kInfo, kTag, "blocklist URL moved to the new default");
-      }
-      kv_.erase(kKeyUrl);
-    }
-  }
+  if (config::loadBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, buf, sizeof(buf)))
+    log_.log(LogLevel::kInfo, kTag, "blocklist URL moved to the new default");
+  url_ = buf;
   uint32_t v;
   if (kv_.getU32(kKeyHour, v) && v < 24) hour_ = static_cast<uint8_t>(v);
   if (kv_.getU32(kKeyMinute, v) && v < 60) minute_ = static_cast<uint8_t>(v);
@@ -202,14 +193,8 @@ bool BlocklistManager::setUrl(const String& url) {
   // (begin() reads it into 200 bytes) and made exports that imports refuse.
   if (!config::validBlocklistUrl(url.c_str(), url.length(), nullptr)) return false;
   platform::LockGuard g(stateMutex_);
-  const bool isDefault = config::isDefaultBlocklistUrl(url.c_str(), url.length(), DEFAULT_BLOCKLIST_URL);
-  const String next = isDefault ? String(DEFAULT_BLOCKLIST_URL) : url;
-  if (next != url_) kv_.erase(update::BlocklistUpdater::kEtagKey);  // that ETag is for the old list
-  url_ = next;
-  if (isDefault)
-    kv_.erase(kKeyUrl);  // nothing stored = the default, wherever a later firmware moves it
-  else
-    kv_.setString(kKeyUrl, url_.c_str());
+  url_ =
+      config::saveBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, url.c_str(), url.length(), url_.c_str());
   return true;
 }
 

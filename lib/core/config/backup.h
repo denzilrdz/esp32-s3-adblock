@@ -17,6 +17,7 @@
 
 #include "clients/ban_list.h"
 #include "config/config.h"
+#include "hal/kv_store.h"
 
 namespace config {
 
@@ -72,6 +73,25 @@ inline constexpr char kLegacyBlocklistUrl[] =
 // kLegacyBlocklistUrl. The device stores none of these (it erases the key), so a
 // firmware that moves the default list takes every board that uses it along.
 bool isDefaultBlocklistUrl(const char* url, size_t len, const char* defaultUrl);
+
+// NVS keys of the blocklist URL and of the ETag of the list last fetched from it.
+struct BlocklistUrlKeys {
+  const char* url;
+  const char* etag;
+};
+
+// At boot: copies the URL to fetch the list from into `out` (cap > kMaxBlocklistUrl);
+// nothing stored = `defaultUrl`. A stored default (older firmware saved its text) or
+// kLegacyBlocklistUrl is erased so the board follows the default from now on, and for
+// the legacy URL its ETag too. Returns true when it moved off the legacy URL.
+bool loadBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
+                      char* out, size_t cap);
+
+// Saves a validated URL ("" = the default) and returns the one now in effect: `url` or
+// `defaultUrl`. The default is not stored (key erased); the ETag is erased when the
+// URL in effect differs from `current`.
+const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
+                             const char* url, size_t len, const char* current);
 
 // Writes every section of `b` (has* flags are ignored: export is always complete).
 void writeBackup(const Backup& b, const BackupMeta& meta, std::string& out);
