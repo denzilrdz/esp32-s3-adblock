@@ -276,9 +276,11 @@ synced over NTP, the device fetches the list over verified HTTPS. A list is only
 after its header, size, checksum and ordering check out; otherwise the current list
 stays and it retries hourly. The default list (StevenBlack + Hagezi Light, about
 100k domains, social and messaging apps keep working) is rebuilt daily by this
-repository's CI and published at
-`https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin`.
-If the sources didn't change, the file isn't re-uploaded and boards skip the download.
+repository's CI and published on the project's GitHub Pages site at
+`https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin`. If the sources didn't
+change, the site isn't redeployed and boards skip the download. (It used to be a
+release asset, `…/releases/download/blocklist/blocklist.bin`, which stopped updating on
+2026-12-07; boards on that default move to the new one when they update their firmware.)
 
 Design details, memory budget and threading: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

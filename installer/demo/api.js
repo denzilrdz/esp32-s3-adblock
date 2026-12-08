@@ -135,7 +135,7 @@
         lastAttempt: day.getTime(),
         lastOk: true,
         lastResult: "updated",
-        url: "https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin",
+        url: "https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin",
         time: "02:00",
       },
       out: false,

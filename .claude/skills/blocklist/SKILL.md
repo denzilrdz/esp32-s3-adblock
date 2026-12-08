@@ -61,13 +61,28 @@ python3 -m unittest discover -s tools -p 'test_*.py'
     half or more than double its entries: a truncated or tampered source keeps the
     old list.
 - CI rebuilds the default list daily (18:30 UTC = 00:00 IST, 2 h before the boards'
-  02:00 update; scheduled runs can start late) and publishes it at
-  `https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin`.
-  A list whose payload matches the published one isn't re-uploaded (the compare skips
-  the build-time header bytes 16–23), so its ETag stays and boards skip the download.
+  02:00 update; scheduled runs can start late) and publishes it on GitHub Pages at
+  `https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin` (the firmware's
+  `DEFAULT_BLOCKLIST_URL`): `blocklist.yml` calls `pages.yml` with
+  `rebuild-blocklist: true`, whose unprivileged `blocklist` job runs
+  `tools/site_blocklist.sh --rebuild`. A list whose payload matches the published one
+  isn't redeployed (the compare skips the build-time header bytes 16–23), so its ETag
+  stays and boards skip the download.
+- **Every Pages deploy replaces the whole site**, so release.yml and a manual
+  pages.yml run carry the published list over (`tools/site_blocklist.sh` without
+  `--rebuild`), read inside the job that holds `pages-deploy` (a list read before
+  waiting could be older than one deployed meanwhile). A new workflow that deploys
+  Pages must do the same, or boards get 404. The frozen release asset stands in only
+  while Pages answers 404, and a rebuild is "unchanged" only against the Pages copy.
+  Pages' ETag is mtime-size, so a redeploy makes boards fetch the same list once.
+- Not a release asset any more: the repo's releases are **immutable**, so
+  `gh release upload --clobber` fails ("Cannot delete asset from an immutable
+  release"). The old `blocklist` release stays frozen at the 2026-12-07 list; the
+  firmware treats its URL (`config::kLegacyBlocklistUrl`) as the default, and stores
+  no URL for the default (NVS key erased) so a future move takes boards along.
 - GitHub disables scheduled workflows after 60 days without repository activity:
-  if the release notes' "Auto-built" date stops moving, re-enable the workflow in the
-  Actions tab.
+  if `blocklist.bin`'s `Last-Modified` on Pages stops moving, re-enable the workflow
+  in the Actions tab.
 
 ## Daily update (maintenance task)
 
