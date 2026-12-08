@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-08
+
+The default blocklist moved to GitHub Pages: the old download stopped updating on
+2026-12-07, so boards on the default list kept blocking with a list that no longer
+changed. Update from the dashboard (_Device → Check for updates_); settings are kept,
+and the board fetches the new list at its next daily update.
+
 ### Fixed
 
 - The daily default blocklist stopped updating on 2026-12-07: the repository's
@@ -668,7 +675,8 @@ password setup.
   flash are required), upstream's 40-bit blocklist format, the Japanese README,
   the C3 web-installer binaries and the C3 SuperMini enclosure.
 
-[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.6.1...v0.7.0
