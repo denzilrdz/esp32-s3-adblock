@@ -215,6 +215,26 @@ static void test_export_of_defaults_and_empty_lists_round_trips() {
   TEST_ASSERT_EQUAL_STRING("", out.blocklistUrl.c_str());  // "" = built-in default list
 }
 
+static void test_default_blocklist_urls() {
+  const char* def = "https://example.github.io/repo/blocklist.bin";
+  const auto isDefault = [&](const char* u) { return config::isDefaultBlocklistUrl(u, strlen(u), def); };
+  TEST_ASSERT_TRUE(isDefault(""));
+  TEST_ASSERT_TRUE(isDefault(def));
+  TEST_ASSERT_TRUE(isDefault(config::kLegacyBlocklistUrl));  // the immutable release: stale forever
+  TEST_ASSERT_FALSE(config::isDefaultBlocklistUrl(def, strlen(def), nullptr));
+  TEST_ASSERT_TRUE(config::isDefaultBlocklistUrl(config::kLegacyBlocklistUrl,
+                                                 strlen(config::kLegacyBlocklistUrl), nullptr));
+  // Exact matches only: a custom list on the same host, a prefix or a longer URL stays custom.
+  TEST_ASSERT_FALSE(isDefault("https://example.com/list.bin"));
+  TEST_ASSERT_FALSE(isDefault("https://example.github.io/repo/blocklist.bin.old"));
+  TEST_ASSERT_FALSE(isDefault("https://example.github.io/repo/"));
+  TEST_ASSERT_FALSE(
+      isDefault("https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/other.bin"));
+  TEST_ASSERT_FALSE(config::isDefaultBlocklistUrl(def, strlen(def) - 1, def));
+  TEST_ASSERT_TRUE(
+      config::validBlocklistUrl(config::kLegacyBlocklistUrl, strlen(config::kLegacyBlocklistUrl), nullptr));
+}
+
 static void test_missing_sections_leave_the_device_unchanged() {
   AppConfig current;
   config::setField(current, "up_pri", "quad9");
@@ -392,6 +412,7 @@ int main(int, char**) {
   RUN_TEST(test_rule_domain_normalisation);
   RUN_TEST(test_export_import_round_trip);
   RUN_TEST(test_export_of_defaults_and_empty_lists_round_trips);
+  RUN_TEST(test_default_blocklist_urls);
   RUN_TEST(test_missing_sections_leave_the_device_unchanged);
   RUN_TEST(test_settings_values_accept_text_too);
   RUN_TEST(test_rules_are_normalised_and_deduplicated);

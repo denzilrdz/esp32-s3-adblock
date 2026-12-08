@@ -63,6 +63,16 @@ void addRule(std::string& list, size_t& count, const char* domain);
 // kMaxBlocklistUrl bytes. Otherwise false and *why says what is wrong.
 bool validBlocklistUrl(const char* url, size_t len, const char** why);
 
+// Where the built-in default list used to be published: a GitHub release that became
+// immutable (Dec 2026) and can no longer be updated, so it serves a stale list forever.
+inline constexpr char kLegacyBlocklistUrl[] =
+    "https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin";
+
+// True if `url` means the built-in default list: "", `defaultUrl` itself, or
+// kLegacyBlocklistUrl. The device stores none of these (it erases the key), so a
+// firmware that moves the default list takes every board that uses it along.
+bool isDefaultBlocklistUrl(const char* url, size_t len, const char* defaultUrl);
+
 // Writes every section of `b` (has* flags are ignored: export is always complete).
 void writeBackup(const Backup& b, const BackupMeta& meta, std::string& out);
 

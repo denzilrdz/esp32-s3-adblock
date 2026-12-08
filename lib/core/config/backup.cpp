@@ -364,6 +364,11 @@ bool validBlocklistUrl(const char* url, size_t len, const char** why) {
   return !reason;
 }
 
+bool isDefaultBlocklistUrl(const char* url, size_t len, const char* defaultUrl) {
+  const auto is = [&](const char* s) { return s && strlen(s) == len && memcmp(url, s, len) == 0; };
+  return len == 0 || is(defaultUrl) || is(kLegacyBlocklistUrl);
+}
+
 bool parseBackup(const char* text, size_t len, const AppConfig& current, Backup& out, char* why,
                  size_t whyCap) {
   char dummy[4];
