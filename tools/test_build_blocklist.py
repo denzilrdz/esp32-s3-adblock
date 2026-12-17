@@ -185,6 +185,47 @@ class BuildBlocklistTests(unittest.TestCase):
             backup,
         )
 
+    def test_carrying_the_list_over_creates_the_output_folder(self):
+        # A manual pages.yml run carries the list over before tools/build_site.sh has
+        # made site/ (failed with "cp: cannot create regular file", Dec 2026). A stand-in
+        # curl serves a valid published list.
+        root = pathlib.Path(__file__).resolve().parent.parent
+        listing = b"ADBL" + bytes(28 + 4 * 65537 + 4 * 60000)
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = pathlib.Path(directory)
+            (tmp / "list.bin").write_bytes(listing)
+            curl = tmp / "bin/curl"
+            curl.parent.mkdir()
+            curl.write_text(
+                '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && cp "%s" "$2"; shift; done\n'
+                "printf 200\n" % (tmp / "list.bin")
+            )
+            curl.chmod(0o755)
+            out = tmp / "site/blocklist.bin"
+            env = {
+                "PATH": "%s:/usr/bin:/bin" % curl.parent,
+                "GITHUB_OUTPUT": "/dev/null",
+            }
+            subprocess.run(
+                [str(root / "tools/site_blocklist.sh"), str(out)],
+                check=True,
+                capture_output=True,
+                env=env,
+            )
+            self.assertEqual(out.read_bytes(), listing)
+
+    def test_pages_deploys_wait_for_the_artifact(self):
+        # deploy-pages looks the artifact up once; the run's artifact list can lag.
+        wf = pathlib.Path(__file__).resolve().parent.parent / ".github/workflows"
+        for name in ("pages.yml", "release.yml"):
+            text = (wf / name).read_text(encoding="utf-8")
+            wait = text.index("artifacts?name=github-pages")
+            self.assertLess(text.index("upload-pages-artifact@"), wait, name)
+            self.assertLess(wait, text.index("deploy-pages@"), name)
+        self.assertIn(
+            "actions: read", (wf / "blocklist.yml").read_text(encoding="utf-8")
+        )
+
     def test_too_many_entries_fails(self):
         # Run the real main() with the limit lowered to 5.
         with tempfile.TemporaryDirectory() as directory:

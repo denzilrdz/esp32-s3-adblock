@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The 2026-12-17 daily blocklist wasn't published: its Pages deploy looked for the
+  site artifact before the run listed it. Pages deploys now wait until it is listed.
+  A manual Pages redeploy (`gh workflow run pages.yml`) failed every time; it works
+  again.
+
 ## [0.8.2] - 2026-12-08
 
 The default blocklist moved to GitHub Pages: the old download stopped updating on

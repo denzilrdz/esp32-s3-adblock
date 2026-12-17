@@ -71,6 +71,7 @@ else
 fi
 
 changed=true
+mkdir -p "$(dirname "$out")" # site/ doesn't exist yet in a manual pages.yml run
 if [ -z "$rebuild" ]; then
   src="${published:-$fallback}"
   [ -n "$src" ] || {

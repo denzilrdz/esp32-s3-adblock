@@ -226,6 +226,10 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   `persist-credentials: false` on checkout, per-job `permissions` with a comment per
   scope, `timeout-minutes`, no `${{ }}` inside `run:` (pass via `env:`), no caches in
   release.yml. zizmor (auditor) + actionlint must be clean (CI and pre-commit).
+- **Pages deploys:** `deploy-pages` looks its artifact up only once, and a run's artifact
+  list can lag the upload (Dec 2026 failure). Keep the "wait until the Pages artifact is
+  listed" step before it in pages.yml/release.yml, and `actions: read` on those jobs and
+  on blocklist.yml (a called workflow gets no more than its caller grants).
 - **SSH alias:** the `origin` remote uses the `github-denzil` host alias from
   `~/.ssh/config`; don't rewrite it to `github.com`.
 - **macOS:** `pio` is at `/opt/homebrew/bin/pio` (or `.venv/bin/pio`). Don't name test
