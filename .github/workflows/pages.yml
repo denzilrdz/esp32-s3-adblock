@@ -64,6 +64,7 @@ jobs:
     permissions:
       contents: read # checkout, download the latest release's assets
       attestations: read # verify their build-provenance attestations
+      actions: read # wait until the run lists the Pages artifact
       pages: write # deploy the installer site
       id-token: write # authenticate the Pages deployment
     concurrency:
@@ -111,8 +112,27 @@ jobs:
           git checkout "$TAG" -- tools/make_update_json.py
           tools/build_site.sh "$TAG" dist site "$(git show "${TAG}:installer/min-update-from" | tr -d '[:space:]')"
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Note when the Pages upload starts (for the wait below)
+        run: echo "PAGES_UPLOAD_START=$(date -u -d '-10 sec' +%FT%TZ)" >> "$GITHUB_ENV"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site
+      # deploy-pages looks the artifact up only once, and the run's artifact list can lag
+      # the upload: a daily run whose list didn't show it yet failed with 'No artifacts
+      # named "github-pages"' (Dec 2026). Deploy only once the list has it.
+      - name: Wait until the Pages artifact is listed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # This attempt's artifact only (a re-run also lists the failed attempt's); an API
+          # error counts as "not yet".
+          for _ in $(seq 30); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" \
+              -q "[.artifacts[] | select(.created_at >= \"$PAGES_UPLOAD_START\")] | length") || n=0
+            [ "${n:-0}" -ge 1 ] && exit 0
+            sleep 2
+          done
+          echo "the github-pages artifact is not listed after 60 s"
+          exit 1
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

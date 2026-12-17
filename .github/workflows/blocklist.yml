@@ -24,6 +24,7 @@ jobs:
     name: publish
     permissions:
       contents: read # checkout, download the latest release's assets
+      actions: read # wait until the run lists the Pages artifact
       attestations: read # verify their build-provenance attestations
       pages: write # deploy the site with the new list
       id-token: write # authenticate the Pages deployment
