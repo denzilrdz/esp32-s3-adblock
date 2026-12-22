@@ -18,7 +18,8 @@ running on a small ESP32-S3 board powered over USB.
 [Router setup](docs/ROUTER_SETUP.md) ·
 [How it works](#how-it-works) ·
 [Architecture](docs/ARCHITECTURE.md) ·
-[Write-up on DEV](https://dev.to/denzilrdz/i-built-a-pi-hole-on-an-esp32-s3-with-encrypted-dns-and-ota-rollback-4g3o)
+[Write-up on DEV](https://dev.to/denzilrdz/i-built-a-pi-hole-on-an-esp32-s3-with-encrypted-dns-and-ota-rollback-4g3o) ·
+[Project page](https://denzilrodrigues.dev/projects/esp32-s3-adblock?ref=gh-esp32-s3-adblock)
 
 </div>
 
