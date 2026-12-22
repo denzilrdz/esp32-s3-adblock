@@ -566,6 +566,8 @@ checks.
 
 MIT. See [LICENSE](LICENSE) (original copyright retained).
 
+Built by [Denzil Rodrigues](https://denzilrodrigues.dev/?ref=gh-esp32-s3-adblock).
+
 <div align="center">
 
 <sub>If it blocks something it shouldn't, add it to the allowlist on the dashboard, or
