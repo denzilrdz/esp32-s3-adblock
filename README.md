@@ -17,7 +17,8 @@ running on a small ESP32-S3 board powered over USB.
 [Quick start](#quick-start) ·
 [Router setup](docs/ROUTER_SETUP.md) ·
 [How it works](#how-it-works) ·
-[Architecture](docs/ARCHITECTURE.md)
+[Architecture](docs/ARCHITECTURE.md) ·
+[Write-up on DEV](https://dev.to/denzilrdz/i-built-a-pi-hole-on-an-esp32-s3-with-encrypted-dns-and-ota-rollback-4g3o)
 
 </div>
 
@@ -229,6 +230,10 @@ randomly, try another cable or charger. Keep the PCB antenna away from metal.
   [PlatformIO](https://platformio.org/) (CLI or the VS Code extension) and Python 3.11+.
 
 ## How it works
+
+For the story behind the design (the PSRAM blocklist index, DNS-over-TLS on a
+microcontroller and OTA updates that roll back), read
+[Pi-hole without the Pi](https://dev.to/denzilrdz/i-built-a-pi-hole-on-an-esp32-s3-with-encrypted-dns-and-ota-rollback-4g3o) on DEV.
 
 ```mermaid
 flowchart LR
