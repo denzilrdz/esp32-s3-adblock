@@ -34,7 +34,9 @@ BANNER_CSS = (
 BANNER = (
     "<div class=demo role=note><b>Demo</b> · simulated data in your browser, "
     "no device behind it. Any user name and password logs in. "
-    '<a href="../">Install AdBlock on an ESP32-S3 →</a></div>'
+    '<a href="../">Install AdBlock on an ESP32-S3 →</a> · '
+    '<a href="https://denzilrodrigues.dev/projects/esp32-s3-adblock?ref=gh-esp32-s3-adblock">'
+    "About the project</a></div>"
 )
 
 
