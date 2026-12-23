@@ -57,7 +57,8 @@
 
 namespace {
 
-const char* kHostname = "s3adblock";
+// The active hostname is fixed for this boot, even while settings are being saved.
+char gHostname[config::kHostnameMax + 1] = "s3adblock";
 const char* kApPrefix = "S3-AdBlock";
 const char* kOtaPlaceholder = "CHANGE_ME_OTA_PASSWORD";
 
@@ -281,7 +282,7 @@ void startOta() {
              "network OTA disabled: set a real OTA_PASS (10+ chars) in secrets.h");
     return;
   }
-  ArduinoOTA.setHostname(kHostname);  // pio run -t upload --upload-port <hostname>.local
+  ArduinoOTA.setHostname(gHostname);  // pio run -t upload --upload-port <hostname>.local
   ArduinoOTA.setPassword(OTA_PASS);
   ArduinoOTA.onEnd([]() { platform::noteRestart("firmware update (ArduinoOTA)"); });  // it reboots itself
   ArduinoOTA.onProgress([](unsigned, unsigned) { gLiveness.beat(gWebAlive); });       // runs in the web task
@@ -573,7 +574,7 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 void setup() {
   Serial.begin(115200);
   delay(300);
-  Serial.printf("\n[adblock] v%s booting (%s, PSRAM %u KB)\n", FW_VERSION, kHostname,
+  Serial.printf("\n[adblock] v%s booting (PSRAM %u KB)\n", FW_VERSION,
                 static_cast<unsigned>(ESP.getPsramSize() / 1024));
   gRestart = platform::readRestartInfo();
   platform::TlsStream::setWallClock(&gClock);  // certificate dates, once NTP has synced
@@ -603,6 +604,8 @@ void setup() {
   if (!gKv.begin()) Serial.println("[ERROR] NVS failed");
   recordBootForHealth();
   config::load(gKv, gConfig);
+  snprintf(gHostname, sizeof(gHostname), "%s", gConfig.hostname);
+  Serial.printf("[boot] hostname: %s\n", gHostname);
   platform::installTrustedCaBundle(gLog);  // before any TLS (DoT/DoH, blocklist download)
   gReboots = new sched::RebootScheduler(gClock, gKv);
   applyLiveConfig(gConfig);
@@ -625,11 +628,12 @@ void setup() {
   gPolicy = new app::AppPolicy(gClients, *gBlocklist, *gRewrites);
 
   clearWifiIfBootHeld();
-  if (!web::connectWifi()) web::runSetupPortal(gServer, kApPrefix, kHostname);  // reboots when done
+  WiFi.setHostname(gHostname);  // before starting Wi-Fi, for the DHCP hostname
+  if (!web::connectWifi()) web::runSetupPortal(gServer, kApPrefix, gHostname);  // reboots when done
   Serial.printf("Wi-Fi up: %s\n", WiFi.localIP().toString().c_str());
   WiFi.setAutoReconnect(true);  // the core's quick retry; superviseWifi() covers the rest
   watchWifiEvents();
-  if (MDNS.begin(kHostname)) MDNS.addService("http", "tcp", 80);
+  if (MDNS.begin(gHostname)) MDNS.addService("http", "tcp", 80);
 
   startDnsService();
   startTimeSync();
@@ -654,7 +658,7 @@ void setup() {
   ctx.config = &gConfig;
   ctx.kv = &gKv;
   ctx.log = &gLog;
-  ctx.hostname = kHostname;
+  ctx.hostname = gHostname;
   ctx.version = FW_VERSION;
   ctx.health = &gHealth;
   ctx.applyLive = applyLiveConfig;
@@ -671,7 +675,7 @@ void setup() {
   xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, tskIDLE_PRIORITY, nullptr, 0);
   startLivenessChecks();
   disarmBootRollbackGuard();
-  gLog.log(hal::LogLevel::kInfo, "boot", "ready: DNS :53, dashboard http://%s.local", kHostname);
+  gLog.log(hal::LogLevel::kInfo, "boot", "ready: DNS :53, dashboard http://%s.local", gHostname);
 }
 
 // Maintenance task: everything slow or periodic. Never touches DNS sockets.

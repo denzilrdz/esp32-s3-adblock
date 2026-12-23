@@ -157,6 +157,9 @@ static void test_host_header_checks_block_dns_rebinding() {
   TEST_ASSERT_TRUE(auth::hostAllowed("192.168.1.50:80", "192.168.1.50", "s3adblock"));
   TEST_ASSERT_TRUE(auth::hostAllowed("S3AdBlock.local", "192.168.1.50", "s3adblock"));
   TEST_ASSERT_TRUE(auth::hostAllowed("s3adblock", "192.168.1.50", "s3adblock"));
+  TEST_ASSERT_TRUE(auth::hostAllowed("adblock-02.local", "192.168.1.50", "adblock-02"));
+  TEST_ASSERT_FALSE(auth::hostAllowed("s3adblock.local", "192.168.1.50", "adblock-02"));
+  TEST_ASSERT_FALSE(auth::hostAllowed("adblock-02.local.evil.example", "192.168.1.50", "adblock-02"));
   TEST_ASSERT_FALSE(auth::hostAllowed("evil.example", "192.168.1.50", "s3adblock"));
   TEST_ASSERT_FALSE(auth::hostAllowed("s3adblock.local.evil.example", "192.168.1.50", "s3adblock"));
   TEST_ASSERT_FALSE(auth::hostAllowed("192.168.1.500", "192.168.1.50", "s3adblock"));
@@ -173,6 +176,8 @@ static void test_origin_checks_block_cross_site_requests() {
   TEST_ASSERT_TRUE(auth::originAllowed("http://192.168.1.50", nullptr, ip, "s3adblock"));
   TEST_ASSERT_TRUE(auth::originAllowed(nullptr, "http://s3adblock.local/settings", ip, "s3adblock"));
   TEST_ASSERT_TRUE(auth::originAllowed(nullptr, nullptr, ip, "s3adblock"));  // curl etc.
+  TEST_ASSERT_TRUE(auth::originAllowed("http://adblock-02.local", nullptr, ip, "adblock-02"));
+  TEST_ASSERT_FALSE(auth::originAllowed("http://s3adblock.local", nullptr, ip, "adblock-02"));
   TEST_ASSERT_FALSE(auth::originAllowed("https://evil.example", nullptr, ip, "s3adblock"));
   TEST_ASSERT_FALSE(auth::originAllowed("null", nullptr, ip, "s3adblock"));
   TEST_ASSERT_FALSE(auth::originAllowed("http://s3adblock.local@evil.example", nullptr, ip, "s3adblock"));

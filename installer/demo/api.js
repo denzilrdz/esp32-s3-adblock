@@ -77,6 +77,7 @@
 
   function fresh(now) {
     const cfg = {
+      hostname: "s3adblock",
       up_pri: "cloudflare",
       up_sec: "quad9",
       up_doh: true,
@@ -190,6 +191,7 @@
   try {
     st = JSON.parse(sessionStorage.getItem(KEY) || "null");
   } catch (e) {}
+  if (st && st.cfg && !st.cfg.hostname) st.cfg.hostname = "s3adblock";
   if (!st || !st.n) {
     const now = Date.now();
     st = fresh(now);
@@ -254,7 +256,7 @@
     save();
     return {
       version: VERSION,
-      hostname: "s3adblock",
+      hostname: st.cfg.hostname,
       updateUrl: new URL("../", location.href).href,
       ip: "192.168.1.53",
       rssi: jitter(-61, -55),
@@ -359,10 +361,12 @@
       if (path === "/api/stats") return json(stats(now));
       if (path === "/api/config") return json(st.cfg);
       if (path === "/api/settings/export") {
+        const { hostname, ...config } = st.cfg;
         const out = {
+          hostname,
           format: "adblock-settings",
           version: 1,
-          config: st.cfg,
+          config,
           blocklist: { url: st.bl.url, time: st.bl.time },
           rules: st.rules,
           banned: st.clients.filter((c) => c.banned).map((c) => c.ip),
@@ -498,9 +502,19 @@
           if (!(k in next)) continue;
           next[k] = typeof next[k] === "boolean" ? v === "1" : typeof next[k] === "number" ? Number(v) : v;
         }
+        next.hostname = next.hostname.trim().toLowerCase();
+        if (!/^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/.test(next.hostname)) {
+          code = 400;
+          msg = "invalid value for hostname";
+          break;
+        }
+        const renamed = next.hostname !== st.cfg.hostname;
         const upChanged = ["up_pri", "up_sec", "up_doh", "up_plain"].some((k) => next[k] !== st.cfg[k]);
         st.cfg = next;
-        if (upChanged) {
+        if (renamed) {
+          restart("hostname changed (dashboard)", now);
+          msg = "saved; restarting to apply hostname";
+        } else if (upChanged) {
           restart("DNS settings changed", now);
           msg = "saved; restarting to apply DNS settings";
         } else msg = "saved";
@@ -512,7 +526,7 @@
           const file = body instanceof FormData ? body.get("f") : null,
             j = file ? JSON.parse(await file.text()) : null;
           if (j && typeof j === "object") {
-            if (j.config) for (const k in j.config) if (k in st.cfg) st.cfg[k] = j.config[k];
+            if (j.config) for (const k in j.config) if (k in st.cfg && k !== "hostname") st.cfg[k] = j.config[k];
             if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow)) st.rules = j.rules;
             ok = true;
           }

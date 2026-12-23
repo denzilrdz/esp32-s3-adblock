@@ -17,7 +17,11 @@ enum class Provider : uint8_t { kCloudflare, kQuad9, kCustom, kNone };
 const char* providerName(Provider p);
 bool parseProvider(const char* s, Provider& out);
 
+// Arduino NetworkManager uses a 32-byte buffer including the terminating NUL.
+inline constexpr size_t kHostnameMax = 31;
+
 struct AppConfig {
+  char hostname[kHostnameMax + 1] = "s3adblock";
   Provider primary = Provider::kCloudflare;
   Provider secondary = Provider::kQuad9;
   bool dohFallback = true;    // DNS-over-HTTPS when port 853 is blocked
@@ -48,11 +52,12 @@ bool validate(const AppConfig& cfg, const char** why);
 bool load(const hal::IKeyValueStore& kv, AppConfig& out);  // missing keys keep defaults
 bool save(hal::IKeyValueStore& kv, const AppConfig& cfg);
 
-// Keys setField() accepts, in a stable order (export, dashboard).
+// Portable settings keys, in stable order (backup export/import). The device
+// hostname is deliberately excluded so restoring a backup does not rename a board.
 extern const char* const kKeys[];
 extern const size_t kKeyCount;
 
-// Upstream changes rebuild the transports, which needs a restart.
+// Upstream changes rebuild the transports; changing the hostname requires a restart too.
 bool requiresRestart(const AppConfig& before, const AppConfig& after);
 
 struct Endpoint {

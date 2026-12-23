@@ -517,6 +517,7 @@ void Dashboard::handleGetConfig() {
        ",\"priv_rev\":" + b(c.privateReverse);
   char rbTime[8];
   snprintf(rbTime, sizeof(rbTime), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
+  j += ",\"hostname\":" + q(c.hostname);
   j += ",\"tz\":" + q(c.timezone) + ",\"log\":" + String(c.logLevel);
   j += ",\"rb_mode\":" + q(sched::rebootModeName(c.reboot.mode)) + ",\"rb_day\":" + String(c.reboot.weekday) +
        ",\"rb_time\":" + q(rbTime) + "}";
@@ -545,13 +546,17 @@ void Dashboard::handleSetConfig() {
     sendText(500, "could not save settings");
     return;
   }
+  const bool renamed = strcmp(ctx_.config->hostname, next.hostname) != 0;
   const bool restart = config::requiresRestart(*ctx_.config, next);
   *ctx_.config = next;
   ctx_.log->log(LogLevel::kInfo, kTag, "settings saved%s", restart ? "; restarting" : "");
   if (restart) {
-    sendText(200, "saved; restarting to apply DNS settings");
+    if (renamed)
+      sendText(200, String("saved; restarting. Open http://") + next.hostname + ".local or the device IP");
+    else
+      sendText(200, "saved; restarting to apply DNS settings");
     delay(500);
-    platform::restart("DNS settings changed");
+    platform::restart(renamed ? "hostname changed (dashboard)" : "DNS settings changed");
   }
   if (ctx_.applyLive) ctx_.applyLive(next);
   sendText(200, "saved");

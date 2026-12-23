@@ -138,6 +138,50 @@ static void test_restart_needed_only_for_dns_settings() {
   TEST_ASSERT_TRUE(config::requiresRestart(a, b));
 }
 
+static void test_device_hostname() {
+  AppConfig original, c;
+  TEST_ASSERT_EQUAL_STRING("s3adblock", c.hostname);
+  assertSet(SetResult::kOk, c, "hostname", "  AdBlock-02  ");
+  TEST_ASSERT_EQUAL_STRING("adblock-02", c.hostname);
+  TEST_ASSERT_TRUE(config::requiresRestart(original, c));
+  TEST_ASSERT_FALSE(config::requiresRestart(c, c));
+  const char* invalid[] = {"",
+                           "-",
+                           "-adblock",
+                           "adblock-",
+                           "adblock.local",
+                           "a b",
+                           "a_b",
+                           "a/b",
+                           "a:80",
+                           "<script>",
+                           "a@b",
+                           "é",
+                           "abcdefghijklmnopqrstuvwxyz123456"};
+  for (const char* name : invalid) {
+    assertSet(SetResult::kInvalid, c, "hostname", name);
+    TEST_ASSERT_EQUAL_STRING("adblock-02", c.hostname);
+  }
+  assertSet(SetResult::kOk, c, "hostname", "a");
+  assertSet(SetResult::kOk, c, "hostname", "abcdefghijklmnopqrstuvwxyz12345");
+  TEST_ASSERT_EQUAL_UINT32(config::kHostnameMax, strlen(c.hostname));
+  MemKvStore kv;
+  TEST_ASSERT_TRUE(config::save(kv, c));
+  AppConfig back;
+  TEST_ASSERT_TRUE(config::load(kv, back));
+  TEST_ASSERT_EQUAL_STRING(c.hostname, back.hostname);
+  TEST_ASSERT_FALSE(config::requiresRestart(c, back));
+  kv.setString("hostname", "bad.local");
+  AppConfig corrupt;
+  TEST_ASSERT_TRUE(config::load(kv, corrupt));
+  TEST_ASSERT_EQUAL_STRING("s3adblock", corrupt.hostname);
+  MemKvStore old;
+  old.setU32("cfg_ver", 1);
+  AppConfig legacy;
+  TEST_ASSERT_TRUE(config::load(old, legacy));
+  TEST_ASSERT_EQUAL_STRING("s3adblock", legacy.hostname);
+}
+
 static void test_default_chain_order() {
   AppConfig c;
   config::Endpoint e[8];
@@ -186,6 +230,7 @@ int main(int, char**) {
   RUN_TEST(test_round_trip_through_nvs);
   RUN_TEST(test_load_handles_empty_future_and_corrupt_stores);
   RUN_TEST(test_restart_needed_only_for_dns_settings);
+  RUN_TEST(test_device_hostname);
   RUN_TEST(test_default_chain_order);
   RUN_TEST(test_chain_respects_fallback_switches_and_custom_provider);
   return UNITY_END();
