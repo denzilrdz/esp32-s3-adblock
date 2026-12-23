@@ -418,15 +418,15 @@ update, reload the dashboard tab once to get the login screen.
 
 ## [0.2.5] - 2026-10-22
 
-A DNS reliability fix for power cuts. Update from the dashboard (_Device → Check for
-updates_); settings and bans are kept.
+A DNS reliability fix for router restarts and internet drops. Update from the
+dashboard (_Device → Check for updates_); settings and bans are kept.
 
 ### Fixed
 
-- DNS could stay slow or stop answering after a power cut until the board was
-  restarted. The internet is slow for a while after the router comes back, and every
-  slow answer counted as a failure, so working DNS providers were marked down one
-  after another and the board could open an encrypted connection to each of them,
+- DNS could stay slow or stop answering after a router restart and internet drop until
+  the board was restarted. The internet is slow for a while after it comes back, and
+  every slow answer counted as a failure, so working DNS providers were marked down
+  one after another and the board could open an encrypted connection to each of them,
   enough to run out of memory. It now keeps at most two encrypted connections open,
   and a provider that is still answering is no longer marked down for being slow.
 - The dashboard's _Free heap_ line also shows the largest free memory block, and a

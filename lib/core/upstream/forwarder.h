@@ -50,9 +50,9 @@ struct ForwarderConfig {
   // within seconds of it coming back, instead of after a backoff of up to 5 min.
   uint32_t outageProbeMs = 10000;
   // Each TLS session takes ~45 KB of internal RAM (mbedTLS can't use PSRAM here).
-  // Found on hardware: after a power cut the slow, just-restored internet made every
-  // query hedge, a connection opened to each upstream in turn, and internal RAM ran
-  // out (failed handshakes, dropped packets) until a reboot. ARCHITECTURE.md §11.
+  // Found on hardware: after a router restart the slow, just-restored internet made
+  // every query hedge, a connection opened to each upstream in turn, and internal RAM
+  // ran out (failed handshakes, dropped packets) until a reboot. ARCHITECTURE.md §11.
   uint32_t maxTlsConnections = 2;
   bool allowPlainFallback = true;
   // One upstream test query: connect (connectTimeoutMs) plus the reply.
