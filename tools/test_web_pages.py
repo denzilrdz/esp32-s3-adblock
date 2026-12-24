@@ -84,6 +84,55 @@ class DashboardPageTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_dashboard_polling_is_serial_and_visibility_aware(self):
+        start = self.html.index("let pollTimer=")
+        end = self.html.index("async function fetchStats", start)
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        let timer, delay, onVisibility, calls = 0, finish;
+        const document = {hidden: false, body: {dataset: {auth: 'in'}},
+            addEventListener: (_, fn) => onVisibility = fn};
+        const setTimeout = (fn, ms) => {timer = fn; delay = ms; return 1};
+        const clearTimeout = () => {timer = null;};
+        let last = {upstreamTest: false};
+        const loadStats = () => {calls++; return new Promise(r => finish = r)};
+        """
+            + self.html[start:end]
+            + r"""
+        (async () => {
+            const first = load();
+            assert.equal(calls, 1);
+            assert.equal(load(), first);
+            assert.equal(calls, 1);
+            finish();
+            await Promise.resolve();
+            assert.equal(calls, 2);
+            finish();
+            await first;
+            assert.equal(delay, 10000);
+            document.hidden = true;
+            onVisibility();
+            assert.equal(timer, null);
+            document.hidden = false;
+            onVisibility();
+            assert.equal(calls, 3);
+            last.upstreamTest = true;
+            finish();
+            await refresh;
+            assert.equal(delay, 1000);
+            document.body.dataset.auth = 'out';
+            timer();
+            finish();
+            await refresh;
+            assert.equal(timer, null);
+        })().catch(e => {console.error(e); process.exitCode = 1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_time_ticks_are_round_and_distinct(self):
         # Regression: a 4 s span used to print the same second twice on the x-axis.
         fn = re.search(r"^function timeTicks\(.*$", self.html, re.M).group(0)

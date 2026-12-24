@@ -262,7 +262,7 @@ function record(s){const now=Date.now(),d=s.dns,p=hist[hist.length-1];
  hist.push({t:now,q:d.queries,b:d.blocked});while(hist.length&&now-hist[0].t>WINDOW)hist.shift();
  for(const u of s.upstreams){if(!u.ok&&!u.failed)continue;const a=lat[u.name]||(lat[u.name]=[]);a.push(u.latencyMs);if(a.length>40)a.shift()}
  try{sessionStorage.setItem('ab.hist',JSON.stringify({s:hist,l:lat}))}catch(e){}}
-// Per-minute rates over a ~20 s sliding window (smooths the 4 s polls). Samples also come
+// Per-minute rates over a ~20 s sliding window (smooths the 10 s polls). Samples also come
 // from button presses and logins, a moment apart: a rate over under 10 s would scale a
 // few queries up to thousands a minute, so those points wait for more history.
 function rates(){const out=[];let j=0;for(let i=1;i<hist.length;i++){const z=hist[i];while(j+1<i&&z.t-hist[j+1].t>=20000)j++;
@@ -402,11 +402,25 @@ let cfgLoaded=false,last=null,updChecked=false;
 let hostSeen='';const hostTyped=()=>$('cfg').elements.hostname.value.trim().toLowerCase();
 function syncHost(h){const v=hostTyped();if(v===hostSeen||v===h)$('cfg').elements.hostname.value=h;hostSeen=h}
 function cfgData(){const data={};for(const i of $('cfg').elements){if(!i.name||(i.name==='hostname'&&hostTyped()===hostSeen))continue;data[i.name]=i.type==='checkbox'?(i.checked?'1':'0'):i.value}return data}
-async function load(){let s;
- try{const r=await fetch('/api/stats',{cache:'no-store'});if(r.status===401){setAuth('out');return}s=await r.json()}catch(e){setAuth('in');$('offline').hidden=false;setPill('pUp','offline','bad');return}
+// One outstanding refresh per tab. Explicit actions queue a fresh read (rather than
+// using a possibly stale response); background tabs stop polling until visible.
+let pollTimer=0,refresh=null,refreshAgain=false;
+function stopPoll(){clearTimeout(pollTimer);pollTimer=0}
+function schedulePoll(){stopPoll();if(!document.hidden&&document.body.dataset.auth!=='out')
+ pollTimer=setTimeout(load,last&&last.upstreamTest?1000:10000)}
+function load(){stopPoll();if(refresh){refreshAgain=true;return refresh}
+ refresh=(async()=>{try{do{refreshAgain=false;await loadStats()}while(refreshAgain)}finally{refresh=null;schedulePoll()}})();
+ return refresh}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPoll();else if(document.body.dataset.auth!=='out')load()});
+async function fetchStats(path){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+ try{const r=await fetch(path,{cache:'no-store',signal:controller.signal});
+ if(r.status===401){setAuth('out');return null}if(!r.ok)throw Error('HTTP '+r.status);return await r.json()}
+ finally{clearTimeout(timer)}}
+async function loadStats(){let s;
+ try{s=await fetchStats('/api/stats');if(!s)return}catch(e){setAuth('in');$('offline').hidden=false;setPill('pUp','offline','bad');return}
  setAuth('in');$('offline').hidden=true;record(s);last=s;render(s);
  if(!updChecked){updChecked=true;checkUpdate()}
- if(!cfgLoaded){try{const c=await (await fetch('/api/config')).json();for(const [k,v] of Object.entries(c)){const i=$('cfg').elements[k];if(!i)continue;if(i.type==='checkbox')i.checked=v;else setVal(i,v)}
+ if(!cfgLoaded){try{const c=await fetchStats('/api/config');if(!c)return;for(const [k,v] of Object.entries(c)){const i=$('cfg').elements[k];if(!i)continue;if(i.type==='checkbox')i.checked=v;else setVal(i,v)}
   tpSet('rbTime',c.rb_time||'04:00');syncTz();syncRb();cfgLoaded=true}catch(e){}}
  if(cfgLoaded)syncHost(s.hostname)}
 function render(s){const d=s.dns,bl=s.blocklist;
@@ -449,7 +463,6 @@ function render(s){const d=s.dns,bl=s.blocklist;
  $('upsMore').hidden=!idle.length;$('upsMore').firstChild.textContent=idle.length+' standby upstream'+(idle.length>1?'s':'');
  $('ups2').tBodies[0].replaceChildren(...idle.map(u=>{const tr=el('tr'),td=el('td');td.append(stateBadge(u.state));tr.append(el('td',u.name,'mono'),el('td',transport(u.name,u.encrypted)),td,tdT(u));return tr}));
  $('upTest').disabled=!!s.upstreamTest;$('upTest').textContent=s.upstreamTest?'Testing…':'Test all upstreams';
- if(s.upstreamTest&&!upPoll)upPoll=setTimeout(()=>{upPoll=0;load()},1000);
  // Blocklist
  const st=el('div',undefined,'badge is-'+(bl.lastOk?'good':'warn'));st.append(el('i',undefined,'dot'),'Last update '+bl.lastAttempt+': '+bl.lastResult);
  const dl=el('dl',undefined,'kv');for(const [k,v] of [['Domains',fmt(bl.entries)+(bl.inMemory?' (in PSRAM)':' (from flash)')],['Built',bl.built],['Next update','daily at '+bl.time]])dl.append(el('dt',k),el('dd',v));
@@ -548,13 +561,13 @@ $('upFlash').onclick=async()=>{if(!upd)return;
  catch(e){toast('update failed: '+e.message,true);checkUpdate()}finally{btn.disabled=false}};
 $('fwUpload').onclick=()=>{if(confirm('Flash this firmware? The device reboots and rolls back if the new firmware is unhealthy.'))upload('/api/firmware','fwFile')};
 $('flush').onclick=()=>api('/api/cache/flush');
-let upPoll=0;$('upTest').onclick=async()=>{$('upsMore').open=true;$('upTest').disabled=true;await api('/api/upstreams/test')};
+$('upTest').onclick=async()=>{$('upsMore').open=true;$('upTest').disabled=true;await api('/api/upstreams/test')};
 $('reboot').onclick=()=>{if(confirm('Reboot the device?'))api('/api/reboot')};
 $('forget').onclick=()=>{if(confirm('Forget Wi-Fi and reboot into the setup access point?'))api('/api/wifi/forget')};
 $('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData()))hostSeen=h};
 $('sSave').onclick=()=>api('/api/password',{current:$('sCode').value.trim(),next:$('sNew').value});
 $('pSave').onclick=()=>api('/api/password',{current:$('pCur').value,next:$('pNew').value});
-load();setInterval(()=>{if(document.body.dataset.auth!=='out')load()},4000);
+if(!document.hidden)load();
 </script></body></html>)HTML";
 
 }  // namespace web

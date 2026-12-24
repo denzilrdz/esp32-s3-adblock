@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Poll dashboard statistics every ten seconds while visible, pause in background tabs,
+  and avoid overlapping refreshes. Upstream tests still refresh every second.
+
 ## [0.9.0] - 2026-12-24
 
 Each blocker can have its own name, so several can run on one network. Update from the
