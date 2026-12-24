@@ -221,9 +221,9 @@ function post(path,data,body){
  const opt={method:'POST',credentials:'same-origin',headers:{'X-Requested-With':'adblock'}};
  if(body){opt.body=body}else{opt.headers['Content-Type']='application/x-www-form-urlencoded';opt.body=new URLSearchParams(data||{})}
  return fetch(path,opt)}
-async function api(path,data,body){
+async function api(path,data,body,onSuccess){
  try{const r=await post(path,data,body);const t=await r.text();if(r.status===401){setAuth('out');toast('Session ended. Log in again.',true);return false}
- toast(t||r.statusText,!r.ok);if(r.ok){requestFullStats();load()}return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
+ toast(t||r.statusText,!r.ok);if(r.ok){if(onSuccess)onSuccess();requestFullStats();load()}return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
 // Login: nothing but the form shows until /api/stats answers with the session cookie.
 function setAuth(a){if(document.body.dataset.auth===a)return;document.body.dataset.auth=a;if(a==='out'){requestFullStats();last=null;cfgLoaded=false;$('loginForm').user.focus()}}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button'),err=$('loginErr');b.disabled=true;err.hidden=true;
@@ -395,7 +395,7 @@ $('exp').onclick=async()=>{try{const r=await fetch('/api/settings/export',{cache
  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('Settings exported to '+a.download)}catch(e){toast('export failed: '+e.message,true)}};
 $('imp').onclick=async()=>{const f=$('imFile').files[0];if(!f)return toast('choose a settings file first',true);
  if(!confirm('Import settings from '+f.name+'?\n\nEverything in the file replaces what is on the device now: settings, reboot schedule, blocklist URL and time, custom rules and banned clients. Upstream DNS changes restart the device.'))return;
- const fd=new FormData();fd.append('f',f);if(await api('/api/settings/import',null,fd)){$('imFile').value='';cfgLoaded=false;load()}};
+ const fd=new FormData();fd.append('f',f);await api('/api/settings/import',null,fd,()=>{$('imFile').value='';cfgLoaded=false;clearBlocklistEdits()})};
 let cfgLoaded=false,last=null,updChecked=false;
 // A tab left open across a rename must not post the old name back: an unedited hostname
 // follows the device and is left out of the form post.
@@ -480,7 +480,7 @@ function render(s){const d=s.dns,bl=s.blocklist;
  const st=el('div',undefined,'badge is-'+(bl.lastOk?'good':'warn'));st.append(el('i',undefined,'dot'),'Last update '+bl.lastAttempt+': '+bl.lastResult);
  const dl=el('dl',undefined,'kv');for(const [k,v] of [['Domains',fmt(bl.entries)+(bl.inMemory?' (in PSRAM)':' (from flash)')],['Built',bl.built],['Next update','daily at '+bl.time]])dl.append(el('dt',k),el('dd',v));
  $('blInfo').replaceChildren(dl,el('div',undefined,'row'));$('blInfo').lastChild.append(st);
- if(renderedRules!==s.rules){if(document.activeElement!==$('blUrl')&&!$('blUrl').dataset.dirty)$('blUrl').value=bl.url;if(!$('blTime').dataset.dirty)tpSet('blTime',bl.time);}
+ if(renderedRules!==s.rules){if(!$('blUrl').dataset.dirty&&$('blUrl').value!==bl.url)$('blUrl').value=bl.url;if(!$('blTime').dataset.dirty)tpSet('blTime',bl.time);}
  const rb=s.reboot||{mode:'off'};$('rbNext').textContent=rb.mode==='off'?'The device restarts only when it needs to (updates, settings).':rb.next?'Next reboot: '+DAYS[rb.nextDay]+' '+rb.next.slice(0,10)+', '+rb.next.slice(11)+' (device time)':'Waiting for the clock to sync before scheduling.';
  if(renderedRules!==s.rules){renderedRules=s.rules;for(const [list,id] of [['block','ruleBlock'],['allow','ruleAllow']]){const items=s.rules[list];
   $(id).replaceChildren(...(items.length?items.map(dm=>{const c=el('span',undefined,'chip'),b=el('button','×');b.title='Remove '+dm;b.setAttribute('aria-label','Remove '+dm);b.onclick=()=>api('/api/rules/remove',{list,d:dm});c.append(el('span',dm,'mono'),b);return c}):[el('span','No rules yet','hint')]))}}
@@ -528,7 +528,8 @@ document.querySelectorAll('[data-pause]').forEach(b=>b.onclick=()=>api('/api/blo
 $('resume').onclick=()=>api('/api/blocking/resume');
 document.querySelectorAll('form[data-add]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const list=f.dataset.add,i=f.querySelector('input');if(i.value.trim()&&await api('/api/rules/add',{list,d:i.value.trim()}))i.value=''});
 $('blUrl').oninput=()=>{$('blUrl').dataset.dirty=1};
-$('blSave').onclick=async()=>{if(await api('/api/blocklist/settings',{u:$('blUrl').value.trim(),t:tpGet('blTime')})){delete $('blTime').dataset.dirty;delete $('blUrl').dataset.dirty}};
+function clearBlocklistEdits(){delete $('blTime').dataset.dirty;delete $('blUrl').dataset.dirty}
+$('blSave').onclick=()=>api('/api/blocklist/settings',{u:$('blUrl').value.trim(),t:tpGet('blTime')},null,clearBlocklistEdits);
 $('blNow').onclick=()=>api('/api/blocklist/update');
 function upload(path,input){const f=$(input).files[0];if(!f)return toast('choose a file first',true);const fd=new FormData();fd.append('f',f);toast('uploading '+(f.size/1048576).toFixed(2)+' MB...');api(path,null,fd)}
 $('blUpload').onclick=()=>upload('/api/blocklist/upload','blFile');

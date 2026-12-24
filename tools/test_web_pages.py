@@ -97,6 +97,59 @@ class DashboardPageTest(unittest.TestCase):
         self.assertNotIn("ctx_.rewrites->", settings)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_blocklist_save_and_import_clear_edits_before_refresh(self):
+        api = self.html[
+            self.html.index("async function api(") : self.html.index("// Login:")
+        ]
+        imp = self.html[
+            self.html.index("$('imp').onclick=") : self.html.index("let cfgLoaded=")
+        ]
+        save = self.html[
+            self.html.index("function clearBlocklistEdits(") : self.html.index(
+                "$('blNow').onclick"
+            )
+        ]
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        const fields = {blUrl: {value:'unsaved',dataset:{dirty:1}}, blTime:{dataset:{dirty:1}},
+                        imFile:{files:[{name:'backup.json'}],value:'backup.json'}, imp:{}, blSave:{}};
+        const $ = id => fields[id];
+        const tpGet = () => '02:00', confirm = () => true;
+        class FormData {append(){}}
+        let cfgLoaded = true, success = false, loads = 0, requests = 0;
+        const toast = () => {}, requestFullStats = () => requests++;
+        const post = async () => ({status:success?200:400,ok:success,text:async()=>''});
+        function load(){
+          assert.equal(fields.blUrl.dataset.dirty,undefined);
+          assert.equal(fields.blTime.dataset.dirty,undefined);
+          loads++;
+        }
+        """
+            + api
+            + imp
+            + save
+            + r"""
+        (async()=>{
+          await fields.blSave.onclick();
+          assert.equal(fields.blUrl.dataset.dirty,1);
+          assert.equal(loads,0);
+          success=true;
+          await fields.blSave.onclick();
+          assert.equal(loads,1);
+          fields.blUrl.dataset.dirty=fields.blTime.dataset.dirty=1;
+          await fields.imp.onclick();
+          assert.equal(cfgLoaded,false);
+          assert.equal(fields.imFile.value,'');
+          assert.equal(requests,2);
+          assert.equal(loads,2);
+        })().catch(e=>{console.error(e);process.exitCode=1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_dashboard_polling_is_serial_and_visibility_aware(self):
         start = self.html.index("let pollTimer=")
         end = self.html.index("async function fetchStats", start)
