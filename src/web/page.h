@@ -397,12 +397,18 @@ $('imp').onclick=async()=>{const f=$('imFile').files[0];if(!f)return toast('choo
  if(!confirm('Import settings from '+f.name+'?\n\nEverything in the file replaces what is on the device now: settings, reboot schedule, blocklist URL and time, custom rules and banned clients. Upstream DNS changes restart the device.'))return;
  const fd=new FormData();fd.append('f',f);if(await api('/api/settings/import',null,fd)){$('imFile').value='';cfgLoaded=false;load()}};
 let cfgLoaded=false,last=null,updChecked=false;
+// A tab left open across a rename must not post the old name back: an unedited hostname
+// follows the device and is left out of the form post.
+let hostSeen='';const hostTyped=()=>$('cfg').elements.hostname.value.trim().toLowerCase();
+function syncHost(h){const v=hostTyped();if(v===hostSeen||v===h)$('cfg').elements.hostname.value=h;hostSeen=h}
+function cfgData(){const data={};for(const i of $('cfg').elements){if(!i.name||(i.name==='hostname'&&hostTyped()===hostSeen))continue;data[i.name]=i.type==='checkbox'?(i.checked?'1':'0'):i.value}return data}
 async function load(){let s;
  try{const r=await fetch('/api/stats',{cache:'no-store'});if(r.status===401){setAuth('out');return}s=await r.json()}catch(e){setAuth('in');$('offline').hidden=false;setPill('pUp','offline','bad');return}
  setAuth('in');$('offline').hidden=true;record(s);last=s;render(s);
  if(!updChecked){updChecked=true;checkUpdate()}
  if(!cfgLoaded){try{const c=await (await fetch('/api/config')).json();for(const [k,v] of Object.entries(c)){const i=$('cfg').elements[k];if(!i)continue;if(i.type==='checkbox')i.checked=v;else setVal(i,v)}
-  tpSet('rbTime',c.rb_time||'04:00');syncTz();syncRb();cfgLoaded=true}catch(e){}}}
+  tpSet('rbTime',c.rb_time||'04:00');syncTz();syncRb();cfgLoaded=true}catch(e){}}
+ if(cfgLoaded)syncHost(s.hostname)}
 function render(s){const d=s.dns,bl=s.blocklist;
  document.title=(s.blocking?'':'(paused) ')+'AdBlock · '+s.hostname;
  setPill('pBlock',s.blocking?'blocking on':(s.resumeIn?'paused · '+Math.ceil(s.resumeIn/60)+' min left':'paused'),s.blocking?'good':'warn');
@@ -545,7 +551,7 @@ $('flush').onclick=()=>api('/api/cache/flush');
 let upPoll=0;$('upTest').onclick=async()=>{$('upsMore').open=true;$('upTest').disabled=true;await api('/api/upstreams/test')};
 $('reboot').onclick=()=>{if(confirm('Reboot the device?'))api('/api/reboot')};
 $('forget').onclick=()=>{if(confirm('Forget Wi-Fi and reboot into the setup access point?'))api('/api/wifi/forget')};
-$('cfg').onsubmit=e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const data={};for(const i of $('cfg').elements){if(!i.name)continue;data[i.name]=i.type==='checkbox'?(i.checked?'1':'0'):i.value}api('/api/config',data)};
+$('cfg').onsubmit=e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');api('/api/config',cfgData())};
 $('sSave').onclick=()=>api('/api/password',{current:$('sCode').value.trim(),next:$('sNew').value});
 $('pSave').onclick=()=>api('/api/password',{current:$('pCur').value,next:$('pNew').value});
 load();setInterval(()=>{if(document.body.dataset.auth!=='out')load()},4000);

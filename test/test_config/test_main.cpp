@@ -129,6 +129,23 @@ static void test_load_handles_empty_future_and_corrupt_stores() {
   TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(d.primary));
 }
 
+static void test_bad_upstreams_do_not_reset_the_hostname() {
+  // save() writes key by key: power lost while swapping the upstreams leaves both the same.
+  MemKvStore kv;
+  kv.setU32("cfg_ver", 1);
+  kv.setString("up_pri", "quad9");
+  kv.setString("up_sec", "quad9");
+  kv.setString("tz", "UTC0");
+  kv.setString("hostname", "adblock-02");
+  AppConfig c;
+  const AppConfig defaults;
+  TEST_ASSERT_TRUE(config::load(kv, c));
+  TEST_ASSERT_EQUAL_STRING("adblock-02", c.hostname);
+  TEST_ASSERT_EQUAL(static_cast<int>(defaults.primary), static_cast<int>(c.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(defaults.secondary), static_cast<int>(c.secondary));
+  TEST_ASSERT_EQUAL_STRING(defaults.timezone, c.timezone);
+}
+
 static void test_restart_needed_only_for_dns_settings() {
   AppConfig a, b;
   strcpy(b.timezone, "UTC0");
@@ -229,6 +246,7 @@ int main(int, char**) {
   RUN_TEST(test_cross_field_validation);
   RUN_TEST(test_round_trip_through_nvs);
   RUN_TEST(test_load_handles_empty_future_and_corrupt_stores);
+  RUN_TEST(test_bad_upstreams_do_not_reset_the_hostname);
   RUN_TEST(test_restart_needed_only_for_dns_settings);
   RUN_TEST(test_device_hostname);
   RUN_TEST(test_default_chain_order);

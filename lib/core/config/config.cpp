@@ -219,7 +219,12 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
     }
   }
   const char* why = nullptr;
-  if (!validate(c, &why)) c = AppConfig{};  // corrupt combination: fall back to defaults
+  if (!validate(c, &why)) {  // corrupt combination: fall back to defaults
+    AppConfig d;
+    // Keep the name (setField() only lets a valid one in): the board stays reachable at it.
+    memcpy(d.hostname, c.hostname, sizeof(d.hostname));
+    c = d;
+  }
   return true;
 }
 
