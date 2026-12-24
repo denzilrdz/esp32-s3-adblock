@@ -904,6 +904,9 @@ in RTC memory like every deliberate restart.
   on first load, after actions, when a tab becomes visible, and every minute; a change
   in device identity or a decrease in uptime also triggers a full refresh. Client
   counters, timed rewrites, upstream tests and blocklist update status remain live.
+  Authenticated clients can also request only the omitted fields with
+  `GET /api/stats/settings`. The built-in dashboard uses the combined response when
+  both views are due, avoiding a second HTTP request.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of
   fields (`diag::writeHealthJson()`; a native test fails on any other key): an

@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format follows
 - Build dashboard JSON directly into a growing buffer, avoiding temporary strings and
   rejecting incomplete responses if memory runs out.
 - Use a smaller dashboard response for live statistics, refreshing rules and other
-  settings on demand and once a minute. Keep the full stats API for existing clients.
+  settings on demand and once a minute. Keep the full stats API for existing clients,
+  and expose a settings-only endpoint for consumers that do not need live counters.
 - Use compact 16-bit DNS cache links, saving 192 KiB of PSRAM at the default capacity
   without reducing space for cached responses.
 - Reuse domain and parent-domain hashes across the custom rules and main blocklist,

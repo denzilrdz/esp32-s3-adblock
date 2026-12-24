@@ -370,6 +370,15 @@
         }
         return json(s);
       }
+      if (path === "/api/stats/settings") {
+        const s = stats(now);
+        return json({
+          updateUrl: s.updateUrl,
+          restart: s.restart,
+          blocklist: { url: s.blocklist.url, time: s.blocklist.time },
+          rules: s.rules,
+        });
+      }
       if (path === "/api/config") return json(st.cfg);
       if (path === "/api/settings/export") {
         const { hostname, ...config } = st.cfg;

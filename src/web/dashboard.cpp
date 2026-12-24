@@ -65,6 +65,46 @@ const char* b(bool v) {
   return v ? "true" : "false";
 }
 
+using DashboardJson = util::CompactJson<String>;
+
+// These fields are unchanged during routine stats polling. Share the serializers
+// so the settings-only and legacy combined views cannot drift.
+void writeRestart(DashboardJson& j, const diag::RestartInfo* restart) {
+  if (restart) {
+    const diag::RestartInfo& r = *restart;
+    char why[160];
+    diag::describe(r, why, sizeof(why));
+    j << ",\"restart\":{\"cause\":" << q(diag::resetCauseName(r.cause)) << ",\"summary\":" << q(why)
+      << ",\"crash\":";
+    if (r.crash.present) {
+      char bt[200];
+      diag::formatBacktrace(r.crash, bt, sizeof(bt));
+      j << "{\"thisBoot\":" << b(r.crashThisBoot()) << ",\"task\":" << q(r.crash.task)
+        << ",\"reason\":" << q(r.crash.reason) << ",\"backtrace\":" << q(bt)
+        << ",\"corrupted\":" << b(r.crash.corrupted) << ",\"elf\":" << q(r.crash.elfSha) << "}";
+    } else {
+      j << "null";
+    }
+    j << "}";
+  }
+}
+
+void writeBlocklistSettings(DashboardJson& j, const app::BlocklistStatus& bl) {
+  char hhmm[8];
+  snprintf(hhmm, sizeof(hhmm), "%02u:%02u", bl.hour, bl.minute);
+  j << "\"url\":" << q(bl.url) << ",\"time\":" << q(hhmm);
+}
+
+void writeRules(DashboardJson& j, app::BlocklistManager& blocklist) {
+  j << ",\"rules\":{\"block\":[";
+  const auto block = blocklist.rules(false);
+  for (size_t i = 0; i < block.size(); i++) j << (i ? "," : "") << q(block[i]);
+  j << "],\"allow\":[";
+  const auto allow = blocklist.rules(true);
+  for (size_t i = 0; i < allow.size(); i++) j << (i ? "," : "") << q(allow[i]);
+  j << "]}";
+}
+
 String macString(const uint8_t* m) {
   char s[18];
   snprintf(s, sizeof(s), "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
@@ -222,6 +262,7 @@ void Dashboard::begin() {
     sendBody(kPage, sizeof(kPage) - 1, "text/html", true);
   });
   route("/api/stats", HTTP_GET, [this]() { handleStats(); });
+  route("/api/stats/settings", HTTP_GET, [this]() { handleStatsSettings(); });
   route("/api/health", HTTP_ANY, [this]() { handleHealth(); });  // public, GET only
   route("/api/config", HTTP_GET, [this]() { handleGetConfig(); });
   route("/api/config", HTTP_POST, [this]() { handleSetConfig(); });
@@ -317,23 +358,7 @@ void Dashboard::handleStats() {
     << ",\"heapMin\":" << ESP.getMinFreeHeap() << ",\"heapBlock\":" << ESP.getMaxAllocHeap()
     << ",\"psram\":" << ESP.getFreePsram() << ",\"temp\":" << static_cast<double>(temperatureRead());
   j << ",\"setupRequired\":" << b(ctx_.passwords->mustChange());
-  if (!live && ctx_.restart) {
-    const diag::RestartInfo& r = *ctx_.restart;
-    char why[160];
-    diag::describe(r, why, sizeof(why));
-    j << ",\"restart\":{\"cause\":" << q(diag::resetCauseName(r.cause)) << ",\"summary\":" << q(why)
-      << ",\"crash\":";
-    if (r.crash.present) {
-      char bt[200];
-      diag::formatBacktrace(r.crash, bt, sizeof(bt));
-      j << "{\"thisBoot\":" << b(r.crashThisBoot()) << ",\"task\":" << q(r.crash.task)
-        << ",\"reason\":" << q(r.crash.reason) << ",\"backtrace\":" << q(bt)
-        << ",\"corrupted\":" << b(r.crash.corrupted) << ",\"elf\":" << q(r.crash.elfSha) << "}";
-    } else {
-      j << "null";
-    }
-    j << "}";
-  }
+  if (!live) writeRestart(j, ctx_.restart);
   j << ",\"timeSynced\":" << b(bl.timeSynced) << ",\"now\":" << q(formatTime(time(nullptr)));
   {
     const sched::RebootPlan& rp = ctx_.config->reboot;
@@ -370,20 +395,11 @@ void Dashboard::handleStats() {
     << ",\"built\":" << q(formatTime(bl.buildTime)) << ",\"lastAttempt\":" << q(formatTime(bl.lastAttempt))
     << ",\"lastOk\":" << b(bl.lastOk) << ",\"lastResult\":" << q(bl.lastResult);
   if (!live) {
-    char hhmm[8];
-    snprintf(hhmm, sizeof(hhmm), "%02u:%02u", bl.hour, bl.minute);
-    j << ",\"url\":" << q(bl.url) << ",\"time\":" << q(hhmm);
+    j << ",";
+    writeBlocklistSettings(j, bl);
   }
   j << "}";
-  if (!live) {
-    j << ",\"rules\":{\"block\":[";
-    const auto block = ctx_.blocklist->rules(false);
-    for (size_t i = 0; i < block.size(); i++) j << (i ? "," : "") << q(block[i]);
-    j << "],\"allow\":[";
-    const auto allow = ctx_.blocklist->rules(true);
-    for (size_t i = 0; i < allow.size(); i++) j << (i ? "," : "") << q(allow[i]);
-    j << "]}";
-  }
+  if (!live) writeRules(j, *ctx_.blocklist);
   j << ",\"rewrites\":{\"max\":" << (rules::RewriteTable::kMax) << ",\"items\":[";
   if (ctx_.rewrites) {
     const auto rw = ctx_.rewrites->list();
@@ -405,6 +421,28 @@ void Dashboard::handleStats() {
       << ",\"blocked\":" << c.blocked << ",\"allowed\":" << c.allowed << ",\"banned\":" << b(c.banned) << "}";
   }
   j << "]}";
+  if (!j.ok()) {
+    sendText(503, "not enough memory for dashboard JSON");
+    return;
+  }
+  ctx_.server->send(200, "application/json", body);
+}
+
+// Independent settings view for clients that already have current live stats.
+// The built-in dashboard still uses the combined response when both are due, so
+// opening a tab or refreshing settings does not require an extra HTTP request.
+void Dashboard::handleStatsSettings() {
+  if (!guard(Access::kRead)) return;
+  const app::BlocklistStatus bl = ctx_.blocklist->status();
+  String body;
+  DashboardJson j(body, 1024);
+  j << "{\"updateUrl\":" << q(UPDATE_BASE_URL);
+  writeRestart(j, ctx_.restart);
+  j << ",\"blocklist\":{";
+  writeBlocklistSettings(j, bl);
+  j << "}";
+  writeRules(j, *ctx_.blocklist);
+  j << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
     return;

@@ -83,6 +83,19 @@ class DashboardPageTest(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_settings_only_endpoint_uses_auth_and_skips_live_snapshots(self):
+        src = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        start = src.index("void Dashboard::handleStatsSettings()")
+        end = src.index("// Password-free status", start)
+        settings = src[start:end]
+        self.assertIn("if (!guard(Access::kRead)) return;", settings)
+        self.assertIn('route("/api/stats/settings", HTTP_GET', src)
+        self.assertIn("writeRules(", settings)
+        self.assertIn("writeBlocklistSettings(", settings)
+        self.assertNotIn("ctx_.dns->", settings)
+        self.assertNotIn("ctx_.clients->", settings)
+        self.assertNotIn("ctx_.rewrites->", settings)
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_dashboard_polling_is_serial_and_visibility_aware(self):
         start = self.html.index("let pollTimer=")
@@ -444,6 +457,11 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.live = !!live.dns && !!live.clients && !!live.rewrites && !('rules' in live) &&
     !('restart' in live) && !('updateUrl' in live) && !('url' in live.blocklist) &&
     !('time' in live.blocklist) && Number.isInteger(live.uptimeSec);
+  const settings = await get('/api/stats/settings');
+  out.settings = Object.keys(settings).every(k => ['updateUrl', 'restart', 'blocklist', 'rules'].includes(k))
+    && settings.updateUrl === s0.updateUrl && JSON.stringify(settings.rules) === JSON.stringify(s0.rules)
+    && settings.blocklist.url === s0.blocklist.url && settings.blocklist.time === s0.blocklist.time
+    && Object.keys(settings.blocklist).length === 2;
   out.version = s0.version;
   out.updateUrl = s0.updateUrl;
   out.hist = JSON.parse(store['ab.hist']).s.length;
@@ -466,6 +484,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await post('/api/logout');
   out.loggedOut = await get('/api/stats');
   out.loggedOutLive = await get('/api/stats?view=live');
+  out.loggedOutSettings = await get('/api/stats/settings');
   out.login = (await post('/api/login', {user: 'me', pass: 'anything'}))[0];
   out.back = typeof (await get('/api/stats')) === 'object';
   console.log(JSON.stringify(out));
@@ -520,6 +539,7 @@ class DemoSiteTest(unittest.TestCase):
         res = json.loads(r.stdout)
         self.assertEqual(res["version"], "1.2.3")
         self.assertTrue(res["live"])
+        self.assertTrue(res["settings"])
         self.assertEqual(
             res["updateUrl"], "https://example.github.io/esp32-s3-adblock/"
         )
@@ -539,6 +559,7 @@ class DemoSiteTest(unittest.TestCase):
         self.assertTrue(res["rebootReset"])
         self.assertEqual(res["loggedOut"], 401)
         self.assertEqual(res["loggedOutLive"], 401)
+        self.assertEqual(res["loggedOutSettings"], 401)
         self.assertEqual(res["login"], 200)
         self.assertTrue(res["back"])
 
