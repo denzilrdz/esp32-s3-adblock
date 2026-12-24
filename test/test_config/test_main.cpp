@@ -135,7 +135,7 @@ static void test_bad_upstreams_do_not_reset_the_hostname() {
   kv.setU32("cfg_ver", 1);
   kv.setString("up_pri", "quad9");
   kv.setString("up_sec", "quad9");
-  kv.setString("tz", "UTC0");
+  kv.setString("tz", "CET-1CEST,M3.5.0,M10.5.0/3");
   kv.setString("hostname", "adblock-02");
   AppConfig c;
   const AppConfig defaults;

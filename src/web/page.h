@@ -551,7 +551,7 @@ $('flush').onclick=()=>api('/api/cache/flush');
 let upPoll=0;$('upTest').onclick=async()=>{$('upsMore').open=true;$('upTest').disabled=true;await api('/api/upstreams/test')};
 $('reboot').onclick=()=>{if(confirm('Reboot the device?'))api('/api/reboot')};
 $('forget').onclick=()=>{if(confirm('Forget Wi-Fi and reboot into the setup access point?'))api('/api/wifi/forget')};
-$('cfg').onsubmit=e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');api('/api/config',cfgData())};
+$('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData()))hostSeen=h};
 $('sSave').onclick=()=>api('/api/password',{current:$('sCode').value.trim(),next:$('sNew').value});
 $('pSave').onclick=()=>api('/api/password',{current:$('pCur').value,next:$('pNew').value});
 load();setInterval(()=>{if(document.body.dataset.auth!=='out')load()},4000);

@@ -137,15 +137,23 @@ class DashboardPageTest(unittest.TestCase):
         # old hostname with any other setting and renamed the board back.
         start = self.html.index("let hostSeen=")
         end = self.html.index("return data}", start) + len("return data}")
+        submit = re.search(r"^\$\('cfg'\)\.onsubmit=.*$", self.html, re.M).group(0)
         js = (
             r"""
         const host = {name: "hostname", type: "text", value: ""};
         const elements = [host, {name: "log", type: "select-one", value: "3"}];
         elements.hostname = host;
-        const $ = () => ({elements});
+        elements.rb_time = {};
+        const form = {elements}, $ = () => form, tpGet = () => "04:00";
+        let posted, saveOk = true;
+        const api = async (path, data) => { posted = data; return saveOk; };
         """
             + self.html[start:end]
+            + "\n"
+            + submit
             + r"""
+        const save = async () => { await form.onsubmit({preventDefault() {}}); return posted; };
+        (async () => {
         const out = {};
         syncHost("s3adblock");
         host.value = "s3adblock";
@@ -160,7 +168,16 @@ class DashboardPageTest(unittest.TestCase):
         out.saved = cfgData();
         syncHost("adblock-04");
         out.renamedAgain = [host.value, cfgData()];
-        console.log(JSON.stringify(out));"""
+        host.value = "adblock-05";
+        saveOk = false;
+        await save();
+        out.retry = await save();  // a failed save keeps the edit
+        saveOk = true;
+        out.sent = await save();
+        syncHost("adblock-06");  // renamed elsewhere before this tab saw its own rename
+        out.missedOwn = [host.value, await save()];
+        console.log(JSON.stringify(out));
+        })();"""
         )
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -171,9 +188,10 @@ class DashboardPageTest(unittest.TestCase):
         self.assertEqual(res["edited"], {"hostname": " AdBlock-03 ", "log": "3"})
         self.assertEqual(res["saved"], {"log": "3"})
         self.assertEqual(res["renamedAgain"], ["adblock-04", {"log": "3"}])
-        # The helpers are wired into the poll and the form.
+        self.assertEqual(res["retry"], {"hostname": "adblock-05", "log": "3"})
+        self.assertEqual(res["sent"], {"hostname": "adblock-05", "log": "3"})
+        self.assertEqual(res["missedOwn"], ["adblock-06", {"log": "3"}])
         self.assertIn("if(cfgLoaded)syncHost(s.hostname)", self.html)
-        self.assertIn("api('/api/config',cfgData())", self.html)
 
 
 class DashboardServerTest(unittest.TestCase):
