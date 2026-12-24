@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format follows
   preserving allowlist precedence.
 - Carry the DNS cache key hash with each pending upstream query so inserting its
   authenticated answer does not hash the question again.
+- Compare cached questions directly in the first payload block when possible and
+  avoid relinking the most recently used entry on repeated hits.
 
 ## [0.9.0] - 2026-12-24
 

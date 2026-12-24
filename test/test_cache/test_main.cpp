@@ -195,6 +195,82 @@ static void test_keys_separate_type_and_do_bit_but_ignore_case() {
   TEST_ASSERT_EQUAL(0, c->lookup(query("example.com", dns::kTypeA, true), out, sizeof(out)));
 }
 
+static void test_question_at_payload_block_boundaries() {
+  // 110 text bytes + two wire bytes + header + type/class = exactly 128 bytes.
+  for (size_t len : {size_t{109}, size_t{110}, size_t{111}, size_t{253}}) {
+    std::string name;
+    size_t left = len;
+    while (left > 63) {
+      name += std::string(63, 'a') + ".";
+      left -= 64;
+    }
+    name += std::string(left, 'b');
+    std::string upper = name;
+    for (char& ch : upper)
+      if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+    const dns::Query q = query(name);
+    TEST_ASSERT_EQUAL_UINT32(len, q.qnameLen);
+    TEST_ASSERT_TRUE(put(q, answerA(upper, 300)));
+    const size_t n = c->lookup(q, out, sizeof(out));
+    TEST_ASSERT_TRUE(n > 0);
+    TEST_ASSERT_EQUAL_UINT32(300, firstAnswerTtl(q.qnameWireLen));
+    TEST_ASSERT_EQUAL(0, c->lookup(query(name, dns::kTypeAaaa), out, sizeof(out)));
+  }
+}
+
+static void test_compressed_question_in_later_payload_block() {
+  // The question points to the second answer's owner. Its name lies beyond the
+  // first block, so the first-block check must fall back to the spanning path.
+  const dns::Query q = query("compressed.example");
+  Bytes r;
+  put16(r, 1);
+  put16(r, 0x8180);
+  put16(r, 1);
+  put16(r, 2);
+  put16(r, 0);
+  put16(r, 0);
+  put16(r, 0xc000);
+  put16(r, dns::kTypeA);
+  put16(r, dns::kClassIn);
+  r.push_back(0);
+  put16(r, dns::kTypeTxt);
+  put16(r, dns::kClassIn);
+  put32(r, 300);
+  put16(r, 121);
+  r.push_back(120);
+  r.insert(r.end(), 120, 'x');
+  const size_t owner = r.size();
+  TEST_ASSERT_TRUE(owner >= cache::ResponseCache::kBlockSize);
+  r[12] = static_cast<uint8_t>(0xc0 | (owner >> 8));
+  r[13] = static_cast<uint8_t>(owner);
+  putName(r, "compressed.example");
+  put16(r, dns::kTypeA);
+  put16(r, dns::kClassIn);
+  put32(r, 300);
+  put16(r, 4);
+  r.insert(r.end(), {1, 2, 3, 4});
+  TEST_ASSERT_TRUE(put(q, r));
+  TEST_ASSERT_EQUAL_UINT32(r.size(), c->lookup(q, out, sizeof(out)));
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(r.data(), out, r.size());
+  fakeClock.advanceSeconds(20);
+  TEST_ASSERT_EQUAL_UINT32(r.size(), c->lookup(q, out, sizeof(out)));
+}
+
+static void test_repeated_hits_keep_lru_order() {
+  cache::CacheConfig cfg;
+  cfg.maxEntries = 2;
+  cfg.arenaBytes = 4096;
+  makeCache(cfg);
+  const dns::Query a = query("a.example"), b = query("b.example"), d = query("d.example");
+  TEST_ASSERT_TRUE(put(a, answerA("a.example", 60)));
+  TEST_ASSERT_TRUE(put(b, answerA("b.example", 60)));
+  for (int i = 0; i < 10; i++) TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_TRUE(put(d, answerA("d.example", 60)));
+  TEST_ASSERT_EQUAL(0, c->lookup(b, out, sizeof(out)));
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_TRUE(c->lookup(d, out, sizeof(out)) > 0);
+}
+
 static void test_reuse_hash_for_interleaved_misses_and_expired_entries() {
   dns::Query a = query("a.example"), b = query("b.example", dns::kTypeA, true);
   cache::ResponseCache::KeyHash aKey, bKey;
@@ -363,6 +439,9 @@ int main(int, char**) {
   RUN_TEST(test_refuses_answers_still_carrying_opt);
   RUN_TEST(test_refuses_answer_for_a_different_question);
   RUN_TEST(test_keys_separate_type_and_do_bit_but_ignore_case);
+  RUN_TEST(test_question_at_payload_block_boundaries);
+  RUN_TEST(test_compressed_question_in_later_payload_block);
+  RUN_TEST(test_repeated_hits_keep_lru_order);
   RUN_TEST(test_reuse_hash_for_interleaved_misses_and_expired_entries);
   RUN_TEST(test_reused_hash_keeps_exact_question_validation);
   RUN_TEST(test_rewrite_target_reuses_its_own_hash);

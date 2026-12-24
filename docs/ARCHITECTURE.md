@@ -705,7 +705,9 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 
 - **Key:** lowercase wire qname, qtype, qclass, and the DO bit. The lookup's hash is
   carried in the pending-query slot and reused for an authenticated answer, including
-  rewrite targets; cache matches still compare the complete question.
+  rewrite targets; cache matches still compare the complete question. Most questions
+  are compared directly in the first payload block, with a bounded fallback when
+  the question spans blocks. Repeated hits to the LRU head need no list updates.
 - **Structure:**
   - a chained hash index over a fixed pool of entries (default 16 384);
   - an intrusive doubly-linked LRU list over the same pool;

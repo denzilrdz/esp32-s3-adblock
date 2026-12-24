@@ -12,6 +12,14 @@ size_t alignUp(size_t n) {
   return (n + 7) & ~static_cast<size_t>(7);
 }
 
+// Compare the complete question using only the contiguous bytes available.
+bool matchesQuestion(const uint8_t* data, size_t len, const dns::Query& q) {
+  const size_t nameEnd = dns::skipName(data, len, dns::kHeaderSize);
+  if (nameEnd == 0 || nameEnd > len || len - nameEnd < 4) return false;
+  if (!dns::nameEquals(data, len, dns::kHeaderSize, q.qnameWire, q.qnameWireLen)) return false;
+  return util::readU16Be(data + nameEnd) == q.qtype && util::readU16Be(data + nameEnd + 2) == q.qclass;
+}
+
 }  // namespace
 
 uint32_t ResponseCache::bucketCountFor(uint32_t maxEntries) {
@@ -87,20 +95,28 @@ uint32_t ResponseCache::keyHash(const dns::Query& q) {
 }
 
 bool ResponseCache::keyMatches(const Entry& e, const dns::Query& q) const {
-  if ((e.dnssecOk != 0) != q.edns.dnssecOk) return false;
-  // The key is the stored answer's own question section (always in the first block(s)).
+  if ((e.dnssecOk != 0) != q.edns.dnssecOk || e.firstBlock == kNone) return false;
+  // Most DNS questions (even in large answers) fit in the first payload block.
+  // Read it in place instead of copying up to 271 bytes before the actual hit.
+  const uint8_t* first = blocks_ + static_cast<size_t>(e.firstBlock) * kBlockSize;
+  const size_t firstLen = e.len < kBlockSize ? e.len : kBlockSize;
+  if (matchesQuestion(first, firstLen, q)) return true;
+  if (firstLen == e.len) return false;
+  // A long question or compression pointer may require later blocks. Preserve the
+  // existing bounded comparison, including the complete name, type, class and DO.
+  return keyMatchesSpanning(e, q);
+}
+
+bool ResponseCache::keyMatchesSpanning(const Entry& e, const dns::Query& q) const {
   uint8_t head[dns::kHeaderSize + dns::kMaxNameWire + 4];
-  size_t n = e.len < sizeof(head) ? e.len : sizeof(head);
+  const size_t n = e.len < sizeof(head) ? e.len : sizeof(head);
   size_t copied = 0;
   for (uint32_t b = e.firstBlock; b != kNone && copied < n; b = blockNext_[b]) {
-    size_t chunk = n - copied < kBlockSize ? n - copied : kBlockSize;
+    const size_t chunk = n - copied < kBlockSize ? n - copied : kBlockSize;
     memcpy(head + copied, blocks_ + static_cast<size_t>(b) * kBlockSize, chunk);
     copied += chunk;
   }
-  const size_t nameEnd = dns::skipName(head, n, dns::kHeaderSize);
-  if (nameEnd == 0 || nameEnd > n || n - nameEnd < 4) return false;  // overflow-safe
-  if (!dns::nameEquals(head, n, dns::kHeaderSize, q.qnameWire, q.qnameWireLen)) return false;
-  return util::readU16Be(head + nameEnd) == q.qtype && util::readU16Be(head + nameEnd + 2) == q.qclass;
+  return matchesQuestion(head, copied, q);
 }
 
 uint32_t ResponseCache::find(const dns::Query& q, uint32_t hash) const {
@@ -276,8 +292,12 @@ size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyH
     stats_.misses++;
     return 0;
   }
-  lruUnlink(idx);
-  lruPushFront(idx);
+  // The most recently used entry is already at the front. Avoid touching the
+  // PSRAM links on consecutive requests for the same name.
+  if (idx != lruHead_) {
+    lruUnlink(idx);
+    lruPushFront(idx);
+  }
   stats_.hits++;
   return e.len;
 }

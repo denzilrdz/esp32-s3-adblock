@@ -96,6 +96,7 @@ class ResponseCache {
 
   uint32_t find(const dns::Query& q, uint32_t hash) const;
   bool keyMatches(const Entry& e, const dns::Query& q) const;
+  bool keyMatchesSpanning(const Entry& e, const dns::Query& q) const;
   void copyOut(const Entry& e, uint8_t* out) const;
   void remove(uint32_t idx);
   void lruUnlink(uint32_t idx);
