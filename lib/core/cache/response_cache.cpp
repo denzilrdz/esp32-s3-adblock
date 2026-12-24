@@ -20,24 +20,38 @@ uint32_t ResponseCache::bucketCountFor(uint32_t maxEntries) {
   return n;
 }
 
+bool ResponseCache::supported(const CacheConfig& cfg) {
+  return cfg.maxEntries <= kNone && cfg.arenaBytes / kBlockSize <= kNone;
+}
+
 size_t ResponseCache::requiredBytes(const CacheConfig& cfg) {
+  if (!supported(cfg)) return 0;
   const size_t blocks = cfg.arenaBytes / kBlockSize;
-  return alignUp(sizeof(Entry) * cfg.maxEntries) +
-         alignUp(sizeof(uint32_t) * bucketCountFor(cfg.maxEntries)) + alignUp(sizeof(uint32_t) * blocks) +
-         blocks * kBlockSize;
+  return alignUp(sizeof(Entry) * cfg.maxEntries) + alignUp(sizeof(Index) * bucketCountFor(cfg.maxEntries)) +
+         alignUp(sizeof(Index) * blocks) + blocks * kBlockSize;
 }
 
 ResponseCache::ResponseCache(const CacheConfig& cfg, void* memory, const hal::IClock& clock)
     : cfg_(cfg), clock_(clock) {
+  if (!supported(cfg) || !memory) {
+    // Invalid configurations cannot be represented by the compact indices.
+    // Leave an empty cache that always misses, without touching caller memory.
+    cfg_.maxEntries = 0;
+    bucketCount_ = blockCount_ = 0;
+    entries_ = nullptr;
+    buckets_ = blockNext_ = nullptr;
+    blocks_ = nullptr;
+    return;
+  }
   auto* p = static_cast<uint8_t*>(memory);
   bucketCount_ = bucketCountFor(cfg.maxEntries);
   blockCount_ = static_cast<uint32_t>(cfg.arenaBytes / kBlockSize);
   entries_ = reinterpret_cast<Entry*>(p);
   p += alignUp(sizeof(Entry) * cfg.maxEntries);
-  buckets_ = reinterpret_cast<uint32_t*>(p);
-  p += alignUp(sizeof(uint32_t) * bucketCount_);
-  blockNext_ = reinterpret_cast<uint32_t*>(p);
-  p += alignUp(sizeof(uint32_t) * blockCount_);
+  buckets_ = reinterpret_cast<Index*>(p);
+  p += alignUp(sizeof(Index) * bucketCount_);
+  blockNext_ = reinterpret_cast<Index*>(p);
+  p += alignUp(sizeof(Index) * blockCount_);
   blocks_ = p;
   clear();
 }
@@ -120,7 +134,7 @@ void ResponseCache::lruPushFront(uint32_t idx) {
 void ResponseCache::remove(uint32_t idx) {
   Entry& e = entries_[idx];
   // Unlink from its bucket chain.
-  uint32_t* link = &buckets_[e.hash & (bucketCount_ - 1)];
+  Index* link = &buckets_[e.hash & (bucketCount_ - 1)];
   while (*link != kNone && *link != idx) link = &entries_[*link].bucketNext;
   if (*link == idx) *link = e.bucketNext;
   lruUnlink(idx);
@@ -168,7 +182,8 @@ uint32_t ResponseCache::ttlFor(const dns::ResponseInfo& info, bool& cacheable) c
 
 bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t len,
                            const dns::ResponseInfo& info) {
-  if (!q.hasQuestion || len < dns::kHeaderSize || len > cfg_.maxPayload || info.hasOpt) return false;
+  if (!q.hasQuestion || len < dns::kHeaderSize || len > cfg_.maxPayload || len > UINT16_MAX || info.hasOpt)
+    return false;
   // CD=1 (checking disabled): the upstream didn't validate, so this may be data a
   // validating resolver refuses. Never serve it to other clients (RFC 6840 §5.9).
   if (q.cd()) return false;
@@ -216,7 +231,6 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
   e.firstBlock = first;
   e.len = static_cast<uint16_t>(len);
   e.dnssecOk = q.edns.dnssecOk ? 1 : 0;
-  e.used = 1;
   e.bucketNext = buckets_[hash & (bucketCount_ - 1)];
   buckets_[hash & (bucketCount_ - 1)] = idx;
   e.lruPrev = e.lruNext = kNone;
@@ -236,7 +250,7 @@ void ResponseCache::copyOut(const Entry& e, uint8_t* out) const {
 }
 
 size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap) {
-  if (!q.hasQuestion) return 0;
+  if (!q.hasQuestion || !bucketCount_) return 0;
   const uint32_t idx = find(q, keyHash(q));
   if (idx == kNone) {
     stats_.misses++;

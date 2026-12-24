@@ -705,9 +705,11 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 
 - **Key:** lowercase wire qname, qtype, qclass, and the DO bit.
 - **Structure:**
-  - an open-addressing hash index over a fixed pool of entries (default 16 384);
+  - a chained hash index over a fixed pool of entries (default 16 384);
   - an intrusive doubly-linked LRU list over the same pool;
   - payloads in a PSRAM slab arena (default 2 MB, 128-byte blocks, chained).
+  - 16-bit indices link entries and blocks (up to 65,535 each); default metadata
+    occupies 576 KiB instead of 768 KiB.
   - Everything is allocated once at boot, so the hot path does no `malloc`.
 - **TTL handling:**
   - We store the insertion time and per-record TTL offsets.
@@ -1027,12 +1029,12 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Item                                                                        | Default                                                                                                                                                                                             |
 | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                       |
-| Response cache: entry pool (16k × 48 B) + payload arena                     | 0.8 MB + 2 MB                                                                                                                                                                                       |
+| Response cache: 32-byte entries, links, and payload arena                     | 576 KiB + 2 MiB                                                                                                                                                                                       |
 | Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                             |
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                               |
 | Stats, client table (96 clients), custom sets                               | < 0.2 MB                                                                                                                                                                                            |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                          |
-| **Free**                                                                    | about 0.8 MB at a 1M-name list (4.06 MiB list + 2.75 MiB cache + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
+| **Free**                                                                    | about 0.8 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
 
 ### Sockets (lwIP: `CONFIG_LWIP_MAX_SOCKETS = 16`, fixed in the prebuilt libs)
 

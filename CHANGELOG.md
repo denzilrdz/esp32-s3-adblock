@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   and avoid overlapping refreshes. Upstream tests still refresh every second.
 - Build dashboard JSON directly into a growing buffer, avoiding temporary strings and
   rejecting incomplete responses if memory runs out.
+- Use compact 16-bit DNS cache links, saving 192 KiB of PSRAM at the default capacity
+  without reducing space for cached responses.
 
 ## [0.9.0] - 2026-12-24
 

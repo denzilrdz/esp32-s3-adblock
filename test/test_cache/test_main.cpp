@@ -245,8 +245,48 @@ static void test_checking_disabled_answers_are_not_cached() {
   TEST_ASSERT_TRUE(c->lookup(cdQuery, out, sizeof(out)) > 0);
 }
 
+static void test_compact_pool_size_and_index_limits() {
+  const cache::CacheConfig defaults;
+  TEST_ASSERT_EQUAL_UINT32(2686976, cache::ResponseCache::requiredBytes(defaults));
+  cache::CacheConfig cfg;
+  cfg.maxEntries = 65535;
+  cfg.arenaBytes = 65535 * cache::ResponseCache::kBlockSize;
+  makeCache(cfg);
+  TEST_ASSERT_EQUAL_UINT32(65535, c->stats().freeBlocks);
+  // Fill the pool all the way to its final representable index.
+  for (uint32_t i = 0; i < cfg.maxEntries; i++) {
+    std::string name = "n" + std::to_string(i) + ".example";
+    TEST_ASSERT_TRUE(put(query(name), answerA(name, 300)));
+  }
+  TEST_ASSERT_EQUAL_UINT32(65535, c->stats().entries);
+  TEST_ASSERT_EQUAL_UINT32(0, c->stats().freeBlocks);
+  TEST_ASSERT_TRUE(c->lookup(query("n65534.example"), out, sizeof(out)) > 0);
+  TEST_ASSERT_TRUE(put(query("extra.example"), answerA("extra.example", 300)));
+  TEST_ASSERT_EQUAL_UINT32(1, c->stats().evictions);
+  TEST_ASSERT_EQUAL_UINT32(0, c->lookup(query("n0.example"), out, sizeof(out)));
+  c->clear();
+  TEST_ASSERT_EQUAL_UINT32(65535, c->stats().freeBlocks);
+}
+
+static void test_unrepresentable_cache_is_disabled() {
+  cache::CacheConfig cfg;
+  cfg.maxEntries = 65536;
+  TEST_ASSERT_EQUAL_UINT32(0, cache::ResponseCache::requiredBytes(cfg));
+  makeCache(cfg);
+  TEST_ASSERT_FALSE(put(query("example.com"), answerA("example.com", 300)));
+  TEST_ASSERT_EQUAL_UINT32(0, c->lookup(query("example.com"), out, sizeof(out)));
+  cfg.maxEntries = 8;
+  cfg.arenaBytes = 65536 * cache::ResponseCache::kBlockSize;
+  TEST_ASSERT_EQUAL_UINT32(0, cache::ResponseCache::requiredBytes(cfg));
+  makeCache(cfg);
+  c->clear();
+  TEST_ASSERT_EQUAL_UINT32(0, c->stats().freeBlocks);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_compact_pool_size_and_index_limits);
+  RUN_TEST(test_unrepresentable_cache_is_disabled);
   RUN_TEST(test_checking_disabled_answers_are_not_cached);
   RUN_TEST(test_hit_returns_answer_with_aged_ttl);
   RUN_TEST(test_entry_expires_exactly_at_ttl);
