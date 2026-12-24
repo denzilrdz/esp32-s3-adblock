@@ -48,22 +48,16 @@ class Matcher {
 // when fn returns true. Returns whether any call returned true.
 template <typename Fn>
 bool forEachCandidate(const char* name, size_t len, Fn fn) {
+  size_t lastDot = len;
+  while (lastDot > 0 && name[lastDot - 1] != '.') lastDot--;
   size_t start = 0;
   while (start < len) {
     if (fn(hashDomain(name + start, len - start))) return true;
-    // Advance to the next label; stop before the last label (never match a bare TLD).
+    // Advance to the next label; stop before the last label.
     size_t dot = start;
     while (dot < len && name[dot] != '.') dot++;
-    if (dot >= len) break;
-    size_t next = dot + 1;
-    bool moreDots = false;
-    for (size_t k = next; k < len; k++)
-      if (name[k] == '.') {
-        moreDots = true;
-        break;
-      }
-    if (!moreDots) break;
-    start = next;
+    if (dot >= len || dot + 1 >= lastDot) break;
+    start = dot + 1;
   }
   return false;
 }

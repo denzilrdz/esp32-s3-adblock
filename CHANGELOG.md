@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
   rejecting incomplete responses if memory runs out.
 - Use compact 16-bit DNS cache links, saving 192 KiB of PSRAM at the default capacity
   without reducing space for cached responses.
+- Reuse domain and parent-domain hashes across the custom rules and main blocklist,
+  preserving allowlist precedence.
 
 ## [0.9.0] - 2026-12-24
 
