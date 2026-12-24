@@ -296,27 +296,28 @@ void Dashboard::begin() {
 
 void Dashboard::handleStats() {
   if (!guard(Access::kRead)) return;
+  // Keep the original response for scripts and older dashboards. The dashboard
+  // requests a smaller view between full settings refreshes.
+  const bool live = ctx_.server->arg("view") == "live";
   const uint32_t up = millis() / 1000;
   char uptime[24];
   snprintf(uptime, sizeof(uptime), "%lud %luh %lum", static_cast<unsigned long>(up / 86400),
            static_cast<unsigned long>((up % 86400) / 3600), static_cast<unsigned long>((up % 3600) / 60));
-  const app::BlocklistStatus bl = ctx_.blocklist->status();
+  const app::BlocklistStatus bl = ctx_.blocklist->status(!live);
   const app::DnsStats d = ctx_.dns->stats();
   const cache::CacheStats cs = ctx_.dns->cacheStats();
   const app::UpstreamSnapshot us = ctx_.dns->upstreams();
-  char hhmm[8];
-  snprintf(hhmm, sizeof(hhmm), "%02u:%02u", bl.hour, bl.minute);
 
   String body;
   util::CompactJson<String> j(body, 4096);
-  j << "{\"version\":" << q(ctx_.version) << ",\"hostname\":" << q(ctx_.hostname)
-    << ",\"updateUrl\":" << q(UPDATE_BASE_URL);
+  j << "{\"version\":" << q(ctx_.version) << ",\"hostname\":" << q(ctx_.hostname);
+  if (!live) j << ",\"updateUrl\":" << q(UPDATE_BASE_URL);
   j << ",\"ip\":" << q(WiFi.localIP().toString()) << ",\"rssi\":" << WiFi.RSSI();
-  j << ",\"uptime\":" << q(uptime) << ",\"heap\":" << ESP.getFreeHeap()
+  j << ",\"uptime\":" << q(uptime) << ",\"uptimeSec\":" << up << ",\"heap\":" << ESP.getFreeHeap()
     << ",\"heapMin\":" << ESP.getMinFreeHeap() << ",\"heapBlock\":" << ESP.getMaxAllocHeap()
     << ",\"psram\":" << ESP.getFreePsram() << ",\"temp\":" << static_cast<double>(temperatureRead());
   j << ",\"setupRequired\":" << b(ctx_.passwords->mustChange());
-  if (ctx_.restart) {
+  if (!live && ctx_.restart) {
     const diag::RestartInfo& r = *ctx_.restart;
     char why[160];
     diag::describe(r, why, sizeof(why));
@@ -367,15 +368,23 @@ void Dashboard::handleStats() {
   }
   j << "],\"blocklist\":{\"entries\":" << bl.entries << ",\"inMemory\":" << b(bl.inMemory)
     << ",\"built\":" << q(formatTime(bl.buildTime)) << ",\"lastAttempt\":" << q(formatTime(bl.lastAttempt))
-    << ",\"lastOk\":" << b(bl.lastOk) << ",\"lastResult\":" << q(bl.lastResult) << ",\"url\":" << q(bl.url)
-    << ",\"time\":" << q(hhmm) << "}";
-  j << ",\"rules\":{\"block\":[";
-  const auto block = ctx_.blocklist->rules(false);
-  for (size_t i = 0; i < block.size(); i++) j << (i ? "," : "") << q(block[i]);
-  j << "],\"allow\":[";
-  const auto allow = ctx_.blocklist->rules(true);
-  for (size_t i = 0; i < allow.size(); i++) j << (i ? "," : "") << q(allow[i]);
-  j << "]},\"rewrites\":{\"max\":" << (rules::RewriteTable::kMax) << ",\"items\":[";
+    << ",\"lastOk\":" << b(bl.lastOk) << ",\"lastResult\":" << q(bl.lastResult);
+  if (!live) {
+    char hhmm[8];
+    snprintf(hhmm, sizeof(hhmm), "%02u:%02u", bl.hour, bl.minute);
+    j << ",\"url\":" << q(bl.url) << ",\"time\":" << q(hhmm);
+  }
+  j << "}";
+  if (!live) {
+    j << ",\"rules\":{\"block\":[";
+    const auto block = ctx_.blocklist->rules(false);
+    for (size_t i = 0; i < block.size(); i++) j << (i ? "," : "") << q(block[i]);
+    j << "],\"allow\":[";
+    const auto allow = ctx_.blocklist->rules(true);
+    for (size_t i = 0; i < allow.size(); i++) j << (i ? "," : "") << q(allow[i]);
+    j << "]}";
+  }
+  j << ",\"rewrites\":{\"max\":" << (rules::RewriteTable::kMax) << ",\"items\":[";
   if (ctx_.rewrites) {
     const auto rw = ctx_.rewrites->list();
     for (size_t i = 0; i < rw.size(); i++) {

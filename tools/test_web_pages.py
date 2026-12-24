@@ -95,7 +95,8 @@ class DashboardPageTest(unittest.TestCase):
             addEventListener: (_, fn) => onVisibility = fn};
         const setTimeout = (fn, ms) => {timer = fn; delay = ms; return 1};
         const clearTimeout = () => {timer = null;};
-        let last = {upstreamTest: false};
+        let last = {upstreamTest: false}, fullRequests = 0;
+        const requestFullStats = () => {fullRequests++};
         const loadStats = () => {calls++; return new Promise(r => finish = r)};
         """
             + self.html[start:end]
@@ -117,6 +118,7 @@ class DashboardPageTest(unittest.TestCase):
             document.hidden = false;
             onVisibility();
             assert.equal(calls, 3);
+            assert.equal(fullRequests, 1);
             last.upstreamTest = true;
             finish();
             await refresh;
@@ -126,6 +128,68 @@ class DashboardPageTest(unittest.TestCase):
             finish();
             await refresh;
             assert.equal(timer, null);
+        })().catch(e => {console.error(e); process.exitCode = 1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_live_stats_refresh_preserves_settings_and_detects_reboot(self):
+        start = self.html.index("let fullRequested=")
+        end = self.html.index("async function loadStats", start)
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        let last = null, now = 100000, uptime = 120, calls = [], rule = 'old.example';
+        Date.now = () => now;
+        async function fetchStats(path) {
+            calls.push(path);
+            const s = {hostname: 's3adblock', version: '0.9.0', uptimeSec: uptime,
+                       blocklist: {entries: uptime}, clients: [{allowed: uptime}],
+                       rewrites: {items: [{s: uptime}]}};
+            if (!path.includes('view=live')) {
+                s.rules = {block: [rule], allow: []};
+                s.blocklist.url = 'https://example.org/list';
+                s.blocklist.time = '02:00';
+                s.updateUrl = 'https://example.org/update';
+                s.restart = {summary: 'boot'};
+            }
+            return s;
+        }
+        """
+            + self.html[start:end]
+            + r"""
+        (async () => {
+            const full = '/api/stats', live = full + '?view=live';
+            last = await readStats();
+            assert.deepEqual(calls, [full]);
+            const rules = last.rules;
+            now += 10000; uptime++;
+            last = await readStats();
+            assert.deepEqual(calls, [full, live]);
+            assert.equal(last.rules, rules);
+            assert.equal(last.blocklist.url, 'https://example.org/list');
+            assert.equal(last.blocklist.time, '02:00');
+            assert.equal(last.restart.summary, 'boot');
+            assert.equal(last.clients[0].allowed, uptime);
+            assert.equal(last.rewrites.items[0].s, uptime);
+            rule = 'new.example';
+            requestFullStats();
+            last = await readStats();
+            assert.equal(calls.at(-1), full);
+            assert.deepEqual(last.rules.block, [rule]);
+            now += 60000; uptime += 60;
+            last = await readStats();
+            assert.equal(calls.at(-1), full);
+            now += 10000; uptime = 2;
+            last = await readStats();
+            assert.deepEqual(calls.slice(-2), [live, full]);
+            assert.equal(last.uptimeSec, 2);
+            // Authentication loss/first load never uses stale cached details.
+            last = null;
+            last = await readStats();
+            assert.equal(calls.at(-1), full);
         })().catch(e => {console.error(e); process.exitCode = 1});
         """
         )
@@ -376,6 +440,10 @@ const get = async p => { const r = await fetch(p, {cache: 'no-store'}); return r
 const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: new URLSearchParams(d || {})}); return [r.status, await r.text()] };
 (async () => {
   const out = {}, s0 = await get('/api/stats');
+  const live = await get('/api/stats?view=live');
+  out.live = !!live.dns && !!live.clients && !!live.rewrites && !('rules' in live) &&
+    !('restart' in live) && !('updateUrl' in live) && !('url' in live.blocklist) &&
+    !('time' in live.blocklist) && Number.isInteger(live.uptimeSec);
   out.version = s0.version;
   out.updateUrl = s0.updateUrl;
   out.hist = JSON.parse(store['ab.hist']).s.length;
@@ -397,6 +465,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.rebootReset = (await get('/api/stats')).dns.queries < s0.dns.queries;
   await post('/api/logout');
   out.loggedOut = await get('/api/stats');
+  out.loggedOutLive = await get('/api/stats?view=live');
   out.login = (await post('/api/login', {user: 'me', pass: 'anything'}))[0];
   out.back = typeof (await get('/api/stats')) === 'object';
   console.log(JSON.stringify(out));
@@ -450,6 +519,7 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         res = json.loads(r.stdout)
         self.assertEqual(res["version"], "1.2.3")
+        self.assertTrue(res["live"])
         self.assertEqual(
             res["updateUrl"], "https://example.github.io/esp32-s3-adblock/"
         )
@@ -468,6 +538,7 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["firmware"], 400)  # never pretends to flash
         self.assertTrue(res["rebootReset"])
         self.assertEqual(res["loggedOut"], 401)
+        self.assertEqual(res["loggedOutLive"], 401)
         self.assertEqual(res["login"], 200)
         self.assertTrue(res["back"])
 

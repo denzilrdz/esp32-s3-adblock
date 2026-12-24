@@ -894,6 +894,12 @@ in RTC memory like every deliberate restart.
   - The `Host` header must be the device IP or `*.local`.
 - **Read endpoints** (`/api/stats`, `/api/config`) need a login too (upstream leaves
   them open), so client IPs and MACs are no longer visible to the whole LAN.
+  The original full stats response remains available to scripts. The dashboard uses
+  `GET /api/stats?view=live` between full refreshes: it omits custom rules, the blocklist
+  URL and schedule, the update URL, and restart diagnostics. Full settings are fetched
+  on first load, after actions, when a tab becomes visible, and every minute; a change
+  in device identity or a decrease in uptime also triggers a full refresh. Client
+  counters, timed rewrites, upstream tests and blocklist update status remain live.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of
   fields (`diag::writeHealthJson()`; a native test fails on any other key): an

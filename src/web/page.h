@@ -223,12 +223,12 @@ function post(path,data,body){
  return fetch(path,opt)}
 async function api(path,data,body){
  try{const r=await post(path,data,body);const t=await r.text();if(r.status===401){setAuth('out');toast('Session ended. Log in again.',true);return false}
- toast(t||r.statusText,!r.ok);if(r.ok)load();return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
+ toast(t||r.statusText,!r.ok);if(r.ok){requestFullStats();load()}return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
 // Login: nothing but the form shows until /api/stats answers with the session cookie.
-function setAuth(a){if(document.body.dataset.auth===a)return;document.body.dataset.auth=a;if(a==='out')$('loginForm').user.focus()}
+function setAuth(a){if(document.body.dataset.auth===a)return;document.body.dataset.auth=a;if(a==='out'){requestFullStats();last=null;cfgLoaded=false;$('loginForm').user.focus()}}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button'),err=$('loginErr');b.disabled=true;err.hidden=true;
  try{const r=await post('/api/login',{user:f.user.value.trim(),pass:f.pass.value});
-  if(r.ok){f.pass.value='';await load()}
+  if(r.ok){f.pass.value='';requestFullStats();await load()}
   else{err.textContent=r.status===429?'Too many failed attempts. Try again in '+(r.headers.get('Retry-After')||'a few')+' s.':(await r.text()||'Login failed.');err.hidden=false;f.pass.select()}}
  catch(x){err.textContent='Can\'t reach the device.';err.hidden=false}finally{b.disabled=false}};
 $('logout').onclick=async()=>{try{await post('/api/logout')}catch(e){}try{sessionStorage.removeItem('ab.hist')}catch(e){}location.reload()};
@@ -411,18 +411,31 @@ function schedulePoll(){stopPoll();if(!document.hidden&&document.body.dataset.au
 function load(){stopPoll();if(refresh){refreshAgain=true;return refresh}
  refresh=(async()=>{try{do{refreshAgain=false;await loadStats()}while(refreshAgain)}finally{refresh=null;schedulePoll()}})();
  return refresh}
-document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPoll();else if(document.body.dataset.auth!=='out')load()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPoll();else if(document.body.dataset.auth!=='out'){requestFullStats();load()}});
 async function fetchStats(path){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
  try{const r=await fetch(path,{cache:'no-store',signal:controller.signal});
  if(r.status===401){setAuth('out');return null}if(!r.ok)throw Error('HTTP '+r.status);return await r.json()}
  finally{clearTimeout(timer)}}
+// Only the full response carries rules, blocklist settings and restart diagnostics.
+let fullRequested=true,fullAt=0;
+function requestFullStats(){fullRequested=true}
+async function readStats(){
+ const full=fullRequested||!last||Date.now()-fullAt>=60000;
+ fullRequested=false;
+ let s=await fetchStats('/api/stats'+(full?'':'?view=live'));if(!s)return null;
+ if(!full&&!s.rules&&(s.hostname!==last.hostname||s.version!==last.version||s.uptimeSec<last.uptimeSec)){
+  s=await fetchStats('/api/stats');if(!s)return null}
+ if(s.rules){fullAt=Date.now();return s}
+ return {...s,updateUrl:last.updateUrl,restart:last.restart,rules:last.rules,
+  blocklist:{...last.blocklist,...s.blocklist}}}
 async function loadStats(){let s;
- try{s=await fetchStats('/api/stats');if(!s)return}catch(e){setAuth('in');$('offline').hidden=false;setPill('pUp','offline','bad');return}
+ try{s=await readStats();if(!s)return}catch(e){requestFullStats();setAuth('in');$('offline').hidden=false;setPill('pUp','offline','bad');return}
  setAuth('in');$('offline').hidden=true;record(s);last=s;render(s);
  if(!updChecked){updChecked=true;checkUpdate()}
  if(!cfgLoaded){try{const c=await fetchStats('/api/config');if(!c)return;for(const [k,v] of Object.entries(c)){const i=$('cfg').elements[k];if(!i)continue;if(i.type==='checkbox')i.checked=v;else setVal(i,v)}
   tpSet('rbTime',c.rb_time||'04:00');syncTz();syncRb();cfgLoaded=true}catch(e){}}
  if(cfgLoaded)syncHost(s.hostname)}
+let renderedRules=null;
 function render(s){const d=s.dns,bl=s.blocklist;
  document.title=(s.blocking?'':'(paused) ')+'AdBlock · '+s.hostname;
  setPill('pBlock',s.blocking?'blocking on':(s.resumeIn?'paused · '+Math.ceil(s.resumeIn/60)+' min left':'paused'),s.blocking?'good':'warn');
@@ -467,10 +480,10 @@ function render(s){const d=s.dns,bl=s.blocklist;
  const st=el('div',undefined,'badge is-'+(bl.lastOk?'good':'warn'));st.append(el('i',undefined,'dot'),'Last update '+bl.lastAttempt+': '+bl.lastResult);
  const dl=el('dl',undefined,'kv');for(const [k,v] of [['Domains',fmt(bl.entries)+(bl.inMemory?' (in PSRAM)':' (from flash)')],['Built',bl.built],['Next update','daily at '+bl.time]])dl.append(el('dt',k),el('dd',v));
  $('blInfo').replaceChildren(dl,el('div',undefined,'row'));$('blInfo').lastChild.append(st);
- if(document.activeElement!==$('blUrl'))$('blUrl').value=bl.url;if(!$('blTime').dataset.dirty)tpSet('blTime',bl.time);
+ if(renderedRules!==s.rules){if(document.activeElement!==$('blUrl')&&!$('blUrl').dataset.dirty)$('blUrl').value=bl.url;if(!$('blTime').dataset.dirty)tpSet('blTime',bl.time);}
  const rb=s.reboot||{mode:'off'};$('rbNext').textContent=rb.mode==='off'?'The device restarts only when it needs to (updates, settings).':rb.next?'Next reboot: '+DAYS[rb.nextDay]+' '+rb.next.slice(0,10)+', '+rb.next.slice(11)+' (device time)':'Waiting for the clock to sync before scheduling.';
- for(const [list,id] of [['block','ruleBlock'],['allow','ruleAllow']]){const items=s.rules[list];
-  $(id).replaceChildren(...(items.length?items.map(dm=>{const c=el('span',undefined,'chip'),b=el('button','×');b.title='Remove '+dm;b.setAttribute('aria-label','Remove '+dm);b.onclick=()=>api('/api/rules/remove',{list,d:dm});c.append(el('span',dm,'mono'),b);return c}):[el('span','No rules yet','hint')]))}
+ if(renderedRules!==s.rules){renderedRules=s.rules;for(const [list,id] of [['block','ruleBlock'],['allow','ruleAllow']]){const items=s.rules[list];
+  $(id).replaceChildren(...(items.length?items.map(dm=>{const c=el('span',undefined,'chip'),b=el('button','×');b.title='Remove '+dm;b.setAttribute('aria-label','Remove '+dm);b.onclick=()=>api('/api/rules/remove',{list,d:dm});c.append(el('span',dm,'mono'),b);return c}):[el('span','No rules yet','hint')]))}}
  renderClients();renderRewrites(s);
  // Device health
  const q=s.rssi>=-55?'excellent':s.rssi>=-67?'good':s.rssi>=-75?'fair':'weak',qp=Math.max(5,Math.min(100,(s.rssi+95)*100/60));
@@ -514,7 +527,8 @@ $('rwForm').onsubmit=async e=>{e.preventDefault();const f=e.target,d=f.d.value.t
 document.querySelectorAll('[data-pause]').forEach(b=>b.onclick=()=>api('/api/blocking/pause',{s:b.dataset.pause}));
 $('resume').onclick=()=>api('/api/blocking/resume');
 document.querySelectorAll('form[data-add]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const list=f.dataset.add,i=f.querySelector('input');if(i.value.trim()&&await api('/api/rules/add',{list,d:i.value.trim()}))i.value=''});
-$('blSave').onclick=async()=>{if(await api('/api/blocklist/settings',{u:$('blUrl').value.trim(),t:tpGet('blTime')}))delete $('blTime').dataset.dirty};
+$('blUrl').oninput=()=>{$('blUrl').dataset.dirty=1};
+$('blSave').onclick=async()=>{if(await api('/api/blocklist/settings',{u:$('blUrl').value.trim(),t:tpGet('blTime')})){delete $('blTime').dataset.dirty;delete $('blUrl').dataset.dirty}};
 $('blNow').onclick=()=>api('/api/blocklist/update');
 function upload(path,input){const f=$(input).files[0];if(!f)return toast('choose a file first',true);const fd=new FormData();fd.append('f',f);toast('uploading '+(f.size/1048576).toFixed(2)+' MB...');api(path,null,fd)}
 $('blUpload').onclick=()=>upload('/api/blocklist/upload','blFile');
@@ -545,9 +559,9 @@ $('upCheck').onclick=checkUpdate;
 // boot shows as an unreachable device or an uptime under a minute.
 async function waitForVersion(v){const t0=Date.now();let restarted=false;
  while(Date.now()-t0<180000){await new Promise(r=>setTimeout(r,3000));
-  try{const s=await (await fetch('/api/stats',{cache:'no-store'})).json();
-   if(s.version===v){updState('✓','Updated','Now running v'+v+'.');updNotice('');load();return}
-   if(restarted||/^0d 0h 0m/.test(s.uptime)){updState('!','Update did not stick','The device restarted on v'+s.version+': v'+v+' was rolled back.');load();return}}
+  try{const s=await (await fetch('/api/stats?view=live',{cache:'no-store'})).json();
+   if(s.version===v){updState('✓','Updated','Now running v'+v+'.');updNotice('');requestFullStats();load();return}
+   if(restarted||/^0d 0h 0m/.test(s.uptime)){updState('!','Update did not stick','The device restarted on v'+s.version+': v'+v+' was rolled back.');requestFullStats();load();return}}
   catch(e){restarted=true;updState('↻','v'+v+' installed, restarting…')}}
  updState('!','The device is not back yet','Reload this page in a minute.')}
 $('upFlash').onclick=async()=>{if(!upd)return;

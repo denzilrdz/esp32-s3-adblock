@@ -325,7 +325,7 @@ BlocklistHealth BlocklistManager::health() {
   return h;
 }
 
-BlocklistStatus BlocklistManager::status() {
+BlocklistStatus BlocklistManager::status(bool includeSettings) {
   BlocklistStatus s;
   s.entries = holder_.count();
   s.inMemory = inMemory_;
@@ -338,7 +338,7 @@ BlocklistStatus BlocklistManager::status() {
   s.lastResult = lastResult_;
   s.hour = hour_;
   s.minute = minute_;
-  s.url = url_;
+  if (includeSettings) s.url = url_;
   s.customBlock = block_.size();
   s.customAllow = allow_.size();
   return s;

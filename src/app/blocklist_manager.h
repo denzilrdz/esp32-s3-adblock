@@ -84,7 +84,7 @@ class BlocklistManager final : public update::IListInstaller {
   // if the rule file could not be written (the list in memory is replaced anyway).
   bool replaceRules(bool allow, const std::string& lines);
 
-  BlocklistStatus status();
+  BlocklistStatus status(bool includeSettings = true);
   BlocklistHealth health();
 
  private:
