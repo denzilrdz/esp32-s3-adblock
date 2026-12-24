@@ -738,7 +738,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   are additive: older settings load with defaults for them.
 - **Dashboard updates:** `POST /api/config` takes form fields named like the NVS keys.
   The batch is validated, saved, and applied live (time zone, log level, reboot
-  schedule); upstream changes restart the device (`requiresRestart()`).
+  schedule); upstream and hostname changes restart the device (`requiresRestart()`).
 - **`secrets.h`** (gitignored; `secrets.example.h` is committed) only provides
   first-boot defaults: optional Wi-Fi credentials, the initial dashboard password and
   the OTA password. Values set on the dashboard override them.
@@ -746,7 +746,8 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 ### 8.1 Settings file (export / import)
 
 `lib/core/config/backup.{h,cpp}` with a small JSON reader/writer (`util/json`). A file
-(abridged: `settings` holds every `config::kKeys` entry):
+(abridged: `settings` holds every `config::kKeys` entry; the device hostname is
+metadata only and never imported):
 
 ```json
 {

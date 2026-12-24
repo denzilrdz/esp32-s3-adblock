@@ -171,6 +171,9 @@ details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8
 <div class=tw><table id=clientT><thead><tr><th>Device</th><th>MAC</th><th class=n>Allowed</th><th class=n>Blocked</th><th style=width:22%>Share</th><th></th></tr></thead><tbody></tbody></table></div></div></section>
 
 <section id=settings><h2>Settings</h2><form id=cfg class=grid>
+<fieldset><legend>Device name</legend>
+<div class=row><label class=fld>Hostname<input name=hostname placeholder=s3adblock maxlength=31 required pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,29}[A-Za-z0-9])?" autocapitalize=off spellcheck=false></label></div>
+<small class=hint>Local address: hostname.local. Use 1–31 letters, digits or hyphens, without .local. After saving, reconnect at the new name or the device IP.</small></fieldset>
 <fieldset><legend>Upstream</legend>
 <div class=row><label class=fld>Primary<select name=up_pri><option value=cloudflare>Cloudflare<option value=quad9>Quad9<option value=custom>Custom (below)</select></label><label class=fld>Secondary<select name=up_sec><option value=quad9>Quad9<option value=cloudflare>Cloudflare<option value=custom>Custom (below)<option value=none>None</select></label></div>
 <label class=chk><input type=checkbox name=up_doh><span>DoH fallback<small>Use DNS-over-HTTPS if port 853 is blocked</small></span></label>
@@ -195,7 +198,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8
 <label class=fld style="flex:0 1 130px" id=rbDayF>On<select name=rb_day><option value=1>Monday<option value=2>Tuesday<option value=3>Wednesday<option value=4>Thursday<option value=5>Friday<option value=6>Saturday<option value=0>Sunday</select></label>
 <div class=fld style="flex:0 1 auto" id=rbTimeF>At<span class=tp id=rbTime role=group aria-label="Reboot time"></span><input type=hidden name=rb_time></div></div>
 <div class=hint id=rbNext></div></fieldset>
-<div class="row" style="grid-column:1/-1"><button class=primary>Save settings</button><span class=hint>Upstream changes restart the device.</span></div></form></section>
+<div class="row" style="grid-column:1/-1"><button class=primary>Save settings</button><span class=hint>Upstream or hostname changes restart the device.</span></div></form></section>
 
 <section id=device><h2>Device</h2><div class=grid>
 <div class=card><h3>Firmware</h3><div class=status id=upd><span class=ic aria-hidden=true>&#8635;</span><div><b>Checking for updates…</b></div></div>
@@ -205,7 +208,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8
 <div class=card><h3>Health</h3><div id=dev></div></div>
 <div class=card><h3>Maintenance</h3><div class=row><button id=flush>Flush DNS cache</button><button id=reboot>Reboot</button><button id=forget class=danger>Forget Wi-Fi</button></div>
 <h3 style=margin-top:14px>Change password</h3><div class=row><input id=pCur type=password placeholder=current autocomplete=current-password aria-label="Current password"><input id=pNew type=password placeholder="new (10+ characters)" autocomplete=new-password aria-label="New password"><button id=pSave>Change</button></div></div>
-<div class=card><h3>Backup &amp; restore</h3><p class=hint style=margin-top:0>One JSON file with the settings, reboot schedule, blocklist URL and time, custom rules and banned clients. Use it to restore after an erase or to set up a second board. Passwords, Wi-Fi and rewrites are not included.</p>
+<div class=card><h3>Backup &amp; restore</h3><p class=hint style=margin-top:0>One JSON file with the settings, reboot schedule, blocklist URL and time, custom rules and banned clients. Use it to restore after an erase or to set up a second board. Passwords, Wi-Fi, the device hostname and rewrites are not included.</p>
 <div class=row><button id=exp class=primary>Export settings</button></div>
 <div class=row><input type=file id=imFile accept=".json,application/json" aria-label="Settings file"><button id=imp>Import settings</button></div>
 <div class=hint>Importing replaces what the file contains and keeps the rest. A file with an error changes nothing.</div></div>

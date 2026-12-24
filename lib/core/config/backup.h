@@ -4,8 +4,8 @@
 //
 // Included: the settings form (config.h keys, the reboot schedule too), the blocklist
 // URL and update time, custom block/allow rules and banned clients. Left out on
-// purpose: passwords (dashboard, OTA), Wi-Fi credentials, temporary DNS rewrites,
-// statistics. A section missing from a file leaves that part of the device unchanged;
+// purpose: passwords (dashboard, OTA), Wi-Fi credentials, device hostname (metadata only),
+// temporary DNS rewrites, statistics. A section missing from a file leaves that part of the device unchanged;
 // a section that is present replaces it completely (rules and bans too).
 //
 // parseBackup() validates the whole file before anything is applied, so a bad file

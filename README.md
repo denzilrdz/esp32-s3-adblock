@@ -318,6 +318,16 @@ what the page has seen since it opened (light and dark themes).
 `src/secrets.h` only holds first-boot defaults (Wi-Fi, initial dashboard password, the
 network OTA password). It is gitignored.
 
+### Device hostname
+
+Set _Settings → Device name → Hostname_ to give each blocker a unique name (for
+example, `adblock-01`). Use 1–31 ASCII letters, digits or hyphens, starting and ending
+with a letter or digit. The name is stored in lowercase; omit the `.local` suffix.
+Saving a changed hostname restarts the board. Reconnect at the new `.local` address
+or its IP address. Existing devices retain the default `s3adblock` until renamed.
+The hostname is used for DHCP, mDNS and ArduinoOTA, and is not restored from backups
+to avoid name collisions when copying settings to a second board.
+
 ### Backup and restore
 
 _Device → Backup & restore → Export settings_ downloads one JSON file

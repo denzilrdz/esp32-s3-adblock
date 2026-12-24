@@ -89,6 +89,26 @@ static void test_reboot_settings_survive_nvs_round_trip() {
   TEST_ASSERT_EQUAL(static_cast<int>(RebootMode::kOff), static_cast<int>(fromOld.reboot.mode));
 }
 
+static void test_hostname_is_not_restored_from_backup() {
+  AppConfig source, target;
+  TEST_ASSERT_EQUAL(SetResult::kOk, config::setField(source, "hostname", "blocker-one"));
+  TEST_ASSERT_EQUAL(SetResult::kOk, config::setField(target, "hostname", "blocker-two"));
+  Backup exported;
+  exported.settings = source;
+  config::BackupMeta meta;
+  meta.hostname = source.hostname;
+  std::string json;
+  config::writeBackup(exported, meta, json);
+  TEST_ASSERT_TRUE(json.find("blocker-one") != std::string::npos);
+  Backup imported;
+  TEST_ASSERT_TRUE(parse(json, imported, nullptr, 0, target));
+  TEST_ASSERT_EQUAL_STRING("blocker-two", imported.settings.hostname);
+  TEST_ASSERT_TRUE(
+      parse(wrap("\"settings\":{\"hostname\":\"wrong\",\"blk_ttl\":42}"), imported, nullptr, 0, target));
+  TEST_ASSERT_EQUAL_STRING("blocker-two", imported.settings.hostname);
+  TEST_ASSERT_EQUAL_UINT32(42, imported.settings.blockedTtl);
+}
+
 static void test_every_key_is_settable() {
   for (size_t i = 0; i < config::kKeyCount; i++) {
     AppConfig c;
@@ -482,6 +502,7 @@ int main(int, char**) {
   RUN_TEST(test_blocklist_url_rules_are_shared_with_the_dashboard);
   RUN_TEST(test_reboot_settings_survive_nvs_round_trip);
   RUN_TEST(test_every_key_is_settable);
+  RUN_TEST(test_hostname_is_not_restored_from_backup);
   RUN_TEST(test_rule_domain_normalisation);
   RUN_TEST(test_export_import_round_trip);
   RUN_TEST(test_export_of_defaults_and_empty_lists_round_trips);

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Configurable device hostname in Settings, allowing multiple blockers on the same LAN.
+  The name persists across restarts and updates, and is not copied during backup import.
+
 ### Fixed
 
 - The 2026-12-17 daily blocklist wasn't published: its Pages deploy looked for the

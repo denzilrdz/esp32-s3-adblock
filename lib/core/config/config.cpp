@@ -68,6 +68,14 @@ bool validHostname(const char* v) {
   return !strstr(v, "..");
 }
 
+bool validDeviceHostname(const char* v) {
+  const size_t n = strlen(v);
+  if (!n || n > kHostnameMax || v[0] == '-' || v[n - 1] == '-') return false;
+  for (const char* p = v; *p; p++)
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '-')) return false;
+  return true;
+}
+
 bool validTimezone(const char* v) {
   const size_t n = strlen(v);
   if (n < 3 || n > 47) return false;
@@ -127,7 +135,11 @@ SetResult setField(AppConfig& c, const char* key, const char* raw) {
   v[len] = 0;
   bool ok = false;
   uint32_t n = 0;
-  if (!strcmp(key, "up_pri"))
+  if (!strcmp(key, "hostname")) {
+    for (size_t i = 0; i < len; i++)
+      if (v[i] >= 'A' && v[i] <= 'Z') v[i] += 'a' - 'A';
+    ok = copyIf(c.hostname, v, validDeviceHostname(v));
+  } else if (!strcmp(key, "up_pri"))
     ok = parseProvider(v, c.primary);
   else if (!strcmp(key, "up_sec"))
     ok = parseProvider(v, c.secondary);
@@ -175,7 +187,9 @@ SetResult setField(AppConfig& c, const char* key, const char* raw) {
 
 bool validate(const AppConfig& c, const char** why) {
   const char* reason = nullptr;
-  if (c.primary == Provider::kNone)
+  if (!validDeviceHostname(c.hostname))
+    reason = "invalid device hostname";
+  else if (c.primary == Provider::kNone)
     reason = "a primary upstream is required";
   else if (c.primary == c.secondary)
     reason = "primary and secondary upstream must differ";
@@ -191,7 +205,8 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
   if (!kv.getU32("cfg_ver", ver)) return true;  // nothing saved yet: defaults
   if (ver > kSchemaVersion) return false;       // written by newer firmware: keep defaults
   char buf[64];
-  const char* textKeys[] = {"up_pri", "up_sec", "up_cip", "up_cip2", "up_cname", "tz", "rb_mode", "rb_time"};
+  const char* textKeys[] = {"up_pri", "up_sec",  "up_cip",  "up_cip2", "up_cname",
+                            "tz",     "rb_mode", "rb_time", "hostname"};
   for (const char* k : textKeys)
     if (kv.getString(k, buf, sizeof(buf))) setField(c, k, buf);
   const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad", "ad",    "blk_ttl",
@@ -221,7 +236,7 @@ bool save(hal::IKeyValueStore& kv, const AppConfig& c) {
   snprintf(hhmm, sizeof(hhmm), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
   ok = ok && kv.setString("rb_mode", sched::rebootModeName(c.reboot.mode)) &&
        kv.setU32("rb_day", c.reboot.weekday) && kv.setString("rb_time", hhmm);
-  return ok && kv.setU32("cfg_ver", kSchemaVersion);
+  return ok && kv.setString("hostname", c.hostname) && kv.setU32("cfg_ver", kSchemaVersion);
 }
 
 const char* const kKeys[] = {"up_pri",  "up_sec", "up_doh",  "up_plain", "up_cip",    "up_cip2", "up_cname",
@@ -230,11 +245,11 @@ const char* const kKeys[] = {"up_pri",  "up_sec", "up_doh",  "up_plain", "up_cip
 const size_t kKeyCount = sizeof(kKeys) / sizeof(kKeys[0]);
 
 bool requiresRestart(const AppConfig& a, const AppConfig& b) {
-  return a.primary != b.primary || a.secondary != b.secondary || a.dohFallback != b.dohFallback ||
-         a.plainFallback != b.plainFallback || strcmp(a.customIp, b.customIp) != 0 ||
-         strcmp(a.customIp2, b.customIp2) != 0 || strcmp(a.customName, b.customName) != 0 ||
-         a.customDoh != b.customDoh || a.padding != b.padding || a.passAd != b.passAd ||
-         a.blockedTtl != b.blockedTtl || a.firefoxCanary != b.firefoxCanary ||
+  return strcmp(a.hostname, b.hostname) != 0 || a.primary != b.primary || a.secondary != b.secondary ||
+         a.dohFallback != b.dohFallback || a.plainFallback != b.plainFallback ||
+         strcmp(a.customIp, b.customIp) != 0 || strcmp(a.customIp2, b.customIp2) != 0 ||
+         strcmp(a.customName, b.customName) != 0 || a.customDoh != b.customDoh || a.padding != b.padding ||
+         a.passAd != b.passAd || a.blockedTtl != b.blockedTtl || a.firefoxCanary != b.firefoxCanary ||
          a.icloudRelay != b.icloudRelay || a.privateReverse != b.privateReverse;
 }
 
