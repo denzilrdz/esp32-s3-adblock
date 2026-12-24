@@ -734,7 +734,8 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   schedule (`rb_mode`, `rb_day`, `rb_time`). The blocklist URL and update time belong
   to `BlocklistManager` (own NVS keys); rules and bans live in LittleFS files.
 - **Storage:** NVS through `IKeyValueStore`, one key per field plus `cfg_ver`
-  (schema version; firmware never loads settings written by a newer schema). New keys
+  (schema version; firmware never loads settings written by a newer schema). A
+  combination that fails validation loads as defaults, except the hostname. New keys
   are additive: older settings load with defaults for them.
 - **Dashboard updates:** `POST /api/config` takes form fields named like the NVS keys.
   The batch is validated, saved, and applied live (time zone, log level, reboot
