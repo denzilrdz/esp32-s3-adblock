@@ -617,13 +617,13 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
   deadline the client gets SERVFAIL (upstream sent nothing, W8). A hedge counts as a
   failure only if the upstream sent no reply at all since the query went out: one
   that is answering other queries is slow, not down.
-- **TLS connection limit:** at most `maxTlsConnections` (2) DoT/DoH connections are
-  open at once (internal RAM, §11). A new one first closes the longest-idle one; if
-  every open one has queries in flight, the query waits (and a hedge isn't sent).
-  Found after a power cut: the restored internet was slow, every query hedged, each
-  hedge marked a working upstream down, a connection was opened to each upstream in
-  turn and internal RAM ran out (failed handshakes, dropped packets) until a reboot.
-  A TLS-stage connect error is logged with its mbedTLS code (`-0x7f00` = out of
+- **TLS connection limit:** at most `maxTlsConnections` (2) DoT/DoH connections are open
+  at once (internal RAM, §11). A new one first closes the longest-idle one; if every
+  open one has queries in flight, the query waits (and a hedge isn't sent). Found after
+  a router restart and internet drop: the restored internet was slow, every query
+  hedged, each hedge marked a working upstream down, a connection was opened to each
+  upstream in turn and internal RAM ran out (failed handshakes, dropped packets) until a
+  reboot. A TLS-stage connect error is logged with its mbedTLS code (`-0x7f00` = out of
   memory); `/api/stats` reports the largest free internal block (`heapBlock`).
 - **Local internet outage** (every upstream fails at once, tested by unplugging the
   router's WAN cable): the failures are most likely our own connection, not the

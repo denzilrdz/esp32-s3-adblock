@@ -904,14 +904,14 @@ static void test_plain_udp_gets_a_new_socket_after_each_burst() {
   TEST_ASSERT_EQUAL(connects + 3, plain->connects);
 }
 
-// --- after a power cut: slow internet, many queries, scarce internal RAM -------------
+// --- after an internet drop: slow internet, many queries, scarce internal RAM --------
 
 static int tlsConnected() {
   return (dot1->connected() ? 1 : 0) + (dot2->connected() ? 1 : 0) + (doh->connected() ? 1 : 0);
 }
 
 static void test_hedges_dont_mark_a_slow_but_answering_upstream_down() {
-  // Found on hardware: right after a power cut the restored internet was slow, so
+  // Found on hardware: after a router restart the restored internet was slow, so
   // queries hedged and each hedge counted as a failure of an upstream that was still
   // answering. Every upstream was marked down in turn. A reply of any kind since the
   // query was sent means the upstream is alive: hedge, but don't blame it.
