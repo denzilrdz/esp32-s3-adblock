@@ -901,8 +901,10 @@ in RTC memory like every deliberate restart.
   The original full stats response remains available to scripts. The dashboard uses
   `GET /api/stats?view=live` between full refreshes: it omits custom rules, the blocklist
   URL and schedule, the update URL, and restart diagnostics. Full settings are fetched
-  on first load, after actions, when a tab becomes visible, and every minute; a change
-  in device identity or a decrease in uptime also triggers a full refresh. Client
+  on first load, after actions, when a tab becomes visible, and every minute while
+  visible; a change in device identity or a decrease in uptime also triggers a full
+  refresh. Hidden tabs poll live statistics once a minute to retain chart history
+  (subject to browser background throttling). Client
   counters, timed rewrites, upstream tests and blocklist update status remain live.
   Authenticated clients can also request only the omitted fields with
   `GET /api/stats/settings`. The built-in dashboard uses the combined response when

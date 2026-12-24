@@ -266,10 +266,16 @@ class DashboardPageTest(unittest.TestCase):
             assert.equal(delay, 10000);
             document.hidden = true;
             onVisibility();
-            assert.equal(timer, null);
+            assert.equal(delay, 60000);
+            last.upstreamTest = true;
+            timer();
+            assert.equal(calls, 3);
+            finish();
+            await refresh;
+            assert.equal(delay, 60000);
             document.hidden = false;
             onVisibility();
-            assert.equal(calls, 3);
+            assert.equal(calls, 4);
             assert.equal(fullRequests, 1);
             last.upstreamTest = true;
             finish();
@@ -295,6 +301,7 @@ class DashboardPageTest(unittest.TestCase):
         const assert = require('node:assert/strict');
         let last = null, now = 100000, uptime = 120, calls = [], rule = 'old.example';
         Date.now = () => now;
+        const document = {hidden:false};
         async function fetchStats(path) {
             calls.push(path);
             const s = {hostname: 's3adblock', version: '0.9.0', uptimeSec: uptime,
@@ -331,7 +338,14 @@ class DashboardPageTest(unittest.TestCase):
             last = await readStats();
             assert.equal(calls.at(-1), full);
             assert.deepEqual(last.rules.block, [rule]);
+            document.hidden = true;
             now += 60000; uptime += 60;
+            last = await readStats();
+            assert.equal(calls.at(-1), live);
+            now += 60000; uptime += 60;
+            last = await readStats();
+            assert.equal(calls.at(-1), live);
+            document.hidden = false;
             last = await readStats();
             assert.equal(calls.at(-1), full);
             now += 10000; uptime = 2;

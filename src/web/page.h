@@ -282,7 +282,7 @@ function spark(svg,vals,color){svg.replaceChildren();if(vals.length<2)return;con
 
 let chartPts=[],hover=-1;
 function drawChart(){const box=$('qChart'),tip=$('tip');[...box.children].forEach(c=>{if(c!==tip)c.remove()});
- const pts=chartPts;if(pts.length<2){box.prepend(el('div','Collecting data… the chart fills in while this page stays open.','empty'));tip.style.display='none';return}
+ const pts=chartPts;if(pts.length<2){box.prepend(el('div','Collecting data… the chart fills in while the browser allows polling.','empty'));tip.style.display='none';return}
  const W=Math.max(260,box.clientWidth),H=190,L=34,R=8,T=8,B=22,iw=W-L-R,ih=H-T-B;
  const t0=pts[0].t,t1=pts[pts.length-1].t,span=Math.max(t1-t0,1),ymax=niceMax(Math.max(...pts.map(p=>Math.max(p.a,p.b))));
  const x=t=>L+iw*(t-t0)/span,y=v=>T+ih-ih*v/ymax;
@@ -403,15 +403,15 @@ let hostSeen='';const hostTyped=()=>$('cfg').elements.hostname.value.trim().toLo
 function syncHost(h){const v=hostTyped();if(v===hostSeen||v===h)$('cfg').elements.hostname.value=h;hostSeen=h}
 function cfgData(){const data={};for(const i of $('cfg').elements){if(!i.name||(i.name==='hostname'&&hostTyped()===hostSeen))continue;data[i.name]=i.type==='checkbox'?(i.checked?'1':'0'):i.value}return data}
 // One outstanding refresh per tab. Explicit actions queue a fresh read (rather than
-// using a possibly stale response); background tabs stop polling until visible.
+// using a possibly stale response); hidden tabs collect history at a slower rate.
 let pollTimer=0,refresh=null,refreshAgain=false;
 function stopPoll(){clearTimeout(pollTimer);pollTimer=0}
-function schedulePoll(){stopPoll();if(!document.hidden&&document.body.dataset.auth!=='out')
- pollTimer=setTimeout(load,last&&last.upstreamTest?1000:10000)}
+function schedulePoll(){stopPoll();if(document.body.dataset.auth!=='out')
+ pollTimer=setTimeout(load,document.hidden?60000:last&&last.upstreamTest?1000:10000)}
 function load(){stopPoll();if(refresh){refreshAgain=true;return refresh}
  refresh=(async()=>{try{do{refreshAgain=false;await loadStats()}while(refreshAgain)}finally{refresh=null;schedulePoll()}})();
  return refresh}
-document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPoll();else if(document.body.dataset.auth!=='out'){requestFullStats();load()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)schedulePoll();else if(document.body.dataset.auth!=='out'){requestFullStats();load()}});
 async function fetchStats(path){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
  try{const r=await fetch(path,{cache:'no-store',signal:controller.signal});
  if(r.status===401){setAuth('out');return null}if(!r.ok)throw Error('HTTP '+r.status);return await r.json()}
@@ -420,7 +420,7 @@ async function fetchStats(path){const controller=new AbortController(),timer=set
 let fullRequested=true,fullAt=0;
 function requestFullStats(){fullRequested=true}
 async function readStats(){
- const full=fullRequested||!last||Date.now()-fullAt>=60000;
+ const full=fullRequested||!last||(!document.hidden&&Date.now()-fullAt>=60000);
  fullRequested=false;
  let s=await fetchStats('/api/stats'+(full?'':'?view=live'));if(!s)return null;
  if(!full&&!s.rules&&(s.hostname!==last.hostname||s.version!==last.version||s.uptimeSec<last.uptimeSec)){
@@ -582,7 +582,7 @@ $('forget').onclick=()=>{if(confirm('Forget Wi-Fi and reboot into the setup acce
 $('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData()))hostSeen=h};
 $('sSave').onclick=()=>api('/api/password',{current:$('sCode').value.trim(),next:$('sNew').value});
 $('pSave').onclick=()=>api('/api/password',{current:$('pCur').value,next:$('pNew').value});
-if(!document.hidden)load();
+if(document.hidden)schedulePoll();else load();
 </script></body></html>)HTML";
 
 }  // namespace web

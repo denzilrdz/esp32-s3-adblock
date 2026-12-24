@@ -8,8 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- Poll dashboard statistics every ten seconds while visible, pause in background tabs,
-  and avoid overlapping refreshes. Upstream tests still refresh every second.
+- Poll dashboard statistics every ten seconds while visible and every minute in background
+  tabs, and avoid overlapping refreshes. Visible upstream tests refresh every second.
 - Build dashboard JSON directly into a growing buffer, avoiding temporary strings and
   rejecting incomplete responses if memory runs out.
 - Use a smaller dashboard response for live statistics, refreshing rules and other
