@@ -24,6 +24,10 @@ All notable changes to this project are documented here. The format follows
 - Compare cached questions directly in the first payload block when possible and
   avoid relinking the most recently used entry on repeated hits.
 
+### Fixed
+
+- Keep unsaved dashboard settings when a session expires and the user logs in again.
+
 ## [0.9.0] - 2026-12-24
 
 Each blocker can have its own name, so several can run on one network. Update from the

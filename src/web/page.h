@@ -225,7 +225,7 @@ async function api(path,data,body,onSuccess){
  try{const r=await post(path,data,body);const t=await r.text();if(r.status===401){setAuth('out');toast('Session ended. Log in again.',true);return false}
  toast(t||r.statusText,!r.ok);if(r.ok){if(onSuccess)onSuccess();requestFullStats();load()}return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
 // Login: nothing but the form shows until /api/stats answers with the session cookie.
-function setAuth(a){if(document.body.dataset.auth===a)return;document.body.dataset.auth=a;if(a==='out'){requestFullStats();last=null;cfgLoaded=false;$('loginForm').user.focus()}}
+function setAuth(a){if(document.body.dataset.auth===a)return;document.body.dataset.auth=a;if(a==='out'){requestFullStats();last=null;$('loginForm').user.focus()}}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button'),err=$('loginErr');b.disabled=true;err.hidden=true;
  try{const r=await post('/api/login',{user:f.user.value.trim(),pass:f.pass.value});
   if(r.ok){f.pass.value='';requestFullStats();await load()}

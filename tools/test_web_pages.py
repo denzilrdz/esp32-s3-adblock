@@ -150,6 +150,92 @@ class DashboardPageTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_unsaved_settings_survive_session_expiry_and_login(self):
+        # Exercise the actual save, 401, login and reload handlers together.
+        auth = self.html[
+            self.html.index("async function api(") : self.html.index(
+                "$('logout').onclick"
+            )
+        ]
+        config = self.html[
+            self.html.index("let cfgLoaded=") : self.html.index(
+                "// One outstanding refresh"
+            )
+        ]
+        stats = self.html[
+            self.html.index("let fullRequested=") : self.html.index(
+                "let renderedRules="
+            )
+        ]
+        submit = re.search(r"^\$\('cfg'\)\.onsubmit=.*$", self.html, re.M).group(0)
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        const host = {name:'hostname',type:'text',value:''};
+        const tz = {name:'tz',type:'text',value:''};
+        const rb = {name:'rb_time',type:'hidden',value:''};
+        const enabled = {name:'pad',type:'checkbox',checked:false};
+        const elements = [host,tz,rb,enabled];
+        Object.assign(elements,{hostname:host,tz,rb_time:rb,pad:enabled});
+        const fields = {cfg:{elements}, offline:{}, loginErr:{},
+                        loginForm:{user:{value:'admin',focus(){}},
+                                   pass:{value:'password',select(){}},
+                                   querySelector:()=>({})}};
+        const $ = id => fields[id], document = {hidden:false,body:{dataset:{auth:'in'}}};
+        let expired = false, configReads = 0, posted, picker = '';
+        const toast = () => {}, record = () => {}, render = () => {};
+        const checkUpdate = () => {}, syncTz = () => {}, syncRb = () => {};
+        const setVal = (i,v) => {i.value=v};
+        const tpSet = (_,v) => {picker=v}, tpGet = () => picker;
+        const response = status => ({status,ok:status===200,text:async()=>''});
+        async function post(path,data){
+            if(path==='/api/login'){expired=false;return response(200)}
+            assert.equal(path,'/api/config');
+            posted=data;
+            return response(expired?401:200);
+        }
+        async function fetchStats(path){
+            if(path==='/api/config'){
+                configReads++;
+                return {hostname:'s3adblock',tz:'UTC0',rb_time:'04:00',pad:false};
+            }
+            return {hostname:'s3adblock',rules:{},blocklist:{},uptimeSec:120};
+        }
+        function load(){return loadStats()}
+        """
+            + auth
+            + config
+            + stats
+            + "\n"
+            + submit
+            + r"""
+        (async()=>{
+            await load();
+            assert.equal(configReads,1);
+            assert.equal(host.value,'s3adblock');
+            assert.equal(picker,'04:00');
+            host.value='adblock-02';tz.value='GMT0BST';enabled.checked=true;picker='05:15';
+            expired=true;
+            const event={preventDefault(){}};
+            await fields.cfg.onsubmit(event);
+            assert.equal(document.body.dataset.auth,'out');
+            await fields.loginForm.onsubmit({...event,target:fields.loginForm});
+            assert.equal(document.body.dataset.auth,'in');
+            assert.equal(configReads,1);
+            assert.equal(host.value,'adblock-02');
+            assert.equal(tz.value,'GMT0BST');
+            assert.equal(enabled.checked,true);
+            assert.equal(picker,'05:15');
+            await fields.cfg.onsubmit(event);
+            assert.deepEqual(posted,{hostname:'adblock-02',tz:'GMT0BST',
+                                     rb_time:'05:15',pad:'1'});
+        })().catch(e=>{console.error(e);process.exitCode=1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_dashboard_polling_is_serial_and_visibility_aware(self):
         start = self.html.index("let pollTimer=")
         end = self.html.index("async function fetchStats", start)
