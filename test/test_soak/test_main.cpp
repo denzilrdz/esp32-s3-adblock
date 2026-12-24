@@ -57,6 +57,7 @@ struct Soak : upstream::IForwarderSink {
   // and returned when the sink completes it.
   bool slotBusy[kPool] = {};
   dns::Query slotQuery[kPool];
+  cache::ResponseCache::KeyHash slotKey[kPool];
   std::vector<uint32_t> freeSlots;
 
   cache::CacheConfig ccfg;
@@ -70,7 +71,7 @@ struct Soak : upstream::IForwarderSink {
   void onAnswer(uint32_t token, const dns::Query& q, const uint8_t* answer, size_t len,
                 const dns::ResponseInfo& info, bool authenticated) override {
     if (!take(token, q)) return;
-    if (authenticated) cache->insert(q, answer, len, info);
+    if (authenticated) cache->insert(slotQuery[token], answer, len, info, &slotKey[token]);
     dns::ClientReplyOptions co;
     co.authenticatedUpstream = authenticated;
     co.sizeLimit = q.udpReplyLimit();
@@ -209,7 +210,8 @@ void runSoak(uint64_t totalQueries, const cache::CacheConfig& ccfg, uint32_t uni
     s.queries++;
 
     uint8_t scratch[kReplyCap];
-    const size_t hit = cache.lookup(q, scratch, sizeof(scratch));
+    cache::ResponseCache::KeyHash key;
+    const size_t hit = cache.lookup(q, scratch, sizeof(scratch), &key);
     if (hit) {
       dns::ClientReplyOptions co;
       co.authenticatedUpstream = true;
@@ -228,6 +230,7 @@ void runSoak(uint64_t totalQueries, const cache::CacheConfig& ccfg, uint32_t uni
     s.freeSlots.pop_back();
     s.slotBusy[slot] = true;
     s.slotQuery[slot] = q;
+    s.slotKey[slot] = key;
     if (!fwd.submit(slot, q) && s.slotBusy[slot]) {  // table full: board answers SERVFAIL
       s.slotBusy[slot] = false;
       s.freeSlots.push_back(slot);

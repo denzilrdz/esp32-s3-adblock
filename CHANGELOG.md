@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
   without reducing space for cached responses.
 - Reuse domain and parent-domain hashes across the custom rules and main blocklist,
   preserving allowlist precedence.
+- Carry the DNS cache key hash with each pending upstream query so inserting its
+  authenticated answer does not hash the question again.
 
 ## [0.9.0] - 2026-12-24
 

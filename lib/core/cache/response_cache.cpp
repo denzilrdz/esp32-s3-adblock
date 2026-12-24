@@ -181,7 +181,7 @@ uint32_t ResponseCache::ttlFor(const dns::ResponseInfo& info, bool& cacheable) c
 }
 
 bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t len,
-                           const dns::ResponseInfo& info) {
+                           const dns::ResponseInfo& info, const KeyHash* key) {
   if (!q.hasQuestion || len < dns::kHeaderSize || len > cfg_.maxPayload || len > UINT16_MAX || info.hasOpt)
     return false;
   // CD=1 (checking disabled): the upstream didn't validate, so this may be data a
@@ -196,7 +196,7 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
   const uint32_t need = blocksFor(len);
   if (need > blockCount_ || cfg_.maxEntries == 0) return false;
 
-  const uint32_t hash = keyHash(q);
+  const uint32_t hash = key && key->valid_ ? key->value_ : keyHash(q);
   const uint32_t existing = find(q, hash);
   if (existing != kNone) remove(existing);
   while (freeEntry_ == kNone || stats_.freeBlocks < need)
@@ -249,9 +249,15 @@ void ResponseCache::copyOut(const Entry& e, uint8_t* out) const {
   }
 }
 
-size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap) {
+size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyHash* key) {
+  if (key) *key = KeyHash{};
   if (!q.hasQuestion || !bucketCount_) return 0;
-  const uint32_t idx = find(q, keyHash(q));
+  const uint32_t hash = keyHash(q);
+  if (key) {
+    key->value_ = hash;
+    key->valid_ = true;
+  }
+  const uint32_t idx = find(q, hash);
   if (idx == kNone) {
     stats_.misses++;
     return 0;

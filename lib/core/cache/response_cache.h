@@ -46,14 +46,28 @@ class ResponseCache {
   ResponseCache(const ResponseCache&) = delete;
   ResponseCache& operator=(const ResponseCache&) = delete;
 
+  // Opaque hash from a lookup, carried with that exact query until insertion.
+  // A default/invalid hash falls back to computing the key normally.
+  class KeyHash {
+   public:
+    KeyHash() = default;
+
+   private:
+    friend class ResponseCache;
+    uint32_t value_ = 0;
+    bool valid_ = false;
+  };
+
   // Stores an upstream answer for `q`. `answer` must already have its OPT stripped and
   // `info` must come from dns::inspectResponse on it. Returns false if the answer is
   // not cacheable (SERVFAIL, TC, TTL 0, too big) or memory could not be freed.
-  bool insert(const dns::Query& q, const uint8_t* answer, size_t len, const dns::ResponseInfo& info);
+  bool insert(const dns::Query& q, const uint8_t* answer, size_t len, const dns::ResponseInfo& info,
+              const KeyHash* key = nullptr);
 
   // On a hit, copies the answer into `out` with every TTL reduced by its age and
   // returns its length. Returns 0 on a miss (expired entries are dropped).
-  size_t lookup(const dns::Query& q, uint8_t* out, size_t cap);
+  // If supplied, key receives the hash for this lookup (even on a miss).
+  size_t lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyHash* key = nullptr);
 
   void clear();
   CacheStats stats() const;

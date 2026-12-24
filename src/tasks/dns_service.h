@@ -124,7 +124,8 @@ class DnsService : private upstream::IForwarderSink {
   };
 
   struct Pending {
-    dns::Query q;  // what goes upstream (a rewrite's alias target)
+    dns::Query q;                            // what goes upstream (a rewrite's alias target)
+    cache::ResponseCache::KeyHash cacheKey;  // computed by the lookup of q
     ClientRef client;
     bool rewritten = false;  // then clientQ/rewrite hold the client's query and the chain
     dns::Query clientQ;
@@ -168,8 +169,9 @@ class DnsService : private upstream::IForwarderSink {
                         bool* forwarded);
   // Hands a cache miss to dns_up. `rewriteOf` = the client's query when `q` is a
   // rewrite's alias target. Returns 0, or a SERVFAIL reply in `out` if the pool is full.
-  size_t forward(const dns::Query& q, const ClientRef& client, const dns::Query* rewriteOf,
-                 const dns::RewriteAnswer* rewrite, uint8_t* out, size_t outCap, bool* forwarded);
+  size_t forward(const dns::Query& q, cache::ResponseCache::KeyHash cacheKey, const ClientRef& client,
+                 const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite, uint8_t* out, size_t outCap,
+                 bool* forwarded);
   size_t sizeLimit(const dns::Query& q, const ClientRef& client, size_t outCap) const {
     return client.origin == Origin::kTcp ? outCap : q.udpReplyLimit();
   }

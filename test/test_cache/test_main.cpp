@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "cache/response_cache.h"
+#include "dns/rewrite_reply.h"
 #include "fakes/dns_builder.h"
 #include "fakes/fake_clock.h"
 
@@ -43,10 +44,10 @@ static dns::Query query(const std::string& name, uint16_t type = dns::kTypeA, bo
   return q;
 }
 
-static bool put(const dns::Query& q, Bytes resp) {
+static bool put(const dns::Query& q, Bytes resp, const cache::ResponseCache::KeyHash* key = nullptr) {
   dns::ResponseInfo info;
   TEST_ASSERT_TRUE(dns::inspectResponse(resp.data(), resp.size(), info));
-  return c->insert(q, resp.data(), resp.size(), info);
+  return c->insert(q, resp.data(), resp.size(), info, key);
 }
 
 static Bytes answerA(const std::string& name, uint32_t ttl) {
@@ -194,6 +195,69 @@ static void test_keys_separate_type_and_do_bit_but_ignore_case() {
   TEST_ASSERT_EQUAL(0, c->lookup(query("example.com", dns::kTypeA, true), out, sizeof(out)));
 }
 
+static void test_reuse_hash_for_interleaved_misses_and_expired_entries() {
+  dns::Query a = query("a.example"), b = query("b.example", dns::kTypeA, true);
+  cache::ResponseCache::KeyHash aKey, bKey;
+  TEST_ASSERT_EQUAL(0, c->lookup(a, out, sizeof(out), &aKey));
+  TEST_ASSERT_EQUAL(0, c->lookup(b, out, sizeof(out), &bKey));
+  // Complete out of order, as the upstream task can.
+  TEST_ASSERT_TRUE(put(b, answerA("b.example", 10), &bKey));
+  TEST_ASSERT_TRUE(put(a, answerA("a.example", 20), &aKey));
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_TRUE(c->lookup(b, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL(0, c->lookup(query("b.example"), out, sizeof(out)));
+  fakeClock.advanceSeconds(20);
+  TEST_ASSERT_EQUAL(0, c->lookup(a, out, sizeof(out), &aKey));
+  TEST_ASSERT_TRUE(put(a, answerA("a.example", 30), &aKey));
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL_UINT32(30, firstAnswerTtl(a.qnameWireLen));
+}
+
+static void test_reused_hash_keeps_exact_question_validation() {
+  // These names collide under the cache's FNV-1a key (type A, IN, DO=0).
+  const char* aName = "6fb819a24b26.example";
+  const char* bName = "df7f844e370e.example";
+  const dns::Query a = query(aName), b = query(bName);
+  cache::ResponseCache::KeyHash aKey, bKey;
+  TEST_ASSERT_EQUAL(0, c->lookup(a, out, sizeof(out), &aKey));
+  TEST_ASSERT_EQUAL(0, c->lookup(b, out, sizeof(out), &bKey));
+  TEST_ASSERT_FALSE(put(a, answerA(bName, 300), &aKey));
+  TEST_ASSERT_TRUE(put(a, answerA(aName, 100), &aKey));
+  TEST_ASSERT_EQUAL(0, c->lookup(b, out, sizeof(out)));
+  TEST_ASSERT_TRUE(put(b, answerA(bName, 200), &bKey));
+  TEST_ASSERT_EQUAL_UINT32(2, c->stats().entries);
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL_UINT32(100, firstAnswerTtl(a.qnameWireLen));
+  TEST_ASSERT_TRUE(c->lookup(b, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL_UINT32(200, firstAnswerTtl(b.qnameWireLen));
+}
+
+static void test_rewrite_target_reuses_its_own_hash() {
+  const dns::Query client = query("alias.example");
+  const dns::Query real = query("target.example");
+  dns::RewriteAnswer rewrite;
+  rewrite.end = dns::RewriteAnswer::End::kForward;
+  TEST_ASSERT_TRUE(rewrite.addHop(real.qnameWire, real.qnameWireLen));
+  dns::Query target;
+  TEST_ASSERT_TRUE(dns::rewriteTargetQuery(client, rewrite, target));
+  cache::ResponseCache::KeyHash key;
+  TEST_ASSERT_EQUAL(0, c->lookup(target, out, sizeof(out), &key));
+  TEST_ASSERT_TRUE(put(target, answerA("target.example", 300), &key));
+  TEST_ASSERT_EQUAL(0, c->lookup(client, out, sizeof(out)));
+  TEST_ASSERT_TRUE(c->lookup(real, out, sizeof(out)) > 0);
+}
+
+static void test_invalid_hash_falls_back_to_recomputing() {
+  dns::Query a = query("a.example"), b = query("b.example");
+  cache::ResponseCache::KeyHash key;
+  TEST_ASSERT_TRUE(put(a, answerA("a.example", 30), &key));
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out), &key) > 0);
+  dns::Query invalid;
+  TEST_ASSERT_EQUAL(0, c->lookup(invalid, out, sizeof(out), &key));
+  TEST_ASSERT_TRUE(put(b, answerA("b.example", 30), &key));
+  TEST_ASSERT_TRUE(c->lookup(b, out, sizeof(out)) > 0);
+}
+
 static void test_reinsert_replaces_existing_entry() {
   dns::Query q = query("example.com");
   put(q, answerA("example.com", 300));
@@ -299,6 +363,10 @@ int main(int, char**) {
   RUN_TEST(test_refuses_answers_still_carrying_opt);
   RUN_TEST(test_refuses_answer_for_a_different_question);
   RUN_TEST(test_keys_separate_type_and_do_bit_but_ignore_case);
+  RUN_TEST(test_reuse_hash_for_interleaved_misses_and_expired_entries);
+  RUN_TEST(test_reused_hash_keeps_exact_question_validation);
+  RUN_TEST(test_rewrite_target_reuses_its_own_hash);
+  RUN_TEST(test_invalid_hash_falls_back_to_recomputing);
   RUN_TEST(test_reinsert_replaces_existing_entry);
   RUN_TEST(test_clear_empties_and_restores_memory);
   RUN_TEST(test_many_inserts_keep_accounting_consistent);

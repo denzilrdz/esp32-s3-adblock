@@ -703,7 +703,9 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 
 ### 7.4 Response cache (PSRAM)
 
-- **Key:** lowercase wire qname, qtype, qclass, and the DO bit.
+- **Key:** lowercase wire qname, qtype, qclass, and the DO bit. The lookup's hash is
+  carried in the pending-query slot and reused for an authenticated answer, including
+  rewrite targets; cache matches still compare the complete question.
 - **Structure:**
   - a chained hash index over a fixed pool of entries (default 16 384);
   - an intrusive doubly-linked LRU list over the same pool;
