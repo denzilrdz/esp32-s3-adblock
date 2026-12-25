@@ -28,6 +28,8 @@ class RecordingInstaller final : public update::IListInstaller {
     lastCount = h.count;
     return succeed;
   }
+  bool matchesActiveList(uint32_t) override { return active; }
+  bool active = true;
   int calls = 0;
   int prepared = 0;
   std::string lastPath;
@@ -96,6 +98,7 @@ static void test_successful_update_swaps_file_installs_and_stores_etag() {
 
 static void test_sends_if_none_match_and_handles_304() {
   kv.setString(BlocklistUpdater::kEtagKey, "\"v1\"");
+  kv.setString(BlocklistUpdater::kEtagUrlKey, kUrl);
   http.next.status = 304;
   const auto r = run();
   TEST_ASSERT_EQUAL_STRING("unchanged", update::updateStatusName(r.status));
@@ -206,6 +209,44 @@ static void test_install_failure_is_reported() {
   TEST_ASSERT_FALSE(r.success());
   char etag[8];
   TEST_ASSERT_FALSE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));  // retry downloads again
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);
+  TEST_ASSERT_EQUAL(2, installer.calls);  // also attempts to reload the old index
+  installer.succeed = true;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kUpdated), static_cast<int>(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+}
+
+static void test_unconditional_304_is_not_success() {
+  fs->remove("/blocklist.bin");
+  http.next.status = 304;
+  TEST_ASSERT_FALSE(run().success());
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.bin"));
+}
+
+static void test_etag_from_other_url_is_never_sent() {
+  kv.setString(BlocklistUpdater::kEtagKey, "old");
+  kv.setString(BlocklistUpdater::kEtagUrlKey, "https://other.example/list.bin");
+  http.next.body = newList;
+  TEST_ASSERT_TRUE(run().success());
+  TEST_ASSERT_EQUAL_STRING("", http.requests[0].ifNoneMatch.c_str());
+}
+
+static void test_disk_list_without_active_index_is_reinstalled() {
+  installer.active = false;
+  kv.setString(BlocklistUpdater::kEtagKey, "old");
+  kv.setString(BlocklistUpdater::kEtagUrlKey, kUrl);
+  http.next.body = oldList;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kUpdated), static_cast<int>(run().status));
+  TEST_ASSERT_EQUAL(1, installer.calls);
+  TEST_ASSERT_EQUAL_STRING("", http.requests[0].ifNoneMatch.c_str());
+}
+
+static void test_new_content_without_etag_clears_previous_validator() {
+  kv.setString(BlocklistUpdater::kEtagKey, "old");
+  http.next.body = newList;
+  TEST_ASSERT_TRUE(run().success());
+  char etag[32];
+  TEST_ASSERT_FALSE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));
 }
 
 static void test_rejects_non_https_and_empty_urls() {
@@ -321,6 +362,10 @@ int main(int, char**) {
   RUN_TEST(test_identical_content_without_etag_support_is_unchanged);
   RUN_TEST(test_rename_failure_restores_old_list_and_reloads_it);
   RUN_TEST(test_install_failure_is_reported);
+  RUN_TEST(test_unconditional_304_is_not_success);
+  RUN_TEST(test_new_content_without_etag_clears_previous_validator);
+  RUN_TEST(test_etag_from_other_url_is_never_sent);
+  RUN_TEST(test_disk_list_without_active_index_is_reinstalled);
   RUN_TEST(test_rejects_non_https_and_empty_urls);
   RUN_TEST(test_manual_upload_install_and_rejection);
   RUN_TEST(test_boot_recovery_paths);

@@ -3,6 +3,7 @@
 #include <esp_task_wdt.h>
 #include <esp_timer.h>
 
+#include <cerrno>
 #include <cstring>
 #include <new>
 
@@ -38,6 +39,7 @@ constexpr int kTcpCore = 0;
 // blocked in select(), so dns_up (prio 8) and everything below it on core 1 starved
 // until a watchdog reset the board (audit 2026-11).
 constexpr int kMaxDatagramsPerWake = 16;
+constexpr int kMaxSubmissionsPerPoll = 4;
 // TCP abuse limits (one LAN client must not be able to starve everyone else):
 constexpr uint32_t kTcpWriteTimeoutMs = 500;   // per send(): a client that doesn't read is dropped
 constexpr uint32_t kTcpWriteBudgetMs = 1000;   // per reply: one that reads a trickle is too
@@ -55,8 +57,9 @@ bool isPrivateSource(const struct sockaddr_in& a) {
 
 void drainSocket(int fd) {
   uint8_t drain[16];
-  while (recv(fd, drain, sizeof(drain), MSG_DONTWAIT) > 0) {
-  }
+  // Wake sockets are only hints; the reply queues are drained regardless.
+  for (int i = 0; i < kMaxDatagramsPerWake; ++i)
+    if (recv(fd, drain, sizeof(drain), MSG_DONTWAIT) <= 0) break;
 }
 
 }  // namespace
@@ -145,6 +148,8 @@ bool DnsService::start() {
         listen(tcpListenFd_, 1) != 0 || !createWakePair(tcpWakeRxFd_, tcpWakeAddr_)) {
       log_.log(LogLevel::kWarn, kTag, "TCP/53 unavailable; UDP only");
       if (tcpListenFd_ >= 0) close(tcpListenFd_);
+      if (tcpWakeRxFd_ >= 0) close(tcpWakeRxFd_);
+      tcpWakeRxFd_ = -1;
       tcpListenFd_ = -1;
       cfg_.tcpEnabled = false;
     }
@@ -435,6 +440,7 @@ void DnsService::tcpAccept() {
 void DnsService::tcpRead(uint8_t i) {
   TcpConn& c = tcp_[i];
   const int n = recv(c.fd, c.rx + c.rxLen, sizeof(c.rx) - c.rxLen, MSG_DONTWAIT);
+  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
   if (n <= 0) {
     tcpClose(i);
     return;
@@ -486,7 +492,8 @@ void DnsService::tcpLoop() {
     int maxFd = tcpListenFd_ > tcpWakeRxFd_ ? tcpListenFd_ : tcpWakeRxFd_;
     const bool poolFull = tcpPending_ >= kTcpMaxInFlightTotal;
     for (uint8_t i = 0; i < cfg_.tcpMaxConns; i++)
-      if (tcp_[i].fd >= 0 && !poolFull && tcp_[i].inFlight < kTcpMaxInFlightPerConn) {
+      if (tcp_[i].fd >= 0 && !poolFull && tcp_[i].inFlight < kTcpMaxInFlightPerConn &&
+          tcp_[i].rxLen < sizeof(tcp_[i].rx)) {
         FD_SET(tcp_[i].fd, &rfds);
         if (tcp_[i].fd > maxFd) maxFd = tcp_[i].fd;
       }
@@ -511,9 +518,12 @@ void DnsService::tcpLoop() {
     for (uint8_t i = 0; i < cfg_.tcpMaxConns; i++)
       if (tcp_[i].fd >= 0 && tcp_[i].rxLen >= 2 && tcp_[i].inFlight < kTcpMaxInFlightPerConn)
         tcpProcessBuffered(i);
-    if (FD_ISSET(tcpListenFd_, &rfds)) tcpAccept();
     for (uint8_t i = 0; i < cfg_.tcpMaxConns; i++)
-      if (tcp_[i].fd >= 0 && FD_ISSET(tcp_[i].fd, &rfds)) tcpRead(i);
+      if (tcp_[i].fd >= 0 && FD_ISSET(tcp_[i].fd, &rfds) && tcpPending_ < kTcpMaxInFlightTotal &&
+          tcp_[i].inFlight < kTcpMaxInFlightPerConn && tcp_[i].rxLen < sizeof(tcp_[i].rx))
+        tcpRead(i);
+    // Finish the old ready set before accepting a new socket that may reuse an fd.
+    if (FD_ISSET(tcpListenFd_, &rfds)) tcpAccept();
 
     const uint64_t now = clock_.monotonicMs();
     for (uint8_t i = 0; i < cfg_.tcpMaxConns; i++) {
@@ -601,7 +611,9 @@ void DnsService::upstreamLoop() {
     }
     const bool busy = forwarder_->inFlight() > 0 || forwarder_->probing();
     TickType_t wait = busy ? 0 : pdMS_TO_TICKS(1000);
-    while (xQueueReceive(upQ_, &idx, wait) == pdTRUE) {
+    // A continuous stream of arrivals must not starve reads or deadline checks.
+    const uint64_t batchStart = clock_.monotonicMs();
+    for (int i = 0; i < kMaxSubmissionsPerPoll && xQueueReceive(upQ_, &idx, wait) == pdTRUE; ++i) {
       wait = 0;
       if (!forwarder_->submit(idx, pool_[idx].q)) onFailure(idx, pool_[idx].q);
       // Each submit() may block up to ForwarderConfig::maxBlockingMs (one connect to
@@ -610,6 +622,7 @@ void DnsService::upstreamLoop() {
       // the primary upstream was down (found on hardware, 2026-10-15).
       esp_task_wdt_reset();
       if (cfg_.liveness) cfg_.liveness->beat(cfg_.livenessId);
+      if (clock_.monotonicMs() - batchStart >= 20) break;
     }
     forwarder_->poll(forwarder_->inFlight() > 0 || forwarder_->probing() ? 10 : 0);
     esp_task_wdt_reset();

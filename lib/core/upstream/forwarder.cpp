@@ -221,12 +221,18 @@ bool Forwarder::submit(uint32_t token, const dns::Query& q) {
 void Forwarder::finishFailed(Slot& s) {
   const uint32_t token = s.token;
   const dns::Query q = s.q;
+  // HTTP/1.1 cannot reuse a stream with an abandoned response still pending.
+  if (!s.needsSend && s.upstream >= 0 && !transports_[s.upstream]->pipelined())
+    transports_[s.upstream]->close();
   s.used = false;
   sink_.onFailure(token, q);
 }
 
 void Forwarder::reroute(Slot& s) {
-  if (s.upstream >= 0) s.tried |= 1u << s.upstream;
+  if (s.upstream >= 0) {
+    if (!s.needsSend && !transports_[s.upstream]->pipelined()) transports_[s.upstream]->close();
+    s.tried |= 1u << s.upstream;
+  }
   s.upstream = -1;
   s.needsSend = true;
 }
@@ -234,6 +240,15 @@ void Forwarder::reroute(Slot& s) {
 void Forwarder::trySend(Slot& s) {
   while (s.used && s.needsSend) {
     const uint64_t now = clock_.monotonicMs();
+    // A previous connect (or waiting behind another query) may have consumed the
+    // whole deadline. Do not spend another blocking connect on an expired slot.
+    if (now >= s.deadlineMs) {
+      if (s.probe)
+        finishProbe(s, ProbeResult::kTimeout);
+      else
+        finishFailed(s);
+      return;
+    }
     if (s.upstream < 0) {
       s.upstream = selectUpstream(s, now);
       if (s.upstream < 0) {
@@ -277,13 +292,9 @@ void Forwarder::trySend(Slot& s) {
       return;
     }
     if (t->send(txBuf_, n) != IoStatus::kOk) {
-      t->close();
-      if (s.probe) {
-        finishProbe(s, ProbeResult::kSendFailed);
-        return;
-      }
-      recordFailure(u);
-      reroute(s);
+      // Closing a pipelined connection loses every outstanding reply, not just
+      // the query whose send failed. Reroute all of them without recursion.
+      failTransport(u, ProbeResult::kSendFailed);
       continue;
     }
     const uint64_t sent = clock_.monotonicMs();
@@ -295,7 +306,7 @@ void Forwarder::trySend(Slot& s) {
   }
 }
 
-void Forwarder::failTransport(int u) {
+void Forwarder::failTransport(int u, ProbeResult probeResult) {
   transports_[u]->close();
   // A probe alone on the connection doesn't count against its health.
   bool clientQueries = false;
@@ -308,17 +319,14 @@ void Forwarder::failTransport(int u) {
   for (Slot& s : slots_) {
     if (!s.used || s.upstream != u) continue;
     if (s.probe)
-      finishProbe(s, ProbeResult::kClosed);
+      finishProbe(s, probeResult);
     else
       reroute(s);
   }
-  for (Slot& s : slots_)
-    if (s.used && s.needsSend) trySend(s);
 }
 
 void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
   if (len < dns::kHeaderSize) return;
-  lastReplyMs_[u] = clock_.monotonicMs();
   const uint16_t id = static_cast<uint16_t>((msg[0] << 8) | msg[1]);
   Slot* match = nullptr;
   for (Slot& s : slots_) {
@@ -340,6 +348,8 @@ void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
     ok = stripped != 0 && dns::inspectResponse(msg, stripped, info);
     len = stripped;
   }
+  // An unmatched or malformed packet is not evidence that the upstream is healthy.
+  if (ok) lastReplyMs_[u] = clock_.monotonicMs();
   if (match->probe) {
     const uint32_t latency = static_cast<uint32_t>(clock_.monotonicMs() - match->sentMs);
     if (!ok) {
@@ -377,13 +387,13 @@ void Forwarder::handleTooBig(int u, const uint8_t* msg, size_t len) {
   // The upstream answered (so it is alive), but the answer exceeds kMaxAnswer: no other
   // upstream will do better, so that one client gets SERVFAIL now instead of at the
   // deadline, and nobody is blamed (audit 2026-11).
-  lastReplyMs_[u] = clock_.monotonicMs();
-  lastActivityMs_[u] = lastReplyMs_[u];
   const bool haveId = len >= 2;
   const uint16_t id = haveId ? static_cast<uint16_t>((msg[0] << 8) | msg[1]) : 0;
   for (Slot& s : slots_) {
     if (!s.used || s.needsSend || s.upstream != u) continue;
     if (haveId ? s.wireId != id : transports_[u]->pipelined()) continue;  // no ID: only one in flight
+    lastReplyMs_[u] = clock_.monotonicMs();
+    lastActivityMs_[u] = lastReplyMs_[u];
     // DEBUG: some names always do this (big TXT sets): one line per lookup at INFO
     // filled the log and each UART line blocks this task ~9 ms (seen on the board).
     log_.log(LogLevel::kDebug, kTag, "%s: answer for %s larger than %u bytes, answering SERVFAIL",
@@ -477,6 +487,8 @@ void Forwarder::poll(uint32_t waitMs) {
         log_.log(LogLevel::kInfo, kTag, "%s: connection %s with queries in flight", transports_[i]->name(),
                  st == IoStatus::kClosed ? "closed" : "failed");
         failTransport(u);
+        for (Slot& s : slots_)
+          if (s.used && s.needsSend) trySend(s);
       }
       break;
     }
@@ -550,6 +562,7 @@ void Forwarder::driveProbe() {
 
 void Forwarder::finishProbe(Slot& s, ProbeResult r, int32_t tlsError, uint32_t latencyMs, uint8_t rcode) {
   const int u = s.upstream;
+  if (r != ProbeResult::kOk && !s.needsSend && !transports_[u]->pipelined()) transports_[u]->close();
   s.used = false;
   probe_[u] = ProbeStatus{r, latencyMs, rcode, tlsError};
   if (probeNext_ >= count_) probeActive_ = false;  // that was the last one

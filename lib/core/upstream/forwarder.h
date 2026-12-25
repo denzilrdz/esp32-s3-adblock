@@ -180,7 +180,7 @@ class Forwarder {
   void trySend(Slot& s);
   void handleReply(int u, uint8_t* msg, size_t len);
   void handleTooBig(int u, const uint8_t* msg, size_t len);
-  void failTransport(int u);
+  void failTransport(int u, ProbeResult probeResult = ProbeResult::kClosed);
   void reroute(Slot& s);
   void finishFailed(Slot& s);
   void recordSuccess(int u, uint32_t latencyMs);

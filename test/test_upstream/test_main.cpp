@@ -559,6 +559,51 @@ static void test_malformed_reply_counts_as_failure_and_reroutes() {
   TEST_ASSERT_EQUAL(1, logger.count(hal::LogLevel::kWarn, "malformed reply"));
 }
 
+static void test_failed_send_reroutes_other_pipelined_queries() {
+  dot1->holdReplies = true;
+  fwd->submit(1, query("first.example"));
+  dot1->mode = FakeTransport::Mode::kFailSend;
+  fwd->submit(2, query("second.example"));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results[0].ok);
+  TEST_ASSERT_TRUE(sink.results[1].ok);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+  TEST_ASSERT_EQUAL(2, dot2->sent.size());
+}
+
+static void test_abandoned_doh_request_closes_stream() {
+  upstream::ForwarderConfig cfg;
+  cfg.allowPlainFallback = false;
+  upstream::ITransport* chain[] = {doh.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 1, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  fwd->submit(1, query("timeout.example"));
+  fakeClock.advanceMs(cfg.totalDeadlineMs + 1);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+  TEST_ASSERT_FALSE(doh->connected());
+  doh->mode = FakeTransport::Mode::kAnswer;
+  fwd->submit(2, query("next.example"));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results[1].ok);
+  TEST_ASSERT_EQUAL(2, doh->connects);
+}
+
+static void test_unmatched_reply_is_not_health_evidence() {
+  dot1->mode = FakeTransport::Mode::kSilent;
+  fwd->submit(1, query("silence.example"));
+  fakeClock.advanceMs(1000);
+  dot1->inbox.push_back(
+      ResponseBuilder(0x1234, "unrelated.example", dns::kTypeA, 0x8180).answerA(60, 10, 0, 0, 1).build());
+  fakeClock.advanceMs(300);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+  TEST_ASSERT_EQUAL(1, dot2->sent.size());
+}
+
 static void test_idle_connections_are_closed_before_the_server_does() {
   fwd->submit(1, query("a.example"));
   fwd->poll(0);
@@ -606,10 +651,10 @@ static void test_slow_failing_connects_respect_the_blocking_budget() {
   TEST_ASSERT_TRUE(fakeClock.monotonicMs() - t0 <= 4000);
   t0 = fakeClock.monotonicMs();
   fwd->poll(0);
-  TEST_ASSERT_EQUAL(1, dot2->connects);
+  TEST_ASSERT_EQUAL(0, dot2->connects);  // the first attempt used up the query deadline
   TEST_ASSERT_EQUAL(0, doh->connects);
   TEST_ASSERT_TRUE(fakeClock.monotonicMs() - t0 <= 4000);
-  // 6 s have passed: well beyond the 2.5 s deadline, so the client got SERVFAIL.
+  // The client gets SERVFAIL without wasting another 3 s connecting.
   TEST_ASSERT_EQUAL(1, sink.results.size());
   TEST_ASSERT_FALSE(sink.results[0].ok);
 }
@@ -1333,6 +1378,9 @@ int main(int, char**) {
   RUN_TEST(test_table_full_rejects_submit);
   RUN_TEST(test_closed_connection_reroutes_in_flight_queries);
   RUN_TEST(test_malformed_reply_counts_as_failure_and_reroutes);
+  RUN_TEST(test_failed_send_reroutes_other_pipelined_queries);
+  RUN_TEST(test_abandoned_doh_request_closes_stream);
+  RUN_TEST(test_unmatched_reply_is_not_health_evidence);
   RUN_TEST(test_idle_connections_are_closed_before_the_server_does);
   RUN_TEST(test_reply_flood_cannot_trap_poll);
   RUN_TEST(test_slow_failing_connects_respect_the_blocking_budget);

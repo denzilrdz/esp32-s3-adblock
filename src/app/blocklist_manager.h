@@ -69,9 +69,10 @@ class BlocklistManager final : public update::IListInstaller {
   // IListInstaller
   void prepareSwap() override;
   bool install(const char* path, const blocklist::Header& header) override;
+  bool matchesActiveList(uint32_t crc) override;
 
   update::UpdateReport installUpload(const char* path);
-  void requestUpdate() { scheduler_.requestNow(); }
+  void requestUpdate() { updateRequested_.store(true); }
   bool setUrl(const String& url);  // "" = the built-in default list
   static const char* defaultUrl();
   void setTime(uint8_t hour, uint8_t minute);
@@ -91,7 +92,8 @@ class BlocklistManager final : public update::IListInstaller {
   void loadRules();
   bool saveRules(bool allow);
   void rebuildSets();
-  void record(const update::UpdateReport& r);
+  void record(const update::UpdateReport& r);  // caller holds stateMutex_
+  void publish(std::unique_ptr<blocklist::IIndex> index, bool inMemory, int64_t buildTime, uint32_t crc);
   static bool normalise(const String& in, String& out);
 
   hal::IFileSystem& fs_;
@@ -104,12 +106,16 @@ class BlocklistManager final : public update::IListInstaller {
   blocklist::Matcher matcher_;
   sched::DailyScheduler scheduler_;
   update::BlocklistUpdater updater_;
+  // Live index metadata and scheduler state are protected by stateMutex_.
   bool inMemory_ = false;
-  bool fileBacked_ = false;
+  bool fileBacked_ = false;  // updateMutex_ (or boot before tasks start)
   int64_t buildTime_ = 0;
+  uint32_t activeCrc_ = 0;
+  uint32_t urlRevision_ = 0;
+  std::atomic<bool> updateRequested_{false};
 
   platform::Mutex updateMutex_;  // one update/upload at a time
-  platform::Mutex stateMutex_;   // rules + status
+  platform::Mutex stateMutex_;   // rules + status + scheduler
   std::vector<String> block_, allow_;
   String url_;
   uint8_t hour_ = 2, minute_ = 0;

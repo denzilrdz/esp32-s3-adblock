@@ -199,14 +199,19 @@ void startTimeSync() {
 
 // The device's own lookups (blocklist host, NTP pool) go through our own DNS service
 // on 127.0.0.1, so they are encrypted too. DHCP renewals overwrite the resolver, so
-// this is re-applied periodically.
+// this is re-applied on GOT_IP and periodically (some renewals emit no event).
+std::atomic<bool> gSelfResolverReady{false};
 void pointResolverToSelf() {
   esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-  if (!nif) return;
+  if (!nif || !gSelfResolverReady.load()) return;
   esp_netif_dns_info_t dns = {};
   dns.ip.type = ESP_IPADDR_TYPE_V4;
   dns.ip.u_addr.ip4.addr = ESP_IP4TOADDR(127, 0, 0, 1);
+  // DHCP can also supply a backup resolver. Keep all device-originated DNS on
+  // the local forwarder, including its configured encrypted/plain policy.
   esp_netif_set_dns_info(nif, ESP_NETIF_DNS_MAIN, &dns);
+  esp_netif_set_dns_info(nif, ESP_NETIF_DNS_BACKUP, &dns);
+  esp_netif_set_dns_info(nif, ESP_NETIF_DNS_FALLBACK, &dns);
 }
 
 // Upstream chain from the settings (ARCHITECTURE.md §7.1): DoT, then DoH, then plain.
@@ -395,10 +400,10 @@ void disarmBootRollbackGuard() {
 // Wi-Fi events, recorded by the Arduino event task and reported by superviseWifi().
 // Reasons 8 (ASSOC_LEAVE) and 36 (STA_LEAVING) come from our own or the core's
 // disconnect before a retry, so they don't hide the router's reason.
-volatile uint16_t gWifiReason = 0;
-volatile uint32_t gWifiDisconnects = 0;
-std::atomic<uint32_t> gWifiGotIp{0};    // GOT_IP events: the first is the boot connect
-volatile bool gWifiAssociated = false;  // joined the access point, with or without an IP
+std::atomic<uint16_t> gWifiReason{0};
+std::atomic<uint32_t> gWifiDisconnects{0};
+std::atomic<bool> gWifiHasIp{true};       // watchWifiEvents() starts after the boot join
+std::atomic<bool> gWifiAssociated{true};  // joined the access point, with or without an IP
 util::WifiSupervisor gWifiSup;
 
 const char* wifiReasonName(uint16_t r) {
@@ -423,7 +428,8 @@ void watchWifiEvents() {
         const uint16_t r = info.wifi_sta_disconnected.reason;
         if (r != WIFI_REASON_ASSOC_LEAVE && r != WIFI_REASON_STA_LEAVING) gWifiReason = r;
         gWifiAssociated = false;
-        gWifiDisconnects = gWifiDisconnects + 1;
+        gWifiHasIp.store(false);
+        gWifiDisconnects.fetch_add(1);
         gLog.log(hal::LogLevel::kDebug, "wifi", "event: disconnected, reason %u %s, rssi %d", r,
                  wifiReasonName(r), info.wifi_sta_disconnected.rssi);
       },
@@ -439,29 +445,34 @@ void watchWifiEvents() {
       ARDUINO_EVENT_WIFI_STA_CONNECTED);
   WiFi.onEvent(
       [](arduino_event_id_t, arduino_event_info_t) {
-        // watchWifiEvents() runs after the boot connect: every GOT_IP here is a reconnect.
-        gHealth.wifiReconnects.store(gWifiGotIp.fetch_add(1) + 1);
+        // A DHCP renewal with no preceding loss is not a reconnect.
+        gWifiAssociated.store(true);
+        if (!gWifiHasIp.exchange(true)) gHealth.wifiReconnects.fetch_add(1);
+        pointResolverToSelf();
         gLog.log(hal::LogLevel::kDebug, "wifi", "event: got IP");
       },
       ARDUINO_EVENT_WIFI_STA_GOT_IP);
-  WiFi.onEvent([](arduino_event_id_t,
-                  arduino_event_info_t) { gLog.log(hal::LogLevel::kDebug, "wifi", "event: lost IP"); },
-               ARDUINO_EVENT_WIFI_STA_LOST_IP);
+  WiFi.onEvent(
+      [](arduino_event_id_t, arduino_event_info_t) {
+        gWifiHasIp.store(false);
+        gLog.log(hal::LogLevel::kDebug, "wifi", "event: lost IP");
+      },
+      ARDUINO_EVENT_WIFI_STA_LOST_IP);
 }
 
 // Arduino's auto-reconnect stops for good on some reasons, so we retry ourselves
 // (util::WifiSupervisor: 10 s, 20 s, then every 30 s) and reboot after 10 minutes down
 // (a never-configured device still gets the setup portal).
 void superviseWifi() {
-  const util::WifiStep st = gWifiSup.tick(WiFi.status() == WL_CONNECTED, gWifiAssociated, millis());
+  const util::WifiStep st = gWifiSup.tick(WiFi.status() == WL_CONNECTED, gWifiAssociated.load(), millis());
+  const uint16_t reason = gWifiReason.load();
   static bool heldLogged = false;
   if (st.heldForDhcp && !heldLogged) {
     gLog.log(hal::LogLevel::kInfo, "wifi", "joined, waiting for an address (DHCP) before retrying");
   }
   heldLogged = st.heldForDhcp;
   if (st.wentDown) {
-    gLog.log(hal::LogLevel::kWarn, "wifi", "disconnected (reason %u %s)", gWifiReason,
-             wifiReasonName(gWifiReason));
+    gLog.log(hal::LogLevel::kWarn, "wifi", "disconnected (reason %u %s)", reason, wifiReasonName(reason));
   } else if (st.cameBack) {
     gLog.log(hal::LogLevel::kInfo, "wifi", "reconnected after %lu s (%lu retries, rssi %d)",
              static_cast<unsigned long>(st.downMs / 1000), static_cast<unsigned long>(st.attempt),
@@ -470,14 +481,14 @@ void superviseWifi() {
   if (st.action == util::WifiAction::kReconnect) {
     gLog.log(hal::LogLevel::kInfo, "wifi",
              "still down after %lu s (last reason %u %s, %lu events): retry %lu",
-             static_cast<unsigned long>(st.downMs / 1000), gWifiReason, wifiReasonName(gWifiReason),
-             static_cast<unsigned long>(gWifiDisconnects), static_cast<unsigned long>(st.attempt));
+             static_cast<unsigned long>(st.downMs / 1000), reason, wifiReasonName(reason),
+             static_cast<unsigned long>(gWifiDisconnects.load()), static_cast<unsigned long>(st.attempt));
     esp_wifi_disconnect();  // stops a stuck attempt; a no-op when idle
     const esp_err_t err = esp_wifi_connect();
     if (err != ESP_OK) gLog.log(hal::LogLevel::kWarn, "wifi", "esp_wifi_connect: %s", esp_err_to_name(err));
   } else if (st.action == util::WifiAction::kReboot) {
-    gLog.log(hal::LogLevel::kError, "wifi", "down for 10 min (last reason %u %s): rebooting", gWifiReason,
-             wifiReasonName(gWifiReason));
+    gLog.log(hal::LogLevel::kError, "wifi", "down for 10 min (last reason %u %s): rebooting", reason,
+             wifiReasonName(reason));
     delay(200);
     platform::restart("Wi-Fi down for 10 min");
   }
@@ -636,8 +647,9 @@ void setup() {
   if (MDNS.begin(gHostname)) MDNS.addService("http", "tcp", 80);
 
   startDnsService();
-  startTimeSync();
+  gSelfResolverReady.store(gDns && gDns->running());
   pointResolverToSelf();
+  startTimeSync();
 
   web::DashboardContext ctx;
   ctx.server = &gServer;

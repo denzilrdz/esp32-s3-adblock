@@ -341,6 +341,16 @@ static void test_wifi_supervisor_dhcp_grace_restarts_with_each_association() {
   TEST_ASSERT_EQUAL(retry, static_cast<int>(st.action));
 }
 
+static void test_wifi_supervisor_ip_loss_without_disassociation_gets_dhcp_grace() {
+  util::WifiSupervisor sup;
+  sup.tick(true, true, 0);
+  TEST_ASSERT_TRUE(sup.tick(false, true, 100000).wentDown);
+  TEST_ASSERT_TRUE(sup.tick(false, true, 110000).heldForDhcp);
+  TEST_ASSERT_TRUE(sup.tick(false, true, 129000).heldForDhcp);
+  TEST_ASSERT_EQUAL(static_cast<int>(util::WifiAction::kReconnect),
+                    static_cast<int>(sup.tick(false, true, 130000).action));
+}
+
 static void test_wifi_supervisor_dhcp_hold_never_blocks_the_reboot() {
   util::WifiSupervisor sup;
   sup.tick(false, false, 0);
@@ -649,6 +659,7 @@ int main(int, char**) {
   RUN_TEST(test_wifi_supervisor_reboots_after_10_min_across_millis_wrap);
   RUN_TEST(test_wifi_supervisor_waits_for_dhcp_before_retrying);
   RUN_TEST(test_wifi_supervisor_dhcp_grace_restarts_with_each_association);
+  RUN_TEST(test_wifi_supervisor_ip_loss_without_disassociation_gets_dhcp_grace);
   RUN_TEST(test_wifi_supervisor_dhcp_hold_never_blocks_the_reboot);
   return UNITY_END();
 }
