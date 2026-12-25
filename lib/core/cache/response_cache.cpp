@@ -12,6 +12,14 @@ size_t alignUp(size_t n) {
   return (n + 7) & ~static_cast<size_t>(7);
 }
 
+// Compare the complete question using only the contiguous bytes available.
+bool matchesQuestion(const uint8_t* data, size_t len, const dns::Query& q) {
+  const size_t nameEnd = dns::skipName(data, len, dns::kHeaderSize);
+  if (nameEnd == 0 || nameEnd > len || len - nameEnd < 4) return false;
+  if (!dns::nameEquals(data, len, dns::kHeaderSize, q.qnameWire, q.qnameWireLen)) return false;
+  return util::readU16Be(data + nameEnd) == q.qtype && util::readU16Be(data + nameEnd + 2) == q.qclass;
+}
+
 }  // namespace
 
 uint32_t ResponseCache::bucketCountFor(uint32_t maxEntries) {
@@ -20,24 +28,38 @@ uint32_t ResponseCache::bucketCountFor(uint32_t maxEntries) {
   return n;
 }
 
+bool ResponseCache::supported(const CacheConfig& cfg) {
+  return cfg.maxEntries <= kNone && cfg.arenaBytes / kBlockSize <= kNone;
+}
+
 size_t ResponseCache::requiredBytes(const CacheConfig& cfg) {
+  if (!supported(cfg)) return 0;
   const size_t blocks = cfg.arenaBytes / kBlockSize;
-  return alignUp(sizeof(Entry) * cfg.maxEntries) +
-         alignUp(sizeof(uint32_t) * bucketCountFor(cfg.maxEntries)) + alignUp(sizeof(uint32_t) * blocks) +
-         blocks * kBlockSize;
+  return alignUp(sizeof(Entry) * cfg.maxEntries) + alignUp(sizeof(Index) * bucketCountFor(cfg.maxEntries)) +
+         alignUp(sizeof(Index) * blocks) + blocks * kBlockSize;
 }
 
 ResponseCache::ResponseCache(const CacheConfig& cfg, void* memory, const hal::IClock& clock)
     : cfg_(cfg), clock_(clock) {
+  if (!supported(cfg) || !memory) {
+    // Invalid configurations cannot be represented by the compact indices.
+    // Leave an empty cache that always misses, without touching caller memory.
+    cfg_.maxEntries = 0;
+    bucketCount_ = blockCount_ = 0;
+    entries_ = nullptr;
+    buckets_ = blockNext_ = nullptr;
+    blocks_ = nullptr;
+    return;
+  }
   auto* p = static_cast<uint8_t*>(memory);
   bucketCount_ = bucketCountFor(cfg.maxEntries);
   blockCount_ = static_cast<uint32_t>(cfg.arenaBytes / kBlockSize);
   entries_ = reinterpret_cast<Entry*>(p);
   p += alignUp(sizeof(Entry) * cfg.maxEntries);
-  buckets_ = reinterpret_cast<uint32_t*>(p);
-  p += alignUp(sizeof(uint32_t) * bucketCount_);
-  blockNext_ = reinterpret_cast<uint32_t*>(p);
-  p += alignUp(sizeof(uint32_t) * blockCount_);
+  buckets_ = reinterpret_cast<Index*>(p);
+  p += alignUp(sizeof(Index) * bucketCount_);
+  blockNext_ = reinterpret_cast<Index*>(p);
+  p += alignUp(sizeof(Index) * blockCount_);
   blocks_ = p;
   clear();
 }
@@ -73,20 +95,28 @@ uint32_t ResponseCache::keyHash(const dns::Query& q) {
 }
 
 bool ResponseCache::keyMatches(const Entry& e, const dns::Query& q) const {
-  if ((e.dnssecOk != 0) != q.edns.dnssecOk) return false;
-  // The key is the stored answer's own question section (always in the first block(s)).
+  if ((e.dnssecOk != 0) != q.edns.dnssecOk || e.firstBlock == kNone) return false;
+  // Most DNS questions (even in large answers) fit in the first payload block.
+  // Read it in place instead of copying up to 271 bytes before the actual hit.
+  const uint8_t* first = blocks_ + static_cast<size_t>(e.firstBlock) * kBlockSize;
+  const size_t firstLen = e.len < kBlockSize ? e.len : kBlockSize;
+  if (matchesQuestion(first, firstLen, q)) return true;
+  if (firstLen == e.len) return false;
+  // A long question or compression pointer may require later blocks. Preserve the
+  // existing bounded comparison, including the complete name, type, class and DO.
+  return keyMatchesSpanning(e, q);
+}
+
+bool ResponseCache::keyMatchesSpanning(const Entry& e, const dns::Query& q) const {
   uint8_t head[dns::kHeaderSize + dns::kMaxNameWire + 4];
-  size_t n = e.len < sizeof(head) ? e.len : sizeof(head);
+  const size_t n = e.len < sizeof(head) ? e.len : sizeof(head);
   size_t copied = 0;
   for (uint32_t b = e.firstBlock; b != kNone && copied < n; b = blockNext_[b]) {
-    size_t chunk = n - copied < kBlockSize ? n - copied : kBlockSize;
+    const size_t chunk = n - copied < kBlockSize ? n - copied : kBlockSize;
     memcpy(head + copied, blocks_ + static_cast<size_t>(b) * kBlockSize, chunk);
     copied += chunk;
   }
-  const size_t nameEnd = dns::skipName(head, n, dns::kHeaderSize);
-  if (nameEnd == 0 || nameEnd > n || n - nameEnd < 4) return false;  // overflow-safe
-  if (!dns::nameEquals(head, n, dns::kHeaderSize, q.qnameWire, q.qnameWireLen)) return false;
-  return util::readU16Be(head + nameEnd) == q.qtype && util::readU16Be(head + nameEnd + 2) == q.qclass;
+  return matchesQuestion(head, copied, q);
 }
 
 uint32_t ResponseCache::find(const dns::Query& q, uint32_t hash) const {
@@ -120,7 +150,7 @@ void ResponseCache::lruPushFront(uint32_t idx) {
 void ResponseCache::remove(uint32_t idx) {
   Entry& e = entries_[idx];
   // Unlink from its bucket chain.
-  uint32_t* link = &buckets_[e.hash & (bucketCount_ - 1)];
+  Index* link = &buckets_[e.hash & (bucketCount_ - 1)];
   while (*link != kNone && *link != idx) link = &entries_[*link].bucketNext;
   if (*link == idx) *link = e.bucketNext;
   lruUnlink(idx);
@@ -167,8 +197,9 @@ uint32_t ResponseCache::ttlFor(const dns::ResponseInfo& info, bool& cacheable) c
 }
 
 bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t len,
-                           const dns::ResponseInfo& info) {
-  if (!q.hasQuestion || len < dns::kHeaderSize || len > cfg_.maxPayload || info.hasOpt) return false;
+                           const dns::ResponseInfo& info, const KeyHash* key) {
+  if (!q.hasQuestion || len < dns::kHeaderSize || len > cfg_.maxPayload || len > UINT16_MAX || info.hasOpt)
+    return false;
   // CD=1 (checking disabled): the upstream didn't validate, so this may be data a
   // validating resolver refuses. Never serve it to other clients (RFC 6840 §5.9).
   if (q.cd()) return false;
@@ -181,7 +212,7 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
   const uint32_t need = blocksFor(len);
   if (need > blockCount_ || cfg_.maxEntries == 0) return false;
 
-  const uint32_t hash = keyHash(q);
+  const uint32_t hash = key && key->valid_ ? key->value_ : keyHash(q);
   const uint32_t existing = find(q, hash);
   if (existing != kNone) remove(existing);
   while (freeEntry_ == kNone || stats_.freeBlocks < need)
@@ -216,7 +247,6 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
   e.firstBlock = first;
   e.len = static_cast<uint16_t>(len);
   e.dnssecOk = q.edns.dnssecOk ? 1 : 0;
-  e.used = 1;
   e.bucketNext = buckets_[hash & (bucketCount_ - 1)];
   buckets_[hash & (bucketCount_ - 1)] = idx;
   e.lruPrev = e.lruNext = kNone;
@@ -235,9 +265,15 @@ void ResponseCache::copyOut(const Entry& e, uint8_t* out) const {
   }
 }
 
-size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap) {
-  if (!q.hasQuestion) return 0;
-  const uint32_t idx = find(q, keyHash(q));
+size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyHash* key) {
+  if (key) *key = KeyHash{};
+  if (!q.hasQuestion || !bucketCount_) return 0;
+  const uint32_t hash = keyHash(q);
+  if (key) {
+    key->value_ = hash;
+    key->valid_ = true;
+  }
+  const uint32_t idx = find(q, hash);
   if (idx == kNone) {
     stats_.misses++;
     return 0;
@@ -256,8 +292,12 @@ size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap) {
     stats_.misses++;
     return 0;
   }
-  lruUnlink(idx);
-  lruPushFront(idx);
+  // The most recently used entry is already at the front. Avoid touching the
+  // PSRAM links on consecutive requests for the same name.
+  if (idx != lruHead_) {
+    lruUnlink(idx);
+    lruPushFront(idx);
+  }
   stats_.hits++;
   return e.len;
 }

@@ -38,47 +38,65 @@ class ResponseCache {
  public:
   static constexpr size_t kBlockSize = 128;
 
-  // Bytes of memory the constructor needs for this config (8-byte aligned region).
+  // Bytes of memory the constructor needs (8-byte aligned region), or zero if the
+  // entry or payload block count exceeds 65,535. Such a cache is disabled.
   static size_t requiredBytes(const CacheConfig& cfg);
 
   ResponseCache(const CacheConfig& cfg, void* memory, const hal::IClock& clock);
   ResponseCache(const ResponseCache&) = delete;
   ResponseCache& operator=(const ResponseCache&) = delete;
 
+  // Opaque hash from a lookup, carried with that exact query until insertion.
+  // A default/invalid hash falls back to computing the key normally.
+  class KeyHash {
+   public:
+    KeyHash() = default;
+
+   private:
+    friend class ResponseCache;
+    uint32_t value_ = 0;
+    bool valid_ = false;
+  };
+
   // Stores an upstream answer for `q`. `answer` must already have its OPT stripped and
   // `info` must come from dns::inspectResponse on it. Returns false if the answer is
   // not cacheable (SERVFAIL, TC, TTL 0, too big) or memory could not be freed.
-  bool insert(const dns::Query& q, const uint8_t* answer, size_t len, const dns::ResponseInfo& info);
+  bool insert(const dns::Query& q, const uint8_t* answer, size_t len, const dns::ResponseInfo& info,
+              const KeyHash* key = nullptr);
 
   // On a hit, copies the answer into `out` with every TTL reduced by its age and
   // returns its length. Returns 0 on a miss (expired entries are dropped).
-  size_t lookup(const dns::Query& q, uint8_t* out, size_t cap);
+  // If supplied, key receives the hash for this lookup (even on a miss).
+  size_t lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyHash* key = nullptr);
 
   void clear();
   CacheStats stats() const;
 
  private:
-  static constexpr uint32_t kNone = 0xFFFFFFFFu;
+  using Index = uint16_t;
+  static constexpr Index kNone = 0xFFFFu;
 
   struct Entry {
     uint64_t insertedMs;
     uint64_t expiresMs;
     uint32_t hash;
-    uint32_t bucketNext;  // also the free-list link
-    uint32_t lruPrev;
-    uint32_t lruNext;
-    uint32_t firstBlock;
+    Index bucketNext;  // also the free-list link
+    Index lruPrev;
+    Index lruNext;
+    Index firstBlock;
     uint16_t len;
     uint8_t dnssecOk;
-    uint8_t used;
   };
 
+  static_assert(sizeof(Entry) == 32, "cache entries must stay compact");
+  static bool supported(const CacheConfig& cfg);
   static uint32_t keyHash(const dns::Query& q);
   static uint32_t bucketCountFor(uint32_t maxEntries);
   uint32_t blocksFor(size_t len) const { return static_cast<uint32_t>((len + kBlockSize - 1) / kBlockSize); }
 
   uint32_t find(const dns::Query& q, uint32_t hash) const;
   bool keyMatches(const Entry& e, const dns::Query& q) const;
+  bool keyMatchesSpanning(const Entry& e, const dns::Query& q) const;
   void copyOut(const Entry& e, uint8_t* out) const;
   void remove(uint32_t idx);
   void lruUnlink(uint32_t idx);
@@ -89,15 +107,15 @@ class ResponseCache {
   CacheConfig cfg_;
   const hal::IClock& clock_;
   Entry* entries_;
-  uint32_t* buckets_;
-  uint32_t* blockNext_;
+  Index* buckets_;
+  Index* blockNext_;
   uint8_t* blocks_;
   uint32_t bucketCount_;
   uint32_t blockCount_;
-  uint32_t freeEntry_ = kNone;
-  uint32_t freeBlock_ = kNone;
-  uint32_t lruHead_ = kNone;
-  uint32_t lruTail_ = kNone;
+  Index freeEntry_ = kNone;
+  Index freeBlock_ = kNone;
+  Index lruHead_ = kNone;
+  Index lruTail_ = kNone;
   CacheStats stats_;
 };
 

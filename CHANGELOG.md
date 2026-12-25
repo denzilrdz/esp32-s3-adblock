@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Poll dashboard statistics every ten seconds while visible and every minute in background
+  tabs, and avoid overlapping refreshes. Visible upstream tests refresh every second.
+- Build dashboard JSON directly into a growing buffer, avoiding temporary strings and
+  rejecting incomplete responses if memory runs out.
+- Use a smaller dashboard response for live statistics, refreshing rules and other
+  settings on demand and once a minute. Keep the full stats API for existing clients,
+  and expose a settings-only endpoint for consumers that do not need live counters.
+- Use compact 16-bit DNS cache links, saving 192 KiB of PSRAM at the default capacity
+  without reducing space for cached responses.
+- Reuse domain and parent-domain hashes across the custom rules and main blocklist,
+  preserving allowlist precedence.
+- Carry the DNS cache key hash with each pending upstream query so inserting its
+  authenticated answer does not hash the question again.
+- Compare cached questions directly in the first payload block when possible and
+  avoid relinking the most recently used entry on repeated hits.
+
+### Fixed
+
+- Keep unsaved dashboard settings when a session expires and the user logs in again.
+
 ## [0.9.0] - 2026-12-24
 
 Each blocker can have its own name, so several can run on one network. Update from the

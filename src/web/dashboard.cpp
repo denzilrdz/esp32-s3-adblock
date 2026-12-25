@@ -14,6 +14,7 @@
 #include "platform/restart_info.h"
 #include "platform/watchdog.h"
 #include "util/civil_time.h"
+#include "util/compact_json.h"
 #include "util/send_deadline.h"
 #include "web/bounded_route.h"
 #include "web/page.h"
@@ -53,34 +54,55 @@ String pageCsp() {
   return csp;
 }
 
-String jsonEscape(const String& s) {
-  String o;
-  o.reserve(s.length() + 2);
-  for (char c : s) {
-    switch (c) {
-      case '"': o += "\\\""; break;
-      case '\\': o += "\\\\"; break;
-      case '\n': o += "\\n"; break;
-      case '\r': o += "\\r"; break;
-      case '\t': o += "\\t"; break;
-      default:
-        if (static_cast<uint8_t>(c) < 0x20) {
-          char buf[8];
-          snprintf(buf, sizeof(buf), "\\u%04x", c);
-          o += buf;
-        } else {
-          o += c;
-        }
-    }
-  }
-  return o;
+util::JsonQuoted q(const char* s) {
+  return {s, strlen(s)};
 }
 
-String q(const String& s) {
-  return "\"" + jsonEscape(s) + "\"";
+util::JsonQuoted q(const String& s) {
+  return {s.c_str() ? s.c_str() : "", s.length()};
 }
 const char* b(bool v) {
   return v ? "true" : "false";
+}
+
+using DashboardJson = util::CompactJson<String>;
+
+// These fields are unchanged during routine stats polling. Share the serializers
+// so the settings-only and legacy combined views cannot drift.
+void writeRestart(DashboardJson& j, const diag::RestartInfo* restart) {
+  if (restart) {
+    const diag::RestartInfo& r = *restart;
+    char why[160];
+    diag::describe(r, why, sizeof(why));
+    j << ",\"restart\":{\"cause\":" << q(diag::resetCauseName(r.cause)) << ",\"summary\":" << q(why)
+      << ",\"crash\":";
+    if (r.crash.present) {
+      char bt[200];
+      diag::formatBacktrace(r.crash, bt, sizeof(bt));
+      j << "{\"thisBoot\":" << b(r.crashThisBoot()) << ",\"task\":" << q(r.crash.task)
+        << ",\"reason\":" << q(r.crash.reason) << ",\"backtrace\":" << q(bt)
+        << ",\"corrupted\":" << b(r.crash.corrupted) << ",\"elf\":" << q(r.crash.elfSha) << "}";
+    } else {
+      j << "null";
+    }
+    j << "}";
+  }
+}
+
+void writeBlocklistSettings(DashboardJson& j, const app::BlocklistStatus& bl) {
+  char hhmm[8];
+  snprintf(hhmm, sizeof(hhmm), "%02u:%02u", bl.hour, bl.minute);
+  j << "\"url\":" << q(bl.url) << ",\"time\":" << q(hhmm);
+}
+
+void writeRules(DashboardJson& j, app::BlocklistManager& blocklist) {
+  j << ",\"rules\":{\"block\":[";
+  const auto block = blocklist.rules(false);
+  for (size_t i = 0; i < block.size(); i++) j << (i ? "," : "") << q(block[i]);
+  j << "],\"allow\":[";
+  const auto allow = blocklist.rules(true);
+  for (size_t i = 0; i < allow.size(); i++) j << (i ? "," : "") << q(allow[i]);
+  j << "]}";
 }
 
 String macString(const uint8_t* m) {
@@ -240,6 +262,7 @@ void Dashboard::begin() {
     sendBody(kPage, sizeof(kPage) - 1, "text/html", true);
   });
   route("/api/stats", HTTP_GET, [this]() { handleStats(); });
+  route("/api/stats/settings", HTTP_GET, [this]() { handleStatsSettings(); });
   route("/api/health", HTTP_ANY, [this]() { handleHealth(); });  // public, GET only
   route("/api/config", HTTP_GET, [this]() { handleGetConfig(); });
   route("/api/config", HTTP_POST, [this]() { handleSetConfig(); });
@@ -314,44 +337,29 @@ void Dashboard::begin() {
 
 void Dashboard::handleStats() {
   if (!guard(Access::kRead)) return;
+  // Keep the original response for scripts and older dashboards. The dashboard
+  // requests a smaller view between full settings refreshes.
+  const bool live = ctx_.server->arg("view") == "live";
   const uint32_t up = millis() / 1000;
   char uptime[24];
   snprintf(uptime, sizeof(uptime), "%lud %luh %lum", static_cast<unsigned long>(up / 86400),
            static_cast<unsigned long>((up % 86400) / 3600), static_cast<unsigned long>((up % 3600) / 60));
-  const app::BlocklistStatus bl = ctx_.blocklist->status();
+  const app::BlocklistStatus bl = ctx_.blocklist->status(!live);
   const app::DnsStats d = ctx_.dns->stats();
   const cache::CacheStats cs = ctx_.dns->cacheStats();
   const app::UpstreamSnapshot us = ctx_.dns->upstreams();
-  char hhmm[8];
-  snprintf(hhmm, sizeof(hhmm), "%02u:%02u", bl.hour, bl.minute);
 
-  String j;
-  j.reserve(4096);
-  j += "{\"version\":" + q(ctx_.version) + ",\"hostname\":" + q(ctx_.hostname) +
-       ",\"updateUrl\":" + q(UPDATE_BASE_URL);
-  j += ",\"ip\":" + q(WiFi.localIP().toString()) + ",\"rssi\":" + String(WiFi.RSSI());
-  j += ",\"uptime\":" + q(uptime) + ",\"heap\":" + String(ESP.getFreeHeap()) +
-       ",\"heapMin\":" + String(ESP.getMinFreeHeap()) + ",\"heapBlock\":" + String(ESP.getMaxAllocHeap()) +
-       ",\"psram\":" + String(ESP.getFreePsram()) + ",\"temp\":" + String(temperatureRead(), 1);
-  j += ",\"setupRequired\":" + String(b(ctx_.passwords->mustChange()));
-  if (ctx_.restart) {
-    const diag::RestartInfo& r = *ctx_.restart;
-    char why[160];
-    diag::describe(r, why, sizeof(why));
-    j += ",\"restart\":{\"cause\":" + q(diag::resetCauseName(r.cause)) + ",\"summary\":" + q(why) +
-         ",\"crash\":";
-    if (r.crash.present) {
-      char bt[200];
-      diag::formatBacktrace(r.crash, bt, sizeof(bt));
-      j += "{\"thisBoot\":" + String(b(r.crashThisBoot())) + ",\"task\":" + q(r.crash.task) +
-           ",\"reason\":" + q(r.crash.reason) + ",\"backtrace\":" + q(bt) +
-           ",\"corrupted\":" + b(r.crash.corrupted) + ",\"elf\":" + q(r.crash.elfSha) + "}";
-    } else {
-      j += "null";
-    }
-    j += "}";
-  }
-  j += ",\"timeSynced\":" + String(b(bl.timeSynced)) + ",\"now\":" + q(formatTime(time(nullptr)));
+  String body;
+  util::CompactJson<String> j(body, 4096);
+  j << "{\"version\":" << q(ctx_.version) << ",\"hostname\":" << q(ctx_.hostname);
+  if (!live) j << ",\"updateUrl\":" << q(UPDATE_BASE_URL);
+  j << ",\"ip\":" << q(WiFi.localIP().toString()) << ",\"rssi\":" << WiFi.RSSI();
+  j << ",\"uptime\":" << q(uptime) << ",\"uptimeSec\":" << up << ",\"heap\":" << ESP.getFreeHeap()
+    << ",\"heapMin\":" << ESP.getMinFreeHeap() << ",\"heapBlock\":" << ESP.getMaxAllocHeap()
+    << ",\"psram\":" << ESP.getFreePsram() << ",\"temp\":" << static_cast<double>(temperatureRead());
+  j << ",\"setupRequired\":" << b(ctx_.passwords->mustChange());
+  if (!live) writeRestart(j, ctx_.restart);
+  j << ",\"timeSynced\":" << b(bl.timeSynced) << ",\"now\":" << q(formatTime(time(nullptr)));
   {
     const sched::RebootPlan& rp = ctx_.config->reboot;
     util::CivilTime next;
@@ -359,42 +367,40 @@ void Dashboard::handleStats() {
     if (ctx_.nextReboot && ctx_.nextReboot(next))
       snprintf(when, sizeof(when), "%04d-%02d-%02d %02d:%02d", next.year, next.month, next.day, next.hour,
                next.minute);
-    j += ",\"reboot\":{\"mode\":" + q(sched::rebootModeName(rp.mode)) + ",\"next\":" + q(when) +
-         ",\"nextDay\":" + String(when[0] ? util::weekday(next) : -1) + "}";
+    j << ",\"reboot\":{\"mode\":" << q(sched::rebootModeName(rp.mode)) << ",\"next\":" << q(when)
+      << ",\"nextDay\":" << (when[0] ? util::weekday(next) : -1) << "}";
   }
-  j += ",\"blocking\":" + String(b(ctx_.clients->blockingOn())) +
-       ",\"resumeIn\":" + String(ctx_.clients->resumeInSeconds());
-  j += ",\"dns\":{\"queries\":" + String(d.queries) + ",\"tcp\":" + String(d.tcpQueries) +
-       ",\"blocked\":" + String(d.blocked) + ",\"local\":" + String(d.local) +
-       ",\"cacheHits\":" + String(d.cacheHits) + ",\"forwarded\":" + String(d.forwarded) +
-       ",\"servfail\":" + String(d.servfail) + ",\"rewritten\":" + String(d.rewritten) +
-       ",\"cacheEntries\":" + String(cs.entries) + "}";
-  j += ",\"plainFallback\":" + String(b(us.plainFallback)) + ",\"upstreamTest\":" + b(us.testing) +
-       ",\"upstreams\":[";
+  j << ",\"blocking\":" << b(ctx_.clients->blockingOn())
+    << ",\"resumeIn\":" << ctx_.clients->resumeInSeconds();
+  j << ",\"dns\":{\"queries\":" << d.queries << ",\"tcp\":" << d.tcpQueries << ",\"blocked\":" << d.blocked
+    << ",\"local\":" << d.local << ",\"cacheHits\":" << d.cacheHits << ",\"forwarded\":" << d.forwarded
+    << ",\"servfail\":" << d.servfail << ",\"rewritten\":" << d.rewritten
+    << ",\"cacheEntries\":" << cs.entries << "}";
+  j << ",\"plainFallback\":" << b(us.plainFallback) << ",\"upstreamTest\":" << b(us.testing)
+    << ",\"upstreams\":[";
   for (size_t i = 0; i < us.count; i++) {
     const upstream::UpstreamStatus& u = us.status[i];
-    if (i) j += ",";
-    j += "{\"name\":" + q(u.name) + ",\"encrypted\":" + b(u.authenticated) +
-         ",\"state\":" + q(upstream::healthStateName(u.state)) + ",\"ok\":" + String(u.stats.ok) +
-         ",\"failed\":" + String(u.stats.failed) + ",\"latencyMs\":" + String(u.stats.lastLatencyMs);
+    if (i) j << ",";
+    j << "{\"name\":" << q(u.name) << ",\"encrypted\":" << b(u.authenticated)
+      << ",\"state\":" << q(upstream::healthStateName(u.state)) << ",\"ok\":" << u.stats.ok
+      << ",\"failed\":" << u.stats.failed << ",\"latencyMs\":" << u.stats.lastLatencyMs;
     if (u.probe.result != upstream::ProbeResult::kNone) {
-      j += ",\"test\":{\"result\":" + q(upstream::probeResultName(u.probe.result)) +
-           ",\"ms\":" + String(u.probe.latencyMs) + ",\"rcode\":" + String(u.probe.rcode) +
-           ",\"tlsError\":" + String(u.probe.tlsError) + "}";
+      j << ",\"test\":{\"result\":" << q(upstream::probeResultName(u.probe.result))
+        << ",\"ms\":" << u.probe.latencyMs << ",\"rcode\":" << u.probe.rcode
+        << ",\"tlsError\":" << u.probe.tlsError << "}";
     }
-    j += "}";
+    j << "}";
   }
-  j += "],\"blocklist\":{\"entries\":" + String(bl.entries) + ",\"inMemory\":" + b(bl.inMemory) +
-       ",\"built\":" + q(formatTime(bl.buildTime)) + ",\"lastAttempt\":" + q(formatTime(bl.lastAttempt)) +
-       ",\"lastOk\":" + b(bl.lastOk) + ",\"lastResult\":" + q(bl.lastResult) + ",\"url\":" + q(bl.url) +
-       ",\"time\":" + q(hhmm) + "}";
-  j += ",\"rules\":{\"block\":[";
-  const auto block = ctx_.blocklist->rules(false);
-  for (size_t i = 0; i < block.size(); i++) j += (i ? "," : "") + q(block[i]);
-  j += "],\"allow\":[";
-  const auto allow = ctx_.blocklist->rules(true);
-  for (size_t i = 0; i < allow.size(); i++) j += (i ? "," : "") + q(allow[i]);
-  j += "]},\"rewrites\":{\"max\":" + String(rules::RewriteTable::kMax) + ",\"items\":[";
+  j << "],\"blocklist\":{\"entries\":" << bl.entries << ",\"inMemory\":" << b(bl.inMemory)
+    << ",\"built\":" << q(formatTime(bl.buildTime)) << ",\"lastAttempt\":" << q(formatTime(bl.lastAttempt))
+    << ",\"lastOk\":" << b(bl.lastOk) << ",\"lastResult\":" << q(bl.lastResult);
+  if (!live) {
+    j << ",";
+    writeBlocklistSettings(j, bl);
+  }
+  j << "}";
+  if (!live) writeRules(j, *ctx_.blocklist);
+  j << ",\"rewrites\":{\"max\":" << (rules::RewriteTable::kMax) << ",\"items\":[";
   if (ctx_.rewrites) {
     const auto rw = ctx_.rewrites->list();
     for (size_t i = 0; i < rw.size(); i++) {
@@ -402,21 +408,46 @@ void Dashboard::handleStats() {
       const char* kind = r.kind == rules::TargetKind::kIpv4   ? "ipv4"
                          : r.kind == rules::TargetKind::kIpv6 ? "ipv6"
                                                               : "alias";
-      j += String(i ? "," : "") + "{\"d\":" + q(r.domain) + ",\"t\":" + q(r.target) + ",\"k\":\"" + kind +
-           "\",\"s\":" + String(r.secondsLeft) + ",\"wait\":" + b(r.pending) + "}";
+      j << (i ? "," : "") << "{\"d\":" << q(r.domain) << ",\"t\":" << q(r.target) << ",\"k\":\"" << kind
+        << "\",\"s\":" << r.secondsLeft << ",\"wait\":" << b(r.pending) << "}";
     }
   }
-  j += "]},\"clients\":[";
+  j << "]},\"clients\":[";
   const auto clients = ctx_.clients->snapshot();
   for (size_t i = 0; i < clients.size(); i++) {
     const app::ClientInfo& c = clients[i];
-    if (i) j += ",";
-    j += "{\"ip\":" + q(IPAddress(c.ip).toString()) + ",\"mac\":" + q(macString(c.mac)) +
-         ",\"blocked\":" + String(c.blocked) + ",\"allowed\":" + String(c.allowed) +
-         ",\"banned\":" + b(c.banned) + "}";
+    if (i) j << ",";
+    j << "{\"ip\":" << q(IPAddress(c.ip).toString()) << ",\"mac\":" << q(macString(c.mac))
+      << ",\"blocked\":" << c.blocked << ",\"allowed\":" << c.allowed << ",\"banned\":" << b(c.banned) << "}";
   }
-  j += "]}";
-  ctx_.server->send(200, "application/json", j);
+  j << "]}";
+  if (!j.ok()) {
+    sendText(503, "not enough memory for dashboard JSON");
+    return;
+  }
+  ctx_.server->send(200, "application/json", body);
+}
+
+// Independent settings view for clients that already have current live stats.
+// The built-in dashboard still uses the combined response when both are due, so
+// opening a tab or refreshing settings does not require an extra HTTP request.
+void Dashboard::handleStatsSettings() {
+  if (!guard(Access::kRead)) return;
+  const app::BlocklistStatus bl = ctx_.blocklist->status();
+  String body;
+  DashboardJson j(body, 1024);
+  j << "{\"updateUrl\":" << q(UPDATE_BASE_URL);
+  writeRestart(j, ctx_.restart);
+  j << ",\"blocklist\":{";
+  writeBlocklistSettings(j, bl);
+  j << "}";
+  writeRules(j, *ctx_.blocklist);
+  j << "}";
+  if (!j.ok()) {
+    sendText(503, "not enough memory for dashboard JSON");
+    return;
+  }
+  ctx_.server->send(200, "application/json", body);
 }
 
 // Password-free status for uptime monitors (ARCHITECTURE.md §9): only the fixed,
@@ -507,21 +538,27 @@ void Dashboard::handleHealth() {
 void Dashboard::handleGetConfig() {
   if (!guard(Access::kRead)) return;
   const config::AppConfig& c = *ctx_.config;
-  String j = "{\"up_pri\":" + q(config::providerName(c.primary)) +
-             ",\"up_sec\":" + q(config::providerName(c.secondary));
-  j += ",\"up_doh\":" + String(b(c.dohFallback)) + ",\"up_plain\":" + b(c.plainFallback);
-  j += ",\"up_cip\":" + q(c.customIp) + ",\"up_cip2\":" + q(c.customIp2) +
-       ",\"up_cname\":" + q(c.customName) + ",\"up_cdoh\":" + b(c.customDoh);
-  j += ",\"pad\":" + String(b(c.padding)) + ",\"ad\":" + b(c.passAd) + ",\"blk_ttl\":" + String(c.blockedTtl);
-  j += ",\"ff_canary\":" + String(b(c.firefoxCanary)) + ",\"icloud\":" + b(c.icloudRelay) +
-       ",\"priv_rev\":" + b(c.privateReverse);
+  String body;
+  util::CompactJson<String> j(body, 512);
+  j << "{\"up_pri\":" << q(config::providerName(c.primary))
+    << ",\"up_sec\":" << q(config::providerName(c.secondary));
+  j << ",\"up_doh\":" << b(c.dohFallback) << ",\"up_plain\":" << b(c.plainFallback);
+  j << ",\"up_cip\":" << q(c.customIp) << ",\"up_cip2\":" << q(c.customIp2)
+    << ",\"up_cname\":" << q(c.customName) << ",\"up_cdoh\":" << b(c.customDoh);
+  j << ",\"pad\":" << b(c.padding) << ",\"ad\":" << b(c.passAd) << ",\"blk_ttl\":" << c.blockedTtl;
+  j << ",\"ff_canary\":" << b(c.firefoxCanary) << ",\"icloud\":" << b(c.icloudRelay)
+    << ",\"priv_rev\":" << b(c.privateReverse);
   char rbTime[8];
   snprintf(rbTime, sizeof(rbTime), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
-  j += ",\"hostname\":" + q(c.hostname);
-  j += ",\"tz\":" + q(c.timezone) + ",\"log\":" + String(c.logLevel);
-  j += ",\"rb_mode\":" + q(sched::rebootModeName(c.reboot.mode)) + ",\"rb_day\":" + String(c.reboot.weekday) +
-       ",\"rb_time\":" + q(rbTime) + "}";
-  ctx_.server->send(200, "application/json", j);
+  j << ",\"hostname\":" << q(c.hostname);
+  j << ",\"tz\":" << q(c.timezone) << ",\"log\":" << c.logLevel;
+  j << ",\"rb_mode\":" << q(sched::rebootModeName(c.reboot.mode)) << ",\"rb_day\":" << c.reboot.weekday
+    << ",\"rb_time\":" << q(rbTime) << "}";
+  if (!j.ok()) {
+    sendText(503, "not enough memory for dashboard JSON");
+    return;
+  }
+  ctx_.server->send(200, "application/json", body);
 }
 
 void Dashboard::handleSetConfig() {

@@ -354,11 +354,31 @@
   const domainOk = (d) => /^(\*\.)?([a-z0-9-]{1,63}\.)*[a-z0-9-]{1,63}$/i.test(d) && d.length <= 253;
   const ipv4 = (s) => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(s);
 
-  async function handle(path, method, body) {
+  async function handle(path, method, body, view) {
     const now = Date.now();
     if (method === "GET") {
       if (st.out) return text("login required", 401);
-      if (path === "/api/stats") return json(stats(now));
+      if (path === "/api/stats") {
+        const s = stats(now);
+        s.uptimeSec = Math.floor((now - st.boot) / 1000);
+        if (view === "live") {
+          delete s.updateUrl;
+          delete s.restart;
+          delete s.rules;
+          delete s.blocklist.url;
+          delete s.blocklist.time;
+        }
+        return json(s);
+      }
+      if (path === "/api/stats/settings") {
+        const s = stats(now);
+        return json({
+          updateUrl: s.updateUrl,
+          restart: s.restart,
+          blocklist: { url: s.blocklist.url, time: s.blocklist.time },
+          rules: s.rules,
+        });
+      }
       if (path === "/api/config") return json(st.cfg);
       if (path === "/api/settings/export") {
         const { hostname, ...config } = st.cfg;
@@ -562,7 +582,7 @@
     const method = ((init && init.method) || "GET").toUpperCase();
     // A short delay, like a request to the board over Wi-Fi.
     return new Promise((r) => setTimeout(r, 40 + 60 * Math.random())).then(() =>
-      handle(url.pathname, method, init && init.body),
+      handle(url.pathname, method, init && init.body, url.searchParams.get("view")),
     );
   };
 })();

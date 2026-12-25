@@ -7,6 +7,7 @@
 #include <string>
 
 #include "util/civil_time.h"
+#include "util/compact_json.h"
 #include "util/json.h"
 
 using util::JsonReader;
@@ -20,6 +21,47 @@ static JsonReader reader(const char* s) {
 }
 
 // ---- writer ---------------------------------------------------------------------
+
+// Model the Arduino String buffer contract without the platform dependency.
+struct CompactBuffer {
+  std::string text;
+  size_t limit = 10000;
+  size_t reservations = 0;
+  size_t length() const { return text.size(); }
+  bool reserve(size_t n) {
+    reservations++;
+    return n <= limit;
+  }
+  bool concat(const char* s, size_t n) {
+    if (text.size() + n > limit) return false;
+    text.append(s, n);
+    return true;
+  }
+};
+
+static void test_compact_json_escapes_and_grows() {
+  CompactBuffer b;
+  util::CompactJson<CompactBuffer> j(b, 8);
+  const char input[] = "a\"\\\n\r\t\x01/é";
+  j << "{\"s\":" << util::JsonQuoted{input, sizeof(input) - 1} << ",\"n\":" << UINT64_MAX
+    << ",\"i\":" << INT32_MIN << ",\"t\":" << 24.5 << ",\"b\":true}";
+  TEST_ASSERT_TRUE(j.ok());
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"s\":\"a\\\"\\\\\\n\\r\\t\\u0001/é\",\"n\":18446744073709551615,"
+      "\"i\":-2147483648,\"t\":24.5,\"b\":true}",
+      b.text.c_str());
+  TEST_ASSERT_TRUE(b.reservations < 10);
+}
+
+static void test_compact_json_allocation_failure_is_sticky() {
+  CompactBuffer b;
+  b.limit = 8;
+  util::CompactJson<CompactBuffer> j(b, 4);
+  j << "abcd" << "efghi";
+  TEST_ASSERT_FALSE(j.ok());
+  j << "x";
+  TEST_ASSERT_EQUAL_STRING("abcd", b.text.c_str());
+}
 
 static void test_writer_pretty_prints_and_escapes() {
   std::string out;
@@ -303,6 +345,8 @@ static void test_parse_hhmm_is_strict() {
 
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_compact_json_escapes_and_grows);
+  RUN_TEST(test_compact_json_allocation_failure_is_sticky);
   RUN_TEST(test_writer_pretty_prints_and_escapes);
   RUN_TEST(test_writer_output_reads_back);
   RUN_TEST(test_reader_walks_objects_and_arrays);

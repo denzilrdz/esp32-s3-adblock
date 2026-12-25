@@ -83,6 +83,285 @@ class DashboardPageTest(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_settings_only_endpoint_uses_auth_and_skips_live_snapshots(self):
+        src = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        start = src.index("void Dashboard::handleStatsSettings()")
+        end = src.index("// Password-free status", start)
+        settings = src[start:end]
+        self.assertIn("if (!guard(Access::kRead)) return;", settings)
+        self.assertIn('route("/api/stats/settings", HTTP_GET', src)
+        self.assertIn("writeRules(", settings)
+        self.assertIn("writeBlocklistSettings(", settings)
+        self.assertNotIn("ctx_.dns->", settings)
+        self.assertNotIn("ctx_.clients->", settings)
+        self.assertNotIn("ctx_.rewrites->", settings)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_blocklist_save_and_import_clear_edits_before_refresh(self):
+        api = self.html[
+            self.html.index("async function api(") : self.html.index("// Login:")
+        ]
+        imp = self.html[
+            self.html.index("$('imp').onclick=") : self.html.index("let cfgLoaded=")
+        ]
+        save = self.html[
+            self.html.index("function clearBlocklistEdits(") : self.html.index(
+                "$('blNow').onclick"
+            )
+        ]
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        const fields = {blUrl: {value:'unsaved',dataset:{dirty:1}}, blTime:{dataset:{dirty:1}},
+                        imFile:{files:[{name:'backup.json'}],value:'backup.json'}, imp:{}, blSave:{}};
+        const $ = id => fields[id];
+        const tpGet = () => '02:00', confirm = () => true;
+        class FormData {append(){}}
+        let cfgLoaded = true, success = false, loads = 0, requests = 0;
+        const toast = () => {}, requestFullStats = () => requests++;
+        const post = async () => ({status:success?200:400,ok:success,text:async()=>''});
+        function load(){
+          assert.equal(fields.blUrl.dataset.dirty,undefined);
+          assert.equal(fields.blTime.dataset.dirty,undefined);
+          loads++;
+        }
+        """
+            + api
+            + imp
+            + save
+            + r"""
+        (async()=>{
+          await fields.blSave.onclick();
+          assert.equal(fields.blUrl.dataset.dirty,1);
+          assert.equal(loads,0);
+          success=true;
+          await fields.blSave.onclick();
+          assert.equal(loads,1);
+          fields.blUrl.dataset.dirty=fields.blTime.dataset.dirty=1;
+          await fields.imp.onclick();
+          assert.equal(cfgLoaded,false);
+          assert.equal(fields.imFile.value,'');
+          assert.equal(requests,2);
+          assert.equal(loads,2);
+        })().catch(e=>{console.error(e);process.exitCode=1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_unsaved_settings_survive_session_expiry_and_login(self):
+        # Exercise the actual save, 401, login and reload handlers together.
+        auth = self.html[
+            self.html.index("async function api(") : self.html.index(
+                "$('logout').onclick"
+            )
+        ]
+        config = self.html[
+            self.html.index("let cfgLoaded=") : self.html.index(
+                "// One outstanding refresh"
+            )
+        ]
+        stats = self.html[
+            self.html.index("let fullRequested=") : self.html.index(
+                "let renderedRules="
+            )
+        ]
+        submit = re.search(r"^\$\('cfg'\)\.onsubmit=.*$", self.html, re.M).group(0)
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        const host = {name:'hostname',type:'text',value:''};
+        const tz = {name:'tz',type:'text',value:''};
+        const rb = {name:'rb_time',type:'hidden',value:''};
+        const enabled = {name:'pad',type:'checkbox',checked:false};
+        const elements = [host,tz,rb,enabled];
+        Object.assign(elements,{hostname:host,tz,rb_time:rb,pad:enabled});
+        const fields = {cfg:{elements}, offline:{}, loginErr:{},
+                        loginForm:{user:{value:'admin',focus(){}},
+                                   pass:{value:'password',select(){}},
+                                   querySelector:()=>({})}};
+        const $ = id => fields[id], document = {hidden:false,body:{dataset:{auth:'in'}}};
+        let expired = false, configReads = 0, posted, picker = '';
+        const toast = () => {}, record = () => {}, render = () => {};
+        const checkUpdate = () => {}, syncTz = () => {}, syncRb = () => {};
+        const setVal = (i,v) => {i.value=v};
+        const tpSet = (_,v) => {picker=v}, tpGet = () => picker;
+        const response = status => ({status,ok:status===200,text:async()=>''});
+        async function post(path,data){
+            if(path==='/api/login'){expired=false;return response(200)}
+            assert.equal(path,'/api/config');
+            posted=data;
+            return response(expired?401:200);
+        }
+        async function fetchStats(path){
+            if(path==='/api/config'){
+                configReads++;
+                return {hostname:'s3adblock',tz:'UTC0',rb_time:'04:00',pad:false};
+            }
+            return {hostname:'s3adblock',rules:{},blocklist:{},uptimeSec:120};
+        }
+        function load(){return loadStats()}
+        """
+            + auth
+            + config
+            + stats
+            + "\n"
+            + submit
+            + r"""
+        (async()=>{
+            await load();
+            assert.equal(configReads,1);
+            assert.equal(host.value,'s3adblock');
+            assert.equal(picker,'04:00');
+            host.value='adblock-02';tz.value='GMT0BST';enabled.checked=true;picker='05:15';
+            expired=true;
+            const event={preventDefault(){}};
+            await fields.cfg.onsubmit(event);
+            assert.equal(document.body.dataset.auth,'out');
+            await fields.loginForm.onsubmit({...event,target:fields.loginForm});
+            assert.equal(document.body.dataset.auth,'in');
+            assert.equal(configReads,1);
+            assert.equal(host.value,'adblock-02');
+            assert.equal(tz.value,'GMT0BST');
+            assert.equal(enabled.checked,true);
+            assert.equal(picker,'05:15');
+            await fields.cfg.onsubmit(event);
+            assert.deepEqual(posted,{hostname:'adblock-02',tz:'GMT0BST',
+                                     rb_time:'05:15',pad:'1'});
+        })().catch(e=>{console.error(e);process.exitCode=1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_dashboard_polling_is_serial_and_visibility_aware(self):
+        start = self.html.index("let pollTimer=")
+        end = self.html.index("async function fetchStats", start)
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        let timer, delay, onVisibility, calls = 0, finish;
+        const document = {hidden: false, body: {dataset: {auth: 'in'}},
+            addEventListener: (_, fn) => onVisibility = fn};
+        const setTimeout = (fn, ms) => {timer = fn; delay = ms; return 1};
+        const clearTimeout = () => {timer = null;};
+        let last = {upstreamTest: false}, fullRequests = 0;
+        const requestFullStats = () => {fullRequests++};
+        const loadStats = () => {calls++; return new Promise(r => finish = r)};
+        """
+            + self.html[start:end]
+            + r"""
+        (async () => {
+            const first = load();
+            assert.equal(calls, 1);
+            assert.equal(load(), first);
+            assert.equal(calls, 1);
+            finish();
+            await Promise.resolve();
+            assert.equal(calls, 2);
+            finish();
+            await first;
+            assert.equal(delay, 10000);
+            document.hidden = true;
+            onVisibility();
+            assert.equal(delay, 60000);
+            last.upstreamTest = true;
+            timer();
+            assert.equal(calls, 3);
+            finish();
+            await refresh;
+            assert.equal(delay, 60000);
+            document.hidden = false;
+            onVisibility();
+            assert.equal(calls, 4);
+            assert.equal(fullRequests, 1);
+            last.upstreamTest = true;
+            finish();
+            await refresh;
+            assert.equal(delay, 1000);
+            document.body.dataset.auth = 'out';
+            timer();
+            finish();
+            await refresh;
+            assert.equal(timer, null);
+        })().catch(e => {console.error(e); process.exitCode = 1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_live_stats_refresh_preserves_settings_and_detects_reboot(self):
+        start = self.html.index("let fullRequested=")
+        end = self.html.index("async function loadStats", start)
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        let last = null, now = 100000, uptime = 120, calls = [], rule = 'old.example';
+        Date.now = () => now;
+        const document = {hidden:false};
+        async function fetchStats(path) {
+            calls.push(path);
+            const s = {hostname: 's3adblock', version: '0.9.0', uptimeSec: uptime,
+                       blocklist: {entries: uptime}, clients: [{allowed: uptime}],
+                       rewrites: {items: [{s: uptime}]}};
+            if (!path.includes('view=live')) {
+                s.rules = {block: [rule], allow: []};
+                s.blocklist.url = 'https://example.org/list';
+                s.blocklist.time = '02:00';
+                s.updateUrl = 'https://example.org/update';
+                s.restart = {summary: 'boot'};
+            }
+            return s;
+        }
+        """
+            + self.html[start:end]
+            + r"""
+        (async () => {
+            const full = '/api/stats', live = full + '?view=live';
+            last = await readStats();
+            assert.deepEqual(calls, [full]);
+            const rules = last.rules;
+            now += 10000; uptime++;
+            last = await readStats();
+            assert.deepEqual(calls, [full, live]);
+            assert.equal(last.rules, rules);
+            assert.equal(last.blocklist.url, 'https://example.org/list');
+            assert.equal(last.blocklist.time, '02:00');
+            assert.equal(last.restart.summary, 'boot');
+            assert.equal(last.clients[0].allowed, uptime);
+            assert.equal(last.rewrites.items[0].s, uptime);
+            rule = 'new.example';
+            requestFullStats();
+            last = await readStats();
+            assert.equal(calls.at(-1), full);
+            assert.deepEqual(last.rules.block, [rule]);
+            document.hidden = true;
+            now += 60000; uptime += 60;
+            last = await readStats();
+            assert.equal(calls.at(-1), live);
+            now += 60000; uptime += 60;
+            last = await readStats();
+            assert.equal(calls.at(-1), live);
+            document.hidden = false;
+            last = await readStats();
+            assert.equal(calls.at(-1), full);
+            now += 10000; uptime = 2;
+            last = await readStats();
+            assert.deepEqual(calls.slice(-2), [live, full]);
+            assert.equal(last.uptimeSec, 2);
+            // Authentication loss/first load never uses stale cached details.
+            last = null;
+            last = await readStats();
+            assert.equal(calls.at(-1), full);
+        })().catch(e => {console.error(e); process.exitCode = 1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_time_ticks_are_round_and_distinct(self):
         # Regression: a 4 s span used to print the same second twice on the x-axis.
@@ -327,6 +606,15 @@ const get = async p => { const r = await fetch(p, {cache: 'no-store'}); return r
 const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: new URLSearchParams(d || {})}); return [r.status, await r.text()] };
 (async () => {
   const out = {}, s0 = await get('/api/stats');
+  const live = await get('/api/stats?view=live');
+  out.live = !!live.dns && !!live.clients && !!live.rewrites && !('rules' in live) &&
+    !('restart' in live) && !('updateUrl' in live) && !('url' in live.blocklist) &&
+    !('time' in live.blocklist) && Number.isInteger(live.uptimeSec);
+  const settings = await get('/api/stats/settings');
+  out.settings = Object.keys(settings).every(k => ['updateUrl', 'restart', 'blocklist', 'rules'].includes(k))
+    && settings.updateUrl === s0.updateUrl && JSON.stringify(settings.rules) === JSON.stringify(s0.rules)
+    && settings.blocklist.url === s0.blocklist.url && settings.blocklist.time === s0.blocklist.time
+    && Object.keys(settings.blocklist).length === 2;
   out.version = s0.version;
   out.updateUrl = s0.updateUrl;
   out.hist = JSON.parse(store['ab.hist']).s.length;
@@ -348,6 +636,8 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.rebootReset = (await get('/api/stats')).dns.queries < s0.dns.queries;
   await post('/api/logout');
   out.loggedOut = await get('/api/stats');
+  out.loggedOutLive = await get('/api/stats?view=live');
+  out.loggedOutSettings = await get('/api/stats/settings');
   out.login = (await post('/api/login', {user: 'me', pass: 'anything'}))[0];
   out.back = typeof (await get('/api/stats')) === 'object';
   console.log(JSON.stringify(out));
@@ -401,6 +691,8 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         res = json.loads(r.stdout)
         self.assertEqual(res["version"], "1.2.3")
+        self.assertTrue(res["live"])
+        self.assertTrue(res["settings"])
         self.assertEqual(
             res["updateUrl"], "https://example.github.io/esp32-s3-adblock/"
         )
@@ -419,6 +711,8 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["firmware"], 400)  # never pretends to flash
         self.assertTrue(res["rebootReset"])
         self.assertEqual(res["loggedOut"], 401)
+        self.assertEqual(res["loggedOutLive"], 401)
+        self.assertEqual(res["loggedOutSettings"], 401)
         self.assertEqual(res["login"], 200)
         self.assertTrue(res["back"])
 

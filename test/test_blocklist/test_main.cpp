@@ -217,6 +217,37 @@ static void test_custom_allow_overrides_blocklist_and_custom_block_adds() {
   TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kBlocked), static_cast<int>(f.m("x.extra.org")));
 }
 
+static void test_parent_allow_beats_exact_block_and_main_list() {
+  MatchFixture f({"x.safe.example", "tracker.example"});
+  DomainSet allow, block;
+  allow.add("safe.example", 12);
+  block.add("x.safe.example", 14);
+  block.add("extra.example", 13);
+  allow.finalize();
+  block.finalize();
+  f.matcher.setCustom(std::move(block), std::move(allow));
+  TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kAllowed), static_cast<int>(f.m("x.safe.example")));
+  TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kBlocked), static_cast<int>(f.m("x.extra.example")));
+  TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kBlocked), static_cast<int>(f.m("x.tracker.example")));
+  TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kNone), static_cast<int>(f.m("other.example")));
+}
+
+static void test_maximum_label_count_matches_last_parent() {
+  MatchFixture f({"a.b"});
+  DomainSet allow, block;
+  allow.add("other.example", 13);
+  allow.finalize();
+  block.add("extra.example", 13);
+  block.finalize();
+  f.matcher.setCustom(std::move(block), std::move(allow));
+  std::string name;
+  for (int i = 0; i < 125; i++) name += "x.";
+  name += "a.b";  // 253 characters, 127 labels
+  TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kBlocked), static_cast<int>(f.m(name.c_str())));
+  name += ".other";
+  TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kNone), static_cast<int>(f.m(name.c_str())));
+}
+
 static void test_collision_overblocks_and_allowlist_fixes_it() {
   // A hash collision makes an innocent name look listed. Simulate it by listing the
   // innocent name's hash under a "different" entry; the allowlist must rescue it.
@@ -289,6 +320,8 @@ int main(int, char**) {
   RUN_TEST(test_memory_and_file_index_agree);
   RUN_TEST(test_large_buckets_have_no_false_negatives);
   RUN_TEST(test_parent_domain_matching);
+  RUN_TEST(test_parent_allow_beats_exact_block_and_main_list);
+  RUN_TEST(test_maximum_label_count_matches_last_parent);
   RUN_TEST(test_bare_tld_is_never_matched_and_www_is_not_stripped);
   RUN_TEST(test_custom_allow_overrides_blocklist_and_custom_block_adds);
   RUN_TEST(test_collision_overblocks_and_allowlist_fixes_it);

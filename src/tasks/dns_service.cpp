@@ -232,9 +232,10 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
 
   // Cache hit: only answers from authenticated upstreams are cached, so AD may pass.
   size_t n;
+  cache::ResponseCache::KeyHash cacheKey;
   {
     platform::LockGuard g(cacheMutex_);
-    n = cache_->lookup(q, work.scratch, work.scratchCap);
+    n = cache_->lookup(q, work.scratch, work.scratchCap, &cacheKey);
   }
   if (n) {
     dns::ClientReplyOptions co;
@@ -243,7 +244,7 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
     stats_.cacheHits++;
     return dns::finalizeForClient(work.scratch, n, q, co, out, outCap);
   }
-  return forward(q, client, nullptr, nullptr, out, outCap, forwarded);
+  return forward(q, cacheKey, client, nullptr, nullptr, out, outCap, forwarded);
 }
 
 // A DNS rewrite (ARCHITECTURE.md §5.7): answered locally, or the alias target's records
@@ -266,18 +267,20 @@ size_t DnsService::processRewrite(const dns::Query& q, const ClientRef& client, 
     return dns::buildErrorReply(q, dns::Rcode::kServFail, out, outCap);
   }
   size_t n;
+  cache::ResponseCache::KeyHash cacheKey;
   {
     platform::LockGuard g(cacheMutex_);
-    n = cache_->lookup(work.target, work.scratch, work.scratchCap);
+    n = cache_->lookup(work.target, work.scratch, work.scratchCap, &cacheKey);
   }
   if (n) {
     stats_.cacheHits++;
     return dns::buildRewriteReply(q, rw, work.scratch, n, limit, out, outCap);
   }
-  return forward(work.target, client, &q, &rw, out, outCap, forwarded);
+  return forward(work.target, cacheKey, client, &q, &rw, out, outCap, forwarded);
 }
 
-size_t DnsService::forward(const dns::Query& q, const ClientRef& client, const dns::Query* rewriteOf,
+size_t DnsService::forward(const dns::Query& q, cache::ResponseCache::KeyHash cacheKey,
+                           const ClientRef& client, const dns::Query* rewriteOf,
                            const dns::RewriteAnswer* rewrite, uint8_t* out, size_t outCap, bool* forwarded) {
   const dns::Query& replyTo = rewriteOf ? *rewriteOf : q;  // what the client asked
   // UDP clients get at most their share of the pool (TCP has per-connection limits).
@@ -295,6 +298,7 @@ size_t DnsService::forward(const dns::Query& q, const ClientRef& client, const d
   }
   Pending& p = pool_[idx];
   p.q = q;
+  p.cacheKey = cacheKey;
   p.client = client;
   p.replyLen = 0;
   p.forwardUs = nowUs();
@@ -536,13 +540,13 @@ void DnsService::completeSlot(uint16_t idx) {
 
 void DnsService::onAnswer(uint32_t token, const dns::Query& q, const uint8_t* answer, size_t len,
                           const dns::ResponseInfo& info, bool authenticated) {
-  if (authenticated) upstreamRing_.record(nowMs32(), nowUs() - pool_[token].forwardUs);
+  Pending& p = pool_[token];
+  if (authenticated) upstreamRing_.record(nowMs32(), nowUs() - p.forwardUs);
   // Cache only answers that came over a verified encrypted channel.
   if (authenticated) {
     platform::LockGuard g(cacheMutex_);
-    cache_->insert(q, answer, len, info);
+    cache_->insert(p.q, answer, len, info, &p.cacheKey);
   }
-  Pending& p = pool_[token];
   const dns::Query& cq = p.rewritten ? p.clientQ : q;  // what the client asked
   const size_t limit = sizeLimit(cq, p.client, cfg_.replyCap);
   if (p.rewritten) {

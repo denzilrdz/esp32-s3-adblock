@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "cache/response_cache.h"
+#include "dns/rewrite_reply.h"
 #include "fakes/dns_builder.h"
 #include "fakes/fake_clock.h"
 
@@ -43,10 +44,10 @@ static dns::Query query(const std::string& name, uint16_t type = dns::kTypeA, bo
   return q;
 }
 
-static bool put(const dns::Query& q, Bytes resp) {
+static bool put(const dns::Query& q, Bytes resp, const cache::ResponseCache::KeyHash* key = nullptr) {
   dns::ResponseInfo info;
   TEST_ASSERT_TRUE(dns::inspectResponse(resp.data(), resp.size(), info));
-  return c->insert(q, resp.data(), resp.size(), info);
+  return c->insert(q, resp.data(), resp.size(), info, key);
 }
 
 static Bytes answerA(const std::string& name, uint32_t ttl) {
@@ -194,6 +195,145 @@ static void test_keys_separate_type_and_do_bit_but_ignore_case() {
   TEST_ASSERT_EQUAL(0, c->lookup(query("example.com", dns::kTypeA, true), out, sizeof(out)));
 }
 
+static void test_question_at_payload_block_boundaries() {
+  // 110 text bytes + two wire bytes + header + type/class = exactly 128 bytes.
+  for (size_t len : {size_t{109}, size_t{110}, size_t{111}, size_t{253}}) {
+    std::string name;
+    size_t left = len;
+    while (left > 63) {
+      name += std::string(63, 'a') + ".";
+      left -= 64;
+    }
+    name += std::string(left, 'b');
+    std::string upper = name;
+    for (char& ch : upper)
+      if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+    const dns::Query q = query(name);
+    TEST_ASSERT_EQUAL_UINT32(len, q.qnameLen);
+    TEST_ASSERT_TRUE(put(q, answerA(upper, 300)));
+    const size_t n = c->lookup(q, out, sizeof(out));
+    TEST_ASSERT_TRUE(n > 0);
+    TEST_ASSERT_EQUAL_UINT32(300, firstAnswerTtl(q.qnameWireLen));
+    TEST_ASSERT_EQUAL(0, c->lookup(query(name, dns::kTypeAaaa), out, sizeof(out)));
+  }
+}
+
+static void test_compressed_question_in_later_payload_block() {
+  // The question points to the second answer's owner. Its name lies beyond the
+  // first block, so the first-block check must fall back to the spanning path.
+  const dns::Query q = query("compressed.example");
+  Bytes r;
+  put16(r, 1);
+  put16(r, 0x8180);
+  put16(r, 1);
+  put16(r, 2);
+  put16(r, 0);
+  put16(r, 0);
+  put16(r, 0xc000);
+  put16(r, dns::kTypeA);
+  put16(r, dns::kClassIn);
+  r.push_back(0);
+  put16(r, dns::kTypeTxt);
+  put16(r, dns::kClassIn);
+  put32(r, 300);
+  put16(r, 121);
+  r.push_back(120);
+  r.insert(r.end(), 120, 'x');
+  const size_t owner = r.size();
+  TEST_ASSERT_TRUE(owner >= cache::ResponseCache::kBlockSize);
+  r[12] = static_cast<uint8_t>(0xc0 | (owner >> 8));
+  r[13] = static_cast<uint8_t>(owner);
+  putName(r, "compressed.example");
+  put16(r, dns::kTypeA);
+  put16(r, dns::kClassIn);
+  put32(r, 300);
+  put16(r, 4);
+  r.insert(r.end(), {1, 2, 3, 4});
+  TEST_ASSERT_TRUE(put(q, r));
+  TEST_ASSERT_EQUAL_UINT32(r.size(), c->lookup(q, out, sizeof(out)));
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(r.data(), out, r.size());
+  fakeClock.advanceSeconds(20);
+  TEST_ASSERT_EQUAL_UINT32(r.size(), c->lookup(q, out, sizeof(out)));
+}
+
+static void test_repeated_hits_keep_lru_order() {
+  cache::CacheConfig cfg;
+  cfg.maxEntries = 2;
+  cfg.arenaBytes = 4096;
+  makeCache(cfg);
+  const dns::Query a = query("a.example"), b = query("b.example"), d = query("d.example");
+  TEST_ASSERT_TRUE(put(a, answerA("a.example", 60)));
+  TEST_ASSERT_TRUE(put(b, answerA("b.example", 60)));
+  for (int i = 0; i < 10; i++) TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_TRUE(put(d, answerA("d.example", 60)));
+  TEST_ASSERT_EQUAL(0, c->lookup(b, out, sizeof(out)));
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_TRUE(c->lookup(d, out, sizeof(out)) > 0);
+}
+
+static void test_reuse_hash_for_interleaved_misses_and_expired_entries() {
+  dns::Query a = query("a.example"), b = query("b.example", dns::kTypeA, true);
+  cache::ResponseCache::KeyHash aKey, bKey;
+  TEST_ASSERT_EQUAL(0, c->lookup(a, out, sizeof(out), &aKey));
+  TEST_ASSERT_EQUAL(0, c->lookup(b, out, sizeof(out), &bKey));
+  // Complete out of order, as the upstream task can.
+  TEST_ASSERT_TRUE(put(b, answerA("b.example", 10), &bKey));
+  TEST_ASSERT_TRUE(put(a, answerA("a.example", 20), &aKey));
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_TRUE(c->lookup(b, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL(0, c->lookup(query("b.example"), out, sizeof(out)));
+  fakeClock.advanceSeconds(20);
+  TEST_ASSERT_EQUAL(0, c->lookup(a, out, sizeof(out), &aKey));
+  TEST_ASSERT_TRUE(put(a, answerA("a.example", 30), &aKey));
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL_UINT32(30, firstAnswerTtl(a.qnameWireLen));
+}
+
+static void test_reused_hash_keeps_exact_question_validation() {
+  // These names collide under the cache's FNV-1a key (type A, IN, DO=0).
+  const char* aName = "6fb819a24b26.example";
+  const char* bName = "df7f844e370e.example";
+  const dns::Query a = query(aName), b = query(bName);
+  cache::ResponseCache::KeyHash aKey, bKey;
+  TEST_ASSERT_EQUAL(0, c->lookup(a, out, sizeof(out), &aKey));
+  TEST_ASSERT_EQUAL(0, c->lookup(b, out, sizeof(out), &bKey));
+  TEST_ASSERT_FALSE(put(a, answerA(bName, 300), &aKey));
+  TEST_ASSERT_TRUE(put(a, answerA(aName, 100), &aKey));
+  TEST_ASSERT_EQUAL(0, c->lookup(b, out, sizeof(out)));
+  TEST_ASSERT_TRUE(put(b, answerA(bName, 200), &bKey));
+  TEST_ASSERT_EQUAL_UINT32(2, c->stats().entries);
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL_UINT32(100, firstAnswerTtl(a.qnameWireLen));
+  TEST_ASSERT_TRUE(c->lookup(b, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL_UINT32(200, firstAnswerTtl(b.qnameWireLen));
+}
+
+static void test_rewrite_target_reuses_its_own_hash() {
+  const dns::Query client = query("alias.example");
+  const dns::Query real = query("target.example");
+  dns::RewriteAnswer rewrite;
+  rewrite.end = dns::RewriteAnswer::End::kForward;
+  TEST_ASSERT_TRUE(rewrite.addHop(real.qnameWire, real.qnameWireLen));
+  dns::Query target;
+  TEST_ASSERT_TRUE(dns::rewriteTargetQuery(client, rewrite, target));
+  cache::ResponseCache::KeyHash key;
+  TEST_ASSERT_EQUAL(0, c->lookup(target, out, sizeof(out), &key));
+  TEST_ASSERT_TRUE(put(target, answerA("target.example", 300), &key));
+  TEST_ASSERT_EQUAL(0, c->lookup(client, out, sizeof(out)));
+  TEST_ASSERT_TRUE(c->lookup(real, out, sizeof(out)) > 0);
+}
+
+static void test_invalid_hash_falls_back_to_recomputing() {
+  dns::Query a = query("a.example"), b = query("b.example");
+  cache::ResponseCache::KeyHash key;
+  TEST_ASSERT_TRUE(put(a, answerA("a.example", 30), &key));
+  TEST_ASSERT_TRUE(c->lookup(a, out, sizeof(out), &key) > 0);
+  dns::Query invalid;
+  TEST_ASSERT_EQUAL(0, c->lookup(invalid, out, sizeof(out), &key));
+  TEST_ASSERT_TRUE(put(b, answerA("b.example", 30), &key));
+  TEST_ASSERT_TRUE(c->lookup(b, out, sizeof(out)) > 0);
+}
+
 static void test_reinsert_replaces_existing_entry() {
   dns::Query q = query("example.com");
   put(q, answerA("example.com", 300));
@@ -245,8 +385,48 @@ static void test_checking_disabled_answers_are_not_cached() {
   TEST_ASSERT_TRUE(c->lookup(cdQuery, out, sizeof(out)) > 0);
 }
 
+static void test_compact_pool_size_and_index_limits() {
+  const cache::CacheConfig defaults;
+  TEST_ASSERT_EQUAL_UINT32(2686976, cache::ResponseCache::requiredBytes(defaults));
+  cache::CacheConfig cfg;
+  cfg.maxEntries = 65535;
+  cfg.arenaBytes = 65535 * cache::ResponseCache::kBlockSize;
+  makeCache(cfg);
+  TEST_ASSERT_EQUAL_UINT32(65535, c->stats().freeBlocks);
+  // Fill the pool all the way to its final representable index.
+  for (uint32_t i = 0; i < cfg.maxEntries; i++) {
+    std::string name = "n" + std::to_string(i) + ".example";
+    TEST_ASSERT_TRUE(put(query(name), answerA(name, 300)));
+  }
+  TEST_ASSERT_EQUAL_UINT32(65535, c->stats().entries);
+  TEST_ASSERT_EQUAL_UINT32(0, c->stats().freeBlocks);
+  TEST_ASSERT_TRUE(c->lookup(query("n65534.example"), out, sizeof(out)) > 0);
+  TEST_ASSERT_TRUE(put(query("extra.example"), answerA("extra.example", 300)));
+  TEST_ASSERT_EQUAL_UINT32(1, c->stats().evictions);
+  TEST_ASSERT_EQUAL_UINT32(0, c->lookup(query("n0.example"), out, sizeof(out)));
+  c->clear();
+  TEST_ASSERT_EQUAL_UINT32(65535, c->stats().freeBlocks);
+}
+
+static void test_unrepresentable_cache_is_disabled() {
+  cache::CacheConfig cfg;
+  cfg.maxEntries = 65536;
+  TEST_ASSERT_EQUAL_UINT32(0, cache::ResponseCache::requiredBytes(cfg));
+  makeCache(cfg);
+  TEST_ASSERT_FALSE(put(query("example.com"), answerA("example.com", 300)));
+  TEST_ASSERT_EQUAL_UINT32(0, c->lookup(query("example.com"), out, sizeof(out)));
+  cfg.maxEntries = 8;
+  cfg.arenaBytes = 65536 * cache::ResponseCache::kBlockSize;
+  TEST_ASSERT_EQUAL_UINT32(0, cache::ResponseCache::requiredBytes(cfg));
+  makeCache(cfg);
+  c->clear();
+  TEST_ASSERT_EQUAL_UINT32(0, c->stats().freeBlocks);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_compact_pool_size_and_index_limits);
+  RUN_TEST(test_unrepresentable_cache_is_disabled);
   RUN_TEST(test_checking_disabled_answers_are_not_cached);
   RUN_TEST(test_hit_returns_answer_with_aged_ttl);
   RUN_TEST(test_entry_expires_exactly_at_ttl);
@@ -259,6 +439,13 @@ int main(int, char**) {
   RUN_TEST(test_refuses_answers_still_carrying_opt);
   RUN_TEST(test_refuses_answer_for_a_different_question);
   RUN_TEST(test_keys_separate_type_and_do_bit_but_ignore_case);
+  RUN_TEST(test_question_at_payload_block_boundaries);
+  RUN_TEST(test_compressed_question_in_later_payload_block);
+  RUN_TEST(test_repeated_hits_keep_lru_order);
+  RUN_TEST(test_reuse_hash_for_interleaved_misses_and_expired_entries);
+  RUN_TEST(test_reused_hash_keeps_exact_question_validation);
+  RUN_TEST(test_rewrite_target_reuses_its_own_hash);
+  RUN_TEST(test_invalid_hash_falls_back_to_recomputing);
   RUN_TEST(test_reinsert_replaces_existing_entry);
   RUN_TEST(test_clear_empties_and_restores_memory);
   RUN_TEST(test_many_inserts_keep_accounting_consistent);
