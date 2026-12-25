@@ -15,6 +15,12 @@ class Mutex {
   Mutex(const Mutex&) = delete;
   Mutex& operator=(const Mutex&) = delete;
 
+  // Retry an allocation that failed at construction, before publishing the owner.
+  bool ensure() {
+    if (!handle_) handle_ = xSemaphoreCreateMutex();
+    return handle_ != nullptr;
+  }
+
   void lock() { xSemaphoreTake(handle_, portMAX_DELAY); }
   bool tryLock() { return xSemaphoreTake(handle_, 0) == pdTRUE; }
   void unlock() { xSemaphoreGive(handle_); }

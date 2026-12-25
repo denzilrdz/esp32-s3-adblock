@@ -32,6 +32,9 @@ All notable changes to this project are documented here. The format follows
   to their URL, and never skip installing a list that is not active.
 - Synchronise Wi-Fi event state, give DHCP address loss a recovery window, restore
   the local resolver on reconnect, and avoid mistaking lease renewals for reconnects.
+- Keep Wi-Fi supervision and resolver repair running during blocklist downloads.
+- Clean up partial DNS startup failures, retry startup, and keep the dashboard safe
+  while DNS is unavailable; retry TCP before falling back to UDP only.
 - Reroute all outstanding DNS queries if their connection fails during a send, close
   abandoned DoH exchanges, and avoid reconnecting for expired queries or treating
   unmatched replies as proof of upstream health.

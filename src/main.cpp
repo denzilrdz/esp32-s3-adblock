@@ -214,6 +214,21 @@ void pointResolverToSelf() {
   esp_netif_set_dns_info(nif, ESP_NETIF_DNS_FALLBACK, &dns);
 }
 
+// Retry a failed DNS startup without recreating the transports or the service
+// referenced by the dashboard. Allow UDP-only after two attempts at full DNS.
+void tryStartDns() {
+  if (!gDns || gDns->running()) return;
+  static unsigned attempts = 0;
+  const bool allowUdpOnly = attempts >= 2;
+  if (attempts < 2) ++attempts;
+  if (!gDns->start(allowUdpOnly)) {
+    gLog.log(hal::LogLevel::kError, "boot", "DNS service failed to start; retrying in 10 s");
+    return;
+  }
+  gSelfResolverReady.store(true);
+  pointResolverToSelf();
+}
+
 // Upstream chain from the settings (ARCHITECTURE.md §7.1): DoT, then DoH, then plain.
 void startDnsService() {
   static config::Endpoint endpoints[upstream::Forwarder::kMaxUpstreams];
@@ -255,10 +270,7 @@ void startDnsService() {
   cfg.selftestHang = &gSelftestUpstream;
 #endif
   gDns = new app::DnsService(cfg, *gPolicy, gClock, gRandom, gLog, chain, n);
-  if (gDns->start())
-    gLiveness.arm(gUpstreamAlive);  // dns_up beats from its first loop on
-  else
-    gLog.log(hal::LogLevel::kError, "boot", "DNS service failed to start");
+  tryStartDns();
 }
 
 // web task (core 0): dashboard + ArduinoOTA, so a slow HTTP client or a blocklist
@@ -494,6 +506,44 @@ void superviseWifi() {
   }
 }
 
+// Wi-Fi and the checker must keep being supervised while loopTask is blocked
+// downloading or validating a list (up to five minutes). Keep their work separate
+// from filesystem and HTTP operations, with an independent hardware watchdog.
+void superviseNetwork() {
+  superviseWifi();
+  static uint32_t lastResolverFix = 0;
+  if (millis() - lastResolverFix > 60000) {
+    lastResolverFix = millis();
+    pointResolverToSelf();
+  }
+  if (gLivenessRunning && gLiveness.checkerStalled(kCheckerStalledMs)) {
+    gLog.log(hal::LogLevel::kError, "boot", "software watchdog stopped running: rebooting");
+    delay(200);
+    platform::restart("software watchdog stopped");
+  }
+}
+
+void wifiSupervisorTask(void*) {
+  esp_task_wdt_add(nullptr);
+  while (true) {
+    platform::feedWatchdog();
+    superviseNetwork();
+    vTaskDelay(pdMS_TO_TICKS(2000));
+  }
+}
+
+bool gWifiSupervisorStarted = false;  // only setup()/loopTask read or write this
+
+void startWifiSupervisor() {
+  if (gWifiSupervisorStarted) return;
+  gWifiSupervisorStarted =
+      xTaskCreatePinnedToCore(wifiSupervisorTask, "wifi_supervisor", 4096, nullptr, 2, nullptr, 1) == pdPASS;
+  if (gWifiSupervisorStarted)
+    gLog.log(hal::LogLevel::kInfo, "wifi", "independent supervisor started");
+  else
+    gLog.log(hal::LogLevel::kError, "wifi", "cannot start supervisor; deferring downloads and retrying");
+}
+
 void clearWifiIfBootHeld() {
   const int bootPin = 0;  // ESP32-S3 BOOT button
   pinMode(bootPin, INPUT_PULLUP);
@@ -647,8 +697,6 @@ void setup() {
   if (MDNS.begin(gHostname)) MDNS.addService("http", "tcp", 80);
 
   startDnsService();
-  gSelfResolverReady.store(gDns && gDns->running());
-  pointResolverToSelf();
   startTimeSync();
 
   web::DashboardContext ctx;
@@ -686,8 +734,10 @@ void setup() {
   startOta();
   xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, tskIDLE_PRIORITY, nullptr, 0);
   startLivenessChecks();
+  startWifiSupervisor();
   disarmBootRollbackGuard();
-  gLog.log(hal::LogLevel::kInfo, "boot", "ready: DNS :53, dashboard http://%s.local", gHostname);
+  gLog.log(hal::LogLevel::kInfo, "boot", "%s: dashboard http://%s.local",
+           gDns->running() ? "ready (DNS :53)" : "DNS pending recovery", gHostname);
 }
 
 // Maintenance task: everything slow or periodic. Never touches DNS sockets.
@@ -703,27 +753,27 @@ void loop() {
   if (millis() - lastSlow > 2000) {
     lastSlow = millis();
     gClients.resolvePendingMacs();
-    superviseWifi();
+    if (!gWifiSupervisorStarted) {
+      superviseNetwork();  // no concurrent owner until task creation succeeds
+      startWifiSupervisor();
+    }
     maintainOtaHealth();
     gRewrites->tick();  // restores saved rewrites once the clock syncs
     maybeScheduledReboot();
-    if (gLivenessRunning && gLiveness.checkerStalled(kCheckerStalledMs)) {  // who watches the watchdog
-      gLog.log(hal::LogLevel::kError, "boot", "software watchdog stopped running: rebooting");
-      delay(200);
-      platform::restart("software watchdog stopped");
-    }
   }
-  static uint32_t lastResolverFix = 0;
-  if (millis() - lastResolverFix > 60000) {
-    lastResolverFix = millis();
-    pointResolverToSelf();
+  static uint32_t lastDnsRetry = millis();
+  if (!gDns->running() && millis() - lastDnsRetry >= 10000) {
+    tryStartDns();
+    lastDnsRetry = millis();
   }
   static uint32_t lastHealthSample = 0;
   if (lastHealthSample == 0 || millis() - lastHealthSample > 60000) {
     lastHealthSample = millis() | 1;
     sampleHealthMinutely();
   }
-  gBlocklist->loop();  // daily update (feeds the watchdog itself)
+  // Keep update requests pending until local DNS and independent Wi-Fi recovery
+  // are available; otherwise a long download could delay the next startup attempt.
+  if (gWifiSupervisorStarted && gDns->running()) gBlocklist->loop();
 #ifdef ADBLOCK_SELFTEST
   if (gSelftestDownload.load()) {  // what EspHttpClient::get() does around a stuck open()
     platform::WatchdogPause noWatchdog;

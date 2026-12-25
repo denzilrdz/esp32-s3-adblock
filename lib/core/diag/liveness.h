@@ -8,7 +8,7 @@
 //    endless loop of I/O would keep feeding it.
 // Each activity beat()s while it makes progress; check() names one that has been silent
 // past its limit. On the device check() runs from a periodic esp_timer, and the
-// maintenance task (on the hardware watchdog) restarts the board if check() stops
+// Wi-Fi supervisor task (on the hardware watchdog) restarts the board if check() stops
 // running, so the checker is watched too.
 //
 // Thread-safe without locks: beat/arm/disarm from any task, check from another. Times

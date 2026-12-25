@@ -562,8 +562,15 @@ void Forwarder::driveProbe() {
 
 void Forwarder::finishProbe(Slot& s, ProbeResult r, int32_t tlsError, uint32_t latencyMs, uint8_t rcode) {
   const int u = s.upstream;
-  if (r != ProbeResult::kOk && !s.needsSend && !transports_[u]->pipelined()) transports_[u]->close();
   s.used = false;
+  // Probes are pinned to an upstream. Guard the index even if a slot loses that
+  // assignment, so a failed probe cannot access memory outside the chain.
+  if (u < 0 || static_cast<size_t>(u) >= count_) {
+    probeActive_ = false;
+    log_.log(LogLevel::kError, kTag, "test: invalid upstream index");
+    return;
+  }
+  if (r != ProbeResult::kOk && !s.needsSend && !transports_[u]->pipelined()) transports_[u]->close();
   probe_[u] = ProbeStatus{r, latencyMs, rcode, tlsError};
   if (probeNext_ >= count_) probeActive_ = false;  // that was the last one
   if (r == ProbeResult::kOk)
