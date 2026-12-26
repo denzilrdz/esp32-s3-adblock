@@ -181,12 +181,13 @@ class Forwarder {
   void handleReply(int u, uint8_t* msg, size_t len);
   void handleTooBig(int u, const uint8_t* msg, size_t len);
   void failTransport(int u, ProbeResult probeResult = ProbeResult::kClosed);
+  void closeAbandoned(const Slot& s);
   void reroute(Slot& s);
   void finishFailed(Slot& s);
   void recordSuccess(int u, uint32_t latencyMs);
   void recordFailure(int u);
-  // Blames `u` for a query sent at sentMs that is still unanswered, unless it answered
-  // anything since then or was already blamed in the last hedgeAfterMs.
+  // Blames `u` for a query sent at sentMs that is still unanswered, unless it gave trustworthy
+  // evidence of life since then or was already blamed in the last hedgeAfterMs.
   void blameSilence(int u, uint64_t sentMs, uint64_t now);
   bool encryptedAllFailing() const;  // every encrypted upstream Down or Probing
   uint16_t freshId(int u);
@@ -198,7 +199,7 @@ class Forwarder {
   ITransport* transports_[kMaxUpstreams] = {};
   UpstreamHealth health_[kMaxUpstreams];
   uint64_t lastActivityMs_[kMaxUpstreams] = {};
-  uint64_t lastReplyMs_[kMaxUpstreams] = {};       // any reply, matched or late: it's alive
+  uint64_t lastReplyMs_[kMaxUpstreams] = {};       // valid matching or authenticated late reply
   uint64_t nextBlameMs_[kMaxUpstreams] = {};       // blameSilence() window
   uint64_t lastRefreshTryMs_[kMaxUpstreams] = {};  // refreshTicket(): at most one try per margin
   uint64_t lastSubmitMs_ = 0;                      // last client query (ticketRefreshActiveMs)

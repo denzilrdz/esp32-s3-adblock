@@ -592,16 +592,89 @@ static void test_abandoned_doh_request_closes_stream() {
   TEST_ASSERT_EQUAL(2, doh->connects);
 }
 
-static void test_unmatched_reply_is_not_health_evidence() {
-  dot1->mode = FakeTransport::Mode::kSilent;
+static void test_unmatched_udp_reply_is_not_health_evidence() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 1, fakeClock, fakeRandom, logger, sink);
+  plain->mode = FakeTransport::Mode::kSilent;
   fwd->submit(1, query("silence.example"));
   fakeClock.advanceMs(1000);
-  dot1->inbox.push_back(
-      ResponseBuilder(0x1234, "unrelated.example", dns::kTypeA, 0x8180).answerA(60, 10, 0, 0, 1).build());
-  fakeClock.advanceMs(300);
+  const uint16_t id = get16(plain->sent.front(), 0);
+  plain->inbox.push_back(ResponseBuilder(id, "unrelated.example", dns::kTypeA).build());
+  plain->inbox.push_back(ResponseBuilder(id ^ 1, "silence.example", dns::kTypeA).build());
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(0, sink.results.size());
+  fakeClock.advanceMs(cfg.totalDeadlineMs);
   fwd->poll(0);
   TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
-  TEST_ASSERT_EQUAL(1, dot2->sent.size());
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+}
+
+static void test_all_replies_after_hedge_still_show_authenticated_upstream_alive() {
+  dot1->holdReplies = true;
+  // New queries every 500 ms, each primary response arriving at 1500 ms (after
+  // the 1200 ms hedge). No primary response ever matches an active slot.
+  for (int tick = 0; tick <= 65; ++tick) {
+    if (tick <= 50 && tick % 5 == 0)
+      TEST_ASSERT_TRUE(fwd->submit(tick, query("late" + std::to_string(tick) + ".example")));
+    if (tick >= 15 && tick % 5 == 0 && !dot1->held.empty()) {
+      dot1->inbox.push_back(dot1->held.front());
+      dot1->held.pop_front();
+    }
+    fwd->poll(0);
+    fakeClock.advanceMs(100);
+  }
+  TEST_ASSERT_EQUAL(11, dot1->sent.size());
+  TEST_ASSERT_EQUAL(11, dot2->sent.size());
+  TEST_ASSERT_EQUAL(11, sink.results.size());
+  for (const Result& r : sink.results) TEST_ASSERT_TRUE(r.ok && r.authenticated);
+  TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.ok);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);  // first hedge sees no reply yet
+  TEST_ASSERT_NOT_EQUAL(static_cast<int>(HealthState::kDown), static_cast<int>(fwd->upstreamStatus(0).state));
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+}
+
+static void test_doh_too_big_keeps_connection_for_queued_query() {
+  upstream::ITransport* chain[] = {doh.get()};
+  fwd =
+      std::make_unique<Forwarder>(upstream::ForwarderConfig{}, chain, 1, fakeClock, fakeRandom, logger, sink);
+  doh->responder = [](const Bytes& q) {
+    Bytes r = FakeTransport::defaultAnswer(q);
+    dns::Query parsed;
+    dns::parseQuery(q.data(), q.size(), parsed);
+    if (std::string(parsed.qname) == "big.example") r.resize(Forwarder::kMaxAnswer + 100, 0);
+    return r;
+  };
+  fwd->submit(1, query("big.example"));
+  fwd->submit(2, query("small.example"));
+  TEST_ASSERT_EQUAL(1, doh->sent.size());
+  fwd->poll(0);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+  TEST_ASSERT_TRUE(sink.results[1].ok);
+  TEST_ASSERT_EQUAL(1, doh->connects);
+  TEST_ASSERT_EQUAL(0, doh->closes);
+  TEST_ASSERT_TRUE(doh->connected());
+  TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.failed);
+}
+
+static void test_doh_bad_probe_keeps_connection() {
+  upstream::ITransport* chain[] = {doh.get()};
+  fwd =
+      std::make_unique<Forwarder>(upstream::ForwarderConfig{}, chain, 1, fakeClock, fakeRandom, logger, sink);
+  doh->responder = [](const Bytes& q) {
+    Bytes r = FakeTransport::defaultAnswer(q);
+    r.resize(Forwarder::kMaxAnswer + 100, 0);
+    return r;
+  };
+  TEST_ASSERT_TRUE(fwd->startProbe(query("probe.example")));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(static_cast<int>(upstream::ProbeResult::kBadReply),
+                    static_cast<int>(fwd->upstreamStatus(0).probe.result));
+  TEST_ASSERT_TRUE(doh->connected());
+  TEST_ASSERT_EQUAL(0, doh->closes);
 }
 
 static void test_idle_connections_are_closed_before_the_server_does() {
@@ -1380,7 +1453,10 @@ int main(int, char**) {
   RUN_TEST(test_malformed_reply_counts_as_failure_and_reroutes);
   RUN_TEST(test_failed_send_reroutes_other_pipelined_queries);
   RUN_TEST(test_abandoned_doh_request_closes_stream);
-  RUN_TEST(test_unmatched_reply_is_not_health_evidence);
+  RUN_TEST(test_unmatched_udp_reply_is_not_health_evidence);
+  RUN_TEST(test_all_replies_after_hedge_still_show_authenticated_upstream_alive);
+  RUN_TEST(test_doh_too_big_keeps_connection_for_queued_query);
+  RUN_TEST(test_doh_bad_probe_keeps_connection);
   RUN_TEST(test_idle_connections_are_closed_before_the_server_does);
   RUN_TEST(test_reply_flood_cannot_trap_poll);
   RUN_TEST(test_slow_failing_connects_respect_the_blocking_budget);

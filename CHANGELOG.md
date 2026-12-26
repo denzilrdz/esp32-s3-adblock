@@ -36,8 +36,9 @@ All notable changes to this project are documented here. The format follows
 - Clean up partial DNS startup failures, retry startup, and keep the dashboard safe
   while DNS is unavailable; retry TCP before falling back to UDP only.
 - Reroute all outstanding DNS queries if their connection fails during a send, close
-  abandoned DoH exchanges, and avoid reconnecting for expired queries or treating
-  unmatched replies as proof of upstream health.
+  only abandoned DoH exchanges, keep healthy DoH connections after oversized or
+  malformed replies, and avoid reconnecting for expired queries. Late authenticated
+  replies count as evidence of life; unmatched plain UDP replies do not.
 - Bound DNS queue draining so upstream replies and timeouts cannot be starved, and
   avoid stale-descriptor and full-buffer reads in the TCP listener.
 - Keep unsaved dashboard settings when a session expires and the user logs in again.

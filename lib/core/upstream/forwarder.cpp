@@ -218,21 +218,22 @@ bool Forwarder::submit(uint32_t token, const dns::Query& q) {
   return false;
 }
 
+void Forwarder::closeAbandoned(const Slot& s) {
+  // HTTP/1.1 cannot reuse a stream with an abandoned response still pending.
+  // A fully consumed response (even malformed or too big) needs no such close.
+  if (!s.needsSend && s.upstream >= 0 && !transports_[s.upstream]->pipelined())
+    transports_[s.upstream]->close();
+}
+
 void Forwarder::finishFailed(Slot& s) {
   const uint32_t token = s.token;
   const dns::Query q = s.q;
-  // HTTP/1.1 cannot reuse a stream with an abandoned response still pending.
-  if (!s.needsSend && s.upstream >= 0 && !transports_[s.upstream]->pipelined())
-    transports_[s.upstream]->close();
   s.used = false;
   sink_.onFailure(token, q);
 }
 
 void Forwarder::reroute(Slot& s) {
-  if (s.upstream >= 0) {
-    if (!s.needsSend && !transports_[s.upstream]->pipelined()) transports_[s.upstream]->close();
-    s.tried |= 1u << s.upstream;
-  }
+  if (s.upstream >= 0) s.tried |= 1u << s.upstream;
   s.upstream = -1;
   s.needsSend = true;
 }
@@ -337,6 +338,11 @@ void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
     }
   }
   if (!match) {
+    // Late authenticated replies prove the server is alive, even after a hedge.
+    // Unmatched UDP replies may be forged and must not suppress failure detection.
+    dns::ResponseInfo late;
+    if (transports_[u]->authenticated() && dns::inspectResponse(msg, len, late))
+      lastReplyMs_[u] = lastActivityMs_[u] = clock_.monotonicMs();
     log_.log(LogLevel::kDebug, kTag, "%s: ignoring unmatched reply id %u", transports_[u]->name(), id);
     return;
   }
@@ -348,7 +354,7 @@ void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
     ok = stripped != 0 && dns::inspectResponse(msg, stripped, info);
     len = stripped;
   }
-  // An unmatched or malformed packet is not evidence that the upstream is healthy.
+  // A matching but malformed packet is not evidence that the upstream is healthy.
   if (ok) lastReplyMs_[u] = clock_.monotonicMs();
   if (match->probe) {
     const uint32_t latency = static_cast<uint32_t>(clock_.monotonicMs() - match->sentMs);
@@ -387,13 +393,15 @@ void Forwarder::handleTooBig(int u, const uint8_t* msg, size_t len) {
   // The upstream answered (so it is alive), but the answer exceeds kMaxAnswer: no other
   // upstream will do better, so that one client gets SERVFAIL now instead of at the
   // deadline, and nobody is blamed (audit 2026-11).
+  // Only authenticated transports can provide trustworthy evidence from a discarded
+  // body whose full question is unavailable. UDP must match ID and question.
+  if (!transports_[u]->authenticated()) return;
+  lastReplyMs_[u] = lastActivityMs_[u] = clock_.monotonicMs();
   const bool haveId = len >= 2;
   const uint16_t id = haveId ? static_cast<uint16_t>((msg[0] << 8) | msg[1]) : 0;
   for (Slot& s : slots_) {
     if (!s.used || s.needsSend || s.upstream != u) continue;
     if (haveId ? s.wireId != id : transports_[u]->pipelined()) continue;  // no ID: only one in flight
-    lastReplyMs_[u] = clock_.monotonicMs();
-    lastActivityMs_[u] = lastReplyMs_[u];
     // DEBUG: some names always do this (big TXT sets): one line per lookup at INFO
     // filled the log and each UART line blocks this task ~9 ms (seen on the board).
     log_.log(LogLevel::kDebug, kTag, "%s: answer for %s larger than %u bytes, answering SERVFAIL",
@@ -499,7 +507,10 @@ void Forwarder::poll(uint32_t waitMs) {
   for (Slot& s : slots_) {
     if (!s.used) continue;
     if (s.probe) {
-      if (now >= s.deadlineMs) finishProbe(s, ProbeResult::kTimeout);
+      if (now >= s.deadlineMs) {
+        closeAbandoned(s);
+        finishProbe(s, ProbeResult::kTimeout);
+      }
       continue;  // never hedged
     }
     if (now >= s.deadlineMs) {
@@ -509,6 +520,7 @@ void Forwarder::poll(uint32_t waitMs) {
       if (!s.needsSend && s.upstream >= 0 && now - s.sentMs >= cfg_.hedgeAfterMs)
         blameSilence(s.upstream, s.sentMs, now);
       log_.log(LogLevel::kInfo, kTag, "timeout for %s, answering SERVFAIL", s.q.qname);
+      closeAbandoned(s);
       finishFailed(s);
       continue;
     }
@@ -521,6 +533,7 @@ void Forwarder::poll(uint32_t waitMs) {
       // this query was sent is alive, just slow (e.g. a congested link right after the
       // internet comes back); marking it down would push every query onto the next one.
       blameSilence(s.upstream, s.sentMs, now);
+      closeAbandoned(s);
       reroute(s);
       trySend(s);
     }
@@ -570,7 +583,6 @@ void Forwarder::finishProbe(Slot& s, ProbeResult r, int32_t tlsError, uint32_t l
     log_.log(LogLevel::kError, kTag, "test: invalid upstream index");
     return;
   }
-  if (r != ProbeResult::kOk && !s.needsSend && !transports_[u]->pipelined()) transports_[u]->close();
   probe_[u] = ProbeStatus{r, latencyMs, rcode, tlsError};
   if (probeNext_ >= count_) probeActive_ = false;  // that was the last one
   if (r == ProbeResult::kOk)
