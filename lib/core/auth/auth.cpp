@@ -121,9 +121,13 @@ bool PasswordStore::change(const char* current, const char* next, const char** w
     if (why) *why = reason;
     return false;
   }
-  if (!store(next, why)) return false;
-  lockInitial();
-  return true;
+  // Before the new password is stored: if this fails, the setup page must not be able to
+  // replace that one later.
+  if (!lockInitial()) {
+    if (why) *why = "could not save (NVS error)";
+    return false;
+  }
+  return store(next, why);
 }
 
 bool PasswordStore::setInitial(const char* next, const char** why) {
@@ -142,8 +146,8 @@ bool PasswordStore::setInitial(const char* next, const char** why) {
 }
 
 bool PasswordStore::lockInitial() {
-  if (!initial_) return true;
-  if (!kv_.setU32(kInitialKey, 0)) return false;
+  uint32_t marker = 0;  // the stored one: it can be there without a password (power cut)
+  if (kv_.getU32(kInitialKey, marker) && marker != 0 && !kv_.setU32(kInitialKey, 0)) return false;
   initial_ = false;
   return true;
 }

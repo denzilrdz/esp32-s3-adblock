@@ -102,6 +102,22 @@ static void test_changing_the_password_ends_the_setup_window() {
   TEST_ASSERT_FALSE(auth::PasswordStore(kv, fakeRandom, "admin", "").canSetInitial());
 }
 
+static void test_stale_setup_marker_never_reopens_the_setup_page() {
+  // A power cut after the marker, before the password: only the marker is stored.
+  kv.setU32(auth::PasswordStore::kInitialKey, 1);
+  auth::PasswordStore s(kv, fakeRandom, "admin", "");
+  const std::string code = s.setupCode();
+  TEST_ASSERT_TRUE(s.change(code.c_str(), "set with the serial code", nullptr));
+  TEST_ASSERT_FALSE(auth::PasswordStore(kv, fakeRandom, "admin", "").canSetInitial());
+  // Joining Wi-Fi clears it even with no password set yet.
+  kv = MemKvStore{};
+  kv.setU32(auth::PasswordStore::kInitialKey, 1);
+  TEST_ASSERT_TRUE(auth::PasswordStore(kv, fakeRandom, "admin", "").lockInitial());
+  uint32_t marker = 1;
+  TEST_ASSERT_TRUE(kv.getU32(auth::PasswordStore::kInitialKey, marker));
+  TEST_ASSERT_EQUAL_UINT32(0, marker);
+}
+
 static void test_failed_save_keeps_the_board_unclaimed() {
   auth::PasswordStore s(kv, fakeRandom, "admin", "");
   kv.failWrites = true;
@@ -364,6 +380,7 @@ int main(int, char**) {
   RUN_TEST(test_first_password_can_be_retyped_until_wifi_joins);
   RUN_TEST(test_setup_page_never_replaces_an_existing_password);
   RUN_TEST(test_changing_the_password_ends_the_setup_window);
+  RUN_TEST(test_stale_setup_marker_never_reopens_the_setup_page);
   RUN_TEST(test_failed_save_keeps_the_board_unclaimed);
   RUN_TEST(test_missing_or_weak_default_also_needs_setup_code);
   RUN_TEST(test_changed_password_is_hashed_and_survives_reboot);

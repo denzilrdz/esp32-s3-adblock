@@ -216,13 +216,16 @@ String joinPage(const String& ssid, util::WifiSecurity sec, bool listed, const c
 
 // Step 3, only on a board without a dashboard password (or to retype one chosen here
 // before the board joined Wi-Fi). Typed twice: without JavaScript it can't be shown.
-String passwordPage(const char* user, bool chosenBefore, const char* error) {
+String passwordPage(const char* user, const String& token, bool chosenBefore, const char* error) {
   String h = "<h1>Choose a dashboard password</h1><p>You log in with it to manage the blocker.</p>";
   if (error) h += "<p class=warn>" + String(error) + "</p>";
   h += "<form method=POST action=/password>"
        "<input type=hidden name=username autocomplete=username value='" +
        htmlEscape(user) +
        "'>"
+       "<input type=hidden name=k value=" +
+       token +
+       ">"
        "<label class=f for=n>New password</label>"
        "<input class=t id=n name=n type=password maxlength=64 autocomplete=new-password autofocus";
   h += chosenBefore ? ">" : " required minlength=10>";
@@ -331,6 +334,9 @@ String passwordPage(const char* user, bool chosenBefore, const char* error) {
   // Checked Wi-Fi details, kept in RAM until the password step is done: closing the page
   // halfway saves nothing.
   String pendingSsid, pendingPass;
+  // Only the phone that sent the Wi-Fi details may choose the password: the setup network
+  // is open, and another phone on it must not slip its own password in.
+  String pendingToken;
   auto finish = [&]() {
     prefs.begin("wifi", false);
     prefs.putString("ssid", pendingSsid);
@@ -371,13 +377,19 @@ String passwordPage(const char* user, bool chosenBefore, const char* error) {
     if (sec == WifiSecurity::kOpen) pw = "";
     pendingSsid = ss;
     pendingPass = pw;
-    if (passwords.canSetInitial())
-      sendPage(server, 200, passwordPage(passwords.user(), !passwords.mustChange(), nullptr));
-    else
+    if (passwords.canSetInitial()) {
+      char token[33];
+      snprintf(token, sizeof(token), "%08lx%08lx%08lx%08lx", static_cast<unsigned long>(esp_random()),
+               static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()),
+               static_cast<unsigned long>(esp_random()));  // the radio is on: real entropy
+      pendingToken = token;
+      sendPage(server, 200, passwordPage(passwords.user(), pendingToken, !passwords.mustChange(), nullptr));
+    } else {
       finish();
+    }
   });
   server.on("/password", HTTP_POST, [&]() {
-    if (!pendingSsid.length()) {  // a reload after a restart: start over
+    if (!pendingToken.length() || server.arg("k") != pendingToken) {  // a reload after a restart: start over
       root();
       return;
     }
@@ -390,7 +402,7 @@ String passwordPage(const char* user, bool chosenBefore, const char* error) {
     else if (!keep)
       passwords.setInitial(next.c_str(), &error);
     if (error) {
-      sendPage(server, 400, passwordPage(passwords.user(), chosenBefore, error));
+      sendPage(server, 400, passwordPage(passwords.user(), pendingToken, chosenBefore, error));
       return;
     }
     finish();

@@ -571,6 +571,10 @@ class PortalPageTest(unittest.TestCase):
         self.assertIn("if (passwords.canSetInitial())", save)
         # Typed twice (no JavaScript to show it), checked before anything is saved.
         step = src[src.index('server.on("/password", HTTP_POST') :]
+        self.assertLess(
+            step.index('server.arg("k") != pendingToken'),
+            step.index("passwords.setInitial("),
+        )
         self.assertLess(step.index("don't match"), step.index("passwords.setInitial("))
         self.assertLess(step.index("passwords.setInitial("), step.index("finish();"))
         page = src[src.index("String passwordPage(") : src.index("runSetupPortal(")]

@@ -878,7 +878,8 @@ in RTC memory like every deliberate restart.
   - The Wi-Fi setup page asks for the first password (`PasswordStore::setInitial()`), with
     no setup code: whoever is there chooses the network too. It is allowed only while no
     password is set, or to retype one chosen there before the board has joined
-    (`auth_pw_new` in NVS; `lockInitial()` clears it after the first join). "Forget Wi-Fi"
+    (`auth_pw_new` in NVS; `lockInitial()` clears it after the first join). A one-time
+    token ties that step to the phone that sent the Wi-Fi details. "Forget Wi-Fi"
     on a configured board opens the setup page again but never offers a password.
   - Until a real password is set, a random one-time setup code printed on the
     serial console is required; a placeholder/weak `secrets.h` password never works.
