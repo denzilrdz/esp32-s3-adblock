@@ -72,6 +72,10 @@ schema), MINOR (features), PATCH (fixes).
   tags). GitHub creates it allowing only `main`, and then the `installer` job fails
   with "Tag ... is not allowed to deploy to github-pages". Fixed for this repo on
   2026-10-15; after changing it, re-run only the failed job (`gh run rerun <id> --failed`).
+- `installer` job failed with the release already published (GitHub Pages error, "try
+  again later")? Re-run the failed job. If that fails too, or the tag is v0.10.0 or older
+  (its workflow can't deploy on a re-run), run `gh workflow run pages.yml`: it publishes
+  the latest release. Until then dashboards are still offered the previous version.
 
 - Page-only changes (installer/ text, preview image) don't need a release: run
   `gh workflow run pages.yml` (Actions -> pages). It rebuilds the site with
