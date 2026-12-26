@@ -235,7 +235,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
 - **Pages deploys:** `deploy-pages` looks its artifact up only once, and a run's artifact
   list can lag the upload (Dec 2026 failure). Keep the "wait until the Pages artifact is
   listed" step before it in pages.yml/release.yml, and `actions: read` on those jobs and
-  on blocklist.yml (a called workflow gets no more than its caller grants).
+  on blocklist.yml (a called workflow gets no more than its caller grants). The artifact
+  name carries `github.run_attempt`: with one fixed name a re-run always failed, as
+  `deploy-pages` refuses two artifacts of the same name.
 - **SSH alias:** the `origin` remote uses the `github-denzil` host alias from
   `~/.ssh/config`; don't rewrite it to `github.com`.
 - **macOS:** `pio` is at `/opt/homebrew/bin/pio` (or `.venv/bin/pio`). Don't name test
