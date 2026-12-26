@@ -112,7 +112,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8
 <label class=fld>Password<input name=pass type=password autocomplete=current-password required></label>
 <p id=loginErr class=err role=alert hidden></p>
 <button class=primary>Log in</button>
-<p class=hint>First time? Use the user name from <code>secrets.h</code> (usually <code>admin</code>) and the one-time setup code printed on the serial console.</p>
+<p class=hint>First time? Log in as <code>admin</code> with the password you chose during Wi-Fi setup. Didn't choose one? Use the login from <code>secrets.h</code> or the setup code on the serial console.</p>
 </form></div>
 <header class=top><div class=bar>
 <div class=brand><svg width=22 height=22 viewBox="0 0 24 24" aria-hidden=true><path fill=currentColor d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 13.6L7.4 12.2l1.4-1.4 2 2 4.4-4.4 1.4 1.4-5.8 5.8Z"/></svg>AdBlock</div>

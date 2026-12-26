@@ -38,10 +38,11 @@ class MemKvStore final : public hal::IKeyValueStore {
 
   bool failWrites = false;  // simulate a full/broken NVS
   size_t writes = 0;
+  size_t failAfter = SIZE_MAX;  // NVS breaks (or power is cut) after this many writes
 
  private:
   bool put(const std::string& key, const std::string& value) {
-    if (failWrites) return false;
+    if (failWrites || writes >= failAfter) return false;
     data_[key] = value;
     writes++;
     return true;

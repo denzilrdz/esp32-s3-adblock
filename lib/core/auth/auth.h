@@ -4,7 +4,8 @@
 //    password from secrets.h is only a first-boot default. A missing, weak or
 //    placeholder default never authenticates: instead a random one-time setup code
 //    (printed on the serial console, i.e. physical access) is required to set the
-//    first password, so nobody else on the LAN can claim the device first.
+//    first password, so nobody else on the LAN can claim the device first. The Wi-Fi
+//    setup page can set it too, without the code, until the board first joins Wi-Fi.
 //  - LoginGuard: per-client lockout with exponential backoff after repeated failures.
 //    Deliberately no global lockout: that would let any LAN client lock the owner out.
 //  - hostAllowed/originAllowed: reject requests through foreign hostnames (DNS
@@ -28,6 +29,8 @@ constexpr size_t kMaxPasswordLength = 64;
 class PasswordStore {
  public:
   static constexpr const char* kKey = "auth_pw";
+  // Set while the stored password came from the setup page and Wi-Fi hasn't joined yet.
+  static constexpr const char* kInitialKey = "auth_pw_new";
 
   // `defaultUser`/`defaultPassword` come from secrets.h and must outlive the store.
   PasswordStore(hal::IKeyValueStore& kv, hal::IRandom& random, const char* defaultUser,
@@ -47,7 +50,16 @@ class PasswordStore {
   // not acceptable.
   bool change(const char* current, const char* next, const char** why);
 
+  // First password from the Wi-Fi setup page (ARCHITECTURE.md §9): no current password
+  // needed, so only allowed while none is set, or to retype one chosen there before the
+  // board has joined Wi-Fi. A configured board that returns to setup never allows it.
+  bool canSetInitial() const { return mustChange() || initial_; }
+  bool setInitial(const char* next, const char** why);
+  // Wi-Fi joined: the password is final. False if NVS failed (call again next boot).
+  bool lockInitial();
+
  private:
+  bool store(const char* next, const char** why);
   void deriveKey(const char* password, const uint8_t* salt, uint8_t out[util::kSha256Size]) const;
   void cacheCredentials(const char* user, const char* password);
   bool cachedMatch(const char* user, const char* password) const;
@@ -57,6 +69,7 @@ class PasswordStore {
   const char* user_;
   const char* defaultPassword_;
   bool stored_ = false;
+  bool initial_ = false;
   uint8_t salt_[16] = {0};
   uint8_t hash_[util::kSha256Size] = {0};
   // SHA-256 of the last verified "user:password", so polling requests don't pay for

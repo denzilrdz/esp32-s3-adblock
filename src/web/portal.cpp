@@ -214,9 +214,34 @@ String joinPage(const String& ssid, util::WifiSecurity sec, bool listed, const c
   return h + "<button>Connect</button></form>";
 }
 
+// Step 3, only until a board with a password has joined Wi-Fi. A password set by an earlier
+// try is never offered to be kept: someone else on the open network could have set it.
+// Typed twice: without JavaScript it can't be shown.
+String passwordPage(const char* user, const String& token, const char* error) {
+  String h = "<h1>Choose a dashboard password</h1><p>You log in with it to manage the blocker.</p>";
+  if (error) h += "<p class=warn>" + String(error) + "</p>";
+  h += "<form method=POST action=/password>"
+       "<input type=hidden name=username autocomplete=username value='" +
+       htmlEscape(user) +
+       "'>"
+       "<input type=hidden name=k value=" +
+       token +
+       ">"
+       "<label class=f for=n>New password</label>"
+       "<input class=t id=n name=n type=password maxlength=64 autocomplete=new-password required "
+       "minlength=10 autofocus>"
+       "<label class=f for=r>Repeat it</label>"
+       "<input class=t id=r name=r type=password maxlength=64 autocomplete=new-password required "
+       "minlength=10>"
+       "<p class=hint style='margin:6px 0 0'>10 or more characters, not your Wi-Fi password.</p>"
+       "<button>Save and connect</button></form>";
+  return h;
+}
+
 }  // namespace
 
-[[noreturn]] void runSetupPortal(WebServer& server, const char* apPrefix, const char* hostname) {
+[[noreturn]] void runSetupPortal(WebServer& server, const char* apPrefix, const char* hostname,
+                                 auth::PasswordStore& passwords) {
   using util::WifiSecurity;
   portalHostname = hostname;
   // Shown when a saved network didn't join (wrong password, out of range).
@@ -279,8 +304,9 @@ String joinPage(const String& ssid, util::WifiSecurity sec, bool listed, const c
     return nullptr;
   };
   // Step 1: tap a network (plain buttons and links: works without JavaScript).
-  auto root = [&server, &lastSsid]() {
+  auto showNetworks = [&server, &lastSsid](const char* note) {
     String html = "<h1>Connect to Wi-Fi</h1>";
+    if (note) html += "<p class=warn>" + String(note) + "</p>";
     if (lastSsid.length()) {
       const String name = htmlEscape(lastSsid);
       html += "<p class=warn>Couldn't join <b>" + name +
@@ -301,13 +327,39 @@ String joinPage(const String& ssid, util::WifiSecurity sec, bool listed, const c
         "<p class=hint>Only 2.4 GHz networks work. Hidden network? Use Other.</p>";
     sendPage(server, 200, html);
   };
+  auto root = [&showNetworks]() { showNetworks(nullptr); };
   server.on("/", root);
   server.on("/join", HTTP_GET, [&server, &find]() {
     const String ss = server.arg("s");
     const util::ScanEntry* e = ss.length() ? find(ss) : nullptr;
     sendPage(server, 200, joinPage(ss, e ? e->security : WifiSecurity::kUnknown, e != nullptr, nullptr));
   });
-  server.on("/wifisave", HTTP_POST, [&server, &find]() {
+  // Checked Wi-Fi details, kept in RAM until the password step is done: closing the page
+  // halfway saves nothing.
+  String pendingSsid, pendingPass;
+  // Only the phone that sent the Wi-Fi details may choose the password: the setup network
+  // is open, and another phone on it must not slip its own password in.
+  String pendingToken;
+  auto finish = [&]() {
+    prefs.begin("wifi", false);
+    prefs.putString("ssid", pendingSsid);
+    prefs.putString("pass", pendingPass);
+    prefs.putBool("joined", false);  // new credentials: a failed join opens setup again
+    prefs.end();
+    sendPage(
+        server, 200,
+        "<h1 class=ok>&#10003; Saved</h1><p>Restarting and joining <b>" + htmlEscape(pendingSsid) +
+            "</b>&hellip;</p><ol><li>Reconnect this phone to your normal Wi-Fi.</li><li>Open <b>http://" +
+            htmlEscape(portalHostname) +
+            ".local</b> (or the device's IP from your router) and log in as <b>" +
+            htmlEscape(passwords.user()) +
+            "</b>.</li>"
+            "<li>Point your router's DNS at the device.</li></ol><p class=hint>Wrong Wi-Fi password? After "
+            "about 30 seconds this setup network appears again so you can retry.</p>");
+    delay(900);
+    platform::restart("Wi-Fi setup saved");
+  };
+  server.on("/wifisave", HTTP_POST, [&]() {
     const String ss = server.arg("s");
     String pw = server.arg("p");
     const util::ScanEntry* e = find(ss);
@@ -326,21 +378,35 @@ String joinPage(const String& ssid, util::WifiSecurity sec, bool listed, const c
       return;
     }
     if (sec == WifiSecurity::kOpen) pw = "";
-    prefs.begin("wifi", false);
-    prefs.putString("ssid", ss);
-    prefs.putString("pass", pw);
-    prefs.putBool("joined", false);  // new credentials: a failed join opens setup again
-    prefs.end();
-    sendPage(
-        server, 200,
-        "<h1 class=ok>&#10003; Saved</h1><p>Restarting and joining <b>" + htmlEscape(ss) +
-            "</b>&hellip;</p><ol><li>Reconnect this phone to your normal Wi-Fi.</li><li>Open <b>http://" +
-            htmlEscape(portalHostname) +
-            ".local</b> (or the device's IP from your router) for the dashboard.</li>"
-            "<li>Point your router's DNS at the device.</li></ol><p class=hint>Wrong password? After "
-            "about 30 seconds this setup network appears again so you can retry.</p>");
-    delay(900);
-    platform::restart("Wi-Fi setup saved");
+    pendingSsid = ss;
+    pendingPass = pw;
+    if (passwords.canSetInitial()) {
+      char token[33];
+      snprintf(token, sizeof(token), "%08lx%08lx%08lx%08lx", static_cast<unsigned long>(esp_random()),
+               static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()),
+               static_cast<unsigned long>(esp_random()));  // the radio is on: real entropy
+      pendingToken = token;
+      sendPage(server, 200, passwordPage(passwords.user(), pendingToken, nullptr));
+    } else {
+      finish();
+    }
+  });
+  server.on("/password", HTTP_POST, [&]() {
+    if (!pendingToken.length() || server.arg("k") != pendingToken) {  // a reload after a restart: start over
+      showNetworks("Setup started over. Choose your Wi-Fi again.");
+      return;
+    }
+    const String next = server.arg("n");
+    const char* error = nullptr;
+    if (next != server.arg("r"))
+      error = "The two passwords don't match.";
+    else
+      passwords.setInitial(next.c_str(), &error);
+    if (error) {
+      sendPage(server, 400, passwordPage(passwords.user(), pendingToken, error));
+      return;
+    }
+    finish();
   });
   server.onNotFound(root);  // any captive-portal probe -> the form
   server.begin();

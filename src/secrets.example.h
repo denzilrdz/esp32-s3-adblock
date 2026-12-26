@@ -8,9 +8,9 @@ static const char* const WIFI_SSID = "YOUR_WIFI_SSID";
 static const char* const WIFI_PASS = "YOUR_WIFI_PASSWORD";
 
 // Dashboard login. If WEB_PASS is left as the placeholder (or shorter than 10
-// characters) it never works: the device prints a one-time setup code on the serial
-// console, and you set the real password on the dashboard with it. The password is
-// then stored as a PBKDF2 hash in NVS.
+// characters) it never works: you choose the password on the Wi-Fi setup page or, with
+// WIFI_SSID set above (no setup page), on the dashboard with the one-time setup code from
+// the serial console. It is then stored as a PBKDF2 hash in NVS.
 static const char* const WEB_USER = "admin";
 static const char* const WEB_PASS = "CHANGE_ME_WEB_PASSWORD";
 

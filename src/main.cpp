@@ -617,8 +617,10 @@ void setup() {
   gPasswords = new auth::PasswordStore(gKv, gRandom, WEB_USER, WEB_PASS);
   bootloader_random_disable();
   if (gPasswords->mustChange())
-    Serial.printf("[setup] Dashboard password not set. One-time setup code: %s  (user: %s)\n",
-                  gPasswords->setupCode(), gPasswords->user());
+    Serial.printf(
+        "[setup] Dashboard password not set. If no Wi-Fi setup page asks for it, use the one-time setup "
+        "code: %s  (user: %s)\n",
+        gPasswords->setupCode(), gPasswords->user());
 
   gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, feedWatchdog);
   gBlocklist->begin();
@@ -629,7 +631,11 @@ void setup() {
 
   clearWifiIfBootHeld();
   WiFi.setHostname(gHostname);  // before starting Wi-Fi, for the DHCP hostname
-  if (!web::connectWifi()) web::runSetupPortal(gServer, kApPrefix, gHostname);  // reboots when done
+  if (!web::connectWifi())
+    web::runSetupPortal(gServer, kApPrefix, gHostname, *gPasswords);  // reboots when done
+  // Joined: the setup page may no longer replace the password.
+  if (!gPasswords->lockInitial())
+    Serial.println("[ERROR] NVS: setup password not locked; retrying next boot");
   Serial.printf("Wi-Fi up: %s\n", WiFi.localIP().toString().c_str());
   WiFi.setAutoReconnect(true);  // the core's quick retry; superviseWifi() covers the rest
   watchWifiEvents();

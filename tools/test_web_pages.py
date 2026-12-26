@@ -561,7 +561,29 @@ class PortalPageTest(unittest.TestCase):
         self.assertIn('" required minlength=8"', src)
         save = src[src.index('server.on("/wifisave"') :]
         self.assertLess(
-            save.index("util::checkCredentials"), save.index('prefs.putString("pass"')
+            save.index("util::checkCredentials"), save.index("pendingPass = pw")
+        )
+
+    def test_first_password_step(self):
+        src = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
+        # Offered only while the store allows it, never on a configured board.
+        save = src[src.index('server.on("/wifisave"') :]
+        self.assertIn("if (passwords.canSetInitial())", save)
+        # Typed twice (no JavaScript to show it), checked before anything is saved.
+        step = src[src.index('server.on("/password", HTTP_POST') :]
+        self.assertLess(
+            step.index('server.arg("k") != pendingToken'),
+            step.index("passwords.setInitial("),
+        )
+        self.assertLess(step.index("don't match"), step.index("passwords.setInitial("))
+        self.assertLess(step.index("passwords.setInitial("), step.index("finish();"))
+        page = src[src.index("String passwordPage(") : src.index("runSetupPortal(")]
+        self.assertNotIn("<script", page)
+        self.assertNotIn("onclick", page)
+        # The password is final once Wi-Fi has joined.
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertLess(
+            main.index("web::connectWifi()"), main.index("gPasswords->lockInitial()")
         )
 
 

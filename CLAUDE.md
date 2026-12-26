@@ -192,8 +192,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   release that can't be installed over the air from older versions must raise
   `installer/min-update-from` (skill `release`, step 4).
 - mDNS name: `s3adblock.local`; setup AP `S3-AdBlock-XXXX`.
-- **First boot:** a placeholder/weak `WEB_PASS` never works; the serial console prints
-  a one-time setup code (log in as `admin` with it). ArduinoOTA stays off until
+- **First boot:** a placeholder/weak `WEB_PASS` never works. The Wi-Fi setup page asks for
+  the dashboard password; with Wi-Fi from `secrets.h` there is no setup page, and the
+  serial console prints a one-time setup code (log in as `admin` with it). ArduinoOTA stays off until
   `OTA_PASS` is real (10+ chars).
 - **Dashboard login:** every `/api` route needs the session cookie from `POST /api/login`
   or Basic Auth (`curl -u admin:<password>`); only `/` is public. Never send

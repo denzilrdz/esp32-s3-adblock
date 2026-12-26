@@ -822,7 +822,11 @@ in RTC memory like every deliberate restart.
 
 - An attacker who can sniff the LAN can read the login password and session cookie
   (the dashboard is plain HTTP).
-- The setup access point is open during provisioning.
+- The setup access point is open during provisioning: someone in radio range could sniff
+  the Wi-Fi and dashboard passwords typed there, or claim an unclaimed board first (the
+  owner notices: the board isn't on their network, or their password doesn't work, and an
+  erase starts over). The window closes when a board with a
+  password has joined Wi-Fi.
 - A LAN client that deliberately trickles a request body (a byte every few seconds)
   holds the single web task: the dashboard is unavailable meanwhile (DNS is not
   affected), and after 10 min the software watchdog restarts the board. Every
@@ -872,7 +876,13 @@ in RTC memory like every deliberate restart.
     fixed 1 s in the single web task (plus PBKDF2), so the total guess rate is about
     1/s regardless of how many addresses are used. Against a 10+ character password
     or the 60-bit setup code that is infeasible; the worst case is a slower dashboard.
-  - Until a real password is set, a random one-time setup code printed on the
+  - The Wi-Fi setup page asks for the first password (`PasswordStore::setInitial()`), with
+    no setup code: whoever is there chooses the network too. It is allowed only while no
+    password is set, or to retype one chosen there before the board has joined
+    (`auth_pw_new` in NVS; `lockInitial()` clears it after the first join). A one-time
+    token ties that step to the phone that sent the Wi-Fi details. "Forget Wi-Fi"
+    on a configured board opens the setup page again but never offers a password.
+  - Without the setup page (Wi-Fi from `secrets.h`), a random one-time setup code printed on the
     serial console is required; a placeholder/weak `secrets.h` password never works.
   - Changing the password checks the current one (or the setup code) through the
     same lockout and 1 s delay as a login, so a stolen session cookie can't be used
