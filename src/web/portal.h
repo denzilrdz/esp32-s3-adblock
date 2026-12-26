@@ -5,15 +5,20 @@
 #include <WebServer.h>
 
 #include "auth/auth.h"
+#include "config/static_ip.h"
+#include "hal/kv_store.h"
 
 namespace web {
 
 // Tries NVS credentials, then secrets.h. Credentials that have never joined give up
 // after 30 s (false -> setup portal). Once they have joined, the network is retried
 // (5 s doubling to 30 s apart) until it joins, whatever the failure (util::JoinRetryPolicy).
-bool connectWifi();
-// Clears saved Wi-Fi credentials (BOOT held at power-on, or dashboard "Forget Wi-Fi").
-void forgetWifi();
+// `ip`: static address, or DHCP when not enabled. Holding BOOT for 10 s while it waits
+// calls resetNetwork() and restarts.
+bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv);
+// Clears the saved Wi-Fi credentials and a static IP: the next network may use other
+// addresses (BOOT held for 10 s, or dashboard "Forget Wi-Fi").
+void resetNetwork(hal::IKeyValueStore& kv);
 // Never returns: serves the setup page until credentials are saved, then reboots. On a
 // board without a dashboard password it also asks for one (PasswordStore::canSetInitial()).
 // A configured device that merely failed to join reboots and retries every 3 min.

@@ -11,6 +11,7 @@
 #include <ctime>
 
 #include "diag/health.h"
+#include "platform/arp_probe.h"
 #include "platform/restart_info.h"
 #include "platform/watchdog.h"
 #include "util/civil_time.h"
@@ -301,7 +302,7 @@ void Dashboard::begin() {
   route("/api/wifi/forget", HTTP_POST, [this]() {
     if (!guard(Access::kAuth)) return;
     sendText(200, "Wi-Fi forgotten; rebooting into the setup portal");
-    forgetWifi();
+    resetNetwork(*ctx_.kv);
     delay(500);
     platform::restart("Wi-Fi forgotten (dashboard)");
   });
@@ -551,6 +552,12 @@ void Dashboard::handleGetConfig() {
   char rbTime[8];
   snprintf(rbTime, sizeof(rbTime), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
   j << ",\"hostname\":" << q(c.hostname);
+  // On DHCP the form shows the current lease: switching to static keeps that address.
+  const bool fixed = c.ip.enabled;
+  j << ",\"ip_mode\":" << q(fixed ? "static" : "dhcp")
+    << ",\"ip_addr\":" << q(fixed ? String(c.ip.address) : WiFi.localIP().toString())
+    << ",\"ip_mask\":" << q(fixed ? String(c.ip.mask) : WiFi.subnetMask().toString())
+    << ",\"ip_gw\":" << q(fixed ? String(c.ip.gateway) : WiFi.gatewayIP().toString());
   j << ",\"tz\":" << q(c.timezone) << ",\"log\":" << c.logLevel;
   j << ",\"rb_mode\":" << q(sched::rebootModeName(c.reboot.mode)) << ",\"rb_day\":" << c.reboot.weekday
     << ",\"rb_time\":" << q(rbTime) << "}";
@@ -579,7 +586,34 @@ void Dashboard::handleSetConfig() {
     sendText(400, why);
     return;
   }
-  if (!config::save(*ctx_.kv, next)) {
+  const bool newIp = !config::sameAddressing(ctx_.config->ip, next.ip);
+  const bool tryIp = newIp && next.ip.enabled;
+  if (tryIp) {
+    // The restart would roll a new image back while it is still being checked.
+    if (ctx_.health && ctx_.health->otaPending.load()) {
+      sendText(409, "new firmware is still being checked; try again in a minute");
+      return;
+    }
+    IPAddress addr, gateway;
+    addr.fromString(next.ip.address);
+    gateway.fromString(next.ip.gateway);
+    if (addr != WiFi.localIP() && platform::addressAnswers(static_cast<uint32_t>(addr))) {
+      sendText(409, String("static IP: another device uses ") + next.ip.address +
+                        " (or did in the last 5 minutes)");
+      return;
+    }
+    // Logging in from the LAN works without a gateway, so the trial can't catch a wrong
+    // one. Only checkable from inside its subnet.
+    const uint32_t mask = static_cast<uint32_t>(WiFi.subnetMask());
+    const bool sameSubnet =
+        ((static_cast<uint32_t>(gateway) ^ static_cast<uint32_t>(WiFi.localIP())) & mask) == 0;
+    if (gateway != WiFi.gatewayIP() && sameSubnet &&
+        !platform::addressAnswers(static_cast<uint32_t>(gateway))) {
+      sendText(400, String("static IP: no router answers at ") + next.ip.gateway);
+      return;
+    }
+  }
+  if ((tryIp && !ctx_.ipTrial->prepare(next.ip)) || !config::save(*ctx_.kv, next)) {
     sendText(500, "could not save settings");
     return;
   }
@@ -588,12 +622,19 @@ void Dashboard::handleSetConfig() {
   *ctx_.config = next;
   ctx_.log->log(LogLevel::kInfo, kTag, "settings saved%s", restart ? "; restarting" : "");
   if (restart) {
-    if (renamed)
+    if (tryIp)
+      sendText(200, String("saved; restarting. Log in at http://") + next.ip.address +
+                        " within 10 minutes to keep this address");
+    else if (newIp)
+      sendText(200, String("saved; restarting with DHCP. Open http://") + next.hostname + ".local");
+    else if (renamed)
       sendText(200, String("saved; restarting. Open http://") + next.hostname + ".local or the device IP");
     else
       sendText(200, "saved; restarting to apply DNS settings");
     delay(500);
-    platform::restart(renamed ? "hostname changed (dashboard)" : "DNS settings changed");
+    platform::restart(newIp     ? "IP address changed (dashboard)"
+                      : renamed ? "hostname changed (dashboard)"
+                                : "DNS settings changed");
   }
   if (ctx_.applyLive) ctx_.applyLive(next);
   sendText(200, "saved");
@@ -610,6 +651,11 @@ void Dashboard::handleLogin() {
     }
     sendText(c.code, c.message);
     return;
+  }
+  if (ctx_.ipTrial->active()) {  // this login proves the new address works
+    const bool kept = ctx_.ipTrial->keep();
+    ctx_.log->log(kept ? LogLevel::kInfo : LogLevel::kError, kTag,
+                  kept ? "static IP confirmed" : "static IP not saved (NVS); log in again to retry");
   }
   char token[auth::SessionStore::kTokenLength + 1];
   ctx_.sessions->create(token);

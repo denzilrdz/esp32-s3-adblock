@@ -42,22 +42,8 @@ bool parseU32(const char* v, uint32_t min, uint32_t max, uint32_t& out) {
 }
 
 bool validIpv4(const char* v) {
-  int parts = 0;
-  const char* p = v;
-  while (*p) {
-    int n = 0, digits = 0;
-    while (*p >= '0' && *p <= '9') {
-      n = n * 10 + (*p++ - '0');
-      if (++digits > 3) return false;
-    }
-    if (!digits || n > 255) return false;
-    parts++;
-    if (*p == '.')
-      p++;
-    else if (*p)
-      return false;
-  }
-  return parts == 4 && v[strlen(v) - 1] != '.';
+  uint32_t ip = 0;
+  return parseIpv4(v, ip);
 }
 
 bool validHostname(const char* v) {
@@ -139,7 +125,16 @@ SetResult setField(AppConfig& c, const char* key, const char* raw) {
     for (size_t i = 0; i < len; i++)
       if (v[i] >= 'A' && v[i] <= 'Z') v[i] += 'a' - 'A';
     ok = copyIf(c.hostname, v, validDeviceHostname(v));
-  } else if (!strcmp(key, "up_pri"))
+  } else if (!strcmp(key, "ip_mode")) {
+    ok = !strcmp(v, "static") || !strcmp(v, "dhcp");
+    if (ok) c.ip.enabled = !strcmp(v, "static");
+  } else if (!strcmp(key, "ip_addr"))
+    ok = copyIf(c.ip.address, v, !*v || validIpv4(v));
+  else if (!strcmp(key, "ip_mask"))
+    ok = copyIf(c.ip.mask, v, !*v || validIpv4(v));
+  else if (!strcmp(key, "ip_gw"))
+    ok = copyIf(c.ip.gateway, v, !*v || validIpv4(v));
+  else if (!strcmp(key, "up_pri"))
     ok = parseProvider(v, c.primary);
   else if (!strcmp(key, "up_sec"))
     ok = parseProvider(v, c.secondary);
@@ -196,6 +191,8 @@ bool validate(const AppConfig& c, const char** why) {
   else if ((c.primary == Provider::kCustom || c.secondary == Provider::kCustom) &&
            (!*c.customIp || !*c.customName))
     reason = "custom upstream needs an IP and a TLS name";
+  else if (c.ip.enabled)
+    reason = checkStaticIp(c.ip);
   if (reason && why) *why = reason;
   return !reason;
 }
@@ -205,8 +202,8 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
   if (!kv.getU32("cfg_ver", ver)) return true;  // nothing saved yet: defaults
   if (ver > kSchemaVersion) return false;       // written by newer firmware: keep defaults
   char buf[64];
-  const char* textKeys[] = {"up_pri", "up_sec",  "up_cip",  "up_cip2", "up_cname",
-                            "tz",     "rb_mode", "rb_time", "hostname"};
+  const char* textKeys[] = {"up_pri",  "up_sec",   "up_cip",  "up_cip2", "up_cname", "tz",   "rb_mode",
+                            "rb_time", "hostname", "ip_mode", "ip_addr", "ip_mask",  "ip_gw"};
   for (const char* k : textKeys)
     if (kv.getString(k, buf, sizeof(buf))) setField(c, k, buf);
   const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad", "ad",    "blk_ttl",
@@ -218,11 +215,13 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
       setField(c, k, buf);
     }
   }
+  if (c.ip.enabled && checkStaticIp(c.ip)) c.ip.enabled = false;  // corrupt: DHCP, keep the rest
   const char* why = nullptr;
   if (!validate(c, &why)) {  // corrupt combination: fall back to defaults
     AppConfig d;
     // Keep the name (setField() only lets a valid one in): the board stays reachable at it.
     memcpy(d.hostname, c.hostname, sizeof(d.hostname));
+    d.ip = c.ip;  // checked above: clients point their DNS at it
     c = d;
   }
   return true;
@@ -241,6 +240,8 @@ bool save(hal::IKeyValueStore& kv, const AppConfig& c) {
   snprintf(hhmm, sizeof(hhmm), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
   ok = ok && kv.setString("rb_mode", sched::rebootModeName(c.reboot.mode)) &&
        kv.setU32("rb_day", c.reboot.weekday) && kv.setString("rb_time", hhmm);
+  ok = ok && kv.setString("ip_addr", c.ip.address) && kv.setString("ip_mask", c.ip.mask) &&
+       kv.setString("ip_gw", c.ip.gateway) && kv.setString("ip_mode", c.ip.enabled ? "static" : "dhcp");
   return ok && kv.setString("hostname", c.hostname) && kv.setU32("cfg_ver", kSchemaVersion);
 }
 
@@ -250,8 +251,8 @@ const char* const kKeys[] = {"up_pri",  "up_sec", "up_doh",  "up_plain", "up_cip
 const size_t kKeyCount = sizeof(kKeys) / sizeof(kKeys[0]);
 
 bool requiresRestart(const AppConfig& a, const AppConfig& b) {
-  return strcmp(a.hostname, b.hostname) != 0 || a.primary != b.primary || a.secondary != b.secondary ||
-         a.dohFallback != b.dohFallback || a.plainFallback != b.plainFallback ||
+  return strcmp(a.hostname, b.hostname) != 0 || !sameAddressing(a.ip, b.ip) || a.primary != b.primary ||
+         a.secondary != b.secondary || a.dohFallback != b.dohFallback || a.plainFallback != b.plainFallback ||
          strcmp(a.customIp, b.customIp) != 0 || strcmp(a.customIp2, b.customIp2) != 0 ||
          strcmp(a.customName, b.customName) != 0 || a.customDoh != b.customDoh || a.padding != b.padding ||
          a.passAd != b.passAd || a.blockedTtl != b.blockedTtl || a.firefoxCanary != b.firefoxCanary ||

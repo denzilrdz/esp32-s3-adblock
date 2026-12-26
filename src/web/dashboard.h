@@ -61,6 +61,7 @@ struct DashboardContext {
   auth::SessionStore* sessions = nullptr;
   const diag::RestartInfo* restart = nullptr;  // read once at boot
   config::AppConfig* config = nullptr;
+  config::StaticIpTrial* ipTrial = nullptr;
   hal::IKeyValueStore* kv = nullptr;
   hal::ILogger* log = nullptr;
   const hal::IClock* clock = nullptr;
