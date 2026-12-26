@@ -190,7 +190,8 @@ class DashboardPageTest(unittest.TestCase):
         const checkUpdate = () => {}, syncTz = () => {}, syncRb = () => {};
         const setVal = (i,v) => {i.value=v};
         const tpSet = (_,v) => {picker=v}, tpGet = () => picker;
-        const response = status => ({status,ok:status===200,text:async()=>''});
+        let answer = '';
+        const response = status => ({status,ok:status===200,text:async()=>answer});
         async function post(path,data){
             if(path==='/api/login'){expired=false;return response(200)}
             assert.equal(path,'/api/config');
@@ -242,6 +243,11 @@ class DashboardPageTest(unittest.TestCase):
             ip.ip_mode.value='static';fields.ipf.oninput();
             assert.equal(ip.ip_addr.disabled,false);
             ip.ip_addr.value='192.168.1.50';
+            answer='saved';  // nothing changed on the board (or the demo): stay here
+            await fields.cfg.onsubmit(event);
+            assert.equal(location.href,undefined);
+            fields.ipf.oninput();
+            answer='saved; restarting. Log in at http://192.168.1.50 within 10 minutes to keep';
             await fields.cfg.onsubmit(event);
             assert.equal(posted.ip_mode,'static');
             assert.equal(posted.ip_addr,'192.168.1.50');
@@ -616,6 +622,9 @@ class StaticIpTest(unittest.TestCase):
         self.assertLess(save.index("addressAnswers("), save.index("ipTrial->prepare("))
         self.assertLess(save.index("ipTrial->prepare("), save.index("config::save("))
         self.assertEqual(dash.count("ipTrial->keep()"), 1)
+        # The page follows the address in this answer.
+        self.assertIn('Log in at http://") + next.ip.address', save)
+        self.assertIn('" within 10 minutes', save)
         login = dash[dash.index("void Dashboard::handleLogin") :]
         self.assertLess(login.index("verifyPassword("), login.index("ipTrial->keep()"))
 

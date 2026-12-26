@@ -35,7 +35,8 @@ bool useDhcp(hal::IKeyValueStore& kv);
 class StaticIpTrial {
  public:
   // "<state><address>": tied to the address, so a marker left by a failed or interrupted
-  // save never puts an address that was already confirmed back on trial.
+  // change to another address doesn't put a confirmed one back on trial. (After a failed
+  // gateway or mask change it can: at worst the board returns to DHCP.)
   static constexpr const char* kKey = "ip_trial";
   static constexpr uint32_t kTrialMs = 10 * 60 * 1000;
 

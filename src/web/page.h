@@ -226,7 +226,7 @@ function post(path,data,body){
  return fetch(path,opt)}
 async function api(path,data,body,onSuccess){
  try{const r=await post(path,data,body);const t=await r.text();if(r.status===401){setAuth('out');toast('Session ended. Log in again.',true);return false}
- toast(t||r.statusText,!r.ok);if(r.ok){if(onSuccess)onSuccess();requestFullStats();load()}return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
+ toast(t||r.statusText,!r.ok);if(r.ok){if(onSuccess)onSuccess(t);requestFullStats();load()}return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
 // Login: nothing but the form shows until /api/stats answers with the session cookie.
 function setAuth(a){if(document.body.dataset.auth===a)return;document.body.dataset.auth=a;if(a==='out'){requestFullStats();last=null;$('loginForm').user.focus()}}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button'),err=$('loginErr');b.disabled=true;err.hidden=true;
@@ -585,7 +585,7 @@ $('flush').onclick=()=>api('/api/cache/flush');
 $('upTest').onclick=async()=>{$('upsMore').open=true;$('upTest').disabled=true;await api('/api/upstreams/test')};
 $('reboot').onclick=()=>{if(confirm('Reboot the device?'))api('/api/reboot')};
 $('forget').onclick=()=>{if(confirm('Forget Wi-Fi and reboot into the setup access point?'))api('/api/wifi/forget')};
-$('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData())){hostSeen=h;const f=$('cfg').elements;if(ipEdited&&f.ip_mode.value==='static')setTimeout(()=>location.href='http://'+f.ip_addr.value.trim(),20000);ipEdited=false}};
+$('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData(),null,t=>{const u=/ at (http\S+) within/.exec(t);if(u)setTimeout(()=>location.href=u[1],20000)})){hostSeen=h;ipEdited=false}};
 $('sSave').onclick=()=>api('/api/password',{current:$('sCode').value.trim(),next:$('sNew').value});
 $('pSave').onclick=()=>api('/api/password',{current:$('pCur').value,next:$('pNew').value});
 if(document.hidden)schedulePoll();else load();

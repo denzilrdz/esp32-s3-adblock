@@ -824,8 +824,8 @@ other settings are kept.
   switched off, or another subnet. Refused while new firmware is being verified (a restart
   would roll it back).
 - **Trial** (`StaticIpTrial`, NVS key `ip_trial`): the first boot with a new address records
-  the attempt before using it. The marker names the address, so a failed save never puts a
-  confirmed one back on trial. A dashboard login there keeps the address; 10 minutes on
+  the attempt before using it. The marker names the address, so a failed change to
+  another address leaves the confirmed one alone. A dashboard login there keeps the address; 10 minutes on
   Wi-Fi without one, or any restart, goes back to DHCP. If the attempt can't be recorded,
   the board uses DHCP.
 - **Later lockout** (a new router with another subnet): holding BOOT for 10 to 30 s while the

@@ -12,6 +12,7 @@ namespace config {
 namespace {
 constexpr char kPrepared = 'P';  // saved, not booted yet
 constexpr char kTried = 'T';     // booted once without a login so far
+constexpr char kKept[] = "K";    // not "": NVS can't report a failed write of that
 
 bool writeMarker(hal::IKeyValueStore& kv, char state, const char* address) {
   char v[20];
@@ -108,7 +109,7 @@ bool StaticIpTrial::onBoot(AppConfig& cfg) {
 bool StaticIpTrial::keep() {
   State expected = State::kTrying;
   if (!state_.compare_exchange_strong(expected, State::kNone)) return false;
-  if (kv_.setString(kKey, "")) return true;
+  if (kv_.setString(kKey, kKept)) return true;
   state_.store(State::kTrying);
   return false;
 }
