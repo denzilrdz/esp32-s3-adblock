@@ -825,7 +825,8 @@ in RTC memory like every deliberate restart.
 - The setup access point is open during provisioning: someone in radio range could sniff
   the Wi-Fi and dashboard passwords typed there, or claim an unclaimed board first (the
   owner notices: the board isn't on their network, or their password doesn't work, and an
-  erase starts over). That window exists only until the board first joins Wi-Fi.
+  erase starts over). The window closes when a board with a
+  password has joined Wi-Fi.
 - A LAN client that deliberately trickles a request body (a byte every few seconds)
   holds the single web task: the dashboard is unavailable meanwhile (DNS is not
   affected), and after 10 min the software watchdog restarts the board. Every
@@ -881,7 +882,7 @@ in RTC memory like every deliberate restart.
     (`auth_pw_new` in NVS; `lockInitial()` clears it after the first join). A one-time
     token ties that step to the phone that sent the Wi-Fi details. "Forget Wi-Fi"
     on a configured board opens the setup page again but never offers a password.
-  - Until a real password is set, a random one-time setup code printed on the
+  - Without the setup page (Wi-Fi from `secrets.h`), a random one-time setup code printed on the
     serial console is required; a placeholder/weak `secrets.h` password never works.
   - Changing the password checks the current one (or the setup code) through the
     same lockout and 1 s delay as a login, so a stolen session cookie can't be used

@@ -304,8 +304,9 @@ String passwordPage(const char* user, const String& token, const char* error) {
     return nullptr;
   };
   // Step 1: tap a network (plain buttons and links: works without JavaScript).
-  auto root = [&server, &lastSsid]() {
+  auto showNetworks = [&server, &lastSsid](const char* note) {
     String html = "<h1>Connect to Wi-Fi</h1>";
+    if (note) html += "<p class=warn>" + String(note) + "</p>";
     if (lastSsid.length()) {
       const String name = htmlEscape(lastSsid);
       html += "<p class=warn>Couldn't join <b>" + name +
@@ -326,6 +327,7 @@ String passwordPage(const char* user, const String& token, const char* error) {
         "<p class=hint>Only 2.4 GHz networks work. Hidden network? Use Other.</p>";
     sendPage(server, 200, html);
   };
+  auto root = [&showNetworks]() { showNetworks(nullptr); };
   server.on("/", root);
   server.on("/join", HTTP_GET, [&server, &find]() {
     const String ss = server.arg("s");
@@ -391,7 +393,7 @@ String passwordPage(const char* user, const String& token, const char* error) {
   });
   server.on("/password", HTTP_POST, [&]() {
     if (!pendingToken.length() || server.arg("k") != pendingToken) {  // a reload after a restart: start over
-      root();
+      showNetworks("Setup started over. Choose your Wi-Fi again.");
       return;
     }
     const String next = server.arg("n");

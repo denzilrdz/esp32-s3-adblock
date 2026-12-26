@@ -118,6 +118,29 @@ static void test_stale_setup_marker_never_reopens_the_setup_page() {
   TEST_ASSERT_EQUAL_UINT32(0, marker);
 }
 
+static void test_write_order_survives_a_power_cut() {
+  {  // Setup page, cut after the first write: only the marker is there, still unclaimed.
+    kv.failAfter = 1;
+    auth::PasswordStore s(kv, fakeRandom, "admin", "");
+    TEST_ASSERT_FALSE(s.setInitial("chosen on the phone", nullptr));
+    TEST_ASSERT_TRUE(s.mustChange());
+    kv.failAfter = SIZE_MAX;
+    auth::PasswordStore rebooted(kv, fakeRandom, "admin", "");
+    TEST_ASSERT_FALSE(rebooted.hasStoredPassword());
+    TEST_ASSERT_TRUE(rebooted.setInitial("chosen on the phone", nullptr));
+  }
+  // Password change, marker can't be cleared: the change is refused, not left replaceable.
+  auth::PasswordStore s(kv, fakeRandom, "admin", "");
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(s.change("chosen on the phone", "changed afterwards", nullptr));
+  kv.failWrites = false;
+  kv.failAfter = kv.writes + 1;  // marker cleared, then the cut: the old one, now final
+  TEST_ASSERT_FALSE(s.change("chosen on the phone", "changed afterwards", nullptr));
+  auth::PasswordStore after(kv, fakeRandom, "admin", "");
+  TEST_ASSERT_TRUE(after.verify("admin", "chosen on the phone"));
+  TEST_ASSERT_FALSE(after.canSetInitial());
+}
+
 static void test_failed_save_keeps_the_board_unclaimed() {
   auth::PasswordStore s(kv, fakeRandom, "admin", "");
   kv.failWrites = true;
@@ -381,6 +404,7 @@ int main(int, char**) {
   RUN_TEST(test_setup_page_never_replaces_an_existing_password);
   RUN_TEST(test_changing_the_password_ends_the_setup_window);
   RUN_TEST(test_stale_setup_marker_never_reopens_the_setup_page);
+  RUN_TEST(test_write_order_survives_a_power_cut);
   RUN_TEST(test_failed_save_keeps_the_board_unclaimed);
   RUN_TEST(test_missing_or_weak_default_also_needs_setup_code);
   RUN_TEST(test_changed_password_is_hashed_and_survives_reboot);
