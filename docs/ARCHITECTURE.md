@@ -39,7 +39,7 @@ not yet measured on the board.
 - Truncated FNV-1a hashes of domains instead of strings (compact, no per-entry
   allocation, deterministic).
 - Parent-domain matching: a listed `ads.example.com` also blocks `x.ads.example.com`.
-- Captive-portal Wi-Fi provisioning, BOOT-held-at-power-on reset, mDNS name.
+- Captive-portal Wi-Fi provisioning, network reset by holding BOOT (10 s, while running), mDNS name.
 - Dashboard CSRF guard (custom header) and HTML escaping. Upstream's Basic Auth is
   replaced by a login form and session cookie (§9), still accepted for scripts.
 - Upstream reply matching from issue #10 (random txid, match txid + question +
@@ -814,6 +814,32 @@ in RTC memory like every deliberate restart.
 
 ---
 
+### 8.3 Static IP
+
+`config::StaticIp` in `AppConfig` (`ip_mode` dhcp|static, `ip_addr`, `ip_mask`, `ip_gw`; DHCP
+by default), applied with `WiFi.config()` before the join. The board's own resolver stays
+127.0.0.1. Like the hostname it is neither exported nor imported: a restored backup must not
+put two boards on one address. A stored address that no longer validates means DHCP; the
+other settings are kept.
+
+- **Checks before saving** (`checkStaticIp()`): private address, contiguous mask from /8 to
+  /30, gateway in the same subnet, no network or broadcast address. Then an ARP probe
+  (`platform::addressAnswers()`, up to 1 s in the web task) refuses an address another
+  device answers for, and a new gateway nothing answers for: logging in from the LAN works
+  without a gateway, so the trial alone would keep a wrong one. It can't see a device that is
+  switched off, or another subnet. Refused while new firmware is being verified (a restart
+  would roll it back).
+- **Trial** (`StaticIpTrial`, NVS key `ip_trial`): the first boot with a new address records
+  the attempt before using it. The marker names the address, so a failed change to
+  another address leaves the confirmed one alone. A dashboard login there keeps the address; 10 minutes on
+  Wi-Fi without one, or any restart, goes back to DHCP. If the attempt can't be recorded,
+  the board uses DHCP.
+- **Later lockout** (a new router with another subnet): holding BOOT for 10 to 30 s while the
+  firmware runs, the wait for Wi-Fi included, then letting go clears the Wi-Fi credentials
+  and the static IP (`util::ButtonHold`). It acts on release and ignores longer holds because
+  the USB bridge's DTR signal drives the same pin. Holding BOOT _during_ a reset starts the
+  chip's flashing mode, not the firmware.
+
 ## 9. Security model
 
 **Threats considered:**
@@ -828,7 +854,11 @@ in RTC memory like every deliberate restart.
 
 - An attacker who can sniff the LAN can read the login password and session cookie
   (the dashboard is plain HTTP).
-- The setup access point is open during provisioning.
+- The setup access point is open during provisioning: someone in radio range could sniff
+  the Wi-Fi and dashboard passwords typed there, or claim an unclaimed board first (the
+  owner notices: the board isn't on their network, or their password doesn't work, and an
+  erase starts over). The window closes when a board with a
+  password has joined Wi-Fi.
 - A LAN client that deliberately trickles a request body (a byte every few seconds)
   holds the single web task: the dashboard is unavailable meanwhile (DNS is not
   affected), and after 10 min the software watchdog restarts the board. Every
@@ -878,7 +908,13 @@ in RTC memory like every deliberate restart.
     fixed 1 s in the single web task (plus PBKDF2), so the total guess rate is about
     1/s regardless of how many addresses are used. Against a 10+ character password
     or the 60-bit setup code that is infeasible; the worst case is a slower dashboard.
-  - Until a real password is set, a random one-time setup code printed on the
+  - The Wi-Fi setup page asks for the first password (`PasswordStore::setInitial()`), with
+    no setup code: whoever is there chooses the network too. It is allowed only while no
+    password is set, or to retype one chosen there before the board has joined
+    (`auth_pw_new` in NVS; `lockInitial()` clears it after the first join). A one-time
+    token ties that step to the phone that sent the Wi-Fi details. "Forget Wi-Fi"
+    on a configured board opens the setup page again but never offers a password.
+  - Without the setup page (Wi-Fi from `secrets.h`), a random one-time setup code printed on the
     serial console is required; a placeholder/weak `secrets.h` password never works.
   - Changing the password checks the current one (or the setup code) through the
     same lockout and 1 s delay as a login, so a stolen session cookie can't be used
@@ -1012,7 +1048,7 @@ in RTC memory like every deliberate restart.
 
 | Failure                                                          | Behaviour                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Wi-Fi drops**                                                  | The Arduino core retries on some disconnect reasons but gives up for good on others (e.g. 210 while a mesh router reboots), so the independent Wi-Fi supervisor retries (even during a blocklist download) (`util::WifiSupervisor`: 10 s, 20 s, then every 30 s, logging the router's reason; a retry waits up to 30 s while the board is associated and waiting for DHCP, which a booting Deco took 25 s to answer) and reboots after 10 min without Wi-Fi (a never-configured device opens the setup portal). At boot, credentials that have joined before (NVS `wifi/joined`) are retried indefinitely (30 s per attempt including DHCP, 5 s doubling to 30 s between attempts) whatever the disconnect reason, since a rebooting mesh router fails handshakes with reasons 15/204 that look like a wrong password; only new credentials open the portal (`util::JoinRetryPolicy`). New details for a known network: BOOT at power-on or the dashboard's Forget Wi-Fi. `dns_io` keeps running (nothing to receive). DoT sessions fail and are lazily reopened. |
+| **Wi-Fi drops**                                                  | The Arduino core retries on some disconnect reasons but gives up for good on others (e.g. 210 while a mesh router reboots), so the independent Wi-Fi supervisor retries (even during a blocklist download) (`util::WifiSupervisor`: 10 s, 20 s, then every 30 s, logging the router's reason; a retry waits up to 30 s while the board is associated and waiting for DHCP, which a booting Deco took 25 s to answer) and reboots after 10 min without Wi-Fi (a never-configured device opens the setup portal). At boot, credentials that have joined before (NVS `wifi/joined`) are retried indefinitely (30 s per attempt including DHCP, 5 s doubling to 30 s between attempts) whatever the disconnect reason, since a rebooting mesh router fails handshakes with reasons 15/204 that look like a wrong password; only new credentials open the portal (`util::JoinRetryPolicy`). New details for a known network: hold BOOT for 10 s or the dashboard's Forget Wi-Fi. `dns_io` keeps running (nothing to receive). DoT sessions fail and are lazily reopened. |
 | **One upstream fails**                                           | Health FSM marks it Degraded → Down; the chain moves to the next one; backoff probes bring it back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **All encrypted upstreams fail** (e.g. port 853 and 443 blocked) | Plain-UDP fallback with a loud log and dashboard banner, or SERVFAIL in strict mode. The cache keeps serving hits either way.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | **All upstreams fail** (internet down)                           | Cache hits still served; misses get SERVFAIL after 2.5 s so clients fail fast instead of hanging. Blocked names are still blocked.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |

@@ -17,7 +17,7 @@ cp src/secrets.example.h src/secrets.h      # gitignored; first-boot defaults on
 ```
 
 `secrets.h`: optional Wi-Fi; `WEB_PASS` only works if it is a real 10+ char password
-(otherwise a setup code is printed on serial); `OTA_PASS` enables ArduinoOTA.
+(otherwise it is chosen on the setup page, or set with the serial setup code); `OTA_PASS` enables ArduinoOTA.
 
 ## Build
 
@@ -71,9 +71,11 @@ downloads it itself).
 
 ## First boot
 
-1. No Wi-Fi configured: join the `S3-AdBlock-XXXX` AP from a phone, pick a network.
-2. Serial log prints `One-time setup code: xxxxxxxxxxxx`. Open `http://s3adblock.local`,
-   log in as `admin` with the code, set a password (10+ chars).
+1. No Wi-Fi configured: join the `S3-AdBlock-XXXX` AP from a phone, pick a network
+   and choose a dashboard password (10+ chars). Then log in at `http://s3adblock.local` as
+   `admin`.
+2. Wi-Fi from `secrets.h` skips the setup page: the serial log prints a one-time setup
+   code. Log in as `admin` with the code, set a password.
 
 ## OTA
 

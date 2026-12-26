@@ -22,6 +22,15 @@ bool equalsCi(const char* a, size_t aLen, const char* b) {
   return true;
 }
 
+// Why a new password isn't acceptable, or nullptr.
+const char* rejectNew(const char* next) {
+  const size_t n = strlen(next);
+  if (n < kMinPasswordLength) return "new password must be at least 10 characters";
+  if (n > kMaxPasswordLength) return "new password is too long (max 64)";
+  if (strcmp(next, kPlaceholderPassword) == 0) return "that is the public example password";
+  return nullptr;
+}
+
 }  // namespace
 
 PasswordStore::PasswordStore(hal::IKeyValueStore& kv, hal::IRandom& random, const char* defaultUser,
@@ -37,6 +46,8 @@ PasswordStore::PasswordStore(hal::IKeyValueStore& kv, hal::IRandom& random, cons
     memcpy(salt_, rec, 16);
     memcpy(hash_, rec + 16, util::kSha256Size);
     stored_ = true;
+    uint32_t initial = 0;
+    initial_ = kv_.getU32(kInitialKey, initial) && initial == 1;
   }
   if (mustChange()) {
     // 12 characters from an unambiguous alphabet (no 0/O/1/l): ~60 bits.
@@ -102,21 +113,46 @@ bool PasswordStore::change(const char* current, const char* next, const char** w
   if (!current) current = "";
   if (!next) next = "";
   const char* reason = nullptr;
-  const size_t n = strlen(next);
   if (!verify(user_, current))
     reason = "current password is wrong";
-  else if (n < kMinPasswordLength)
-    reason = "new password must be at least 10 characters";
-  else if (n > kMaxPasswordLength)
-    reason = "new password is too long (max 64)";
-  else if (strcmp(next, kPlaceholderPassword) == 0)
-    reason = "that is the public example password";
-  else if (strcmp(next, current) == 0)
+  else if (!(reason = rejectNew(next)) && strcmp(next, current) == 0)
     reason = "new password must differ from the current one";
   if (reason) {
     if (why) *why = reason;
     return false;
   }
+  // Before the new password is stored: if this fails, the setup page must not be able to
+  // replace that one later.
+  if (!lockInitial()) {
+    if (why) *why = "could not save (NVS error)";
+    return false;
+  }
+  return store(next, why);
+}
+
+bool PasswordStore::setInitial(const char* next, const char** why) {
+  if (!next) next = "";
+  const char* reason = canSetInitial() ? rejectNew(next) : "a dashboard password is already set";
+  // The marker first: a power cut in between leaves it without a password (harmless),
+  // never a mistyped password that can't be retyped.
+  if (!reason && !kv_.setU32(kInitialKey, 1)) reason = "could not save (NVS error)";
+  if (reason) {
+    if (why) *why = reason;
+    return false;
+  }
+  if (!store(next, why)) return false;
+  initial_ = true;
+  return true;
+}
+
+bool PasswordStore::lockInitial() {
+  uint32_t marker = 0;  // the stored one: it can be there without a password (power cut)
+  if (kv_.getU32(kInitialKey, marker) && marker != 0 && !kv_.setU32(kInitialKey, 0)) return false;
+  initial_ = false;
+  return true;
+}
+
+bool PasswordStore::store(const char* next, const char** why) {
   uint8_t salt[16];
   for (int i = 0; i < 16; i += 4) util::writeU32Be(salt + i, random_.next32());
   uint8_t h[util::kSha256Size];

@@ -215,13 +215,22 @@ class BuildBlocklistTests(unittest.TestCase):
             self.assertEqual(out.read_bytes(), listing)
 
     def test_pages_deploys_wait_for_the_artifact(self):
-        # deploy-pages looks the artifact up once; the run's artifact list can lag.
+        # deploy-pages looks the artifact up once; the run's artifact list can lag. It also
+        # refuses two of the same name, which a re-run would leave without the attempt.
+        artifact = "${{ env.PAGES_ARTIFACT }}"
         wf = pathlib.Path(__file__).resolve().parent.parent / ".github/workflows"
         for name in ("pages.yml", "release.yml"):
             text = (wf / name).read_text(encoding="utf-8")
-            wait = text.index("artifacts?name=github-pages")
-            self.assertLess(text.index("upload-pages-artifact@"), wait, name)
-            self.assertLess(wait, text.index("deploy-pages@"), name)
+            self.assertIn(
+                "PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}", text, name
+            )
+            upload = text.index("upload-pages-artifact@")
+            wait = text.index("artifacts?name=$PAGES_ARTIFACT")
+            deploy = text.index("deploy-pages@")
+            self.assertLess(upload, wait, name)
+            self.assertLess(wait, deploy, name)
+            self.assertIn(" name: " + artifact, text[upload:wait], name)
+            self.assertIn("artifact_name: " + artifact, text[deploy:], name)
         self.assertIn(
             "actions: read", (wf / "blocklist.yml").read_text(encoding="utf-8")
         )

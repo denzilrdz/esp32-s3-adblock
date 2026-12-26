@@ -47,7 +47,7 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 | **Dashboard**                          | `http://s3adblock.local`: live stats, clients, your own block/allow rules, pause blocking, settings.          |
 | **Temporary DNS rewrites**             | Point a name at your own IP or another domain for 15 min to 24 h (`nas.home → 192.168.1.20`); ends by itself. |
 | **Backup and scheduled reboot**        | Export all settings and rules to one file and import them on any board; optional daily or weekly reboot.      |
-| **Secure by default**                  | Password set with a one-time code from the serial console, login lockout, CSRF and DNS-rebinding guards.      |
+| **Secure by default**                  | Password chosen during Wi-Fi setup, login lockout, CSRF and DNS-rebinding guards.                             |
 | **Tiny and low-power**                 | Runs from any stable 5 V USB supply; no computer to keep running.                                             |
 
 > [!NOTE]
@@ -118,22 +118,25 @@ Needs [PlatformIO](https://platformio.org/) (CLI or the VS Code extension) and P
 
 On first boot the device opens an access point **`S3-AdBlock-XXXX`**. Join it from a
 phone; a setup page appears. Tap your network (only 2.4 GHz networks work; _Other
-network_ for a hidden one) and enter its password; the device restarts and joins it. (Or put `WIFI_SSID`/`WIFI_PASS` in `src/secrets.h`.) Hold the
-**BOOT** button while powering on to forget Wi-Fi. Once it has joined a network, it
+network_ for a hidden one) and enter its password; the device restarts and joins it. (Or put `WIFI_SSID`/`WIFI_PASS` in `src/secrets.h`.) To
+forget Wi-Fi, hold the **BOOT** button for 10 seconds while the board is running, then let go. Once it has joined a network, it
 waits for that network at boot (retrying every 5 to 30 s) and never opens the setup
 network on its own, so a router that is slow to come back after a power cut or a
-scheduled reboot is fine. Changed the router's Wi-Fi password? Hold **BOOT** while
-powering on (or use _Forget Wi-Fi_ in the dashboard) to enter the new one.
+scheduled reboot is fine. Changed the router's Wi-Fi password? Hold
+**BOOT** for 10 seconds while the board is running and let go (or use _Forget Wi-Fi_ in the dashboard) to enter the new one.
 
-### 3. Set the dashboard password
+### 3. Log in to the dashboard
 
-The serial console prints a **one-time setup code**. To see it, click **Install
-AdBlock** in the web installer again, pick the port and choose _Logs & Console_ (not
-_Install_; press _Reset Device_ if it stays empty), or run `pio device monitor`.
+After the Wi-Fi password, the setup page asks you to **choose a dashboard password** (10+
+characters). Once the board has joined your Wi-Fi, open `http://s3adblock.local` (or the
+device IP) and log in as `admin` with it. Mistyped the Wi-Fi password? The setup page
+comes back and you can choose the dashboard password again; once the board has joined, only
+the dashboard can change it.
 
-Open `http://s3adblock.local` (or the device IP) and log in as `admin` with the setup
-code. The _Set a dashboard password_ banner asks for the code again and a new password
-(10+ characters); then log in with the new password. Until a password is set, nothing
+**Wi-Fi set in `src/secrets.h`?** Then there is no setup page. Unless `WEB_PASS` is a real
+password, the serial console prints a **one-time setup code** (`pio device monitor`, or
+_Logs & Console_ in the web installer; press _Reset Device_ if it stays empty). Log in as
+`admin` with the code, then set a password in the banner. Until a password is set, nothing
 can be changed, so nobody else on your network can claim the device.
 
 The dashboard always opens on a login screen and shows nothing before you log in. You
@@ -147,7 +150,9 @@ back everything you exported before.
 
 ### 4. Point your network at it
 
-Give the device a fixed IP (DHCP reservation in the router), then set the router's
+Give the device a fixed IP: a DHCP reservation in the router or, if the router can't do
+that, a **static IP** under _Settings → IP address_ (pick one outside the router's DHCP
+range; log in at the new address within 10 minutes, or the device returns to DHCP). Then set the router's
 **DHCP DNS server** to that IP and leave the secondary DNS empty.
 
 > [!WARNING]
@@ -201,8 +206,8 @@ and the _Overview_ should show a rising share of queries blocked.
   block/allow rules, DNS rewrites, pause blocking, settings (with dropdowns for time
   zones, times and TTLs), firmware and blocklist uploads, settings backup, and a
   one-click update check.
-- **Secure by default**: hashed dashboard password set with a one-time code from the
-  serial console, login lockout, CSRF and DNS-rebinding checks, HTTPS-only list
+- **Secure by default**: hashed dashboard password chosen during Wi-Fi setup,
+  login lockout, CSRF and DNS-rebinding checks, HTTPS-only list
   downloads, LAN-only DNS answers.
 
 <a id="hardware"></a>

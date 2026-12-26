@@ -16,7 +16,9 @@ class MemKvStore final : public hal::IKeyValueStore {
     out[it->second.size()] = 0;
     return true;
   }
-  bool setString(const char* key, const char* value) override { return put(key, value); }
+  // Like NvsKvStore: Arduino's putString() returns the length written, 0 on failure, so a
+  // failed write of "" can't be told from a good one.
+  bool setString(const char* key, const char* value) override { return put(key, value) || !*value; }
 
   bool getU32(const char* key, uint32_t& out) const override { return getPod(key, out); }
   bool setU32(const char* key, uint32_t v) override { return putPod(key, v); }
@@ -38,10 +40,11 @@ class MemKvStore final : public hal::IKeyValueStore {
 
   bool failWrites = false;  // simulate a full/broken NVS
   size_t writes = 0;
+  size_t failAfter = SIZE_MAX;  // NVS breaks (or power is cut) after this many writes
 
  private:
   bool put(const std::string& key, const std::string& value) {
-    if (failWrites) return false;
+    if (failWrites || writes >= failAfter) return false;
     data_[key] = value;
     writes++;
     return true;

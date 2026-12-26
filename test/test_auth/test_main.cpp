@@ -43,6 +43,114 @@ static void test_placeholder_password_never_authenticates() {
   TEST_ASSERT_FALSE(s.verify("admin", code.c_str()));  // the code is single-use
 }
 
+static void test_setup_page_sets_the_first_password_without_the_code() {
+  auth::PasswordStore s(kv, fakeRandom, "admin", auth::kPlaceholderPassword);
+  const std::string code = s.setupCode();
+  const char* why = nullptr;
+  TEST_ASSERT_TRUE(s.canSetInitial());
+  TEST_ASSERT_FALSE(s.setInitial("short", &why));
+  TEST_ASSERT_EQUAL_STRING("new password must be at least 10 characters", why);
+  TEST_ASSERT_FALSE(s.setInitial(std::string(65, 'a').c_str(), &why));
+  TEST_ASSERT_FALSE(s.setInitial(auth::kPlaceholderPassword, &why));
+  TEST_ASSERT_FALSE(s.setInitial(nullptr, &why));
+  TEST_ASSERT_TRUE(s.mustChange());  // nothing saved by the refused ones
+  TEST_ASSERT_TRUE(s.setInitial("chosen on the phone", &why));
+  TEST_ASSERT_FALSE(s.mustChange());
+  TEST_ASSERT_TRUE(s.verify("admin", "chosen on the phone"));
+  TEST_ASSERT_FALSE(s.verify("admin", code.c_str()));
+}
+
+static void test_first_password_can_be_retyped_until_wifi_joins() {
+  {
+    auth::PasswordStore(kv, fakeRandom, "admin", "").setInitial("first attempt", nullptr);
+  }
+  // The Wi-Fi password was wrong: the setup page opens again after a restart.
+  auth::PasswordStore again(kv, fakeRandom, "admin", "");
+  TEST_ASSERT_TRUE(again.canSetInitial());
+  TEST_ASSERT_TRUE(again.setInitial("second attempt", nullptr));
+  TEST_ASSERT_FALSE(again.verify("admin", "first attempt"));
+  TEST_ASSERT_TRUE(again.lockInitial());  // joined
+  const char* why = nullptr;
+  TEST_ASSERT_FALSE(again.setInitial("a stranger's pick", &why));
+  TEST_ASSERT_EQUAL_STRING("a dashboard password is already set", why);
+  // "Forget Wi-Fi" opens the setup network again later: still locked.
+  auth::PasswordStore later(kv, fakeRandom, "admin", "");
+  TEST_ASSERT_FALSE(later.canSetInitial());
+  TEST_ASSERT_FALSE(later.setInitial("a stranger's pick", nullptr));
+  TEST_ASSERT_TRUE(later.verify("admin", "second attempt"));
+}
+
+static void test_setup_page_never_replaces_an_existing_password() {
+  // Boards set up with older firmware (a stored password, no marker).
+  auth::PasswordStore old(kv, fakeRandom, "admin", "");
+  const std::string code = old.setupCode();
+  TEST_ASSERT_TRUE(old.change(code.c_str(), "set with the serial code", nullptr));
+  TEST_ASSERT_FALSE(old.canSetInitial());
+  TEST_ASSERT_FALSE(auth::PasswordStore(kv, fakeRandom, "admin", "").canSetInitial());
+  // A real secrets.h password counts as set too.
+  kv = MemKvStore{};
+  auth::PasswordStore fromSecrets(kv, fakeRandom, "admin", "initial-secret-123");
+  TEST_ASSERT_FALSE(fromSecrets.canSetInitial());
+  TEST_ASSERT_FALSE(fromSecrets.setInitial("a stranger's pick", nullptr));
+}
+
+static void test_changing_the_password_ends_the_setup_window() {
+  auth::PasswordStore s(kv, fakeRandom, "admin", "");
+  TEST_ASSERT_TRUE(s.setInitial("chosen on the phone", nullptr));
+  TEST_ASSERT_TRUE(s.change("chosen on the phone", "changed afterwards", nullptr));
+  TEST_ASSERT_FALSE(s.canSetInitial());
+  TEST_ASSERT_FALSE(auth::PasswordStore(kv, fakeRandom, "admin", "").canSetInitial());
+}
+
+static void test_stale_setup_marker_never_reopens_the_setup_page() {
+  // A power cut after the marker, before the password: only the marker is stored.
+  kv.setU32(auth::PasswordStore::kInitialKey, 1);
+  auth::PasswordStore s(kv, fakeRandom, "admin", "");
+  const std::string code = s.setupCode();
+  TEST_ASSERT_TRUE(s.change(code.c_str(), "set with the serial code", nullptr));
+  TEST_ASSERT_FALSE(auth::PasswordStore(kv, fakeRandom, "admin", "").canSetInitial());
+  // Joining Wi-Fi clears it even with no password set yet.
+  kv = MemKvStore{};
+  kv.setU32(auth::PasswordStore::kInitialKey, 1);
+  TEST_ASSERT_TRUE(auth::PasswordStore(kv, fakeRandom, "admin", "").lockInitial());
+  uint32_t marker = 1;
+  TEST_ASSERT_TRUE(kv.getU32(auth::PasswordStore::kInitialKey, marker));
+  TEST_ASSERT_EQUAL_UINT32(0, marker);
+}
+
+static void test_write_order_survives_a_power_cut() {
+  {  // Setup page, cut after the first write: only the marker is there, still unclaimed.
+    kv.failAfter = 1;
+    auth::PasswordStore s(kv, fakeRandom, "admin", "");
+    TEST_ASSERT_FALSE(s.setInitial("chosen on the phone", nullptr));
+    TEST_ASSERT_TRUE(s.mustChange());
+    kv.failAfter = SIZE_MAX;
+    auth::PasswordStore rebooted(kv, fakeRandom, "admin", "");
+    TEST_ASSERT_FALSE(rebooted.hasStoredPassword());
+    TEST_ASSERT_TRUE(rebooted.setInitial("chosen on the phone", nullptr));
+  }
+  // Password change, marker can't be cleared: the change is refused, not left replaceable.
+  auth::PasswordStore s(kv, fakeRandom, "admin", "");
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(s.change("chosen on the phone", "changed afterwards", nullptr));
+  kv.failWrites = false;
+  kv.failAfter = kv.writes + 1;  // marker cleared, then the cut: the old one, now final
+  TEST_ASSERT_FALSE(s.change("chosen on the phone", "changed afterwards", nullptr));
+  auth::PasswordStore after(kv, fakeRandom, "admin", "");
+  TEST_ASSERT_TRUE(after.verify("admin", "chosen on the phone"));
+  TEST_ASSERT_FALSE(after.canSetInitial());
+}
+
+static void test_failed_save_keeps_the_board_unclaimed() {
+  auth::PasswordStore s(kv, fakeRandom, "admin", "");
+  kv.failWrites = true;
+  const char* why = nullptr;
+  TEST_ASSERT_FALSE(s.setInitial("chosen on the phone", &why));
+  TEST_ASSERT_EQUAL_STRING("could not save (NVS error)", why);
+  TEST_ASSERT_TRUE(s.mustChange());
+  TEST_ASSERT_TRUE(s.verify("admin", s.setupCode()));
+}
+
 static void test_missing_or_weak_default_also_needs_setup_code() {
   auth::PasswordStore none(kv, fakeRandom, "admin", "");
   TEST_ASSERT_TRUE(none.mustChange());
@@ -291,6 +399,13 @@ static void test_cookie_value_parsing() {
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_placeholder_password_never_authenticates);
+  RUN_TEST(test_setup_page_sets_the_first_password_without_the_code);
+  RUN_TEST(test_first_password_can_be_retyped_until_wifi_joins);
+  RUN_TEST(test_setup_page_never_replaces_an_existing_password);
+  RUN_TEST(test_changing_the_password_ends_the_setup_window);
+  RUN_TEST(test_stale_setup_marker_never_reopens_the_setup_page);
+  RUN_TEST(test_write_order_survives_a_power_cut);
+  RUN_TEST(test_failed_save_keeps_the_board_unclaimed);
   RUN_TEST(test_missing_or_weak_default_also_needs_setup_code);
   RUN_TEST(test_changed_password_is_hashed_and_survives_reboot);
   RUN_TEST(test_old_password_stops_working_after_change_even_if_cached);

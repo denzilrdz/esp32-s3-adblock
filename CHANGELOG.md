@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-26
+
+Setup no longer needs the serial console, and the board can have a static IP. Update from
+the dashboard (_Device → Check for updates_); settings and the password are kept, and the
+board stays on DHCP until you change it.
+
+### Added
+
+- Choose the dashboard password on the Wi-Fi setup page, right after the Wi-Fi password: no
+  more fetching a one-time code from the serial console (#28). The code remains for boards
+  whose Wi-Fi comes from `secrets.h`. Boards that already have a password are unaffected.
+- Static IP (_Settings → IP address_) for routers without address reservations (#28). A new
+  address is on trial: log in at it within 10 minutes, or the board returns to DHCP, as it
+  does after a restart. Addresses in use by another device are refused. Not part of settings
+  exports.
+- Hold **BOOT** for 10 seconds while the board is running, then let go, to clear the Wi-Fi
+  details and static IP. The documented "hold BOOT while powering on" starts the chip's
+  flashing mode instead.
+
 ### Changed
 
 - Poll dashboard statistics every ten seconds while visible and every minute in background
@@ -730,7 +749,8 @@ password setup.
   flash are required), upstream's 40-bit blocklist format, the Japanese README,
   the C3 web-installer binaries and the C3 SuperMini enclosure.
 
-[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.0...v0.8.1

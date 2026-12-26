@@ -100,7 +100,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8
 #toast.bad{background:var(--bad);color:#fff}
 [data-auth=wait] .top,[data-auth=wait] main,[data-auth=wait] #login,[data-auth=out] .top,[data-auth=out] main,[data-auth=in] #login{display:none}
 #login{min-height:100vh;display:grid;place-items:center;padding:16px}#loginForm{width:min(100%,360px);display:flex;flex-direction:column;gap:12px;padding:24px}
-#loginForm .fld{flex:none}#loginForm input{min-height:44px}#loginForm button{min-height:44px}#loginForm p{margin:0}.err{color:var(--bad-ink)}
+input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:44px}#loginForm button{min-height:44px}#loginForm p{margin:0}.err{color:var(--bad-ink)}
 @media (max-width:560px){.hero .big{font-size:40px}.bar{padding:8px 12px}main{padding:10px 12px 72px}.blist{grid-template-columns:auto 1fr auto}.blist .p{display:none}}
 @media (max-width:700px){#theme,#logout{order:2}.pills{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}#pClock{display:none}html{scroll-padding-top:124px}}
 @media (prefers-reduced-motion:no-preference){.meter i,.stack>i{transition:flex-grow .4s,width .4s}}
@@ -112,7 +112,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8
 <label class=fld>Password<input name=pass type=password autocomplete=current-password required></label>
 <p id=loginErr class=err role=alert hidden></p>
 <button class=primary>Log in</button>
-<p class=hint>First time? Use the user name from <code>secrets.h</code> (usually <code>admin</code>) and the one-time setup code printed on the serial console.</p>
+<p class=hint>First time? Log in as <code>admin</code> with the password you chose during Wi-Fi setup. Didn't choose one? Use the login from <code>secrets.h</code> or the setup code on the serial console.</p>
 </form></div>
 <header class=top><div class=bar>
 <div class=brand><svg width=22 height=22 viewBox="0 0 24 24" aria-hidden=true><path fill=currentColor d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 13.6L7.4 12.2l1.4-1.4 2 2 4.4-4.4 1.4 1.4-5.8 5.8Z"/></svg>AdBlock</div>
@@ -174,6 +174,9 @@ details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8
 <fieldset><legend>Device name</legend>
 <div class=row><label class=fld>Hostname<input name=hostname placeholder=s3adblock maxlength=31 required pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,29}[A-Za-z0-9])?" autocapitalize=off spellcheck=false></label></div>
 <small class=hint>Local address: hostname.local. Use 1–31 letters, digits or hyphens, without .local. After saving, reconnect at the new name or the device IP.</small></fieldset>
+<fieldset id=ipf><legend>IP address</legend>
+<div class=row><label class=fld>Mode<select name=ip_mode><option value=dhcp>DHCP (automatic)<option value=static>Static</select></label><label class=fld>Address<input name=ip_addr maxlength=15 inputmode=decimal></label><label class=fld>Subnet mask<input name=ip_mask maxlength=15 inputmode=decimal></label><label class=fld>Gateway<input name=ip_gw maxlength=15 inputmode=decimal></label></div>
+<small class=hint>Pick an address outside the router's DHCP range. Log in at it within 10 minutes, or the device returns to DHCP. Locked out? Hold BOOT for 10 s, then let go.</small></fieldset>
 <fieldset><legend>Upstream</legend>
 <div class=row><label class=fld>Primary<select name=up_pri><option value=cloudflare>Cloudflare<option value=quad9>Quad9<option value=custom>Custom (below)</select></label><label class=fld>Secondary<select name=up_sec><option value=quad9>Quad9<option value=cloudflare>Cloudflare<option value=custom>Custom (below)<option value=none>None</select></label></div>
 <label class=chk><input type=checkbox name=up_doh><span>DoH fallback<small>Use DNS-over-HTTPS if port 853 is blocked</small></span></label>
@@ -198,7 +201,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8
 <label class=fld style="flex:0 1 130px" id=rbDayF>On<select name=rb_day><option value=1>Monday<option value=2>Tuesday<option value=3>Wednesday<option value=4>Thursday<option value=5>Friday<option value=6>Saturday<option value=0>Sunday</select></label>
 <div class=fld style="flex:0 1 auto" id=rbTimeF>At<span class=tp id=rbTime role=group aria-label="Reboot time"></span><input type=hidden name=rb_time></div></div>
 <div class=hint id=rbNext></div></fieldset>
-<div class="row" style="grid-column:1/-1"><button class=primary>Save settings</button><span class=hint>Upstream or hostname changes restart the device.</span></div></form></section>
+<div class="row" style="grid-column:1/-1"><button class=primary>Save settings</button><span class=hint>Upstream, hostname or IP changes restart the device.</span></div></form></section>
 
 <section id=device><h2>Device</h2><div class=grid>
 <div class=card><h3>Firmware</h3><div class=status id=upd><span class=ic aria-hidden=true>&#8635;</span><div><b>Checking for updates…</b></div></div>
@@ -223,7 +226,7 @@ function post(path,data,body){
  return fetch(path,opt)}
 async function api(path,data,body,onSuccess){
  try{const r=await post(path,data,body);const t=await r.text();if(r.status===401){setAuth('out');toast('Session ended. Log in again.',true);return false}
- toast(t||r.statusText,!r.ok);if(r.ok){if(onSuccess)onSuccess();requestFullStats();load()}return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
+ toast(t||r.statusText,!r.ok);if(r.ok){if(onSuccess)onSuccess(t);requestFullStats();load()}return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
 // Login: nothing but the form shows until /api/stats answers with the session cookie.
 function setAuth(a){if(document.body.dataset.auth===a)return;document.body.dataset.auth=a;if(a==='out'){requestFullStats();last=null;$('loginForm').user.focus()}}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button'),err=$('loginErr');b.disabled=true;err.hidden=true;
@@ -397,11 +400,14 @@ $('imp').onclick=async()=>{const f=$('imFile').files[0];if(!f)return toast('choo
  if(!confirm('Import settings from '+f.name+'?\n\nEverything in the file replaces what is on the device now: settings, reboot schedule, blocklist URL and time, custom rules and banned clients. Upstream DNS changes restart the device.'))return;
  const fd=new FormData();fd.append('f',f);await api('/api/settings/import',null,fd,()=>{$('imFile').value='';cfgLoaded=false;clearBlocklistEdits()})};
 let cfgLoaded=false,last=null,updChecked=false;
+// The IP fields are posted only if edited here: an old tab must not undo a return to DHCP.
+let ipEdited=false;$('ipf').oninput=()=>{ipEdited=true;syncIp()};
+function syncIp(){const f=$('cfg').elements;for(const k of ['ip_addr','ip_mask','ip_gw'])f[k].disabled=f.ip_mode.value==='dhcp'}
 // A tab left open across a rename must not post the old name back: an unedited hostname
 // follows the device and is left out of the form post.
 let hostSeen='';const hostTyped=()=>$('cfg').elements.hostname.value.trim().toLowerCase();
 function syncHost(h){const v=hostTyped();if(v===hostSeen||v===h)$('cfg').elements.hostname.value=h;hostSeen=h}
-function cfgData(){const data={};for(const i of $('cfg').elements){if(!i.name||(i.name==='hostname'&&hostTyped()===hostSeen))continue;data[i.name]=i.type==='checkbox'?(i.checked?'1':'0'):i.value}return data}
+function cfgData(){const data={};for(const i of $('cfg').elements){if(!i.name||(i.name==='hostname'&&hostTyped()===hostSeen)||(!ipEdited&&/^ip_/.test(i.name)))continue;data[i.name]=i.type==='checkbox'?(i.checked?'1':'0'):i.value}return data}
 // One outstanding refresh per tab. Explicit actions queue a fresh read (rather than
 // using a possibly stale response); hidden tabs collect history at a slower rate.
 let pollTimer=0,refresh=null,refreshAgain=false;
@@ -433,7 +439,7 @@ async function loadStats(){let s;
  setAuth('in');$('offline').hidden=true;record(s);last=s;render(s);
  if(!updChecked){updChecked=true;checkUpdate()}
  if(!cfgLoaded){try{const c=await fetchStats('/api/config');if(!c)return;for(const [k,v] of Object.entries(c)){const i=$('cfg').elements[k];if(!i)continue;if(i.type==='checkbox')i.checked=v;else setVal(i,v)}
-  tpSet('rbTime',c.rb_time||'04:00');syncTz();syncRb();cfgLoaded=true}catch(e){}}
+  tpSet('rbTime',c.rb_time||'04:00');syncTz();syncRb();syncIp();ipEdited=false;cfgLoaded=true}catch(e){}}
  if(cfgLoaded)syncHost(s.hostname)}
 let renderedRules=null;
 function render(s){const d=s.dns,bl=s.blocklist;
@@ -579,7 +585,7 @@ $('flush').onclick=()=>api('/api/cache/flush');
 $('upTest').onclick=async()=>{$('upsMore').open=true;$('upTest').disabled=true;await api('/api/upstreams/test')};
 $('reboot').onclick=()=>{if(confirm('Reboot the device?'))api('/api/reboot')};
 $('forget').onclick=()=>{if(confirm('Forget Wi-Fi and reboot into the setup access point?'))api('/api/wifi/forget')};
-$('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData()))hostSeen=h};
+$('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData(),null,t=>{const u=/ at (http\S+) within/.exec(t);if(u)setTimeout(()=>location.href=u[1],20000)})){hostSeen=h;ipEdited=false}};
 $('sSave').onclick=()=>api('/api/password',{current:$('sCode').value.trim(),next:$('sNew').value});
 $('pSave').onclick=()=>api('/api/password',{current:$('pCur').value,next:$('pNew').value});
 if(document.hidden)schedulePoll();else load();

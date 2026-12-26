@@ -6,8 +6,8 @@
 // router reboot the board often starts first, and a mesh router can broadcast its name
 // before it accepts clients, failing joins with handshake timeouts (reason 15/204) that
 // look like a wrong password. Opening the portal there left the board cycling between
-// the setup network and restarts. New Wi-Fi details for a known board: hold BOOT at
-// power-on or use the dashboard's Forget Wi-Fi.
+// the setup network and restarts. New Wi-Fi details for a known board: hold BOOT for
+// 10 s while it waits, or use the dashboard's Forget Wi-Fi.
 //
 // Credentials that never worked (a new network, a typo) open the portal after the
 // first failed attempt, as before.

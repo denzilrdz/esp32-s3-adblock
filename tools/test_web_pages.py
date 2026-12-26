@@ -175,9 +175,12 @@ class DashboardPageTest(unittest.TestCase):
         const tz = {name:'tz',type:'text',value:''};
         const rb = {name:'rb_time',type:'hidden',value:''};
         const enabled = {name:'pad',type:'checkbox',checked:false};
-        const elements = [host,tz,rb,enabled];
-        Object.assign(elements,{hostname:host,tz,rb_time:rb,pad:enabled});
-        const fields = {cfg:{elements}, offline:{}, loginErr:{},
+        const ip = Object.fromEntries(['ip_mode','ip_addr','ip_mask','ip_gw'].map(
+            name=>[name,{name,type:'text',value:''}]));
+        const elements = [host,tz,rb,enabled,...Object.values(ip)];
+        Object.assign(elements,{hostname:host,tz,rb_time:rb,pad:enabled},ip);
+        const location = {}, setTimeout = fn => fn();
+        const fields = {cfg:{elements}, loginErr:{}, ipf:{}, offline:{},
                         loginForm:{user:{value:'admin',focus(){}},
                                    pass:{value:'password',select(){}},
                                    querySelector:()=>({})}};
@@ -187,7 +190,8 @@ class DashboardPageTest(unittest.TestCase):
         const checkUpdate = () => {}, syncTz = () => {}, syncRb = () => {};
         const setVal = (i,v) => {i.value=v};
         const tpSet = (_,v) => {picker=v}, tpGet = () => picker;
-        const response = status => ({status,ok:status===200,text:async()=>''});
+        let answer = '';
+        const response = status => ({status,ok:status===200,text:async()=>answer});
         async function post(path,data){
             if(path==='/api/login'){expired=false;return response(200)}
             assert.equal(path,'/api/config');
@@ -197,7 +201,9 @@ class DashboardPageTest(unittest.TestCase):
         async function fetchStats(path){
             if(path==='/api/config'){
                 configReads++;
-                return {hostname:'s3adblock',tz:'UTC0',rb_time:'04:00',pad:false};
+                return {hostname:'s3adblock',tz:'UTC0',rb_time:'04:00',pad:false,
+                        ip_mode:'dhcp',ip_addr:'192.168.1.23',ip_mask:'255.255.255.0',
+                        ip_gw:'192.168.1.1'};
             }
             return {hostname:'s3adblock',rules:{},blocklist:{},uptimeSec:120};
         }
@@ -229,6 +235,25 @@ class DashboardPageTest(unittest.TestCase):
             await fields.cfg.onsubmit(event);
             assert.deepEqual(posted,{hostname:'adblock-02',tz:'GMT0BST',
                                      rb_time:'05:15',pad:'1'});
+            // The address is sent only when edited here: a tab left open across a
+            // return to DHCP must not switch static back on.
+            assert.equal(ip.ip_addr.value,'192.168.1.23');  // the lease, to start from
+            assert.equal(ip.ip_addr.disabled,true);
+            assert.equal(location.href,undefined);
+            ip.ip_mode.value='static';fields.ipf.oninput();
+            assert.equal(ip.ip_addr.disabled,false);
+            ip.ip_addr.value='192.168.1.50';
+            answer='saved';  // nothing changed on the board (or the demo): stay here
+            await fields.cfg.onsubmit(event);
+            assert.equal(location.href,undefined);
+            fields.ipf.oninput();
+            answer='saved; restarting. Log in at http://192.168.1.50 within 10 minutes to keep';
+            await fields.cfg.onsubmit(event);
+            assert.equal(posted.ip_mode,'static');
+            assert.equal(posted.ip_addr,'192.168.1.50');
+            assert.equal(location.href,'http://192.168.1.50');
+            await fields.cfg.onsubmit(event);
+            assert.equal('ip_mode' in posted,false);
         })().catch(e=>{console.error(e);process.exitCode=1});
         """
         )
@@ -424,7 +449,7 @@ class DashboardPageTest(unittest.TestCase):
         elements.hostname = host;
         elements.rb_time = {};
         const form = {elements}, $ = () => form, tpGet = () => "04:00";
-        let posted, saveOk = true;
+        let posted, saveOk = true, ipEdited = false;
         const api = async (path, data) => { posted = data; return saveOk; };
         """
             + self.html[start:end]
@@ -561,8 +586,47 @@ class PortalPageTest(unittest.TestCase):
         self.assertIn('" required minlength=8"', src)
         save = src[src.index('server.on("/wifisave"') :]
         self.assertLess(
-            save.index("util::checkCredentials"), save.index('prefs.putString("pass"')
+            save.index("util::checkCredentials"), save.index("pendingPass = pw")
         )
+
+    def test_first_password_step(self):
+        src = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
+        # Offered only while the store allows it, never on a configured board.
+        save = src[src.index('server.on("/wifisave"') :]
+        self.assertIn("if (passwords.canSetInitial())", save)
+        # Typed twice (no JavaScript to show it), checked before anything is saved.
+        step = src[src.index('server.on("/password", HTTP_POST') :]
+        self.assertLess(
+            step.index('server.arg("k") != pendingToken'),
+            step.index("passwords.setInitial("),
+        )
+        self.assertLess(step.index("don't match"), step.index("passwords.setInitial("))
+        self.assertLess(step.index("passwords.setInitial("), step.index("finish();"))
+        page = src[src.index("String passwordPage(") : src.index("runSetupPortal(")]
+        self.assertNotIn("<script", page)
+        self.assertNotIn("onclick", page)
+        # The password is final once Wi-Fi has joined.
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertLess(
+            main.index("web::connectWifi("), main.index("gPasswords->lockInitial()")
+        )
+
+
+class StaticIpTest(unittest.TestCase):
+    def test_new_address_is_always_on_trial(self):
+        # A wrong static IP locks the owner out: the trial must be armed before the
+        # address is saved, and only a password login may end it.
+        dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        save = dash[dash.index("void Dashboard::handleSetConfig") :]
+        save = save[: save.index("\n}\n")]
+        self.assertLess(save.index("addressAnswers("), save.index("ipTrial->prepare("))
+        self.assertLess(save.index("ipTrial->prepare("), save.index("config::save("))
+        self.assertEqual(dash.count("ipTrial->keep()"), 1)
+        # The page follows the address in this answer.
+        self.assertIn('Log in at http://") + next.ip.address', save)
+        self.assertIn('" within 10 minutes', save)
+        login = dash[dash.index("void Dashboard::handleLogin") :]
+        self.assertLess(login.index("verifyPassword("), login.index("ipTrial->keep()"))
 
 
 class InstallerSiteTest(unittest.TestCase):

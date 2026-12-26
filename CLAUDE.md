@@ -191,9 +191,15 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   `Access-Control-Allow-Origin: *`. Boards jump straight to the latest release, so a
   release that can't be installed over the air from older versions must raise
   `installer/min-update-from` (skill `release`, step 4).
+- **BOOT button = GPIO 0:** held during a reset the S3 starts its flashing mode, so recovery is
+  a 10 s hold while the firmware runs (`platform::bootButtonHeld()`, acts on release).
+  Serial tools drive the same pin through DTR: never act on a mere low level.
+- **Static IP is tried, not trusted** (`config::StaticIpTrial`): only a dashboard login at the
+  new address keeps it. Any new way to set `ip_*` must call `prepare()` before saving.
 - mDNS name: `s3adblock.local`; setup AP `S3-AdBlock-XXXX`.
-- **First boot:** a placeholder/weak `WEB_PASS` never works; the serial console prints
-  a one-time setup code (log in as `admin` with it). ArduinoOTA stays off until
+- **First boot:** a placeholder/weak `WEB_PASS` never works. The Wi-Fi setup page asks for
+  the dashboard password; with Wi-Fi from `secrets.h` there is no setup page, and the
+  serial console prints a one-time setup code (log in as `admin` with it). ArduinoOTA stays off until
   `OTA_PASS` is real (10+ chars).
 - **Dashboard login:** every `/api` route needs the session cookie from `POST /api/login`
   or Basic Auth (`curl -u admin:<password>`); only `/` is public. Never send
@@ -229,7 +235,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
 - **Pages deploys:** `deploy-pages` looks its artifact up only once, and a run's artifact
   list can lag the upload (Dec 2026 failure). Keep the "wait until the Pages artifact is
   listed" step before it in pages.yml/release.yml, and `actions: read` on those jobs and
-  on blocklist.yml (a called workflow gets no more than its caller grants).
+  on blocklist.yml (a called workflow gets no more than its caller grants). The artifact
+  name carries `github.run_attempt`: with one fixed name a re-run always failed, as
+  `deploy-pages` refuses two artifacts of the same name.
 - **SSH alias:** the `origin` remote uses the `github-denzil` host alias from
   `~/.ssh/config`; don't rewrite it to `github.com`.
 - **macOS:** `pio` is at `/opt/homebrew/bin/pio` (or `.venv/bin/pio`). Don't name test
