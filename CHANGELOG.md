@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Choose the dashboard password on the Wi-Fi setup page, right after the Wi-Fi password: no
+  more fetching a one-time code from the serial console (#28). The code remains for boards
+  whose Wi-Fi comes from `secrets.h`. Boards that already have a password are unaffected.
+
 ### Changed
 
 - Poll dashboard statistics every ten seconds while visible and every minute in background
