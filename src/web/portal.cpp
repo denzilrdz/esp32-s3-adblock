@@ -185,10 +185,11 @@ bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
 }
 
 void resetNetwork(hal::IKeyValueStore& kv) {
+  // The address first: a power cut in between must not leave it for the next network.
+  if (!config::useDhcp(kv)) Serial.println("[ERROR] NVS: static IP not cleared");
   prefs.begin("wifi", false);
   prefs.clear();
   prefs.end();
-  config::useDhcp(kv);
 }
 
 namespace {

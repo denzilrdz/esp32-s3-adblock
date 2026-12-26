@@ -274,6 +274,7 @@ static void test_static_ip_validation() {
       {"10.0.0.5", "254.0.0.0", "10.0.0.1"},                // wider than /8
       {"192.168.1.50", "255.255.255.254", "192.168.1.51"},  // no host addresses
       {"192.168.1.50", "255.255.255.255", "192.168.1.50"},
+      {"192.168.1.050", "255.255.255.0", "192.168.1.1"},  // octal in a browser's address bar
   };
   for (const auto& b : bad) {
     why = nullptr;
@@ -283,7 +284,7 @@ static void test_static_ip_validation() {
   AppConfig c;
   assertSet(SetResult::kInvalid, c, "ip_mode", "auto");
   assertSet(SetResult::kInvalid, c, "ip_addr", "192.168.1.256");
-  // With DHCP the saved fields don't matter: they only pre-fill the form.
+  // With DHCP the saved fields don't matter: they are unused.
   assertSet(SetResult::kOk, c, "ip_addr", "8.8.8.8");
   TEST_ASSERT_TRUE(config::validate(c, nullptr));
 }
@@ -337,10 +338,16 @@ static AppConfig bootWith(MemKvStore& kv, config::StaticIpTrial& trial) {
   return c;
 }
 
+static void assertStoredMode(const MemKvStore& kv, const char* want) {
+  char mode[8] = "";
+  TEST_ASSERT_TRUE(kv.getString("ip_mode", mode, sizeof(mode)));
+  TEST_ASSERT_EQUAL_STRING(want, mode);
+}
+
 static AppConfig startTrial(MemKvStore& kv) {
   const AppConfig c = withStatic("192.168.1.50", "255.255.255.0", "192.168.1.1");
   config::StaticIpTrial t(kv);
-  TEST_ASSERT_TRUE(t.prepare());
+  TEST_ASSERT_TRUE(t.prepare(c.ip));
   TEST_ASSERT_TRUE(config::save(kv, c));
   return c;
 }
@@ -368,6 +375,7 @@ static void test_static_ip_trial_ends_after_ten_minutes_on_wifi() {
   TEST_ASSERT_FALSE(t.expired(0xFFFFFF00 + config::StaticIpTrial::kTrialMs - 1));
   TEST_ASSERT_TRUE(t.expired(0xFFFFFF00 + config::StaticIpTrial::kTrialMs));
   TEST_ASSERT_FALSE(t.keep());  // too late: the board is on its way back to DHCP
+  assertStoredMode(kv, "dhcp");
   config::StaticIpTrial next(kv);
   TEST_ASSERT_FALSE(bootWith(kv, next).ip.enabled);
   TEST_ASSERT_FALSE(next.active());
@@ -380,10 +388,11 @@ static void test_restart_during_the_trial_returns_to_dhcp() {
   TEST_ASSERT_TRUE(bootWith(kv, first).ip.enabled);
   config::StaticIpTrial second(kv);
   TEST_ASSERT_FALSE(bootWith(kv, second).ip.enabled);
+  assertStoredMode(kv, "dhcp");
   config::StaticIpTrial third(kv);
   const AppConfig c = bootWith(kv, third);
   TEST_ASSERT_FALSE(c.ip.enabled);                         // stays on DHCP
-  TEST_ASSERT_EQUAL_STRING("192.168.1.50", c.ip.address);  // kept to pre-fill the form
+  TEST_ASSERT_EQUAL_STRING("192.168.1.50", c.ip.address);  // only the mode changes
 }
 
 static void test_static_ip_trial_with_a_broken_nvs_uses_dhcp() {
@@ -393,7 +402,36 @@ static void test_static_ip_trial_with_a_broken_nvs_uses_dhcp() {
   config::StaticIpTrial t(kv);
   TEST_ASSERT_FALSE(bootWith(kv, t).ip.enabled);
   TEST_ASSERT_FALSE(t.active());
-  TEST_ASSERT_FALSE(t.prepare());
+  TEST_ASSERT_FALSE(t.prepare(withStatic("192.168.1.9", "255.255.255.0", "192.168.1.1").ip));
+}
+
+static void test_failed_keep_goes_on_with_the_trial() {
+  MemKvStore kv;
+  startTrial(kv);
+  config::StaticIpTrial t(kv);
+  bootWith(kv, t);
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(t.keep());
+  TEST_ASSERT_TRUE(t.active());
+  kv.failWrites = false;
+  TEST_ASSERT_TRUE(t.keep());  // the next login
+  config::StaticIpTrial next(kv);
+  TEST_ASSERT_TRUE(bootWith(kv, next).ip.enabled);
+}
+
+static void test_failed_change_leaves_a_confirmed_address_alone() {
+  MemKvStore kv;
+  startTrial(kv);
+  config::StaticIpTrial t(kv);
+  bootWith(kv, t);
+  TEST_ASSERT_TRUE(t.keep());
+  // A change to another address: the marker is written, saving the settings fails.
+  TEST_ASSERT_TRUE(t.prepare(withStatic("192.168.1.60", "255.255.255.0", "192.168.1.1").ip));
+  config::StaticIpTrial next(kv);
+  const AppConfig c = bootWith(kv, next);
+  TEST_ASSERT_TRUE(c.ip.enabled);
+  TEST_ASSERT_EQUAL_STRING("192.168.1.50", c.ip.address);
+  TEST_ASSERT_FALSE(next.active());
 }
 
 static void test_use_dhcp_drops_static_ip_and_trial() {
@@ -428,6 +466,8 @@ int main(int, char**) {
   RUN_TEST(test_static_ip_trial_ends_after_ten_minutes_on_wifi);
   RUN_TEST(test_restart_during_the_trial_returns_to_dhcp);
   RUN_TEST(test_static_ip_trial_with_a_broken_nvs_uses_dhcp);
+  RUN_TEST(test_failed_keep_goes_on_with_the_trial);
+  RUN_TEST(test_failed_change_leaves_a_confirmed_address_alone);
   RUN_TEST(test_use_dhcp_drops_static_ip_and_trial);
   return UNITY_END();
 }

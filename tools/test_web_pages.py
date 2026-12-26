@@ -179,10 +179,8 @@ class DashboardPageTest(unittest.TestCase):
             name=>[name,{name,type:'text',value:''}]));
         const elements = [host,tz,rb,enabled,...Object.values(ip)];
         Object.assign(elements,{hostname:host,tz,rb_time:rb,pad:enabled},ip);
-        let banner = [];
-        const el = (_,text) => ({text});
-        const fields = {cfg:{elements}, loginErr:{}, ipf:{},
-                        offline:{firstChild:{replaceChildren:(...n)=>{banner=n}}},
+        const location = {}, setTimeout = fn => fn();
+        const fields = {cfg:{elements}, loginErr:{}, ipf:{}, offline:{},
                         loginForm:{user:{value:'admin',focus(){}},
                                    pass:{value:'password',select(){}},
                                    querySelector:()=>({})}};
@@ -240,14 +238,14 @@ class DashboardPageTest(unittest.TestCase):
             // return to DHCP must not switch static back on.
             assert.equal(ip.ip_addr.value,'192.168.1.23');  // the lease, to start from
             assert.equal(ip.ip_addr.disabled,true);
-            assert.equal(banner.length,0);
+            assert.equal(location.href,undefined);
             ip.ip_mode.value='static';fields.ipf.oninput();
             assert.equal(ip.ip_addr.disabled,false);
             ip.ip_addr.value='192.168.1.50';
             await fields.cfg.onsubmit(event);
             assert.equal(posted.ip_mode,'static');
             assert.equal(posted.ip_addr,'192.168.1.50');
-            assert.equal(banner[1].text,'http://192.168.1.50');
+            assert.equal(location.href,'http://192.168.1.50');
             await fields.cfg.onsubmit(event);
             assert.equal('ip_mode' in posted,false);
         })().catch(e=>{console.error(e);process.exitCode=1});
@@ -615,8 +613,8 @@ class StaticIpTest(unittest.TestCase):
         dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
         save = dash[dash.index("void Dashboard::handleSetConfig") :]
         save = save[: save.index("\n}\n")]
-        self.assertLess(save.index("addressInUse("), save.index("ipTrial->prepare()"))
-        self.assertLess(save.index("ipTrial->prepare()"), save.index("config::save("))
+        self.assertLess(save.index("addressAnswers("), save.index("ipTrial->prepare("))
+        self.assertLess(save.index("ipTrial->prepare("), save.index("config::save("))
         self.assertEqual(dash.count("ipTrial->keep()"), 1)
         login = dash[dash.index("void Dashboard::handleLogin") :]
         self.assertLess(login.index("verifyPassword("), login.index("ipTrial->keep()"))

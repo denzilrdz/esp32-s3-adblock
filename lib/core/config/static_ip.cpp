@@ -1,5 +1,6 @@
 #include "config/static_ip.h"
 
+#include <cstdio>
 #include <cstring>
 #include <initializer_list>
 
@@ -9,8 +10,23 @@
 namespace config {
 
 namespace {
-constexpr uint32_t kPrepared = 1;  // saved, not booted yet
-constexpr uint32_t kTried = 2;     // booted once without a login so far
+constexpr char kPrepared = 'P';  // saved, not booted yet
+constexpr char kTried = 'T';     // booted once without a login so far
+
+bool writeMarker(hal::IKeyValueStore& kv, char state, const char* address) {
+  char v[20];
+  snprintf(v, sizeof(v), "%c%s", state, address);
+  return kv.setString(StaticIpTrial::kKey, v);
+}
+
+// parseIpv4() takes leading zeros, but a browser reads http://192.168.1.050 as octal.
+bool canonical(const char* text, uint32_t ip) {
+  char v[16];
+  snprintf(v, sizeof(v), "%u.%u.%u.%u", static_cast<unsigned>(ip >> 24),
+           static_cast<unsigned>(ip >> 16 & 255), static_cast<unsigned>(ip >> 8 & 255),
+           static_cast<unsigned>(ip & 255));
+  return !strcmp(text, v);
+}
 }  // namespace
 
 bool parseIpv4(const char* v, uint32_t& out) {
@@ -42,6 +58,8 @@ const char* checkStaticIp(const StaticIp& s) {
   if (!parseIpv4(s.address, ip)) return "static IP: enter an address";
   if (!parseIpv4(s.mask, mask)) return "static IP: enter a subnet mask";
   if (!parseIpv4(s.gateway, gw)) return "static IP: enter the gateway (your router's address)";
+  if (!canonical(s.address, ip) || !canonical(s.mask, mask) || !canonical(s.gateway, gw))
+    return "static IP: write numbers without leading zeros";
   const uint32_t host = ~mask;
   // Contiguous, /8 to /30. (Arduino's WiFi.config() also needs the mask to start with 255.)
   if ((host & (host + 1)) != 0 || host < 3 || host > 0x00FFFFFF)
@@ -68,27 +86,31 @@ bool useDhcp(hal::IKeyValueStore& kv) {
   return kv.setString("ip_mode", "dhcp");
 }
 
-bool StaticIpTrial::prepare() {
-  return kv_.setU32(kKey, kPrepared);
+bool StaticIpTrial::prepare(const StaticIp& ip) {
+  return writeMarker(kv_, kPrepared, ip.address);
 }
 
-void StaticIpTrial::onBoot(AppConfig& cfg) {
-  uint32_t v = 0;
-  if (!cfg.ip.enabled || !kv_.getU32(kKey, v) || (v != kPrepared && v != kTried)) return;
+bool StaticIpTrial::onBoot(AppConfig& cfg) {
+  char v[20];
+  if (!cfg.ip.enabled || !kv_.getString(kKey, v, sizeof(v)) || strcmp(v + (*v ? 1 : 0), cfg.ip.address) != 0)
+    return false;
   // Recorded before it is used: if the address turns out to be wrong, any restart is a way
   // out. If that can't be written, don't risk it.
-  if (v == kPrepared && kv_.setU32(kKey, kTried)) {
+  if (*v == kPrepared && writeMarker(kv_, kTried, cfg.ip.address)) {
     state_.store(State::kTrying);
-    return;
+    return false;
   }
   cfg.ip.enabled = false;
   useDhcp(kv_);  // if this fails, the marker still says kTried: same result next boot
+  return true;
 }
 
 bool StaticIpTrial::keep() {
   State expected = State::kTrying;
   if (!state_.compare_exchange_strong(expected, State::kNone)) return false;
-  return kv_.setU32(kKey, 0);
+  if (kv_.setString(kKey, "")) return true;
+  state_.store(State::kTrying);
+  return false;
 }
 
 bool StaticIpTrial::expired(uint32_t nowMs) {

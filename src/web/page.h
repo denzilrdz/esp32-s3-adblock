@@ -100,7 +100,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8
 #toast.bad{background:var(--bad);color:#fff}
 [data-auth=wait] .top,[data-auth=wait] main,[data-auth=wait] #login,[data-auth=out] .top,[data-auth=out] main,[data-auth=in] #login{display:none}
 #login{min-height:100vh;display:grid;place-items:center;padding:16px}#loginForm{width:min(100%,360px);display:flex;flex-direction:column;gap:12px;padding:24px}
-#loginForm .fld{flex:none}#loginForm input{min-height:44px}#loginForm button{min-height:44px}#loginForm p{margin:0}.err{color:var(--bad-ink)}
+input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:44px}#loginForm button{min-height:44px}#loginForm p{margin:0}.err{color:var(--bad-ink)}
 @media (max-width:560px){.hero .big{font-size:40px}.bar{padding:8px 12px}main{padding:10px 12px 72px}.blist{grid-template-columns:auto 1fr auto}.blist .p{display:none}}
 @media (max-width:700px){#theme,#logout{order:2}.pills{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}#pClock{display:none}html{scroll-padding-top:124px}}
 @media (prefers-reduced-motion:no-preference){.meter i,.stack>i{transition:flex-grow .4s,width .4s}}
@@ -585,7 +585,7 @@ $('flush').onclick=()=>api('/api/cache/flush');
 $('upTest').onclick=async()=>{$('upsMore').open=true;$('upTest').disabled=true;await api('/api/upstreams/test')};
 $('reboot').onclick=()=>{if(confirm('Reboot the device?'))api('/api/reboot')};
 $('forget').onclick=()=>{if(confirm('Forget Wi-Fi and reboot into the setup access point?'))api('/api/wifi/forget')};
-$('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData())){hostSeen=h;const f=$('cfg').elements;if(ipEdited&&f.ip_mode.value==='static'){const u='http://'+f.ip_addr.value.trim(),a=el('a',u);a.href=u;$('offline').firstChild.replaceChildren('The device is moving. Log in within 10 minutes at ',a)}ipEdited=false}};
+$('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData())){hostSeen=h;const f=$('cfg').elements;if(ipEdited&&f.ip_mode.value==='static')setTimeout(()=>location.href='http://'+f.ip_addr.value.trim(),20000);ipEdited=false}};
 $('sSave').onclick=()=>api('/api/password',{current:$('sCode').value.trim(),next:$('sNew').value});
 $('pSave').onclick=()=>api('/api/password',{current:$('pCur').value,next:$('pNew').value});
 if(document.hidden)schedulePoll();else load();

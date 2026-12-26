@@ -588,13 +588,32 @@ void Dashboard::handleSetConfig() {
   }
   const bool newIp = !config::sameAddressing(ctx_.config->ip, next.ip);
   const bool tryIp = newIp && next.ip.enabled;
-  IPAddress addr;
-  if (tryIp && addr.fromString(next.ip.address) && addr != WiFi.localIP() &&
-      platform::addressInUse(static_cast<uint32_t>(addr))) {
-    sendText(409, String("static IP: another device already uses ") + next.ip.address);
-    return;
+  if (tryIp) {
+    // The restart would roll a new image back while it is still being checked.
+    if (ctx_.health && ctx_.health->otaPending.load()) {
+      sendText(409, "new firmware is still being checked; try again in a minute");
+      return;
+    }
+    IPAddress addr, gateway;
+    addr.fromString(next.ip.address);
+    gateway.fromString(next.ip.gateway);
+    if (addr != WiFi.localIP() && platform::addressAnswers(static_cast<uint32_t>(addr))) {
+      sendText(409, String("static IP: another device uses ") + next.ip.address +
+                        " (or did in the last 5 minutes)");
+      return;
+    }
+    // Logging in from the LAN works without a gateway, so the trial can't catch a wrong
+    // one. Only checkable from inside its subnet.
+    const uint32_t mask = static_cast<uint32_t>(WiFi.subnetMask());
+    const bool sameSubnet =
+        ((static_cast<uint32_t>(gateway) ^ static_cast<uint32_t>(WiFi.localIP())) & mask) == 0;
+    if (gateway != WiFi.gatewayIP() && sameSubnet &&
+        !platform::addressAnswers(static_cast<uint32_t>(gateway))) {
+      sendText(400, String("static IP: no router answers at ") + next.ip.gateway);
+      return;
+    }
   }
-  if ((tryIp && !ctx_.ipTrial->prepare()) || !config::save(*ctx_.kv, next)) {
+  if ((tryIp && !ctx_.ipTrial->prepare(next.ip)) || !config::save(*ctx_.kv, next)) {
     sendText(500, "could not save settings");
     return;
   }
@@ -636,7 +655,7 @@ void Dashboard::handleLogin() {
   if (ctx_.ipTrial->active()) {  // this login proves the new address works
     const bool kept = ctx_.ipTrial->keep();
     ctx_.log->log(kept ? LogLevel::kInfo : LogLevel::kError, kTag,
-                  kept ? "static IP confirmed" : "static IP not confirmed: back to DHCP at the next restart");
+                  kept ? "static IP confirmed" : "static IP not saved (NVS); log in again to retry");
   }
   char token[auth::SessionStore::kTokenLength + 1];
   ctx_.sessions->create(token);

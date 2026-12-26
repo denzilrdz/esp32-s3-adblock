@@ -485,19 +485,6 @@ void superviseWifi() {
   }
 }
 
-void clearWifiIfBootHeld() {
-  const int bootPin = 0;  // ESP32-S3 BOOT button
-  pinMode(bootPin, INPUT_PULLUP);
-  if (digitalRead(bootPin) == LOW) {
-    delay(60);
-    if (digitalRead(bootPin) == LOW) {
-      web::resetNetwork(gKv);
-      gConfig.ip.enabled = false;
-      Serial.println("[setup] BOOT held -> cleared saved Wi-Fi");
-    }
-  }
-}
-
 // Runs every kLivenessPeriodMs in the esp_timer task, independent of the tasks it
 // watches (the maintenance task may be inside a download with its watchdog paused).
 void livenessCheck(void*) {
@@ -607,7 +594,7 @@ void setup() {
   if (!gKv.begin()) Serial.println("[ERROR] NVS failed");
   recordBootForHealth();
   config::load(gKv, gConfig);
-  gIpTrial.onBoot(gConfig);
+  if (gIpTrial.onBoot(gConfig)) Serial.println("[boot] static IP not confirmed by a login: using DHCP");
   snprintf(gHostname, sizeof(gHostname), "%s", gConfig.hostname);
   Serial.printf("[boot] hostname: %s\n", gHostname);
   platform::installTrustedCaBundle(gLog);  // before any TLS (DoT/DoH, blocklist download)
@@ -633,7 +620,6 @@ void setup() {
   gRewrites->begin();
   gPolicy = new app::AppPolicy(gClients, *gBlocklist, *gRewrites);
 
-  clearWifiIfBootHeld();
   WiFi.setHostname(gHostname);  // before starting Wi-Fi, for the DHCP hostname
   if (!web::connectWifi(gConfig.ip, gKv))
     web::runSetupPortal(gServer, kApPrefix, gHostname, *gPasswords);  // reboots when done

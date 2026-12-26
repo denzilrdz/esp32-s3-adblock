@@ -1,5 +1,5 @@
 #pragma once
-// Is another device on the LAN using this IPv4 address? Asked before the board takes it.
+// Does a device on the LAN answer for this IPv4 address?
 
 #include <esp_netif.h>
 #include <esp_netif_net_stack.h>
@@ -14,8 +14,9 @@
 namespace platform {
 
 // `ip` in network byte order. Blocks the caller for up to ~1 s (web task only: never the
-// DNS tasks). False also when the address is outside the current subnet: no answer then.
-inline bool addressInUse(uint32_t ip) {
+// DNS tasks). Nothing answers from outside the current subnet, and a device
+// that has just been switched off still counts for up to 5 minutes (lwIP's ARP cache).
+inline bool addressAnswers(uint32_t ip) {
   // Static: a callback lwIP runs late must never write to a finished stack frame.
   static std::atomic<bool> found;
   static std::atomic<uint32_t> target;
