@@ -39,7 +39,7 @@ not yet measured on the board.
 - Truncated FNV-1a hashes of domains instead of strings (compact, no per-entry
   allocation, deterministic).
 - Parent-domain matching: a listed `ads.example.com` also blocks `x.ads.example.com`.
-- Captive-portal Wi-Fi provisioning, BOOT-held-at-power-on reset, mDNS name.
+- Captive-portal Wi-Fi provisioning, network reset by holding BOOT (10 s, while running), mDNS name.
 - Dashboard CSRF guard (custom header) and HTML escaping. Upstream's Basic Auth is
   replaced by a login form and session cookie (§9), still accepted for scripts.
 - Upstream reply matching from issue #10 (random txid, match txid + question +
@@ -807,6 +807,28 @@ to the day before. The restart reason (`scheduled reboot (weekly, Sun 04:00)`) i
 in RTC memory like every deliberate restart.
 
 ---
+
+### 8.3 Static IP
+
+`config::StaticIp` in `AppConfig` (`ip_mode` dhcp|static, `ip_addr`, `ip_mask`, `ip_gw`; DHCP
+by default), applied with `WiFi.config()` before the join. The board's own resolver stays
+127.0.0.1. Like the hostname it is neither exported nor imported: a restored backup must not
+put two boards on one address. A stored address that no longer validates means DHCP; the
+other settings are kept.
+
+- **Checks before saving** (`checkStaticIp()`): private address, contiguous mask from /8 to
+  /30, gateway in the same subnet, no network or broadcast address. Then an ARP probe
+  (`platform::addressInUse()`, up to 1 s in the web task) refuses an address another device
+  answers for. It can't see a device that is switched off, or another subnet.
+- **Trial** (`StaticIpTrial`, NVS key `ip_trial`): the first boot with a new address records
+  the attempt before using it. A dashboard login there keeps the address; 10 minutes on
+  Wi-Fi without one, or any restart, goes back to DHCP. If the attempt can't be recorded,
+  the board uses DHCP.
+- **Later lockout** (a new router with another subnet): holding BOOT for 10 to 30 s while the
+  firmware runs, the wait for Wi-Fi included, then letting go clears the Wi-Fi credentials
+  and the static IP (`util::ButtonHold`). It acts on release and ignores longer holds because
+  the USB bridge's DTR signal drives the same pin. Holding BOOT _during_ a reset starts the
+  chip's flashing mode, not the firmware.
 
 ## 9. Security model
 

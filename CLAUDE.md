@@ -191,6 +191,11 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   `Access-Control-Allow-Origin: *`. Boards jump straight to the latest release, so a
   release that can't be installed over the air from older versions must raise
   `installer/min-update-from` (skill `release`, step 4).
+- **BOOT button = GPIO 0:** held during a reset the S3 starts its flashing mode, so recovery is
+  a 10 s hold while the firmware runs (`platform::bootButtonHeld()`, acts on release).
+  Serial tools drive the same pin through DTR: never act on a mere low level.
+- **Static IP is tried, not trusted** (`config::StaticIpTrial`): only a dashboard login at the
+  new address keeps it. Any new way to set `ip_*` must call `prepare()` before saving.
 - mDNS name: `s3adblock.local`; setup AP `S3-AdBlock-XXXX`.
 - **First boot:** a placeholder/weak `WEB_PASS` never works. The Wi-Fi setup page asks for
   the dashboard password; with Wi-Fi from `secrets.h` there is no setup page, and the

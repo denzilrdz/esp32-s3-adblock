@@ -78,6 +78,10 @@
   function fresh(now) {
     const cfg = {
       hostname: "s3adblock",
+      ip_mode: "dhcp",
+      ip_addr: "192.168.1.50",
+      ip_mask: "255.255.255.0",
+      ip_gw: "192.168.1.1",
       up_pri: "cloudflare",
       up_sec: "quad9",
       up_doh: true,
@@ -192,6 +196,13 @@
     st = JSON.parse(sessionStorage.getItem(KEY) || "null");
   } catch (e) {}
   if (st && st.cfg && !st.cfg.hostname) st.cfg.hostname = "s3adblock";
+  if (st && st.cfg && !st.cfg.ip_mode)
+    Object.assign(st.cfg, {
+      ip_mode: "dhcp",
+      ip_addr: "192.168.1.50",
+      ip_mask: "255.255.255.0",
+      ip_gw: "192.168.1.1",
+    });
   if (!st || !st.n) {
     const now = Date.now();
     st = fresh(now);
@@ -528,6 +539,10 @@
           msg = "invalid value for hostname";
           break;
         }
+        if (["ip_mode", "ip_addr", "ip_mask", "ip_gw"].some((k) => next[k] !== st.cfg[k])) {
+          msg = "demo: a real board would now restart and try the new address for 10 minutes";
+          break;
+        }
         const renamed = next.hostname !== st.cfg.hostname;
         const upChanged = ["up_pri", "up_sec", "up_doh", "up_plain"].some((k) => next[k] !== st.cfg[k]);
         st.cfg = next;
@@ -546,7 +561,9 @@
           const file = body instanceof FormData ? body.get("f") : null,
             j = file ? JSON.parse(await file.text()) : null;
           if (j && typeof j === "object") {
-            if (j.config) for (const k in j.config) if (k in st.cfg && k !== "hostname") st.cfg[k] = j.config[k];
+            if (j.config)
+              for (const k in j.config)
+                if (k in st.cfg && k !== "hostname" && !k.startsWith("ip_")) st.cfg[k] = j.config[k];
             if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow)) st.rules = j.rules;
             ok = true;
           }

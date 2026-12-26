@@ -11,6 +11,13 @@ All notable changes to this project are documented here. The format follows
 - Choose the dashboard password on the Wi-Fi setup page, right after the Wi-Fi password: no
   more fetching a one-time code from the serial console (#28). The code remains for boards
   whose Wi-Fi comes from `secrets.h`. Boards that already have a password are unaffected.
+- Static IP (_Settings → IP address_) for routers without address reservations (#28). A new
+  address is on trial: log in at it within 10 minutes, or the board returns to DHCP, as it
+  does after a restart. Addresses in use by another device are refused. Not part of settings
+  exports.
+- Hold **BOOT** for 10 seconds while the board is running, then let go, to clear the Wi-Fi
+  details and static IP. The documented "hold BOOT while powering on" starts the chip's
+  flashing mode instead.
 
 ### Changed
 

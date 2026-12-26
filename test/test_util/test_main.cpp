@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 #include "fakes/fake_clock.h"
+#include "util/button_hold.h"
 #include "util/bytes.h"
 #include "util/ca_bundle.h"
 #include "util/cert_time.h"
@@ -612,6 +613,33 @@ static void test_subject_common_name_with_a_long_form_length() {
   TEST_ASSERT_FALSE(util::subjectCommonName(subj.data(), subj.size() - 5, &cn, &len));
 }
 
+static void test_button_hold_fires_on_release_after_ten_seconds() {
+  util::ButtonHold b;
+  uint32_t t = 0xFFFFF000;  // wraps during the hold
+  auto hold = [&](uint32_t ms, uint32_t step) {
+    for (uint32_t k = 0; k <= ms; k += step, t += step) TEST_ASSERT_FALSE(b.tick(true, t));
+  };
+  TEST_ASSERT_FALSE(b.tick(false, t));
+  hold(10000, 250);
+  TEST_ASSERT_TRUE(b.tick(false, t));
+  TEST_ASSERT_FALSE(b.tick(false, t + 250));  // once
+  hold(8000, 250);                            // too short
+  TEST_ASSERT_FALSE(b.tick(false, t));
+  // A serial tool that holds the line low (DTR) isn't a person at the button.
+  hold(60000, 250);
+  TEST_ASSERT_FALSE(b.tick(false, t));
+}
+
+static void test_button_hold_ignores_samples_far_apart() {
+  // The task was busy (a download) between two short presses.
+  util::ButtonHold b;
+  TEST_ASSERT_FALSE(b.tick(true, 1000));
+  TEST_ASSERT_FALSE(b.tick(true, 13000));
+  TEST_ASSERT_FALSE(b.tick(false, 13250));
+  TEST_ASSERT_FALSE(b.tick(true, 20000));
+  TEST_ASSERT_FALSE(b.tick(false, 32000));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_ca_bundle_filter_removes_only_the_distrusted_root);
@@ -650,5 +678,7 @@ int main(int, char**) {
   RUN_TEST(test_wifi_supervisor_waits_for_dhcp_before_retrying);
   RUN_TEST(test_wifi_supervisor_dhcp_grace_restarts_with_each_association);
   RUN_TEST(test_wifi_supervisor_dhcp_hold_never_blocks_the_reboot);
+  RUN_TEST(test_button_hold_fires_on_release_after_ten_seconds);
+  RUN_TEST(test_button_hold_ignores_samples_far_apart);
   return UNITY_END();
 }

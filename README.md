@@ -118,12 +118,12 @@ Needs [PlatformIO](https://platformio.org/) (CLI or the VS Code extension) and P
 
 On first boot the device opens an access point **`S3-AdBlock-XXXX`**. Join it from a
 phone; a setup page appears. Tap your network (only 2.4 GHz networks work; _Other
-network_ for a hidden one) and enter its password; the device restarts and joins it. (Or put `WIFI_SSID`/`WIFI_PASS` in `src/secrets.h`.) Hold the
-**BOOT** button while powering on to forget Wi-Fi. Once it has joined a network, it
+network_ for a hidden one) and enter its password; the device restarts and joins it. (Or put `WIFI_SSID`/`WIFI_PASS` in `src/secrets.h`.) To
+forget Wi-Fi, hold the **BOOT** button for 10 seconds while the board is running, then let go. Once it has joined a network, it
 waits for that network at boot (retrying every 5 to 30 s) and never opens the setup
 network on its own, so a router that is slow to come back after a power cut or a
-scheduled reboot is fine. Changed the router's Wi-Fi password? Hold **BOOT** while
-powering on (or use _Forget Wi-Fi_ in the dashboard) to enter the new one.
+scheduled reboot is fine. Changed the router's Wi-Fi password? Hold
+**BOOT** for 10 seconds while the board is running and let go (or use _Forget Wi-Fi_ in the dashboard) to enter the new one.
 
 ### 3. Log in to the dashboard
 
@@ -150,7 +150,9 @@ back everything you exported before.
 
 ### 4. Point your network at it
 
-Give the device a fixed IP (DHCP reservation in the router), then set the router's
+Give the device a fixed IP: a DHCP reservation in the router or, if the router can't do
+that, a **static IP** under _Settings → IP address_ (pick one outside the router's DHCP
+range; log in at the new address within 10 minutes, or the device returns to DHCP). Then set the router's
 **DHCP DNS server** to that IP and leave the secondary DNS empty.
 
 > [!WARNING]

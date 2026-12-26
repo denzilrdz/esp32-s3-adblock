@@ -89,6 +89,25 @@ static void test_reboot_settings_survive_nvs_round_trip() {
   TEST_ASSERT_EQUAL(static_cast<int>(RebootMode::kOff), static_cast<int>(fromOld.reboot.mode));
 }
 
+static void test_static_ip_is_neither_exported_nor_restored() {
+  AppConfig source, target;
+  const char* fields[][2] = {{"ip_mode", "static"},
+                             {"ip_addr", "192.168.1.50"},
+                             {"ip_mask", "255.255.255.0"},
+                             {"ip_gw", "192.168.1.1"}};
+  for (const auto& f : fields) TEST_ASSERT_EQUAL(SetResult::kOk, config::setField(source, f[0], f[1]));
+  for (size_t i = 0; i < config::kKeyCount; i++)
+    TEST_ASSERT_NOT_EQUAL(0, strncmp(config::kKeys[i], "ip_", 3));
+  Backup imported;
+  TEST_ASSERT_TRUE(
+      parse(wrap("\"settings\":{\"ip_mode\":\"static\",\"ip_addr\":\"192.168.1.9\",\"blk_ttl\":42}"),
+            imported, nullptr, 0, source));
+  TEST_ASSERT_TRUE(imported.settings.ip.enabled);  // the board keeps its own
+  TEST_ASSERT_EQUAL_STRING("192.168.1.50", imported.settings.ip.address);
+  TEST_ASSERT_TRUE(parse(wrap("\"settings\":{\"ip_mode\":\"static\"}"), imported, nullptr, 0, target));
+  TEST_ASSERT_FALSE(imported.settings.ip.enabled);
+}
+
 static void test_hostname_is_not_restored_from_backup() {
   AppConfig source, target;
   TEST_ASSERT_EQUAL(SetResult::kOk, config::setField(source, "hostname", "blocker-one"));
@@ -502,6 +521,7 @@ int main(int, char**) {
   RUN_TEST(test_blocklist_url_rules_are_shared_with_the_dashboard);
   RUN_TEST(test_reboot_settings_survive_nvs_round_trip);
   RUN_TEST(test_every_key_is_settable);
+  RUN_TEST(test_static_ip_is_neither_exported_nor_restored);
   RUN_TEST(test_hostname_is_not_restored_from_backup);
   RUN_TEST(test_rule_domain_normalisation);
   RUN_TEST(test_export_import_round_trip);

@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "platform/boot_button.h"
 #include "platform/restart_info.h"
 #include "secrets.h"
 #include "util/wifi_join.h"
@@ -115,7 +116,24 @@ String htmlEscape(const String& s) {
   return o;
 }
 
-bool connectWifi() {
+namespace {
+
+// delay() that notices the BOOT button: a board waiting for a network that is gone (or a
+// static IP that no longer fits) has no dashboard to be reset from.
+void waitOrReset(uint32_t ms, hal::IKeyValueStore& kv) {
+  const uint32_t t0 = millis();
+  do {
+    if (platform::bootButtonHeld()) {
+      resetNetwork(kv);
+      platform::restart("BOOT held: network settings cleared");
+    }
+    delay(50);
+  } while (millis() - t0 < ms);
+}
+
+}  // namespace
+
+bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
   prefs.begin("wifi", true);
   const String ss = prefs.getString("ssid", "");
   const String pw = prefs.getString("pass", "");
@@ -127,6 +145,15 @@ bool connectWifi() {
   Serial.printf("WiFi: connecting to \"%s\"%s\n", ssid, ss.length() ? " (provisioned)" : " (secrets.h)");
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // power save adds DNS latency
+  if (ip.enabled) {
+    IPAddress addr, mask, gateway;
+    // The resolver is our own DNS service, as with DHCP (pointResolverToSelf()).
+    if (addr.fromString(ip.address) && mask.fromString(ip.mask) && gateway.fromString(ip.gateway) &&
+        WiFi.config(addr, gateway, mask, IPAddress(127, 0, 0, 1)))
+      Serial.printf("WiFi: static IP %s, gateway %s\n", ip.address, ip.gateway);
+    else
+      Serial.println("[ERROR] static IP not applied; using DHCP");
+  }
   WiFi.onEvent([](arduino_event_id_t,
                   arduino_event_info_t info) { lastDisconnectReason = info.wifi_sta_disconnected.reason; },
                ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
@@ -136,7 +163,7 @@ bool connectWifi() {
     WiFi.begin(ssid, pass);
     const uint32_t t0 = millis(), limit = util::JoinRetryPolicy::kAttemptMs;
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < limit) {
-      delay(250);
+      waitOrReset(250, kv);
       Serial.print(".");
     }
     Serial.println();
@@ -153,14 +180,15 @@ bool connectWifi() {
     Serial.printf("WiFi: \"%s\" not joined (reason %u, attempt %d); retrying in %lu s\n", ssid, reason,
                   attempt, static_cast<unsigned long>(policy.retryDelayMs() / 1000));
     WiFi.disconnect();
-    delay(policy.retryDelayMs());
+    waitOrReset(policy.retryDelayMs(), kv);
   }
 }
 
-void forgetWifi() {
+void resetNetwork(hal::IKeyValueStore& kv) {
   prefs.begin("wifi", false);
   prefs.clear();
   prefs.end();
+  config::useDhcp(kv);
 }
 
 namespace {
