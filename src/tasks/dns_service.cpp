@@ -3,6 +3,7 @@
 #include <esp_task_wdt.h>
 #include <esp_timer.h>
 
+#include <cerrno>
 #include <cstring>
 #include <new>
 
@@ -17,6 +18,8 @@ using hal::LogLevel;
 namespace {
 
 constexpr const char* kTag = "dns";
+constexpr uint32_t kStartWorker = 1;
+constexpr uint32_t kAbortWorker = 2;
 
 // Latency timestamps (GET /api/health): low 32 bits of esp_timer, compared by unsigned
 // difference (micros wrap after 71 min, longer than any query lives).
@@ -38,6 +41,7 @@ constexpr int kTcpCore = 0;
 // blocked in select(), so dns_up (prio 8) and everything below it on core 1 starved
 // until a watchdog reset the board (audit 2026-11).
 constexpr int kMaxDatagramsPerWake = 16;
+constexpr int kMaxSubmissionsPerPoll = 4;
 // TCP abuse limits (one LAN client must not be able to starve everyone else):
 constexpr uint32_t kTcpWriteTimeoutMs = 500;   // per send(): a client that doesn't read is dropped
 constexpr uint32_t kTcpWriteBudgetMs = 1000;   // per reply: one that reads a trickle is too
@@ -55,8 +59,9 @@ bool isPrivateSource(const struct sockaddr_in& a) {
 
 void drainSocket(int fd) {
   uint8_t drain[16];
-  while (recv(fd, drain, sizeof(drain), MSG_DONTWAIT) > 0) {
-  }
+  // Wake sockets are only hints; the reply queues are drained regardless.
+  for (int i = 0; i < kMaxDatagramsPerWake; ++i)
+    if (recv(fd, drain, sizeof(drain), MSG_DONTWAIT) <= 0) break;
 }
 
 }  // namespace
@@ -93,16 +98,63 @@ bool DnsService::createWakePair(int& rxFd, struct sockaddr_in& addr) {
          getsockname(rxFd, reinterpret_cast<struct sockaddr*>(&addr), &len) == 0;
 }
 
-bool DnsService::start() {
-  // Large, long-lived allocations happen once here (PSRAM when available).
+// Only called before workers have been released. Failed attempts leave no live
+// queues, sockets or PSRAM allocations behind for the next attempt.
+void DnsService::releaseStartupResources() {
+  for (int* fd : {&udpFd_, &wakeTxFd_, &udpWakeRxFd_, &tcpListenFd_, &tcpWakeRxFd_}) {
+    if (*fd >= 0) close(*fd);
+    *fd = -1;
+  }
+  for (QueueHandle_t* q : {&freeQ_, &upQ_, &udpReplyQ_, &tcpReplyQ_}) {
+    if (*q) vQueueDelete(*q);
+    *q = nullptr;
+  }
+  if (forwarder_) {
+    forwarder_->~Forwarder();
+    platform::LargeFree{}(forwarder_);
+    forwarder_ = nullptr;
+  }
+  if (cache_) {
+    cache_->~ResponseCache();
+    platform::LargeFree{}(cache_);
+    cache_ = nullptr;
+  }
+  if (pool_) {
+    for (uint16_t i = 0; i < cfg_.pendingSlots; ++i) pool_[i].~Pending();
+    pool_ = nullptr;
+  }
+  replyMemory_.reset();
+  poolMemory_.reset();
+  cacheMemory_.reset();
+}
+
+bool DnsService::start(bool allowUdpOnly) {
+  if (running()) return true;
+  if (!cacheMutex_.ensure() || !snapshotMutex_.ensure()) {
+    log_.log(LogLevel::kError, kTag, "cannot allocate DNS mutexes");
+    return false;
+  }
+  // Workers wait for an explicit start notification before touching any resources.
+  // On failure they receive an abort notification and delete themselves without
+  // subscribing to the watchdog or using the queues/sockets being cleaned up.
+  TaskHandle_t io = nullptr, up = nullptr, tcp = nullptr;
+  const auto fail = [&]() {
+    for (TaskHandle_t task : {io, up, tcp})
+      if (task) xTaskNotify(task, kAbortWorker, eSetValueWithOverwrite);
+    releaseStartupResources();
+    return false;
+  };
+  // Large, long-lived allocations happen once per successful startup (PSRAM).
   cacheMemory_ = platform::makeLargeBuffer(cache::ResponseCache::requiredBytes(cfg_.cache));
   poolMemory_ = platform::makeLargeBuffer(sizeof(Pending) * cfg_.pendingSlots);
   replyMemory_ = platform::makeLargeBuffer(cfg_.replyCap * cfg_.pendingSlots);
   void* fwdMemory = platform::allocLarge(sizeof(upstream::Forwarder));
   void* cacheObj = platform::allocLarge(sizeof(cache::ResponseCache));
   if (!cacheMemory_ || !poolMemory_ || !replyMemory_ || !fwdMemory || !cacheObj) {
+    platform::LargeFree{}(fwdMemory);
+    platform::LargeFree{}(cacheObj);
     log_.log(LogLevel::kError, kTag, "out of memory for cache/pool");
-    return false;
+    return fail();
   }
   cache_ = new (cacheObj) cache::ResponseCache(cfg_.cache, cacheMemory_.get(), clock_);
   forwarder_ = new (fwdMemory)
@@ -117,63 +169,86 @@ bool DnsService::start() {
   upQ_ = xQueueCreate(cfg_.pendingSlots, sizeof(uint16_t));
   udpReplyQ_ = xQueueCreate(cfg_.pendingSlots, sizeof(uint16_t));
   tcpReplyQ_ = xQueueCreate(cfg_.pendingSlots, sizeof(uint16_t));
-  if (!freeQ_ || !upQ_ || !udpReplyQ_ || !tcpReplyQ_) return false;
+  if (!freeQ_ || !upQ_ || !udpReplyQ_ || !tcpReplyQ_) {
+    log_.log(LogLevel::kError, kTag, "cannot allocate DNS queues");
+    return fail();
+  }
   for (uint16_t i = 0; i < cfg_.pendingSlots; i++) xQueueSend(freeQ_, &i, 0);
 
-  struct sockaddr_in addr;
-  memset(&addr, 0, sizeof(addr));
+  struct sockaddr_in addr = {};
   addr.sin_family = AF_INET;
   addr.sin_port = htons(cfg_.port);
   addr.sin_addr.s_addr = htonl(INADDR_ANY);
   udpFd_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (udpFd_ < 0 || bind(udpFd_, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
     log_.log(LogLevel::kError, kTag, "cannot bind UDP port %u", cfg_.port);
-    return false;
+    return fail();
   }
   wakeTxFd_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (wakeTxFd_ < 0 || !createWakePair(udpWakeRxFd_, udpWakeAddr_)) {
     log_.log(LogLevel::kError, kTag, "cannot create wake socket");
-    return false;
+    return fail();
   }
-  if (cfg_.tcpEnabled) {
+  bool tcpReady = cfg_.tcpEnabled;
+  const auto disableTcp = [&]() {
+    if (tcpListenFd_ >= 0) close(tcpListenFd_);
+    if (tcpWakeRxFd_ >= 0) close(tcpWakeRxFd_);
+    tcpWakeRxFd_ = -1;
+    tcpListenFd_ = -1;
+    tcpReady = false;
+    log_.log(LogLevel::kWarn, kTag, "TCP/53 unavailable; UDP only");
+  };
+  if (tcpReady) {
     // Backlog 1: every queued connection holds an lwIP netconn (16 in all, §11).
     tcpListenFd_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     int one = 1;
-    setsockopt(tcpListenFd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    if (tcpListenFd_ >= 0) setsockopt(tcpListenFd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     if (tcpListenFd_ < 0 ||
         bind(tcpListenFd_, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0 ||
         listen(tcpListenFd_, 1) != 0 || !createWakePair(tcpWakeRxFd_, tcpWakeAddr_)) {
-      log_.log(LogLevel::kWarn, kTag, "TCP/53 unavailable; UDP only");
-      if (tcpListenFd_ >= 0) close(tcpListenFd_);
-      tcpListenFd_ = -1;
-      cfg_.tcpEnabled = false;
+      if (!allowUdpOnly) {
+        log_.log(LogLevel::kWarn, kTag, "TCP/53 unavailable; will retry");
+        return fail();
+      }
+      disableTcp();
     }
   }
 
-  if (xTaskCreatePinnedToCore(ioTaskEntry, "dns_io", kIoStack, this, kIoPriority, nullptr, kDnsCore) !=
-          pdPASS ||
-      xTaskCreatePinnedToCore(upstreamTaskEntry, "dns_up", kUpstreamStack, this, kUpstreamPriority, nullptr,
-                              kDnsCore) != pdPASS ||
-      (cfg_.tcpEnabled && xTaskCreatePinnedToCore(tcpTaskEntry, "dns_tcp", kTcpStack, this, kTcpPriority,
-                                                  nullptr, kTcpCore) != pdPASS)) {
+  if (xTaskCreatePinnedToCore(ioTaskEntry, "dns_io", kIoStack, this, kIoPriority, &io, kDnsCore) != pdPASS ||
+      xTaskCreatePinnedToCore(upstreamTaskEntry, "dns_up", kUpstreamStack, this, kUpstreamPriority, &up,
+                              kDnsCore) != pdPASS) {
     log_.log(LogLevel::kError, kTag, "cannot start DNS tasks");
-    return false;
+    return fail();
   }
-  running_ = true;
+  if (tcpReady && xTaskCreatePinnedToCore(tcpTaskEntry, "dns_tcp", kTcpStack, this, kTcpPriority, &tcp,
+                                          kTcpCore) != pdPASS) {
+    if (!allowUdpOnly) {
+      log_.log(LogLevel::kError, kTag, "cannot start TCP DNS task; will retry");
+      return fail();
+    }
+    disableTcp();
+  }
+  if (cfg_.liveness) cfg_.liveness->arm(cfg_.livenessId);
+  running_.store(true);
+  for (TaskHandle_t task : {io, up, tcp})
+    if (task) xTaskNotify(task, kStartWorker, eSetValueWithOverwrite);
   log_.log(LogLevel::kInfo, kTag, "listening on UDP%s %u (%u upstreams, %u-entry cache)",
-           cfg_.tcpEnabled ? "+TCP" : "", cfg_.port, static_cast<unsigned>(transportCount_),
+           tcpReady ? "+TCP" : "", cfg_.port, static_cast<unsigned>(transportCount_),
            static_cast<unsigned>(cfg_.cache.maxEntries));
   return true;
 }
 
 void DnsService::ioTaskEntry(void* self) {
-  static_cast<DnsService*>(self)->ioLoop();
+  if (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) == kStartWorker) static_cast<DnsService*>(self)->ioLoop();
+  vTaskDelete(nullptr);
 }
 void DnsService::tcpTaskEntry(void* self) {
-  static_cast<DnsService*>(self)->tcpLoop();
+  if (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) == kStartWorker) static_cast<DnsService*>(self)->tcpLoop();
+  vTaskDelete(nullptr);
 }
 void DnsService::upstreamTaskEntry(void* self) {
-  static_cast<DnsService*>(self)->upstreamLoop();
+  if (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) == kStartWorker) static_cast<DnsService*>(self)->upstreamLoop();
+  vTaskDelete(nullptr);
 }
 
 // --------------------------------------------------------------------------------
@@ -435,6 +510,7 @@ void DnsService::tcpAccept() {
 void DnsService::tcpRead(uint8_t i) {
   TcpConn& c = tcp_[i];
   const int n = recv(c.fd, c.rx + c.rxLen, sizeof(c.rx) - c.rxLen, MSG_DONTWAIT);
+  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
   if (n <= 0) {
     tcpClose(i);
     return;
@@ -486,7 +562,8 @@ void DnsService::tcpLoop() {
     int maxFd = tcpListenFd_ > tcpWakeRxFd_ ? tcpListenFd_ : tcpWakeRxFd_;
     const bool poolFull = tcpPending_ >= kTcpMaxInFlightTotal;
     for (uint8_t i = 0; i < cfg_.tcpMaxConns; i++)
-      if (tcp_[i].fd >= 0 && !poolFull && tcp_[i].inFlight < kTcpMaxInFlightPerConn) {
+      if (tcp_[i].fd >= 0 && !poolFull && tcp_[i].inFlight < kTcpMaxInFlightPerConn &&
+          tcp_[i].rxLen < sizeof(tcp_[i].rx)) {
         FD_SET(tcp_[i].fd, &rfds);
         if (tcp_[i].fd > maxFd) maxFd = tcp_[i].fd;
       }
@@ -511,9 +588,12 @@ void DnsService::tcpLoop() {
     for (uint8_t i = 0; i < cfg_.tcpMaxConns; i++)
       if (tcp_[i].fd >= 0 && tcp_[i].rxLen >= 2 && tcp_[i].inFlight < kTcpMaxInFlightPerConn)
         tcpProcessBuffered(i);
-    if (FD_ISSET(tcpListenFd_, &rfds)) tcpAccept();
     for (uint8_t i = 0; i < cfg_.tcpMaxConns; i++)
-      if (tcp_[i].fd >= 0 && FD_ISSET(tcp_[i].fd, &rfds)) tcpRead(i);
+      if (tcp_[i].fd >= 0 && FD_ISSET(tcp_[i].fd, &rfds) && tcpPending_ < kTcpMaxInFlightTotal &&
+          tcp_[i].inFlight < kTcpMaxInFlightPerConn && tcp_[i].rxLen < sizeof(tcp_[i].rx))
+        tcpRead(i);
+    // Finish the old ready set before accepting a new socket that may reuse an fd.
+    if (FD_ISSET(tcpListenFd_, &rfds)) tcpAccept();
 
     const uint64_t now = clock_.monotonicMs();
     for (uint8_t i = 0; i < cfg_.tcpMaxConns; i++) {
@@ -601,7 +681,9 @@ void DnsService::upstreamLoop() {
     }
     const bool busy = forwarder_->inFlight() > 0 || forwarder_->probing();
     TickType_t wait = busy ? 0 : pdMS_TO_TICKS(1000);
-    while (xQueueReceive(upQ_, &idx, wait) == pdTRUE) {
+    // A continuous stream of arrivals must not starve reads or deadline checks.
+    const uint64_t batchStart = clock_.monotonicMs();
+    for (int i = 0; i < kMaxSubmissionsPerPoll && xQueueReceive(upQ_, &idx, wait) == pdTRUE; ++i) {
       wait = 0;
       if (!forwarder_->submit(idx, pool_[idx].q)) onFailure(idx, pool_[idx].q);
       // Each submit() may block up to ForwarderConfig::maxBlockingMs (one connect to
@@ -610,6 +692,7 @@ void DnsService::upstreamLoop() {
       // the primary upstream was down (found on hardware, 2026-10-15).
       esp_task_wdt_reset();
       if (cfg_.liveness) cfg_.liveness->beat(cfg_.livenessId);
+      if (clock_.monotonicMs() - batchStart >= 20) break;
     }
     forwarder_->poll(forwarder_->inFlight() > 0 || forwarder_->probing() ? 10 : 0);
     esp_task_wdt_reset();
@@ -652,6 +735,7 @@ DnsStats DnsService::stats() const {
 }
 
 UpstreamSnapshot DnsService::upstreams() const {
+  if (!running()) return {};
   platform::LockGuard g(snapshotMutex_);
   UpstreamSnapshot s = snapshot_;
   // The snapshot can be ~1 s old: a test asked for just now is already "testing".
@@ -672,18 +756,20 @@ DnsLatency DnsService::latency() const {
 }
 
 cache::CacheStats DnsService::cacheStats() {
+  if (!running()) return {};
   platform::LockGuard g(cacheMutex_);
   return cache_->stats();
 }
 
 bool DnsService::startUpstreamTest() {
-  if (!running_) return false;
+  if (!running()) return false;
   if (upstreams().testing) return false;
   bool expected = false;
   return testRequested_.compare_exchange_strong(expected, true);
 }
 
 void DnsService::flushCache() {
+  if (!running()) return;
   platform::LockGuard g(cacheMutex_);
   cache_->clear();
 }

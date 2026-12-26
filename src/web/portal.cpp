@@ -4,6 +4,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 
+#include <atomic>
 #include <memory>
 
 #include "platform/boot_button.h"
@@ -21,7 +22,7 @@ DNSServer dnsPortal;
 String portalNetworks;  // radio list of scanned networks
 const char* portalHostname = "";
 // Last station disconnect reason (wifi_err_reason_t), set from the Wi-Fi event task.
-volatile uint16_t lastDisconnectReason = 0;
+std::atomic<uint16_t> lastDisconnectReason{0};
 
 bool secretsConfigured() {
   return WIFI_SSID && *WIFI_SSID && strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0;
@@ -175,7 +176,7 @@ bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
       }
       return true;
     }
-    const uint16_t reason = lastDisconnectReason;
+    const uint16_t reason = lastDisconnectReason.load();
     if (policy.onFailure() == util::JoinAction::kSetupPortal) return false;
     Serial.printf("WiFi: \"%s\" not joined (reason %u, attempt %d); retrying in %lu s\n", ssid, reason,
                   attempt, static_cast<unsigned long>(policy.retryDelayMs() / 1000));

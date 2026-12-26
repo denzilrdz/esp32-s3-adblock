@@ -95,7 +95,7 @@ created at boot in `startDnsService()`).
 
 - Total deadline 2.5 s per query.
 - Hedge to the next healthy upstream after 1.2 s. The hedge blames the first upstream
-  only if it sent no reply at all since the query went out (slow is not down).
+  only if there is no trustworthy sign of life since the query went out (slow is not down).
 - At most `maxTlsConnections` (2) DoT/DoH connections at once: a new one closes the
   longest-idle one, or waits if all are busy (no hedge then). ~45 KB internal RAM
   each; an uncapped cascade after an internet drop exhausted it until a reboot.
@@ -107,8 +107,9 @@ created at boot in `startDnsService()`).
   3 s. A full handshake measured ~1.5 s on the S3: don't lower the total below ~2.5 s.
 - Blame at the deadline only if the upstream had `hedgeAfterMs` since the send; a
   failed transport reroutes every query assigned to it (incl. queued DoH ones).
-- Silence (hedge or deadline) goes through `blameSilence()`: no blame if the upstream
-  answered anything since the send, and at most one per upstream per `hedgeAfterMs`,
+- Silence (hedge or deadline) goes through `blameSilence()`: valid late DoT/DoH replies
+  count as evidence of life; plain UDP requires matching ID and question. At most one
+  failure per upstream per `hedgeAfterMs`,
   so a burst of queries stuck on a slow authoritative server is one failure, not N.
   A failure while already Down changes nothing; only a failed probe doubles backoff.
 - An answer larger than `kMaxAnswer` (4 KB) is skipped by the transport, which

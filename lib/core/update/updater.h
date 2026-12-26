@@ -6,8 +6,8 @@
 //   200 -> stream to /blocklist.tmp while checking header, size and CRC
 //       -> full structural validation of the temp file
 //       -> identical CRC to the live list: unchanged
-//       -> live -> .old, tmp -> live, delete .old   (boot recovery handles a crash)
-//       -> installer loads it into memory and swaps the index
+//       -> live -> .old, tmp -> live   (boot recovery handles a crash)
+//       -> installer loads it into memory and swaps the index, then delete .old
 //
 // Any failure deletes the temp file and leaves the live list (file + memory) intact.
 
@@ -67,6 +67,11 @@ class IListInstaller {
   // LittleFS does not support renaming/removing a file that is still open.
   virtual void prepareSwap() {}
   virtual bool install(const char* path, const blocklist::Header& header) = 0;
+  // Whether the on-disk index identified by crc is the one currently serving DNS.
+  virtual bool matchesActiveList(uint32_t crc) {
+    (void)crc;
+    return true;
+  }
 };
 
 struct RecoveryResult {
@@ -79,6 +84,7 @@ struct RecoveryResult {
 class BlocklistUpdater {
  public:
   static constexpr const char* kEtagKey = "bl_etag";
+  static constexpr const char* kEtagUrlKey = "bl_etag_url";
 
   BlocklistUpdater(const blocklist::Limits& limits, hal::IFileSystem& fs, hal::IHttpClient& http,
                    hal::IKeyValueStore& kv, IListInstaller& installer, hal::ILogger& log,
@@ -101,6 +107,7 @@ class BlocklistUpdater {
   UpdateReport fail(UpdateStatus s, const char* detail, int http = 0);
   UpdateReport swapAndInstall(const char* from, const blocklist::Header& h, const char* etag);
   bool liveCrc(uint32_t& crc);
+  void saveEtag(const char* url, const char* etag);
   void reinstallLive();  // after a failed swap: make the live file serve lookups again
 
   blocklist::Limits limits_;

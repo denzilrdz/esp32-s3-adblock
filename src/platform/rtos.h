@@ -15,7 +15,14 @@ class Mutex {
   Mutex(const Mutex&) = delete;
   Mutex& operator=(const Mutex&) = delete;
 
+  // Retry an allocation that failed at construction, before publishing the owner.
+  bool ensure() {
+    if (!handle_) handle_ = xSemaphoreCreateMutex();
+    return handle_ != nullptr;
+  }
+
   void lock() { xSemaphoreTake(handle_, portMAX_DELAY); }
+  bool tryLock() { return xSemaphoreTake(handle_, 0) == pdTRUE; }
   void unlock() { xSemaphoreGive(handle_); }
 
  private:
@@ -31,6 +38,23 @@ class LockGuard {
 
  private:
   Mutex& m_;
+};
+
+// Non-blocking acquisition for the maintenance task: an upload can hold the
+// update mutex longer than the maintenance watchdog allows it to wait.
+class TryLockGuard {
+ public:
+  explicit TryLockGuard(Mutex& m) : m_(m), locked_(m.tryLock()) {}
+  ~TryLockGuard() {
+    if (locked_) m_.unlock();
+  }
+  explicit operator bool() const { return locked_; }
+  TryLockGuard(const TryLockGuard&) = delete;
+  TryLockGuard& operator=(const TryLockGuard&) = delete;
+
+ private:
+  Mutex& m_;
+  bool locked_;
 };
 
 }  // namespace platform

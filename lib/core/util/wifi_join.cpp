@@ -30,6 +30,9 @@ WifiStep WifiSupervisor::tick(bool connected, bool associated, uint32_t nowMs) {
   }
   if (!down_) {
     down_ = true;
+    // An IP can disappear without disassociation (DHCP lease loss). Give the
+    // still-associated station the same grace as a newly associated one.
+    if (associated) associatedSince_ = nowMs;
     downSince_ = nowMs;
     delay_ = kFirstRetryMs;
     nextAt_ = nowMs + delay_;

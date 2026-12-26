@@ -100,8 +100,9 @@ class DnsService : private upstream::IForwarderSink {
              size_t transportCount);
   // Lives for the whole uptime (created once in setup(), never destroyed).
 
-  bool start();
-  bool running() const { return running_; }
+  // One caller retries failed starts; after success, resources live until reboot.
+  bool start(bool allowUdpOnly = false);
+  bool running() const { return running_.load(); }
 
   DnsStats stats() const;
   UpstreamSnapshot upstreams() const;
@@ -200,7 +201,8 @@ class DnsService : private upstream::IForwarderSink {
   hal::ILogger& log_;
   upstream::ITransport* const* transports_;
   size_t transportCount_;
-  bool running_ = false;
+  std::atomic<bool> running_{false};
+  void releaseStartupResources();
 
   platform::LargeBuffer cacheMemory_;
   cache::ResponseCache* cache_ = nullptr;
