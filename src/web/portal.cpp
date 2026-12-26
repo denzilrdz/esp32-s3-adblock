@@ -214,9 +214,10 @@ String joinPage(const String& ssid, util::WifiSecurity sec, bool listed, const c
   return h + "<button>Connect</button></form>";
 }
 
-// Step 3, only on a board without a dashboard password (or to retype one chosen here
-// before the board joined Wi-Fi). Typed twice: without JavaScript it can't be shown.
-String passwordPage(const char* user, const String& token, bool chosenBefore, const char* error) {
+// Step 3, only until a board with a password has joined Wi-Fi. A password set by an earlier
+// try is never offered to be kept: someone else on the open network could have set it.
+// Typed twice: without JavaScript it can't be shown.
+String passwordPage(const char* user, const String& token, const char* error) {
   String h = "<h1>Choose a dashboard password</h1><p>You log in with it to manage the blocker.</p>";
   if (error) h += "<p class=warn>" + String(error) + "</p>";
   h += "<form method=POST action=/password>"
@@ -227,14 +228,14 @@ String passwordPage(const char* user, const String& token, bool chosenBefore, co
        token +
        ">"
        "<label class=f for=n>New password</label>"
-       "<input class=t id=n name=n type=password maxlength=64 autocomplete=new-password autofocus";
-  h += chosenBefore ? ">" : " required minlength=10>";
-  h += "<label class=f for=r>Repeat it</label>"
-       "<input class=t id=r name=r type=password maxlength=64 autocomplete=new-password";
-  h += chosenBefore ? ">" : " required minlength=10>";
-  h += "<p class=hint style='margin:6px 0 0'>10 or more characters, not your Wi-Fi password.";
-  if (chosenBefore) h += " Leave both empty to keep the one you chose before.";
-  return h + "</p><button>Save and connect</button></form>";
+       "<input class=t id=n name=n type=password maxlength=64 autocomplete=new-password required "
+       "minlength=10 autofocus>"
+       "<label class=f for=r>Repeat it</label>"
+       "<input class=t id=r name=r type=password maxlength=64 autocomplete=new-password required "
+       "minlength=10>"
+       "<p class=hint style='margin:6px 0 0'>10 or more characters, not your Wi-Fi password.</p>"
+       "<button>Save and connect</button></form>";
+  return h;
 }
 
 }  // namespace
@@ -383,7 +384,7 @@ String passwordPage(const char* user, const String& token, bool chosenBefore, co
                static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()),
                static_cast<unsigned long>(esp_random()));  // the radio is on: real entropy
       pendingToken = token;
-      sendPage(server, 200, passwordPage(passwords.user(), pendingToken, !passwords.mustChange(), nullptr));
+      sendPage(server, 200, passwordPage(passwords.user(), pendingToken, nullptr));
     } else {
       finish();
     }
@@ -394,15 +395,13 @@ String passwordPage(const char* user, const String& token, bool chosenBefore, co
       return;
     }
     const String next = server.arg("n");
-    const bool chosenBefore = !passwords.mustChange();
-    const bool keep = chosenBefore && !next.length() && !server.arg("r").length();
     const char* error = nullptr;
     if (next != server.arg("r"))
       error = "The two passwords don't match.";
-    else if (!keep)
+    else
       passwords.setInitial(next.c_str(), &error);
     if (error) {
-      sendPage(server, 400, passwordPage(passwords.user(), pendingToken, chosenBefore, error));
+      sendPage(server, 400, passwordPage(passwords.user(), pendingToken, error));
       return;
     }
     finish();
