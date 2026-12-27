@@ -537,9 +537,9 @@ stateDiagram-v2
   space before downloading.
 - **The swap (double buffering + atomic pointer):**
   1. Validate `/blocklist.tmp`.
-  2. Rename the live file to `/blocklist.old`, then `/blocklist.tmp` → live, then
-     delete `.old`. On boot, a leftover `.old` with a missing or invalid live file
-     is restored.
+  2. Rename the live file to `/blocklist.old`, then `/blocklist.tmp` → live.
+     Keep `.old` until installation succeeds. On boot, a valid leftover `.old`
+     with a missing or invalid live file is restored.
   3. Allocate a new PSRAM buffer and read the file into it.
   4. `IndexHolder::publish()`: the holder has two slots and a reader count per slot.
      A reader increments its slot's count, re-checks the current slot, reads, and
@@ -550,8 +550,11 @@ stateDiagram-v2
   5. If PSRAM cannot hold both buffers, the device temporarily switches to the
      file-backed index on the new file, frees the old buffer, loads the new one,
      then switches back. Blocking never stops.
-- Any failure leaves the old list fully active. The dashboard shows the last
-  attempt time, result, entry count, list build date and next scheduled run.
+- A failed download leaves the old list active. If installation fails, restore a
+  validated backup, or retain the validated new file when no valid backup exists.
+  Clear the HTTP validator so retrying the same list still attempts installation.
+  The dashboard shows the last attempt time, result, entry count, list build date
+  and next scheduled run.
 
 ---
 
@@ -643,9 +646,11 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
 - **Slow authoritative servers** (audit 2026-11): a page embedding many names on a
   domain whose nameservers take > 2.5 s used to make every one of those queries hedge
   and time out, each blamed separately, until every encrypted upstream was Down and
-  the LAN fell back to plain DNS for minutes. Silence now counts against an upstream
-  at most once per `hedgeAfterMs`, never if there is evidence of life since the query was
-  sent (at the hedge _and_ at the deadline). Valid late replies over authenticated
+  the LAN fell back to plain DNS for minutes. Silence now counts against non-DoH
+  upstreams at most once per `hedgeAfterMs`, never if there is evidence of life since
+  the query was sent (at the hedge _and_ at the deadline). Abandoned DoH exchanges
+  are closed, so silence alone marks them Degraded, not Down; only independent
+  transport failures count towards Down. Received valid late replies over authenticated
   DoT/DoH count, but plain UDP requires matching ID and question. A failure while already Down
   (a leftover in-flight query) doesn't extend the backoff: only a failed probe does.
 - **Unreachable upstreams** (all found while testing on hardware):

@@ -113,6 +113,16 @@ void Forwarder::recordFailure(int u) {
 void Forwarder::blameSilence(int u, uint64_t sentMs, uint64_t now) {
   if (lastReplyMs_[u] > sentMs || now < nextBlameMs_[u]) return;
   nextBlameMs_[u] = now + cfg_.hedgeAfterMs;
+  // We close abandoned HTTP exchanges ourselves, so a late reply can never clear
+  // their silence. Only independent transport failures can drive DoH Down.
+  if (transports_[u]->kind() == TransportKind::kDoH) {
+    const HealthState before = health_[u].state();
+    health_[u].onSlow();
+    if (health_[u].state() != before)
+      log_.log(LogLevel::kInfo, kTag, "%s: %s -> degraded (slow response)", transports_[u]->name(),
+               healthStateName(before));
+    return;
+  }
   recordFailure(u);
 }
 

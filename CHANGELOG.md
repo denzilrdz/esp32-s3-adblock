@@ -48,7 +48,8 @@ board stays on DHCP until you change it.
 - Synchronise blocklist publication and scheduling across tasks, preserve update requests
   made during a download, and avoid blocking maintenance behind an upload.
 - Keep the previous blocklist file until installation succeeds, scope HTTP validators
-  to their URL, and never skip installing a list that is not active.
+  to their URL, and never skip installing a list that is not active. If installation
+  fails without a valid backup, retain the new validated file for retry.
 - Synchronise Wi-Fi event state, give DHCP address loss a recovery window, restore
   the local resolver on reconnect, and avoid mistaking lease renewals for reconnects.
 - Keep Wi-Fi supervision and resolver repair running during blocklist downloads.
@@ -57,9 +58,12 @@ board stays on DHCP until you change it.
 - Reroute all outstanding DNS queries if their connection fails during a send, close
   only abandoned DoH exchanges, keep healthy DoH connections after oversized or
   malformed replies, and avoid reconnecting for expired queries. Late authenticated
-  replies count as evidence of life; unmatched plain UDP replies do not.
-- Bound DNS queue draining so upstream replies and timeouts cannot be starved, and
-  avoid stale-descriptor and full-buffer reads in the TCP listener.
+  replies count as evidence of life; unmatched plain UDP replies do not. Abandoned
+  DoH exchanges can mark an upstream Degraded but cannot trigger plain fallback
+  without independent transport failures.
+- Bound DNS queue draining so upstream replies and timeouts cannot be starved, poll
+  without sleeping while submissions are queued, and avoid stale-descriptor and
+  full-buffer reads in the TCP listener.
 - Keep unsaved dashboard settings when a session expires and the user logs in again.
 
 ## [0.9.0] - 2026-12-24

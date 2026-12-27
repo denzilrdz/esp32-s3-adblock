@@ -265,10 +265,16 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
   if (!installer_.install(paths_.live, h)) {
     r.status = UpdateStatus::kInstallFailed;
     // A validated file is not necessarily a loadable index (e.g. a short read).
-    // Restore the old file so a later CRC/304 cannot report success for a list
-    // that was never published. If restoration fails, leave .old for recovery.
+    // Roll back only to a validated backup. Otherwise the new file is the only
+    // recoverable list; retain it for a later install or boot, without an ETag.
     kv_.erase(kEtagKey);
-    if (fs_.remove(paths_.live) && hadLive && fs_.rename(paths_.old, paths_.live)) {
+    blocklist::Header oldHeader;
+    const bool validOld = hadLive && blocklist::validateFile(fs_, paths_.old, limits_.stored(), &oldHeader,
+                                                             tick_) == FormatError::kNone;
+    if (!validOld) {
+      fs_.remove(paths_.old);
+      snprintf(r.detail, sizeof(r.detail), "could not load new list; retained for retry");
+    } else if (fs_.remove(paths_.live) && fs_.rename(paths_.old, paths_.live)) {
       reinstallLive();
       snprintf(r.detail, sizeof(r.detail), "could not load new list; restored previous file");
     } else {

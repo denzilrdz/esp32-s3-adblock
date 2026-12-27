@@ -107,10 +107,11 @@ created at boot in `startDnsService()`).
   3 s. A full handshake measured ~1.5 s on the S3: don't lower the total below ~2.5 s.
 - Blame at the deadline only if the upstream had `hedgeAfterMs` since the send; a
   failed transport reroutes every query assigned to it (incl. queued DoH ones).
-- Silence (hedge or deadline) goes through `blameSilence()`: valid late DoT/DoH replies
-  count as evidence of life; plain UDP requires matching ID and question. At most one
-  failure per upstream per `hedgeAfterMs`,
-  so a burst of queries stuck on a slow authoritative server is one failure, not N.
+- Silence (hedge or deadline) goes through `blameSilence()`: received valid late
+  DoT/DoH replies count as evidence of life; plain UDP requires matching ID and question.
+  Abandoned DoH exchanges are closed, so silence alone can mark them Degraded but
+  never Down; independent transport failures still count towards Down. Other transports
+  count at most one silence failure per upstream per `hedgeAfterMs`.
   A failure while already Down changes nothing; only a failed probe doubles backoff.
 - An answer larger than `kMaxAnswer` (4 KB) is skipped by the transport, which
   reports `IoStatus::kTooBig` with its DNS ID (DoT deframer, DoH parser): that one

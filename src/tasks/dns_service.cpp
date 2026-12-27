@@ -694,7 +694,9 @@ void DnsService::upstreamLoop() {
       if (cfg_.liveness) cfg_.liveness->beat(cfg_.livenessId);
       if (clock_.monotonicMs() - batchStart >= 20) break;
     }
-    forwarder_->poll(forwarder_->inFlight() > 0 || forwarder_->probing() ? 10 : 0);
+    // Poll between batches, but do not sleep while submissions are queued.
+    const bool queued = uxQueueMessagesWaiting(upQ_) > 0;
+    forwarder_->poll(!queued && (forwarder_->inFlight() > 0 || forwarder_->probing()) ? 10 : 0);
     esp_task_wdt_reset();
     if (cfg_.liveness) cfg_.liveness->beat(cfg_.livenessId);
 #ifdef ADBLOCK_SELFTEST

@@ -592,6 +592,76 @@ static void test_abandoned_doh_request_closes_stream() {
   TEST_ASSERT_EQUAL(2, doh->connects);
 }
 
+static void test_consecutive_slow_doh_queries_do_not_enable_plain_fallback() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 2, fakeClock, fakeRandom, logger, sink);
+  doh->holdReplies = true;
+  // Every reply takes 2.6 s, after the 2.5 s client deadline. Closing the HTTP
+  // stream discards that reply; a new TLS connection still succeeds each time.
+  for (int i = 0; i < 6; ++i) {
+    TEST_ASSERT_TRUE(fwd->submit(i, query("slow" + std::to_string(i) + ".example")));
+    fakeClock.advanceMs(cfg.totalDeadlineMs);
+    fwd->poll(0);
+    fakeClock.advanceMs(100);
+    doh->held.clear();  // late body discarded with the closed connection
+    TEST_ASSERT_FALSE(fwd->plainFallbackActive());
+    TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDegraded),
+                      static_cast<int>(fwd->upstreamStatus(0).state));
+    TEST_ASSERT_FALSE(doh->connected());
+  }
+  TEST_ASSERT_EQUAL(6, doh->sent.size());
+  TEST_ASSERT_EQUAL(6, doh->closes);
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+  TEST_ASSERT_EQUAL(6, sink.results.size());
+  for (const Result& r : sink.results) TEST_ASSERT_FALSE(r.ok);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+  doh->holdReplies = false;
+  fwd->submit(7, query("recovered.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.back().ok && sink.results.back().authenticated);
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kUp), static_cast<int>(fwd->upstreamStatus(0).state));
+}
+
+static void test_doh_hard_failures_still_enable_plain_fallback_after_slow_reply() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 2, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  fwd->submit(1, query("slow.example"));
+  fakeClock.advanceMs(cfg.totalDeadlineMs);
+  fwd->poll(0);
+  doh->mode = FakeTransport::Mode::kRefuseConnect;
+  for (uint32_t i = 0; i < cfg.health.failuresToDown; ++i) {
+    fwd->submit(2 + i, query("failed.example"));
+    fwd->poll(0);
+    if (i + 1 < cfg.health.failuresToDown) TEST_ASSERT_FALSE(fwd->plainFallbackActive());
+  }
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDown), static_cast<int>(fwd->upstreamStatus(0).state));
+  TEST_ASSERT_TRUE(fwd->plainFallbackActive());
+  TEST_ASSERT_EQUAL(1, plain->sent.size());
+}
+
+static void test_doh_hedges_stay_degraded_without_marking_down() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), dot1.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 3, fakeClock, fakeRandom, logger, sink);
+  doh->holdReplies = true;
+  for (int i = 0; i < 6; ++i) {
+    fwd->submit(i, query("hedged.example"));
+    fakeClock.advanceMs(cfg.hedgeAfterMs);
+    fwd->poll(0);
+    fwd->poll(0);
+    doh->held.clear();
+    TEST_ASSERT_FALSE(doh->connected());
+  }
+  TEST_ASSERT_EQUAL(6, doh->sent.size());
+  TEST_ASSERT_EQUAL(6, dot1->sent.size());
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDegraded), static_cast<int>(fwd->upstreamStatus(0).state));
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+}
+
 static void test_unmatched_udp_reply_is_not_health_evidence() {
   const upstream::ForwarderConfig cfg;
   upstream::ITransport* chain[] = {plain.get()};
@@ -1453,6 +1523,9 @@ int main(int, char**) {
   RUN_TEST(test_malformed_reply_counts_as_failure_and_reroutes);
   RUN_TEST(test_failed_send_reroutes_other_pipelined_queries);
   RUN_TEST(test_abandoned_doh_request_closes_stream);
+  RUN_TEST(test_consecutive_slow_doh_queries_do_not_enable_plain_fallback);
+  RUN_TEST(test_doh_hard_failures_still_enable_plain_fallback_after_slow_reply);
+  RUN_TEST(test_doh_hedges_stay_degraded_without_marking_down);
   RUN_TEST(test_unmatched_udp_reply_is_not_health_evidence);
   RUN_TEST(test_all_replies_after_hedge_still_show_authenticated_upstream_alive);
   RUN_TEST(test_doh_too_big_keeps_connection_for_queued_query);

@@ -216,6 +216,41 @@ static void test_install_failure_is_reported() {
   TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
 }
 
+static void assertFailedInstallKeepsNewList() {
+  http.next.body = newList;
+  http.next.etag = "new";
+  installer.succeed = false;
+  installer.active = false;
+  const auto r = run();
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kInstallFailed), static_cast<int>(r.status));
+  TEST_ASSERT_FALSE(r.success());
+  TEST_ASSERT_NOT_NULL(fs->get("/blocklist.bin"));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+  TEST_ASSERT_EQUAL(1, installer.calls);
+  char etag[8];
+  TEST_ASSERT_FALSE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));
+  const auto recovery = BlocklistUpdater::recover(*fs, limits());
+  TEST_ASSERT_TRUE(recovery.haveList);
+  TEST_ASSERT_EQUAL_UINT32(1200, recovery.header.count);
+  // A CRC match must still install the retained file before reporting success.
+  installer.succeed = true;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kUpdated), static_cast<int>(run().status));
+  TEST_ASSERT_EQUAL(2, installer.calls);
+}
+
+static void test_install_failure_without_previous_list_keeps_new_file() {
+  fs->remove("/blocklist.bin");
+  assertFailedInstallKeepsNewList();
+}
+
+static void test_install_failure_with_corrupt_previous_list_keeps_new_file() {
+  Bytes corrupt = oldList;
+  corrupt[corrupt.size() / 2] ^= 0x55;
+  fs->put("/blocklist.bin", corrupt);
+  assertFailedInstallKeepsNewList();
+}
+
 static void test_unconditional_304_is_not_success() {
   fs->remove("/blocklist.bin");
   http.next.status = 304;
@@ -362,6 +397,8 @@ int main(int, char**) {
   RUN_TEST(test_identical_content_without_etag_support_is_unchanged);
   RUN_TEST(test_rename_failure_restores_old_list_and_reloads_it);
   RUN_TEST(test_install_failure_is_reported);
+  RUN_TEST(test_install_failure_without_previous_list_keeps_new_file);
+  RUN_TEST(test_install_failure_with_corrupt_previous_list_keeps_new_file);
   RUN_TEST(test_unconditional_304_is_not_success);
   RUN_TEST(test_new_content_without_etag_clears_previous_validator);
   RUN_TEST(test_etag_from_other_url_is_never_sent);

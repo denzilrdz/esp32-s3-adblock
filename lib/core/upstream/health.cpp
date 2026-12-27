@@ -22,6 +22,12 @@ void UpstreamHealth::onSuccess(uint32_t latencyMs) {
   stats_.lastLatencyMs = latencyMs;
 }
 
+void UpstreamHealth::onSlow() {
+  if (state_ != HealthState::kUnknown && state_ != HealthState::kUp) return;
+  state_ = HealthState::kDegraded;
+  stats_.failed++;
+}
+
 void UpstreamHealth::reset() {
   state_ = HealthState::kUnknown;
   failures_ = 0;

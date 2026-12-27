@@ -48,6 +48,8 @@ class UpstreamHealth {
   }
 
   void onSuccess(uint32_t latencyMs);
+  // An abandoned DoH exchange is ambiguous: degrade without counting a hard failure.
+  void onSlow();
   // `random` supplies the jitter (any 32-bit value).
   void onFailure(uint64_t nowMs, uint32_t random);
   // Back to Unknown, keeping the stats: its recent failures weren't its own fault (e.g.
