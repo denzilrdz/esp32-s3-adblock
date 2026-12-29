@@ -166,8 +166,9 @@ class Forwarder {
     uint64_t deadlineMs = 0;
     uint64_t hedgeAtMs = 0;
     uint8_t attempts = 0;
-    uint32_t tried = 0;  // bitmask of upstreams already used
-    bool probe = false;  // a startProbe() query: pinned to `upstream`, no sink
+    uint32_t tried = 0;        // bitmask of upstreams already used
+    bool probe = false;        // pinned to upstream, no client sink
+    bool healthProbe = false;  // automatic DoH silence check, not a dashboard test
   };
 
   int selectUpstream(const Slot& s, uint64_t now);
@@ -185,13 +186,14 @@ class Forwarder {
   void reroute(Slot& s);
   void finishFailed(Slot& s);
   void recordSuccess(int u, uint32_t latencyMs);
-  void recordFailure(int u);
+  void recordFailure(int u, bool confirmed = false);
   // Blames `u` for a query sent at sentMs that is still unanswered, unless it gave trustworthy
   // evidence of life since then or was already blamed in the last hedgeAfterMs.
   void blameSilence(int u, uint64_t sentMs, uint64_t now);
   bool encryptedAllFailing() const;  // every encrypted upstream Down or Probing
   uint16_t freshId(int u);
   void driveProbe();
+  void sendPending();
   void refreshTicket(uint64_t now);
   void finishProbe(Slot& s, ProbeResult r, int32_t tlsError = 0, uint32_t latencyMs = 0, uint8_t rcode = 0);
 
@@ -200,6 +202,7 @@ class Forwarder {
   UpstreamHealth health_[kMaxUpstreams];
   uint64_t lastActivityMs_[kMaxUpstreams] = {};
   uint64_t lastReplyMs_[kMaxUpstreams] = {};       // valid matching or authenticated late reply
+  uint32_t dohSilences_[kMaxUpstreams] = {};       // abandoned responses since last evidence of life
   uint64_t nextBlameMs_[kMaxUpstreams] = {};       // blameSilence() window
   uint64_t lastRefreshTryMs_[kMaxUpstreams] = {};  // refreshTicket(): at most one try per margin
   uint64_t lastSubmitMs_ = 0;                      // last client query (ticketRefreshActiveMs)

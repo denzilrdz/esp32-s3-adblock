@@ -308,6 +308,26 @@ static void test_failed_install_keeps_new_file_when_backup_cannot_be_read() {
   TEST_ASSERT_TRUE(BlocklistUpdater::recover(*fs, limits()).haveList);
 }
 
+static void test_retry_reclaims_backup_space_without_reboot() {
+  delete fs;
+  fs = new MemFileSystem(2 * newList.size() + 4096);
+  fs->put("/blocklist.bin", oldList);
+  http.next.body = newList;
+  installer.succeed = false;
+  fs->failReadPath = "/blocklist.old";
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kInstallFailed), static_cast<int>(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+  TEST_ASSERT_TRUE(fs->freeBytes() < newList.size());
+  fs->failReadPath.clear();
+  installer.succeed = true;
+  installer.active = false;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kUpdated), static_cast<int>(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+  TEST_ASSERT_EQUAL(2, installer.calls);
+}
+
 static void test_successful_retry_replaces_only_backup() {
   fs->rename("/blocklist.bin", "/blocklist.old");
   http.next.body = newList;
@@ -468,6 +488,7 @@ int main(int, char**) {
   RUN_TEST(test_retry_rolls_back_to_existing_backup_instead_of_corrupt_live);
   RUN_TEST(test_retry_preserves_backup_when_validation_has_io_error);
   RUN_TEST(test_failed_install_keeps_new_file_when_backup_cannot_be_read);
+  RUN_TEST(test_retry_reclaims_backup_space_without_reboot);
   RUN_TEST(test_successful_retry_replaces_only_backup);
   RUN_TEST(test_unconditional_304_is_not_success);
   RUN_TEST(test_new_content_without_etag_clears_previous_validator);

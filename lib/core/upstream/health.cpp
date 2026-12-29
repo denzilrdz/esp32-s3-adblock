@@ -41,14 +41,14 @@ void UpstreamHealth::capBackoff(uint64_t nowMs, uint32_t maxMs) {
   if (nextProbeMs_ > nowMs + maxMs) nextProbeMs_ = nowMs + maxMs;
 }
 
-void UpstreamHealth::onFailure(uint64_t nowMs, uint32_t random) {
+void UpstreamHealth::onFailure(uint64_t nowMs, uint32_t random, bool confirmed) {
   stats_.failed++;
   failures_++;
   // Already Down (not probing): a query sent before it went down timing out now. Same
   // failure, no new evidence: keep the backoff and the next probe time.
   if (state_ == HealthState::kDown) return;
   const bool wasDown = state_ == HealthState::kProbing;
-  if (!wasDown && failures_ < cfg_.failuresToDown) {
+  if (!wasDown && !confirmed && failures_ < cfg_.failuresToDown) {
     state_ = HealthState::kDegraded;
     return;
   }

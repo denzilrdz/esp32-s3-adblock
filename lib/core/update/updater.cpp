@@ -166,6 +166,11 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   etagLen = strlen(etag);
 
   fs_.remove(paths_.tmp);
+  // A failed install can leave both copies on disk. Reclaim space for the
+  // next download only after verifying that live is a complete stored list.
+  if (haveLive && fs_.exists(paths_.old) &&
+      blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_) == FormatError::kNone)
+    fs_.remove(paths_.old);
   DownloadSink sink(fs_, paths_.tmp, limits_);
   hal::HttpGetRequest req;
   req.url = url;
