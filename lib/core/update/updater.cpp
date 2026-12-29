@@ -244,14 +244,41 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
   // Invalidate before changing the live file, including power loss mid-swap.
   kv_.erase(kEtagKey);
   installer_.prepareSwap();
-  fs_.remove(paths_.old);
-  const bool hadLive = fs_.exists(paths_.live);
-  if (hadLive && !fs_.rename(paths_.live, paths_.old)) {
-    reinstallLive();
-    return fail(UpdateStatus::kFsError, "rename live->old");
+  bool hadLive = fs_.exists(paths_.live);
+  bool haveBackup = fs_.exists(paths_.old);
+  if (hadLive && haveBackup) {
+    // A previous rollback may have failed. Never discard the only valid copy
+    // just because another file occupies the live path.
+    const FormatError live = blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_);
+    const FormatError old = live == FormatError::kNone
+                                ? FormatError::kNone
+                                : blocklist::validateFile(fs_, paths_.old, limits_.stored(), nullptr, tick_);
+    if (live != FormatError::kNone && old == FormatError::kNone) {
+      if (!fs_.remove(paths_.live)) {
+        reinstallLive();
+        return fail(UpdateStatus::kFsError, "cannot clear invalid live file");
+      }
+      hadLive = false;  // leave the valid backup in place
+    } else {
+      // If neither file could be validated because of an I/O error, retry without
+      // destroying either copy. Otherwise prefer the live file.
+      if ((live != FormatError::kNone && (live == FormatError::kIoError || old == FormatError::kIoError)) ||
+          !fs_.remove(paths_.old)) {
+        reinstallLive();
+        return fail(UpdateStatus::kFsError, "cannot clear previous backup");
+      }
+      haveBackup = false;
+    }
+  }
+  if (hadLive) {
+    if (!fs_.rename(paths_.live, paths_.old)) {
+      reinstallLive();
+      return fail(UpdateStatus::kFsError, "rename live->old");
+    }
+    haveBackup = true;
   }
   if (!fs_.rename(from, paths_.live)) {
-    if (hadLive) fs_.rename(paths_.old, paths_.live);  // put the old list back
+    if (haveBackup) fs_.rename(paths_.old, paths_.live);  // put the old list back
     fs_.remove(from);
     reinstallLive();
     return fail(UpdateStatus::kFsError, "rename new->live");
@@ -268,11 +295,12 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
     // Roll back only to a validated backup. Otherwise the new file is the only
     // recoverable list; retain it for a later install or boot, without an ETag.
     kv_.erase(kEtagKey);
-    blocklist::Header oldHeader;
-    const bool validOld = hadLive && blocklist::validateFile(fs_, paths_.old, limits_.stored(), &oldHeader,
-                                                             tick_) == FormatError::kNone;
-    if (!validOld) {
-      fs_.remove(paths_.old);
+    const FormatError old = haveBackup
+                                ? blocklist::validateFile(fs_, paths_.old, limits_.stored(), nullptr, tick_)
+                                : FormatError::kIoError;
+    if (old != FormatError::kNone) {
+      // A read error is not proof of corruption: leave that backup for recovery.
+      if (haveBackup && old != FormatError::kIoError) fs_.remove(paths_.old);
       snprintf(r.detail, sizeof(r.detail), "could not load new list; retained for retry");
     } else if (fs_.remove(paths_.live) && fs_.rename(paths_.old, paths_.live)) {
       reinstallLive();

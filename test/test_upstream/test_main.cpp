@@ -802,6 +802,27 @@ static void test_slow_failing_connects_respect_the_blocking_budget() {
   TEST_ASSERT_FALSE(sink.results[0].ok);
 }
 
+static void test_successful_connect_after_deadline_does_not_send_expired_query() {
+  const upstream::ForwarderConfig cfg;
+  // A full handshake may take up to 3 s, longer than the 2.5 s lookup deadline.
+  // Keep the connection for the next client, but never send the expired question.
+  fakeClock.advanceMs(cfg.idleCloseMs + 1);
+  dot1->onConnect = [&] { fakeClock.advanceMs(cfg.totalDeadlineMs + 100); };
+  TEST_ASSERT_TRUE(fwd->submit(1, query("expired.example")));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(0, dot1->sent.size());
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+  TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.failed);
+  TEST_ASSERT_TRUE(dot1->connected());
+  fwd->submit(2, query("next.example"));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(1, dot1->connects);
+  TEST_ASSERT_EQUAL(1, dot1->sent.size());
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results.back().ok);
+}
+
 static void test_deadline_does_not_blame_an_upstream_that_had_no_time_to_answer() {
   // Found on hardware: a blackholed primary used up most of each query's 2.5 s budget
   // in its connect timeout, the query then reached the healthy secondary with ~0.1 s
@@ -1533,6 +1554,7 @@ int main(int, char**) {
   RUN_TEST(test_idle_connections_are_closed_before_the_server_does);
   RUN_TEST(test_reply_flood_cannot_trap_poll);
   RUN_TEST(test_slow_failing_connects_respect_the_blocking_budget);
+  RUN_TEST(test_successful_connect_after_deadline_does_not_send_expired_query);
   RUN_TEST(test_deadline_does_not_blame_an_upstream_that_had_no_time_to_answer);
   RUN_TEST(test_deadline_blames_an_upstream_that_had_time_to_answer);
   RUN_TEST(test_failed_doh_does_not_reconnect_for_each_queued_query);

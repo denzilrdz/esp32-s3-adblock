@@ -9,7 +9,8 @@
 //       -> live -> .old, tmp -> live   (boot recovery handles a crash)
 //       -> installer loads it into memory and swaps the index, then delete .old
 //
-// Any failure deletes the temp file and leaves the live list (file + memory) intact.
+// Failed downloads leave the live list intact. Failed swaps preserve a recoverable
+// valid copy: a previous backup if possible, otherwise the validated new file.
 
 #include <cstddef>
 #include <cstdint>

@@ -49,7 +49,8 @@ board stays on DHCP until you change it.
   made during a download, and avoid blocking maintenance behind an upload.
 - Keep the previous blocklist file until installation succeeds, scope HTTP validators
   to their URL, and never skip installing a list that is not active. If installation
-  fails without a valid backup, retain the new validated file for retry.
+  fails without a valid backup, retain the new validated file for retry. Preserve
+  a valid backup across repeated swap failures.
 - Synchronise Wi-Fi event state, give DHCP address loss a recovery window, restore
   the local resolver on reconnect, and avoid mistaking lease renewals for reconnects.
 - Keep Wi-Fi supervision and resolver repair running during blocklist downloads.
@@ -57,7 +58,7 @@ board stays on DHCP until you change it.
   while DNS is unavailable; retry TCP before falling back to UDP only.
 - Reroute all outstanding DNS queries if their connection fails during a send, close
   only abandoned DoH exchanges, keep healthy DoH connections after oversized or
-  malformed replies, and avoid reconnecting for expired queries. Late authenticated
+  malformed replies, and avoid reconnecting or sending after a query expires. Late authenticated
   replies count as evidence of life; unmatched plain UDP replies do not. Abandoned
   DoH exchanges can mark an upstream Degraded but cannot trigger plain fallback
   without independent transport failures.

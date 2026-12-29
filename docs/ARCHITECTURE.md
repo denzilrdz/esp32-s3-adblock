@@ -539,7 +539,8 @@ stateDiagram-v2
   1. Validate `/blocklist.tmp`.
   2. Rename the live file to `/blocklist.old`, then `/blocklist.tmp` → live.
      Keep `.old` until installation succeeds. On boot, a valid leftover `.old`
-     with a missing or invalid live file is restored.
+     with a missing or invalid live file is restored. If that rollback fails,
+     subsequent updates preserve the backup rather than discarding it.
   3. Allocate a new PSRAM buffer and read the file into it.
   4. `IndexHolder::publish()`: the holder has two slots and a reader count per slot.
      A reader increments its slot's count, re-checks the current slot, reads, and
@@ -656,7 +657,9 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
 - **Unreachable upstreams** (all found while testing on hardware):
   - The TCP stage of a connect is capped at 1 s (`TlsStream`); the full connect
     budget (3 s) is for the TLS handshake. A blackholed upstream then fails fast
-    enough that the same query can still be answered by the next one.
+    enough that the same query can still be answered by the next one. If a
+    successful handshake has already consumed the deadline, keep the connection
+    warm for the next query without sending the expired question.
   - At the deadline an upstream is only counted as failed if it had at least
     `hedgeAfterMs` since the query was sent to it. Otherwise a query that reached a
     healthy upstream late (after a dead one used up its time) would mark it down too.

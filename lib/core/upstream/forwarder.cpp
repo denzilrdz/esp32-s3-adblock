@@ -295,6 +295,16 @@ void Forwarder::trySend(Slot& s) {
         reroute(s);
         continue;
       }
+      // A successful handshake can itself outlast the client deadline. Keep
+      // the warm connection for the next query, but don't send an expired one.
+      lastActivityMs_[u] = clock_.monotonicMs();
+      if (lastActivityMs_[u] >= s.deadlineMs) {
+        if (s.probe)
+          finishProbe(s, ProbeResult::kTimeout);
+        else
+          finishFailed(s);
+        return;
+      }
     }
     s.wireId = freshId(u);
     const size_t n = dns::buildUpstreamQuery(s.q, s.wireId, cfg_.query, txBuf_, sizeof(txBuf_));
