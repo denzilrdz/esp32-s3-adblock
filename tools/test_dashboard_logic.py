@@ -304,7 +304,7 @@ class DashboardLogicTest(unittest.TestCase):
         field(d, 'ia').value = '192.168.1.99';
         press(d, 'The router'); assert.ok(!field(d, 'ia')); press(d, 'Always the same');
         assert.equal(field(d, 'ia').value, '192.168.1.99');  // still there
-        assert.match(text(d), /Locked out\? Hold BOOT .*10 seconds.*Wi-Fi and password/);
+        assert.match(text(d), /Locked out\? Hold BOOT .*10 seconds.*Wi-Fi and password again; at the end, press BOOT once.*fixed address goes too/);
         field(d, 'ig').value = '192.168.1.300'; await save1(d); assert.deepEqual(SENT, []);
         field(d, 'ig').value = '192.168.1.1';
         for (const [t, k] of [['static IP: no router answers at 192.168.1.1', 'ig'], ['static IP: the gateway must be in the same subnet', 'ig'],
@@ -413,7 +413,7 @@ class DashboardLogicTest(unittest.TestCase):
         await go1('x', [0, '']); assert.doesNotMatch(text(document.body), /That isn’t the password/); assert.match(text(document.body), /didn’t answer/);
         await go1('code', [200, 'setup']); assert.equal(st.ph, 'own');
         await go1('right', [200, 'ok']); assert.equal(st.ph, 'in');
-        assert.match(text(G.login()), /Hold the BOOT button on the blocker for 10 seconds, then let go\. It opens its setup network, where you choose your Wi-Fi and a new password\. Your rules and settings stay\./);
+        assert.match(text(G.login()), /Hold the BOOT button on the blocker for 10 seconds, then let go\. It opens its setup network, where you choose your Wi-Fi and a new password\. At the end, press BOOT once, briefly\. A fixed address goes too, your rules and other settings stay\./);
         """)
 
     def test_a_dialog_survives_a_session_that_ended(self):

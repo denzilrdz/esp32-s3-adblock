@@ -42,7 +42,7 @@ const WHY = {
   left: ["You are logged out", "Log in to see what the blocker is doing."],
 };
 const BOOT =
-  "Hold BOOT on the blocker for 10 seconds, then let go. You choose Wi-Fi and password again on its setup network; your rules and settings stay.";
+  "Hold BOOT on the blocker for 10 seconds, then let go. On its setup network you choose Wi-Fi and password again; at the end, press BOOT once, briefly. A fixed address goes too, your rules and other settings stay.";
 const G = {
   conn: () => gate(1, "Connecting to your blocker", "", card("", h("p", {}, "This takes a moment."))),
   unre: () =>
@@ -117,7 +117,7 @@ const G = {
               h(
                 "li",
                 {},
-                "Hold the BOOT button on the blocker for 10 seconds, then let go. It opens its setup network, where you choose your Wi-Fi and a new password. Your rules and settings stay. Until you finish, devices that use the blocker have no internet.",
+                "Hold the BOOT button on the blocker for 10 seconds, then let go. It opens its setup network, where you choose your Wi-Fi and a new password. At the end, press BOOT once, briefly. A fixed address goes too, your rules and other settings stay. Until you finish, devices that use the blocker have no internet.",
               ),
               h(
                 "li",
