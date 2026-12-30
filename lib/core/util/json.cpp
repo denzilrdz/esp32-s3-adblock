@@ -213,6 +213,14 @@ bool JsonReader::readString(char* out, size_t cap, size_t* len) {
 bool JsonReader::parseString(char* out, size_t cap, size_t* len) {
   p_++;  // opening quote
   size_t n = 0;
+  auto append = [&](const char* s, size_t k) {
+    if (out) {
+      if (n + k >= cap) return fail("string too long");
+      memcpy(out + n, s, k);
+    }
+    n += k;
+    return true;
+  };
   auto put = [&](uint32_t cp) {
     char enc[4];
     size_t k;
@@ -235,12 +243,7 @@ bool JsonReader::parseString(char* out, size_t cap, size_t* len) {
       enc[3] = static_cast<char>(0x80 | (cp & 0x3F));
       k = 4;
     }
-    if (out) {
-      if (n + k >= cap) return fail("string too long");
-      memcpy(out + n, enc, k);
-    }
-    n += k;
-    return true;
+    return append(enc, k);
   };
   auto hex4 = [&](uint32_t& v) {
     if (end_ - p_ < 4) return fail("bad \\u escape");
@@ -265,7 +268,7 @@ bool JsonReader::parseString(char* out, size_t cap, size_t* len) {
     if (c == '"') break;
     if (c < 0x20) return fail("control character in string");
     if (c != '\\') {
-      if (!put(c)) return false;
+      if (!append(p_ - 1, 1)) return false;  // UTF-8 as it is
       continue;
     }
     if (p_ >= end_) return fail("unterminated string");

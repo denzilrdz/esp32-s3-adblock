@@ -172,6 +172,18 @@ static void test_reader_decodes_escapes_to_utf8() {
   TEST_ASSERT_EQUAL(18u, n);
 }
 
+static void test_reader_keeps_utf8_that_is_not_escaped() {
+  // Each byte used to be encoded once more, which no value showed while all were ASCII.
+  const char* text = "K\xC3\xBC\xE2\x82\xAC\xF0\x9F\x98\x80";
+  const std::string json = std::string("\"") + text + "\"";
+  JsonReader r = reader(json.c_str());
+  char s[32];
+  size_t n = 0;
+  TEST_ASSERT_TRUE(r.readString(s, sizeof(s), &n));
+  TEST_ASSERT_EQUAL_STRING(text, s);
+  TEST_ASSERT_EQUAL(10u, n);
+}
+
 static void test_reader_skips_any_value() {
   JsonReader r = reader("{\"x\":[{\"y\":[null,-1.5e+3,0,\"s\",false,{}]}],\"z\":7}");
   char key[4];
@@ -366,6 +378,7 @@ int main(int, char**) {
   RUN_TEST(test_reader_walks_objects_and_arrays);
   RUN_TEST(test_reader_empty_containers);
   RUN_TEST(test_reader_decodes_escapes_to_utf8);
+  RUN_TEST(test_reader_keeps_utf8_that_is_not_escaped);
   RUN_TEST(test_reader_skips_any_value);
   RUN_TEST(test_reader_rejects_malformed_documents);
   RUN_TEST(test_reader_errors_are_sticky);
