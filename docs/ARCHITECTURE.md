@@ -137,6 +137,12 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               client_directory.*  the devices seen since boot; who has which address now
               device_store.*      the three together, for the DNS tasks and the dashboard (§5.9)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
+  family/     profiles.{h,cpp}    profiles of some devices: rules, order, /profiles.txt (§5.10)
+              profile_store.{h,cpp}  the table with its file; starts and ends bedtimes
+              profile_json.{h,cpp}  one form for the API and the settings file
+              schedule.{h,cpp}    bedtimes in local time
+              services.{h,cpp}    the names of YouTube, TikTok, ...
+              safe_search.{h,cpp} official safe-search addresses
   portal/     flow.{h,cpp}        the Wi-Fi setup pages' forms: checks, token, what comes next
               pages.cpp           the pages themselves (§9.1; design rules: skill web-ui)
               saved_wifi.{h,cpp}  the saved Wi-Fi details: reading, saving, forgetting
@@ -223,7 +229,7 @@ flowchart LR
    on a loopback "wake" socket (self-pipe pattern), so it sleeps until there is
    work and never polls.
 2. Each datagram is validated (§5.1). Invalid → FORMERR/NOTIMP/drop.
-3. The **policy** decides: banned client, DNS rewrite (§5.7), blocking paused,
+3. The **policy** decides: banned client, profile of the device (§5.10), DNS rewrite (§5.7), blocking paused,
    allowlist, custom blocklist, main blocklist. Local names (§5.5) are answered
    just before it, private-use names (`.lan`, …) just after it. The whole order is
    `dns::planQuery()`.
@@ -735,6 +741,12 @@ that the DNS service wouldn't answer.
   | `local`                | the device always answers this name itself (§5.5)              |                        | null   |
   | `own`                  | the board's own lookup (`client` 127.x.x.x) skips every rule   |                        | null   |
   | `ban`                  | the client is banned                                           |                        | yes    |
+  | `profile_pause`        | the internet of the client's profile is paused (§5.10)         |                        | yes    |
+  | `bedtime`              | a bedtime of that profile                                      |                        | yes    |
+  | `profile_allow`        | an allow rule of that profile                                  | the name in the rule   | yes    |
+  | `profile_block`        | a block rule of that profile                                   | the name in the rule   | yes    |
+  | `service`              | a service that is blocked for that profile                     |                        | yes    |
+  | `safe_search`          | safe search or YouTube's restricted mode of that profile       |                        | yes    |
   | `rewrite`              | a DNS rewrite (§5.7)                                           | the entry, with `*.`   | yes    |
   | `paused`               | blocking is paused                                             |                        | yes    |
   | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name in the rule   | yes    |
@@ -743,6 +755,8 @@ that the DNS service wouldn't answer.
   | `private`              | none of those, but `.lan`, `.internal` or `home.arpa` (§5.5)   |                        | null   |
   | `none`                 | nothing                                                        |                        | null   |
 
+- The layers of a profile also have `profileId`, `profile` (its name), `service` ("TikTok"), and
+  `until` (Unix time) with `untilText` ("07:00", a day or more away "Mon 07:00") if an end is known.
 - `next` is what would decide without that ban, rewrite (all of them), pause or that one
   custom rule: a second rule for a parent, or the blocklist behind a custom block rule.
 - `"rulesOff":true` at the top: the last start left the custom rules on flash (§4.3). The rest
@@ -877,6 +891,57 @@ which address.
 - **Trust:** ids have 62 random bits, and a wrong one gets the same NXDOMAIN whether or not a
   check runs. A LAN host can forge a sender, so the result is a hint for the owner and permits
   nothing. The board's own lookups (127.x.x.x) never count.
+
+### 5.10 Profiles for some devices
+
+`lib/core/family`. A **profile** ("Kids") limits the devices that belong to it: rules of its own
+(at most 64, 3 KB of text), blocked services, safe search, YouTube's restricted mode, up to 8
+bedtimes, and a pause ("no internet until 18:00", at most 7 days, or until it is ended). At most
+8 profiles and 96 devices; every other device is in the built-in "Everyone" (id 0), without
+limits.
+
+**Order**, after the ban and before everything of §5.7 and §6 (`dns::decidePolicy()`,
+`family::judge()`):
+
+1. pause or bedtime: blocked, but for names that a device needs to see that the network is there
+   and to set its clock (`essentialName()`). Without them a phone leaves the Wi-Fi for mobile data;
+2. an allow rule of the profile: neither its own block rules and services nor the lists count;
+3. a block rule of the profile;
+4. a blocked service;
+5. safe search, also for a name that step 2 allows;
+6. nothing: as for everyone. A DNS rewrite also answers a name that step 2 allows.
+
+Pausing the blocker (§6) doesn't open any of these: that button is for ads. Names that the device
+answers itself (§5.5) come before all of it.
+
+- **Bedtimes** are weekdays of the start, a start and an end; an end that isn't later is on the next
+  day, the same time is 24 hours. `bedtimeAt()` turns each into two moments, so clock changes and
+  half-hour zones need no rules of their own: a time that the clock skips is the moment it jumps, a
+  time that comes twice is the first one. Until the clock is set no bedtime and no timed pause
+  applies: the internet stays on.
+- **A blocked device** gets the reply of a blocked name (§5.2), in a bedtime or pause with a TTL of
+  10 s (`dns::kPauseTtl`), whatever `blocked_ttl` says: devices keep that answer, and the internet
+  should be back soon after the end.
+- **What DNS can't stop:** a device keeps addresses it has looked up until their TTL ends, open
+  connections go on (a film, a game), and mobile data, a VPN, fixed addresses in an app and an app's
+  own encrypted DNS never ask the board (§14).
+- **Devices** are known by MAC or, until that is seen, by IPv4 address: `learn()` turns an entry by
+  address into one by MAC and notes the address where a MAC was last, which decides after a restart
+  until the MAC is known again. Several devices behind one MAC (a repeater) go by address only.
+- **Services** are names in flash, sorted by hash at compile time, each with the services it belongs
+  to (`services.cpp`: source, date and what is left out on purpose). A name of two services
+  (`fbcdn.net`) is blocked if both are; an entry without a service is an exception
+  (`accounts.youtube.com` is part of every Google sign-in).
+- **Safe search** sends the exact names that Google, Bing, DuckDuckGo, Pixabay and YouTube publish
+  to the address that they publish, as an alias (§5.7): every query type, AD clear.
+- **Hot path:** the profile of a client is looked up once and kept with it while
+  `ProfileStore::generation()` stays the same. "Everyone" costs one comparison. For the others:
+  one lock, and per parent of the name one hash and at most 7 + 7 + 8 steps of binary searches; no
+  allocation. Bedtimes are not reckoned here: `tick()` does that every few seconds outside the
+  lock and stores the result.
+- **An edit** copies the table (36 KB, PSRAM), changes the copy, saves it and then swaps a pointer,
+  so a failed save changes nothing. `/profiles.txt` is a text file like the others: what can be read
+  of a damaged one applies, edits are refused until `startAgain()` or an import replaces it.
 
 ---
 
@@ -1415,6 +1480,8 @@ metadata only and never imported):
   "bansByMac": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "madeFor": "192.168.1.23" }],
   "devices": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "name": "Dana's phone", "type": "phone" }],
   "rewrites": [{ "name": "nas.home", "answer": "192.168.1.20" }]
+  "rewrites": [{ "name": "nas.home", "answer": "192.168.1.20" }],
+  "profiles": [{ "name": "Kids", "safeSearch": true, "services": ["tiktok"], "devices": [] }]
 }
 ```
 
@@ -1469,6 +1536,9 @@ metadata only and never imported):
   doesn't count. Both lose the timed rewrites that couldn't be read. `format` and `version` are required; a higher
   `version` is refused (newer firmware), unknown keys are skipped and counted, so a
   file from newer firmware with only new keys still imports.
+- **Profiles** (§5.10) are one more list: present, it replaces all of them. Pauses are in no file, and
+  a profile that is paused stays so if the file has one of its name. Firmware that doesn't know the
+  key skips it. A service that this firmware doesn't know is skipped and counted.
 - **Parser limits** (hostile input): strict RFC 8259 syntax, nesting depth 16,
   unsigned integers only, strings longer than their field are errors (never
   truncated), `\u0000` and lone surrogates rejected, values decoded before validation.
@@ -1972,6 +2042,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                                       |
 | Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                               |
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                 |
+| Profiles (§5.10): 8 profiles, 96 devices                                    | 36 KB; an edit briefly needs 75 KB more, an export up to 96 KB                                                                                                                                                        |
 | Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                                  |
 | Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)           |
 | Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                         |
