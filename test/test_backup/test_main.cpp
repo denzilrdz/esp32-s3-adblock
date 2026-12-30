@@ -807,6 +807,9 @@ static void test_devices_in_a_file_are_checked() {
   TEST_ASSERT_TRUE(b.hasNames && !b.hasBans);
   TEST_ASSERT_EQUAL(1, b.ignoredKeys);
   TEST_ASSERT_EQUAL_STRING("TV", b.names->name(0).name);
+  // Exported by firmware that still allowed what can't be seen: the file isn't refused for it.
+  TEST_ASSERT_TRUE(parse(devices("{" + mac + ",\"name\":\"T\\u200bV\\u202e\"}"), b));
+  TEST_ASSERT_EQUAL_STRING("TV", b.names->name(0).name);
   expectError(devices("{\"name\":\"x\"}"), "devices: a device without");
   expectError(devices("{\"mac\":\"aa:bb\"}"), "devices: invalid MAC");
   expectError(devices("{\"ip\":\"0.0.0.0\"}"), "devices: invalid IPv4");

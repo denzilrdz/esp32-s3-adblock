@@ -1224,7 +1224,7 @@
         code = 400;
         if (!a.has("name")) msg = "name is missing";
         else if ([...name].length > 32 || /[\p{Cc}\u2028\u2029]/u.test(name))
-          msg = "a name has up to 32 characters and no line breaks";
+          msg = "a name has up to 32 characters, and no line breaks or invisible characters";
         else if (type && !TYPES.includes(type)) msg = "unknown device type";
         else if (!c) {
           code = 404;

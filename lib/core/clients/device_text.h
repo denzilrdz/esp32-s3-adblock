@@ -10,9 +10,14 @@ constexpr size_t kMaxNameChars = 32;
 constexpr size_t kMaxNameBytes = 4 * kMaxNameChars;  // UTF-8
 
 // Checks a name: valid UTF-8, at most kMaxNameChars characters (code points), no control
-// characters or line breaks (also those above ASCII: U+0080 to U+009F, U+2028, U+2029). Spaces
-// around it are cut off. `out` (kMaxNameBytes + 1) may be empty: no name. False: `out` unchanged.
+// characters or line breaks (also those above ASCII: U+0080 to U+009F, U+2028, U+2029), and nothing
+// that makes two names look alike: no zero-width characters or changes of the writing direction, and at
+// least one character that can be seen. U+200D is allowed, emoji need it. Spaces around it are cut
+// off. `out` (kMaxNameBytes + 1) may be empty: no name. False: `out` means nothing.
 bool parseDeviceName(const char* text, size_t len, char* out, size_t& outLen);
+// The same for a name that was saved before, also in a settings file: older firmware allowed what
+// can't be seen, so it is left out instead of refused. Nothing visible left: an empty name.
+bool parseSavedDeviceName(const char* text, size_t len, char* out, size_t& outLen);
 
 enum class DeviceType : uint8_t {
   kNone,

@@ -378,7 +378,7 @@ class Parser {
       if ((ip || madeFor) && !(clients::parseIp(text, n, address) && address))
         return say("%s: invalid IPv4 address \"%.40s\"", ctx_, text);
       size_t nameLen = 0;
-      if (name && !clients::parseDeviceName(text, n, d.name, nameLen))
+      if (name && !clients::parseSavedDeviceName(text, n, d.name, nameLen))
         return say("%s: a name has up to %u characters and no line breaks", ctx_,
                    static_cast<unsigned>(clients::kMaxNameChars));
       if (name) d.nameLen = static_cast<uint8_t>(nameLen);

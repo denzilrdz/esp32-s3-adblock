@@ -1041,7 +1041,8 @@ void Dashboard::handleDevice() {
     return;
   }
   if (!clients::parseDeviceName(given.c_str(), given.length(), name, len)) {
-    sendText(400, "a name has up to " + String(clients::kMaxNameChars) + " characters and no line breaks");
+    sendText(400, "a name has up to " + String(clients::kMaxNameChars) +
+                      " characters, and no line breaks or invisible characters");
     return;
   }
   if (!clients::parseDeviceType(type.c_str(), type.length(), t)) {

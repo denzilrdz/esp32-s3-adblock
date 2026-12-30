@@ -207,6 +207,54 @@ static void test_names() {
     TEST_ASSERT_FALSE(nameOk(bad));
 }
 
+// U+200B, 200C, 200E, 200F, 061C, 202A, 202E, 2060, 2066, 2069, FEFF
+static const char* const kHidden[] = {"\xE2\x80\x8B", "\xE2\x80\x8C", "\xE2\x80\x8E", "\xE2\x80\x8F",
+                                      "\xD8\x9C",     "\xE2\x80\xAA", "\xE2\x80\xAE", "\xE2\x81\xA0",
+                                      "\xE2\x81\xA6", "\xE2\x81\xA9", "\xEF\xBB\xBF"};
+
+static void test_names_that_look_like_others() {
+  for (const char* h : kHidden) {
+    TEST_ASSERT_FALSE(nameOk(std::string("Da") + h + "na"));
+    TEST_ASSERT_FALSE(nameOk(h));
+  }
+  // Their neighbours are fine, and so is the joiner that emoji are made with.
+  TEST_ASSERT_TRUE(
+      nameOk("a\xE2\x80\x90"
+             "b"));
+  TEST_ASSERT_TRUE(nameOk("\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x92\xBB"));
+  TEST_ASSERT_TRUE(nameOk("\xE2\x9D\xA4\xEF\xB8\x8F"));  // a heart and its variant
+  TEST_ASSERT_TRUE(
+      nameOk("a\xC2\xA0"
+             "b"));
+  // Nothing to see: a joiner, no-break space, wide space, Hangul filler, Braille blank, variant, tag.
+  for (const char* blank : {"\xE2\x80\x8D", "\xC2\xA0", "\xE3\x80\x80 \xE3\x80\x80", "\xE3\x85\xA4",
+                            "\xE2\xA0\x80", "\xEF\xB8\x8F", "\xF3\xA0\x81\x81"})
+    TEST_ASSERT_FALSE(nameOk(blank));
+}
+
+static std::string savedName(const std::string& s) {
+  char out[clients::kMaxNameBytes + 1] = "?";
+  size_t n = 0;
+  if (!clients::parseSavedDeviceName(s.data(), s.size(), out, n)) return "refused";
+  TEST_ASSERT_EQUAL(strlen(out), n);
+  return out;
+}
+
+static void test_a_saved_name_is_read_without_what_is_not_allowed_any_more() {
+  for (const char* h : kHidden) {
+    TEST_ASSERT_EQUAL_STRING("Dana", savedName(std::string(h) + "Da" + h + "na" + h).c_str());
+    TEST_ASSERT_EQUAL_STRING("a b", savedName(std::string(" ") + h + " a b " + h + " ").c_str());
+    TEST_ASSERT_EQUAL_STRING("", savedName(h).c_str());
+  }
+  TEST_ASSERT_EQUAL_STRING("", savedName("\xC2\xA0").c_str());
+  // What is left out doesn't count, the rest as ever.
+  const std::string full(32, 'x');
+  TEST_ASSERT_EQUAL_STRING(full.c_str(), savedName(kHidden[0] + full + kHidden[1] + "  ").c_str());
+  TEST_ASSERT_EQUAL_STRING("refused", savedName(full + "y").c_str());
+  TEST_ASSERT_EQUAL_STRING("refused", savedName("a\nb").c_str());
+  TEST_ASSERT_EQUAL_STRING("refused", savedName("\xFF").c_str());
+}
+
 static void test_macs_types_and_addresses() {
   uint8_t mac[6];
   char text[clients::kMacText];
@@ -927,6 +975,21 @@ static void test_a_list_entry_shows_no_address_that_somebody_else_has() {
   TEST_ASSERT_EQUAL_STRING("20:1m -=Dana?m", n.all().c_str());
 }
 
+static void test_saved_names_with_hidden_characters_are_kept_without_them() {
+  Net n("",
+        "02:00:00:00:00:01 192.168.1.20 192.168.1.20 - - Da\xE2\x80\x8Bna\n"
+        "02:00:00:00:00:02 192.168.1.21 192.168.1.21 - tv \xE2\x80\xAE\n");
+  TEST_ASSERT_FALSE(n.store->namesIncomplete());
+  n.ask(ip(20), 1);
+  n.ask(ip(21), 2);
+  DeviceView v;
+  TEST_ASSERT_TRUE(n.store->describe(ip(20), v));
+  TEST_ASSERT_EQUAL_STRING("Dana", v.name);
+  TEST_ASSERT_TRUE(n.store->describe(ip(21), v));
+  TEST_ASSERT_EQUAL_STRING("", v.name);
+  TEST_ASSERT_TRUE(v.type == DeviceType::kTv);
+}
+
 static void test_the_log_filter_knows_former_addresses() {
   Net n;
   n.ask(ip(30), 2);
@@ -1350,6 +1413,8 @@ static void test_random_networks() {
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_names);
+  RUN_TEST(test_names_that_look_like_others);
+  RUN_TEST(test_a_saved_name_is_read_without_what_is_not_allowed_any_more);
   RUN_TEST(test_macs_types_and_addresses);
   RUN_TEST(test_a_banned_device_is_blocked_at_its_new_address_from_the_first_lookup);
   RUN_TEST(test_an_address_taken_over_is_free_at_once_or_after_two_seconds);
@@ -1384,6 +1449,7 @@ int main() {
   RUN_TEST(test_a_device_that_changes_its_address_now_and_then_is_not_shared);
   RUN_TEST(test_names_follow_and_can_be_removed);
   RUN_TEST(test_a_list_entry_shows_no_address_that_somebody_else_has);
+  RUN_TEST(test_saved_names_with_hidden_characters_are_kept_without_them);
   RUN_TEST(test_the_log_filter_knows_former_addresses);
   RUN_TEST(test_full_lists);
   RUN_TEST(test_the_longest_lists_fit_their_files);

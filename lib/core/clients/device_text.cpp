@@ -36,23 +36,65 @@ int hexDigit(char c) {
   return -1;
 }
 
+struct Range {
+  uint32_t from, to;
+};
+template <size_t N>
+bool within(const Range (&ranges)[N], uint32_t cp) {
+  for (const Range& r : ranges)
+    if (cp >= r.from && cp <= r.to) return true;
+  return false;
+}
+// Zero width, or turns the writing direction around: with these, two names look the same or a name
+// looks like another one.
+constexpr Range kHidden[] = {{0x061C, 0x061C}, {0x200B, 0x200C}, {0x200E, 0x200F}, {0x202A, 0x202E},
+                             {0x2060, 0x2060}, {0x2066, 0x2069}, {0xFEFF, 0xFEFF}};
+// Fine next to others, but nothing to see on their own: spaces, joiners, fillers, variants.
+constexpr Range kBlank[] = {{0x20, 0x20},     {0xA0, 0xA0},     {0xAD, 0xAD},     {0x034F, 0x034F},
+                            {0x115F, 0x1160}, {0x1680, 0x1680}, {0x17B4, 0x17B5}, {0x180B, 0x180F},
+                            {0x2000, 0x200A}, {0x200D, 0x200D}, {0x202F, 0x202F}, {0x205F, 0x205F},
+                            {0x2061, 0x2065}, {0x206A, 0x206F}, {0x2800, 0x2800}, {0x3000, 0x3000},
+                            {0x3164, 0x3164}, {0xFE00, 0xFE0F}, {0xFFA0, 0xFFA0}, {0xE0000, 0xE0FFF}};
+
+bool readDeviceName(const char* text, size_t len, bool saved, char* out, size_t& outLen) {
+  size_t chars = 0, used = 0, end = 0;  // end: without the spaces at the end
+  bool visible = false;
+  for (size_t i = 0, n; i < len; i += n) {
+    uint32_t cp;
+    n = readUtf8(reinterpret_cast<const uint8_t*>(text) + i, len - i, cp);
+    if (!n || cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || cp == 0x2028 || cp == 0x2029) return false;
+    if (within(kHidden, cp)) {
+      if (saved) continue;
+      return false;
+    }
+    if (cp == ' ' && !used) continue;
+    if (chars < kMaxNameChars) {
+      memcpy(out + used, text + i, n);
+      used += n;
+    } else if (cp != ' ') {
+      return false;
+    }
+    chars++;
+    if (cp != ' ') end = used;
+    visible |= !within(kBlank, cp);
+  }
+  if (end && !visible) {
+    if (!saved) return false;
+    end = 0;
+  }
+  out[end] = 0;
+  outLen = end;
+  return true;
+}
+
 }  // namespace
 
 bool parseDeviceName(const char* text, size_t len, char* out, size_t& outLen) {
-  while (len && text[0] == ' ') text++, len--;
-  while (len && text[len - 1] == ' ') len--;
-  size_t chars = 0;
-  for (size_t i = 0; i < len; chars++) {
-    uint32_t cp;
-    const size_t n = readUtf8(reinterpret_cast<const uint8_t*>(text) + i, len - i, cp);
-    if (!n || cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || cp == 0x2028 || cp == 0x2029) return false;
-    if (chars == kMaxNameChars) return false;
-    i += n;
-  }
-  memcpy(out, text, len);
-  out[len] = 0;
-  outLen = len;
-  return true;
+  return readDeviceName(text, len, false, out, outLen);
+}
+
+bool parseSavedDeviceName(const char* text, size_t len, char* out, size_t& outLen) {
+  return readDeviceName(text, len, true, out, outLen);
 }
 
 const char* deviceTypeName(DeviceType t) {
