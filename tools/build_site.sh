@@ -44,6 +44,7 @@ cp "$tmp"/package/dist/web/*.js "$site/vendor/esp-web-tools/"
 sed "s/__VERSION__/${ver}/g" "$root/installer/index.html" >"$site/index.html"
 cp "$root/installer/404.html" "$site/"
 cp "$root/installer/lists-license.txt" "$site/" # of the blocklists next to it
+cp "$root/installer/gpl-3.0.txt" "$site/"
 cp "$root/installer/social-preview.png" "$site/"
 # Dashboard demo: the real page with a simulated device (tools/build_demo.py).
 python3 "$root/tools/build_demo.py" "$site/demo" "$ver"

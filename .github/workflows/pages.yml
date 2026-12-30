@@ -15,6 +15,10 @@ on:
         description: Build fresh blocklists instead of keeping the published ones
         type: boolean
         default: false
+      accept-size-jump:
+        description: Publish lists that have less than half or more than double the names of before
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -33,6 +37,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       changed: ${{ steps.bl.outputs.changed }}
+      stale: ${{ steps.bl.outputs.stale }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +47,8 @@ jobs:
       # run's summary page, where a list that could not be updated shows up too.
       - name: Build the blocklists (tools/site_lists.py)
         id: bl
+        env:
+          ACCEPT_SIZE_JUMP: ${{ inputs.accept-size-jump }}
         run: python3 tools/site_lists.py lists --rebuild
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -140,3 +147,23 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: ${{ env.PAGES_ARTIFACT }}
+
+  # Red, so that somebody is told: a list other than the default one couldn't be built for
+  # days, or never. It comes last, as the other lists are deployed all the same.
+  lists-current:
+    name: every blocklist is up to date
+    needs: [blocklist, installer]
+    if: ${{ !cancelled() && needs.blocklist.outputs.stale != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {} # only prints
+    concurrency:
+      group: pages-lists-current
+      cancel-in-progress: false
+    steps:
+      - name: Name the old lists
+        env:
+          STALE: ${{ needs.blocklist.outputs.stale }}
+        run: |
+          echo "::error::blocklists that could not be built for days: $STALE (why: warnings of the job 'blocklist')"
+          exit 1

@@ -12,6 +12,11 @@ on:
   schedule:
     - cron: "30 18 * * *" # 18:30 UTC = 00:00 IST, 2 h before boards update at 02:00 IST
   workflow_dispatch:
+    inputs:
+      accept-size-jump:
+        description: Accept lists with less than half or more than double the names of before
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -32,3 +37,4 @@ jobs:
     uses: ./.github/workflows/pages.yml # zizmor: ignore[self-repository]
     with:
       rebuild-blocklist: true
+      accept-size-jump: ${{ inputs.accept-size-jump || false }}

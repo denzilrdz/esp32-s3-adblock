@@ -11,14 +11,20 @@ Every Pages deploy replaces the whole site, so each one carries the lists along:
 
 blocklist.bin is the firmware's default list (DEFAULT_BLOCKLIST_URL). Without a good one the
 run fails, so nothing is deployed and the site stays as it is. Any other list that can't be
-built keeps its published version, or is left out if there is none yet, with a warning. If
-Pages doesn't say whether it has one (an outage), the run fails too: a deploy would delete it.
+built keeps its published version, or is left out if there is none yet (404), with a warning.
+If Pages has one but it can't be carried over (an outage, a damaged file), the run fails too:
+a deploy would delete it, and the boards that use it would get a 404.
+
+A source with far fewer names than usual (MIN_NAMES) counts as failed. So does a list with less
+than half or more than double the names of its published version. If such a jump is right:
+Actions -> blocklist -> Run workflow, with "accept-size-jump" (here: ACCEPT_SIZE_JUMP=true).
 
 Only while Pages has no blocklist.bin (404: before the first such deploy) the old 'blocklist'
 release asset stands in. It is immutable, so frozen since Dec 2026: during any other error it
 only serves for a rebuild's size check.
 
-Writes changed=true|false to $GITHUB_OUTPUT (false: nothing to deploy). A deploy gives every
+Writes to $GITHUB_OUTPUT: changed=true|false (false: nothing to deploy) and stale=<ids>, the
+lists that couldn't be built and are missing or STALE_DAYS old: a person has to look. A deploy gives every
 file a new ETag, so boards then download their list again even if it is the same.
 """
 
@@ -69,8 +75,28 @@ SCHEMA = 1  # of lists.json. Higher only if a page made for this one would misre
 # Fewer names than this are a broken source, whatever was published before.
 MIN_ENTRIES = 50_000
 
-# Messaging, shopping and paying keep working: like PROTECTED, but only for these lists (a
-# list of your own may block social media). A single tracker below one of them can be listed.
+# The same per source: about half of what it had in Dec 2026. A file that moved away often leaves
+# a line or two behind, with HTTP 200. If a source really shrinks that far, lower it here.
+MIN_NAMES = {
+    _LIGHT[0]: 42_000,
+    _LIGHT[1]: 50_000,
+    HAGEZI + "pro-onlydomains.txt": 120_000,
+    HAGEZI + "pro.plus-onlydomains.txt": 140_000,
+    HAGEZI + "tif.mini-onlydomains.txt": 65_000,
+}
+
+# Seconds. The job has 20 minutes, and the default list must not wait for the others' sources.
+TRY_SECONDS = 30  # without any data
+MAX_SECONDS = 100  # for one file, all tries together
+EXTRA_SECONDS = 240  # for all sources that only the other lists need
+
+STALE_DAYS = (
+    3  # the sources change daily, so an older list has failed for about that long
+)
+
+# Messaging, shopping, paying, signing in, video and updates keep working: like PROTECTED, but
+# only for these lists (a list of your own may block social media). A single tracker below one
+# of them can be listed.
 KEEP_WORKING = {
     "web.whatsapp.com",
     "g.whatsapp.net",
@@ -95,6 +121,60 @@ KEEP_WORKING = {
     "cdn.shopify.com",
     "shop.myshopify.com",
     "api.razorpay.com",
+    "checkout.razorpay.com",
+    "www.amazon.in",
+    "www.amazon.de",
+    "www.amazon.co.uk",
+    "www.flipkart.com",
+    "www.walmart.com",
+    "www.target.com",
+    "www.etsy.com",
+    "www.aliexpress.com",
+    "www.ikea.com",
+    # Banks and cards
+    "www.visa.com",
+    "www.mastercard.com",
+    "www.americanexpress.com",
+    "www.chase.com",
+    "www.bankofamerica.com",
+    "www.wellsfargo.com",
+    "www.hsbc.com",
+    "www.barclays.co.uk",
+    "www.hdfcbank.com",
+    "www.icicibank.com",
+    "www.onlinesbi.sbi",
+    # Signing in
+    "accounts.google.com",
+    "login.microsoftonline.com",
+    "login.live.com",
+    "appleid.apple.com",
+    "idmsa.apple.com",
+    "challenges.cloudflare.com",
+    # Video and music
+    "www.youtube.com",
+    "i.ytimg.com",
+    "a.googlevideo.com",
+    "www.netflix.com",
+    "a.nflxvideo.net",
+    "www.twitch.tv",
+    "open.spotify.com",
+    "a.scdn.co",
+    # "Is this Wi-Fi online?", without which devices leave it
+    "captive.apple.com",
+    "connectivitycheck.gstatic.com",
+    "clients3.google.com",
+    "www.msftconnecttest.com",
+    "detectportal.firefox.com",
+    # Updates of devices and apps
+    "gdmf.apple.com",
+    "updates.cdn-apple.com",
+    "play.googleapis.com",
+    "a.gvt1.com",
+    "update.microsoft.com",
+    "a.windowsupdate.com",
+    "a.delivery.mp.microsoft.com",
+    # People's own servers at home have names under it (Synology's DDNS; in Pro++)
+    "mysynology.net",
 }
 
 
@@ -103,17 +183,36 @@ def pages_url(repo: str) -> str:
     return f"https://{owner.lower()}.github.io/{name}/"
 
 
-def download(url: str):
-    """(HTTP status, body); status 0 if no answer arrived. Three tries unless the server says
-    that there is no such file."""
+def read_all(answer, deadline: float) -> bytes:
+    """The whole body. A server that trickles never runs into the socket's own timeout."""
+    body = bytearray()
+    while chunk := answer.read1(1 << 16):
+        body += chunk
+        if time.monotonic() > deadline:
+            raise TimeoutError("too slow")
+    want = answer.headers.get("Content-Length")
+    if want is not None and int(want) != len(body):
+        raise OSError(f"cut off after {len(body)} of {want} bytes")
+    return bytes(body)
+
+
+def download(url: str, seconds: float):
+    """(HTTP status, body); status 0 if no answer arrived. Up to three tries in `seconds`,
+    one if the server says that there is no such file."""
     status = 0
+    deadline = time.monotonic() + seconds
     for attempt in range(3):
         if attempt:
             time.sleep(5 * attempt)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
         try:
             request = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
-            with urllib.request.urlopen(request, timeout=120) as answer:
-                return answer.status, answer.read()
+            with urllib.request.urlopen(
+                request, timeout=min(TRY_SECONDS, left)
+            ) as answer:
+                return answer.status, read_all(answer, deadline)
         except urllib.error.HTTPError as e:
             status = e.code
             if status in (404, 410):
@@ -155,29 +254,41 @@ def without_covered(domains: set) -> set:
 class Sources:
     """Parsed sources. Each one is downloaded once per run, also if that fails."""
 
-    def __init__(self, web):
+    def __init__(self, web, clock):
         self.web = web
-        self.done = {}
+        self.clock = clock
+        self.done = {}  # URL -> parse_source()'s result, or why there is none
+        self.deadline = None  # of all further downloads together
+
+    def limit(self, seconds: float):
+        self.deadline = self.clock() + seconds
 
     def get(self, url: str):
         if url not in self.done:
-            print(f"  downloading {url} ...", file=sys.stderr)
-            status, body = self.web(url)
-            self.done[url] = (
-                build_blocklist.parse_source(body.decode("utf-8", "ignore"))
-                if status == 200
-                else None
-            )
-            if status != 200:
-                print(f"  HTTP {status}", file=sys.stderr)
-        if self.done[url] is None:
-            raise BuildError(f"cannot download {url}")
+            self.done[url] = self.load(url)
+        if isinstance(self.done[url], str):
+            raise BuildError(self.done[url])
         return self.done[url]
 
+    def load(self, url: str):
+        seconds = MAX_SECONDS
+        if self.deadline is not None:
+            seconds = min(seconds, self.deadline - self.clock())
+        if seconds <= 0:
+            return f"no time left to download {url}"
+        print(f"  downloading {url} ...", file=sys.stderr)
+        status, body = self.web(url, seconds)
+        if status != 200:
+            return f"cannot download {url} (HTTP {status})"
+        parsed = build_blocklist.parse_source(body.decode("utf-8", "ignore"))
+        if len(parsed[0]) < MIN_NAMES[url]:
+            return f"only {len(parsed[0]):,} names in {url}: a broken or moved source"
+        return parsed
 
-def build(want: SiteList, sources: Sources, previous: bytes, now: int) -> bytes:
+
+def build(want: SiteList, sources: Sources, previous: bytes, now: int, any_size: bool):
     """A new list, or `previous` itself if it has the same names. BuildError if it must not
-    be published."""
+    be published. `any_size`: also if it is far smaller or larger than `previous`."""
     domains, allow = set(), set()
     for url in want.sources:
         names, allowed, _ = sources.get(url)
@@ -190,13 +301,19 @@ def build(want: SiteList, sources: Sources, previous: bytes, now: int) -> bytes:
     count = count_of(new)
     if count < MIN_ENTRIES:
         raise BuildError(f"only {count:,} entries")
-    build_blocklist.check_count(count, count_of(previous) if previous else 0)
+    build_blocklist.check_count(
+        count, count_of(previous) if previous and not any_size else 0
+    )
     # Bytes 16-23 are the build time. Count and CRC before it follow from the rest.
     return previous if previous[24:] == new[24:] else new
 
 
 def count_of(data: bytes) -> int:
     return struct.unpack_from("<I", data, 8)[0]
+
+
+def built_at(data: bytes) -> int:
+    return struct.unpack_from("<q", data, 16)[0]
 
 
 def index(files: dict) -> bytes:
@@ -207,7 +324,7 @@ def index(files: dict) -> bytes:
             "file": x.file,
             "count": count_of(files[x.file]),
             "size": len(files[x.file]),
-            "built": struct.unpack_from("<q", files[x.file], 16)[0],
+            "built": built_at(files[x.file]),
         }
         for x in LISTS
         if x.file in files
@@ -215,70 +332,93 @@ def index(files: dict) -> bytes:
     return (json.dumps({"schema": SCHEMA, "lists": lists}, indent=1) + "\n").encode()
 
 
-def make_site(repo: str, rebuild: bool, web, now: int):
-    """({file name: bytes}, anything to deploy?). BuildError: deploy nothing."""
+def make_site(repo: str, rebuild: bool, web, now: int, clock, any_size: bool):
+    """({file name: bytes}, anything to deploy?, ids of stale lists). BuildError: deploy
+    nothing."""
     base = pages_url(repo)
 
-    def published(name):
+    def fetch(name):
         # The query string goes past Pages' 10-minute CDN cache, so that a deploy right
         # after another one carries the newest lists over.
-        return web(f"{base}{name}?t={now}")
+        return web(f"{base}{name}?t={now}", MAX_SECONDS)
 
-    sources = Sources(web)
-    files, changed = {}, False
-    for want in LISTS:
-        status, old = published(want.file)
-        if status == 200 and not valid(old):
+    def published(want):
+        """(HTTP status, the list, or b"" if there is no good one)"""
+        status, data = fetch(want.file)
+        print(f"{want.id}: published {len(data):,} bytes (HTTP {status})")
+        if status == 200 and not valid(data):
             warn(f"{want.id}: the published {want.file} is damaged")
-            old = b""
-        print(f"{want.id}: published {len(old):,} bytes (HTTP {status})")
-        fallback = b""
-        if want is DEFAULT:
-            if not old:
-                if status != 404 and not rebuild:
-                    raise BuildError(
-                        f"cannot read {want.file} from Pages (HTTP {status})"
-                    )
-                fallback = web(
-                    f"https://github.com/{repo}/releases/download/blocklist/blocklist.bin"
-                )[1]
-                fallback = fallback if valid(fallback) else b""
-        elif status not in (200, 404):
-            raise BuildError(
-                f"cannot tell whether Pages has {want.file} (HTTP {status}): a deploy could delete it"
-            )
+            data = b""
+        return status, data
 
-        new = old or fallback
+    sources = Sources(web, clock)
+    files, stale = {}, []
+
+    # The default list, before anything that only the others need.
+    status, old = published(DEFAULT)
+    good = old
+    if not old:
+        if status != 404 and not rebuild:
+            raise BuildError(f"cannot read {DEFAULT.file} from Pages (HTTP {status})")
+        url = f"https://github.com/{repo}/releases/download/blocklist/blocklist.bin"
+        frozen = web(url, MAX_SECONDS)[1]
+        good = frozen if valid(frozen) else b""
+    if rebuild:
+        good = build(DEFAULT, sources, good, now, any_size)
+    if not good:
+        raise BuildError(f"no published {DEFAULT.file} to carry over")
+    files[DEFAULT.file] = good
+    changed = good != old
+
+    extras = [(want, *published(want)) for want in LISTS if want is not DEFAULT]
+    sources.limit(EXTRA_SECONDS)
+    for want, status, old in extras:
+        if status not in (200, 404):
+            raise BuildError(
+                f"cannot tell whether Pages has {want.file} (HTTP {status}): a deploy could "
+                "delete it"
+            )
+        good = old
         if rebuild:
             try:
-                new = build(want, sources, new, now)
+                good = build(want, sources, old, now, any_size)
             except BuildError as e:
-                if want is DEFAULT:
-                    raise
                 warn(f"{want.id}: not updated, {e}")
-        if not new:
-            if want is DEFAULT:
-                raise BuildError(f"no published {want.file} to carry over")
+                if not old or now - built_at(old) >= STALE_DAYS * 86400:
+                    stale.append(want.id)
+        if good:
+            files[want.file] = good
+            changed |= good != old
+        elif status == 200:
+            raise BuildError(
+                f"{want.file} on Pages is damaged and there is no new one: a deploy would "
+                "delete it"
+            )
+        else:
             warn(f"{want.id}: left out, there is no published {want.file}")
-            continue
-        files[want.file] = new
-        changed |= new != old
 
     files["lists.json"] = index(files)
-    status, old = published("lists.json")
+    status, old = fetch("lists.json")
     if status in (200, 404):
         changed |= old != files["lists.json"]
-    return files, changed
+    return files, changed, stale
 
 
-def main(argv, web=download, now=None) -> int:
+def main(argv, web=download, now=None, clock=time.monotonic) -> int:
     rebuild = argv[1:] == ["--rebuild"]
     if len(argv) != 1 and not rebuild:
         print("usage: site_lists.py <folder> [--rebuild]", file=sys.stderr)
         return 2
     repo = os.environ.get("GITHUB_REPOSITORY") or "denzilrdz/esp32-s3-adblock"
     try:
-        files, changed = make_site(repo, rebuild, web, int(now or time.time()))
+        files, changed, stale = make_site(
+            repo,
+            rebuild,
+            web,
+            int(now or time.time()),
+            clock,
+            any_size=os.environ.get("ACCEPT_SIZE_JUMP") == "true",
+        )
     except BuildError as e:
         print(
             f"  !! {e}\n  !! nothing to deploy: the site stays as it is",
@@ -293,7 +433,7 @@ def main(argv, web=download, now=None) -> int:
         changed = True
     print(files["lists.json"].decode() + f"changed={str(changed).lower()}")
     with open(os.environ.get("GITHUB_OUTPUT") or os.devnull, "a") as f:
-        f.write(f"changed={str(changed).lower()}\n")
+        f.write(f"changed={str(changed).lower()}\nstale={' '.join(stale)}\n")
     return 0
 
 

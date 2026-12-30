@@ -1,6 +1,7 @@
 """The three lists of the Pages site (site_lists.py), against a pretend web."""
 
 import contextlib
+import hashlib
 import io
 import json
 import pathlib
@@ -48,9 +49,17 @@ class FakeWeb:
             THREATS: text(names("threat", 50)),
         }
         self.asked = []
+        self.slow = {}  # URL -> seconds until it answers
+        self.clock = 0.0
+        self.cached = {}  # Pages' CDN: what it serves without a query string
 
-    def __call__(self, url):
+    def __call__(self, url, seconds):
         plain = url.split("?")[0]
+        if "?" not in url and url in self.cached:
+            return 200, self.cached[url]
+        self.clock += min(self.slow.get(plain, 0), seconds)
+        if self.slow.get(plain, 0) > seconds:
+            return 0, b""
         self.asked.append(plain)
         page = self.pages.get(plain, 404)
         return (page, b"") if isinstance(page, int) else (200, page)
@@ -70,10 +79,14 @@ class SiteListsTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.tmp = pathlib.Path(folder.name)
-        # The real limit is 50,000 names, slow to make up here.
-        patch = mock.patch.object(site_lists, "MIN_ENTRIES", 50)
-        patch.start()
-        self.addCleanup(patch.stop)
+        # The real limits are slow to make up here.
+        few = {STEVENBLACK: 20, LIGHT: 30, PRO: 40, STRONGER: 20, THREATS: 25}
+        for name, value in (("MIN_ENTRIES", 50), ("MIN_NAMES", few)):
+            patch = mock.patch.object(site_lists, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.accept_jump = ""
+        self.stale = ""
 
     def run_tool(self, rebuild=True, fails=False):
         """(folder, changed, what it printed) of one run."""
@@ -84,6 +97,7 @@ class SiteListsTest(unittest.TestCase):
             "GITHUB_OUTPUT": str(output),
             "GITHUB_REPOSITORY": "",
             "GITHUB_ACTIONS": "1",
+            "ACCEPT_SIZE_JUMP": self.accept_jump,
         }
         said = io.StringIO()
         args = [str(site)] + (["--rebuild"] if rebuild else [])
@@ -92,11 +106,14 @@ class SiteListsTest(unittest.TestCase):
             contextlib.redirect_stderr(said),
             contextlib.redirect_stdout(said),
         ):
-            code = site_lists.main(args, web=self.web, now=self.now)
+            code = site_lists.main(
+                args, web=self.web, now=self.now, clock=lambda: self.web.clock
+            )
         self.assertEqual(code != 0, fails, said.getvalue())
         self.assertEqual(site.exists(), not fails)  # a failed run leaves nothing
-        changed = output.read_text().strip()
-        return site, changed.removeprefix("changed="), said.getvalue()
+        out = dict(x.split("=") for x in output.read_text().splitlines())
+        self.stale = out.get("stale", "")
+        return site, out.get("changed", ""), said.getvalue()
 
     def publish(self):
         site, changed, _ = self.run_tool()
@@ -174,7 +191,8 @@ class SiteListsTest(unittest.TestCase):
         self.web.pages[PRO] = text(names("pro", 80) | bad | fine)
         site, _, said = self.run_tool()
         for name in bad:
-            self.assertIn("::warning::dropped %s:" % name, said)
+            self.assertIn("::warning::dropped %s: it would block " % name, said)
+        self.assertIn("whatsapp.net: it would block g.whatsapp.net,", said)
         self.assertEqual(
             [x["count"] for x in self.index(site)["lists"]], [100, 182, 272]
         )
@@ -185,6 +203,15 @@ class SiteListsTest(unittest.TestCase):
             "signal.org",
             "www.amazon.com",
             "www.paypal.com",
+            "js.stripe.com",
+            "m.media-amazon.com",
+            "accounts.google.com",
+            "login.microsoftonline.com",
+            "appleid.apple.com",
+            "captive.apple.com",
+            "connectivitycheck.gstatic.com",
+            "mysynology.net",
+            "a.pages.dev",
         ):
             for parent in (name, name.split(".", 1)[1]):
                 if "." in parent:
@@ -309,11 +336,140 @@ class SiteListsTest(unittest.TestCase):
         site, changed, _ = self.run_tool()
         self.assertEqual(changed, "true")
         self.assertEqual((site / FILES[1]).read_bytes(), old[FILES[1]])
-        # Boards would refuse it, so it isn't carried over either.
-        site, _, _ = self.run_tool(rebuild=False)
-        self.assertFalse((site / FILES[1]).exists())
+        # Without a new one nothing is deployed: its boards would get a 404.
+        self.run_tool(rebuild=False, fails=True)
+        self.web.pages[PRO] = 503
+        self.run_tool(fails=True)
+
+    def test_a_source_that_became_a_stub_is_refused(self):
+        # HTTP 200 with next to nothing in it. On the first run there is no published list
+        # to compare with.
+        stub = b"# moved\nads.example\n"
+        for source, left in (
+            (STEVENBLACK, None),
+            (LIGHT, None),
+            (PRO, ["light"]),
+            (STRONGER, ["light", "balanced"]),
+            (THREATS, ["light", "balanced"]),
+        ):
+            for published in (False, True):
+                with self.subTest(source=source, published=published):
+                    self.setUp()
+                    old = self.publish() if published else {}
+                    self.web.pages[source] = stub
+                    site, _, said = self.run_tool(fails=left is None)
+                    self.assertIn("only 1 names in " + source, said)
+                    if left is None:
+                        continue
+                    ids = [x["id"] for x in self.index(site)["lists"]]
+                    self.assertEqual(
+                        ids, ["light", "balanced", "strong"] if published else left
+                    )
+                    for f, data in old.items():
+                        self.assertEqual((site / f).read_bytes(), data)
+
+    def test_the_real_minimums(self):
+        # About half of what each source had in Dec 2026.
+        mock.patch.stopall()
+        self.doCleanups()
+        self.assertEqual(site_lists.MIN_ENTRIES, 50_000)
+        now = {
+            STEVENBLACK: 85_525,
+            LIGHT: 101_850,
+            PRO: 242_279,
+            STRONGER: 284_420,
+            THREATS: 130_220,
+        }
+        self.assertEqual(set(site_lists.MIN_NAMES), set(now))
+        for source, count in now.items():
+            self.assertTrue(
+                0.45 * count <= site_lists.MIN_NAMES[source] <= 0.55 * count, source
+            )
+
+    def test_a_real_jump_can_be_accepted_by_hand(self):
+        old = self.publish()
+        self.web.pages[LIGHT] = text(names("light", 1000))
+        self.run_tool(fails=True)
+        self.accept_jump = "false"  # what the workflow passes on normal days
+        self.run_tool(fails=True)
+        self.accept_jump = "true"
+        site, changed, _ = self.run_tool()
+        self.assertEqual(changed, "true")
+        self.assertNotEqual((site / FILES[0]).read_bytes(), old[FILES[0]])
+        self.web.pages[LIGHT] = text(names("light", 2))  # still no stub
+        self.run_tool(fails=True)
+
+    def test_half_to_double_is_the_limit(self):
+        for count, good in ((49, False), (50, True), (200, True), (201, False)):
+            if good:
+                build_blocklist.check_count(count, 100)
+            else:
+                with self.assertRaises(build_blocklist.BuildError):
+                    build_blocklist.check_count(count, 100)
+
+    def test_allow_rules_of_a_source_count(self):
+        self.web.pages[PRO] += b"\n@@||light1.example^\n"
+        site, _, _ = self.run_tool()
         self.assertEqual(
-            [x["id"] for x in self.index(site)["lists"]], ["light", "strong"]
+            [x["count"] for x in self.index(site)["lists"]], [100, 179, 269]
+        )
+
+    def test_slow_extras_leave_the_default_list_its_time(self):
+        self.publish()
+        self.now += 86400
+        self.web.pages[LIGHT] = text(names("light", 61))
+        for source in (PRO, STRONGER, THREATS):
+            self.web.slow[source] = 1e9
+        site, changed, said = self.run_tool()
+        self.assertEqual(changed, "true")
+        self.assertEqual(
+            [x["built"] for x in self.index(site)["lists"]],
+            [self.now, self.now - 86400, self.now - 86400],
+        )
+        self.assertLess(self.web.clock, 5 * 60)
+        # Everything hangs: still far inside the job's 20 minutes.
+        self.web.clock = 0
+        for url in list(self.web.pages) + [LEGACY]:
+            self.web.slow[url] = 1e9
+        self.run_tool(fails=True)
+        for url in (STEVENBLACK, LIGHT, *(PAGES + f for f in FILES)):
+            self.web.slow[url] = site_lists.MAX_SECONDS
+        self.web.clock = 0
+        self.run_tool()
+        self.assertLess(self.web.clock, 17 * 60)
+
+    def test_an_extra_that_fails_for_days_is_reported(self):
+        self.publish()
+        self.web.pages[THREATS] = 503
+        self.now += 2 * 86400
+        self.run_tool()
+        self.assertEqual(self.stale, "")
+        self.now += 2 * 86400
+        self.run_tool()
+        self.assertEqual(self.stale, "strong")
+        # Old but fine: its sources just didn't change.
+        self.web.pages[THREATS] = text(names("threat", 50))
+        self.run_tool()
+        self.assertEqual(self.stale, "")
+
+    def test_an_extra_that_could_never_be_built_is_reported(self):
+        self.web.pages[PRO] = 404
+        self.run_tool()
+        self.assertEqual(self.stale, "balanced strong")
+
+    def test_only_a_404_means_that_a_list_is_not_there(self):
+        self.publish()
+        self.web.pages[PAGES + FILES[1]] = 403
+        self.run_tool(fails=True)
+        self.run_tool(rebuild=False, fails=True)
+
+    def test_the_cdn_cache_is_bypassed(self):
+        self.publish()
+        for f in FILES:
+            self.web.cached[PAGES + f] = encode_v2(names("old", 90), 1)
+        site, _, _ = self.run_tool(rebuild=False)
+        self.assertEqual(
+            [x["count"] for x in self.index(site)["lists"]], [100, 180, 270]
         )
 
     # ---- deploys that don't build lists (release.yml, a manual pages.yml run) ----
@@ -341,7 +497,10 @@ class SiteListsTest(unittest.TestCase):
         self.assertEqual((site / FILES[0]).read_bytes(), self.web.pages[LEGACY])
         self.web.pages[PAGES + FILES[0]] = 503
         self.run_tool(rebuild=False, fails=True)
-        del self.web.pages[PAGES + FILES[0]], self.web.pages[LEGACY]
+        del self.web.pages[PAGES + FILES[0]]
+        self.web.pages[LEGACY] = b"<html>not a list</html>"
+        self.run_tool(rebuild=False, fails=True)
+        del self.web.pages[LEGACY]
         self.run_tool(rebuild=False, fails=True)
 
     # ---- where it is used ----
@@ -368,10 +527,21 @@ class SiteListsTest(unittest.TestCase):
         self.assertIn("run: python3 tools/site_lists.py site\n", pages)
         self.assertIn("run: python3 tools/site_lists.py site\n", release)
         # The licences travel with the lists.
-        self.assertIn(
-            'cp "$root/installer/lists-license.txt"',
-            (ROOT / "tools/build_site.sh").read_text(encoding="utf-8"),
+        script = (ROOT / "tools/build_site.sh").read_text(encoding="utf-8")
+        self.assertIn('cp "$root/installer/lists-license.txt"', script)
+        # The GPL wants its whole text along: byte for byte the FSF's.
+        self.assertIn('cp "$root/installer/gpl-3.0.txt"', script)
+        self.assertEqual(
+            hashlib.sha256((ROOT / "installer/gpl-3.0.txt").read_bytes()).hexdigest(),
+            "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
         )
+        # By hand only: a list that really changed its size. Never through ${{ }} in run:.
+        self.assertIn("ACCEPT_SIZE_JUMP: ${{ inputs.accept-size-jump }}", pages)
+        self.assertIn(
+            "accept-size-jump: ${{ inputs.accept-size-jump || false }}", daily
+        )
+        # A list that stays old turns the run red, after the others were deployed.
+        self.assertIn("needs.blocklist.outputs.stale != ''", pages)
         notice = (ROOT / "installer/lists-license.txt").read_text(encoding="utf-8")
         for source in {s for x in site_lists.LISTS for s in x.sources}:
             self.assertIn(source, notice)
@@ -380,6 +550,9 @@ class SiteListsTest(unittest.TestCase):
             "MIT",
             "Steven Black",
             "Permission is hereby granted",
+            "CC BY-NC-SA 4.0",
+            "someonewhocares.org",
+            "gpl-3.0.txt",
         ):
             self.assertIn(needed, notice)
 
@@ -389,6 +562,7 @@ class DownloadTest(unittest.TestCase):
 
     class Answer(io.BytesIO):
         status = 200
+        headers = {}
 
     def fetch(self, *answers):
         calls = []
@@ -402,7 +576,7 @@ class DownloadTest(unittest.TestCase):
 
         with mock.patch("urllib.request.urlopen", urlopen), mock.patch("time.sleep"):
             with contextlib.redirect_stderr(io.StringIO()):
-                return site_lists.download("https://x.example/a"), len(calls)
+                return site_lists.download("https://x.example/a", 100), len(calls)
 
     @staticmethod
     def http(code):
@@ -420,6 +594,31 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(
             self.fetch(self.http(404)), ((404, b""), 1)
         )  # an answer, not an error
+        self.assertEqual(self.fetch(*[self.http(403)] * 3), ((403, b""), 3))
+
+    def test_a_cut_off_file_is_no_answer(self):
+        with mock.patch.object(self.Answer, "headers", {"Content-Length": "3"}):
+            self.assertEqual(self.fetch(b"ok", b"abc"), ((200, b"abc"), 2))
+
+    def test_the_time_limit_holds_for_a_trickling_server(self):
+        # Every byte in time for the socket's timeout, but no end in sight.
+        clock = [0.0]
+
+        class Trickle(self.Answer):
+            def read1(self, n=-1):
+                clock[0] += 5
+                return b"x"
+
+            read = None
+
+        with (
+            mock.patch("urllib.request.urlopen", lambda *a, **k: Trickle(b"")),
+            mock.patch("time.monotonic", lambda: clock[0]),
+            mock.patch("time.sleep"),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(site_lists.download("https://x.example/a", 100), (0, b""))
+        self.assertLess(clock[0], 120)
 
 
 if __name__ == "__main__":

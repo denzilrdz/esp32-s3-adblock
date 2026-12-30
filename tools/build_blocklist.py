@@ -164,9 +164,11 @@ def is_public_suffix(d: str) -> bool:
     return "." not in d or d in PUBLIC_SUFFIXES
 
 
-def blocks_protected(d: str, more=()) -> bool:
-    """True if listing d would block a protected name (d is it, or a parent of it)."""
-    return any(p == d or p.endswith("." + d) for p in (*PROTECTED, *more))
+def blocks_protected(d: str, more=()) -> str:
+    """The protected name that listing d would block (d is it, or a parent of it), or ""."""
+    return min(
+        (p for p in (*PROTECTED, *more) if p == d or p.endswith("." + d)), default=""
+    )
 
 
 def warn(msg: str) -> None:
@@ -277,13 +279,13 @@ def drop_unsafe(domains, protected=()) -> set:
     """`domains` without those that would block a TLD, a public suffix, a PROTECTED name or
     one of `protected`. A warning for each."""
     suffixes = sorted(d for d in domains if is_public_suffix(d))
-    unsafe = sorted(d for d in domains if blocks_protected(d, protected))
+    unsafe = {
+        d: hit for d in sorted(domains) if (hit := blocks_protected(d, protected))
+    }
     for d in suffixes:
         warn(f"dropped {d}: a TLD or public suffix would block every site under it")
-    for d in unsafe:
-        warn(
-            f"dropped {d}: it would block a protected name (update site, DNS, NTP, hosting)"
-        )
+    for d, hit in unsafe.items():
+        warn(f"dropped {d}: it would block {hit}, which must keep working")
     return domains - set(suffixes) - set(unsafe)
 
 

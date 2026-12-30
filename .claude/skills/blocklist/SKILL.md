@@ -68,12 +68,20 @@ python3 -m unittest discover -s tools -p 'test_*.py'
   - each list has all sources of the one before. Hagezi's tiers aren't supersets: they drop
     names found through a CNAME, which this firmware doesn't check;
   - only the two new ones leave out names a listed parent covers;
-  - all checks above apply per list, plus `KEEP_WORKING` (messaging, shops, payment) and at
-    least 50,000 names. Each source is downloaded once per run;
+  - all checks above apply per list, plus `KEEP_WORKING` (messaging, shops, banks, sign-in,
+    video, updates) and at least 50,000 names. Each source is downloaded once per run;
+  - **a source needs at least `MIN_NAMES`**, about half of what it had in Dec 2026: a moved file
+    often leaves a stub with HTTP 200. If one really shrinks that far, lower its number;
+  - a list that really halves or doubles is refused every day until someone runs Actions →
+    blocklist → Run workflow with `accept-size-jump` (skips that comparison only);
   - a failing extra list keeps its published version with a `::warning::` (left out of
-    `lists.json` if there is none); a failing default, or a Pages outage that hides whether an
-    extra exists, fails the run and nothing is deployed;
-  - a new source needs its licence in `installer/lists-license.txt` (a test checks the URLs).
+    `lists.json` if Pages answers 404). If its version is 3 days old or missing, the job
+    `lists-current` turns the run red after the deploy;
+  - a failing default fails the run and nothing is deployed. So does an extra that Pages has but
+    that can't be carried over (outage, damaged file): its boards would get a 404;
+  - the default list is built first; the sources of the others get 4 minutes together;
+  - a new source needs its licence in `installer/lists-license.txt` (a test checks the URLs) and
+    a number in `MIN_NAMES`. The GPL's full text (`installer/gpl-3.0.txt`) goes on the site too.
 - **Data volume** (Pages: soft limit 100 GB a month; sizes of Dec 2026, one full download per
   board per day): 1,000 boards need 30 GB (Light), 39 GB (Balanced) or 56 GB (Strong) a month.
 - CI rebuilds the lists daily (18:30 UTC = 00:00 IST, 2 h before the boards'

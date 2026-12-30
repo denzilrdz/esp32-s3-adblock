@@ -654,14 +654,16 @@ included). Example: `curl http://s3adblock.local/api/health`.
 Three lists are rebuilt every day. To use another one, set its address as the list URL under
 _Blocklist & rules_:
 
-| List     | Address: `https://denzilrdz.github.io/esp32-s3-adblock/…` | Names (Dec 2026) | Made from                                      | What may stop working                                                                              |
-| -------- | --------------------------------------------------------- | ---------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Light    | `blocklist.bin` (default)                                 | 181,000          | StevenBlack + Hagezi Light                     | Rarely anything. Some ad and "deal" links don't open                                               |
-| Balanced | `blocklist-balanced.bin`                                  | 261,000          | Light + Hagezi Pro                             | Now and then a site or a link. Also stops more tracking, crash reports of apps and fake shops      |
-| Strong   | `blocklist-strong.bin`                                    | 398,000          | Balanced + Hagezi Pro++ + Hagezi's threat list | More often a site, a link in a newsletter or part of an app, so you'll need an allow rule at times |
+| List     | Address: `https://denzilrdz.github.io/esp32-s3-adblock/…` | Names (Dec 2026) | Made from                                      | What may stop working                                                                                                 |
+| -------- | --------------------------------------------------------- | ---------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Light    | `blocklist.bin` (default)                                 | 181,000          | StevenBlack + Hagezi Light                     | Rarely anything. Some ad and "deal" links don't open                                                                  |
+| Balanced | `blocklist-balanced.bin`                                  | 261,000          | Light + Hagezi Pro                             | Now and then a site or a link. Also stops more tracking, crash reports of apps and fake shops                         |
+| Strong   | `blocklist-strong.bin`                                    | 398,000          | Balanced + Hagezi Pro++ + Hagezi's threat list | More often a site, a link in a newsletter, part of an app or a shop's checkout, so you'll need an allow rule at times |
 
 The big messaging, shopping and payment sites themselves are kept off all three lists.
-If something breaks, allow that name, or go back one step. Hagezi's strictest list (Ultimate)
+Strong also blocks services that check visitors and payments for fraud or bots
+(`forter.com`, `signifyd.com`, `riskified.com`, `js.datadome.co`): if a checkout or login page
+hangs, allow those first. If something breaks, allow that name, or go back one step. Hagezi's strictest list (Ultimate)
 isn't used, because it limits parts of WhatsApp, Messenger and Facebook. For scripts:
 `lists.json` at the same address has the count, size and build time of each list.
 
@@ -863,7 +865,8 @@ checks.
   "answer 0.0.0.0 on an ESP32" idea (ideas only; no code used).
 - Blocklists: [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) and
   [Hagezi DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0). The published
-  lists are made from them and carry [their licences](installer/lists-license.txt).
+  lists are made from them and carry [their licences](installer/lists-license.txt);
+  some parts of StevenBlack's list are for non-commercial use only.
 - [ESP Web Tools](https://github.com/esphome/esp-web-tools) for the browser installer.
 
 ## License
