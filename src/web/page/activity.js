@@ -48,7 +48,7 @@ function logRow(r, home) {
       nm(r.n),
       h(
         "span",
-        { class: "sub" },
+        { class: "sub brk" },
         [inline && l, who, r.x > 1 && (inline ? r.x + "×" : r.x + " times")].filter(Boolean).join(", "),
       ),
     ),
@@ -245,7 +245,13 @@ function why(w) {
       "dl",
       { class: "fx tn" },
       [
-        ["Asked by", g.ip ? label(g.ip) : "not stored"],
+        // The log has the address; who has it now need not be who asked.
+        [
+          "Asked by",
+          g.ip
+            ? g.ip + (label(g.ip) === g.ip ? "" : `, ${client(g.ip).name} has this address now`)
+            : "not stored",
+        ],
         ["Last asked", ago(g.t)],
         ["Times asked", f(g.x)],
         ["Answer took", took(g.ms)],

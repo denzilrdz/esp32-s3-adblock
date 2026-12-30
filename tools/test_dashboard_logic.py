@@ -380,6 +380,20 @@ class DashboardLogicTest(unittest.TestCase):
         assert.equal(label('192.168.1.99'), '192.168.1.99'); assert.equal(label(''), 'unknown device');
         """)
 
+    def test_a_name_that_could_mean_another_device_has_its_address_with_it(self):
+        self.run_page(r"""
+        const c = (ip, name, mac = '') => ({ip, mac, name, type: '', blocked: 0, allowed: 1, banned: false, seen: true, key: 'ip'}), ip = '192.168.1.20';
+        for (const [all, want] of [
+          [[c(ip, 'TV')], 'TV'], [[c(ip, 'TV'), c('192.168.1.21', 'Radio')], 'TV'], [[c(ip, ''), c('192.168.1.21', '')], ip],
+          [[c(ip, 'TV'), c('192.168.1.21', 'tv')], 'TV (' + ip + ')'], [[c(ip, 'TV'), c('', 'TV', 'aa:bb:cc:dd:ee:01')], 'TV (' + ip + ')'],
+          [[c(ip, '192.168.1.31')], '192.168.1.31 (' + ip + ')'], [[c(ip, 'x 10.0.0.1')], 'x 10.0.0.1 (' + ip + ')'], [[c(ip, 'AA:bb:cc:dd:ee:01')], 'AA:bb:cc:dd:ee:01 (' + ip + ')'],
+          [[c(ip, 'Pixel 9.1')], 'Pixel 9.1'],
+        ]) { at('home'); S.clients = all; assert.equal(label(ip), want) }
+        // The log keeps addresses: a line from before may be another device's.
+        for (const [all, want] of [[[c(ip, 'TV')], /Asked by192\.168\.1\.20, TV has this address now/], [[c(ip, '')], /Asked by192\.168\.1\.20Last/], [[], /Asked by192\.168\.1\.20Last/]]) {
+          at('activity'); S.clients = all; assert.match(text(why({id: 'x', r: {n: 'x.example', ip, o: 'b', t: NOW, x: 1, ms: 1}, data: null})), want) }
+        """)
+
     def test_naming_a_device(self):
         self.run_page(r"""
         const mac = '3a:bb:cc:dd:ee:01', c = {ip: '192.168.1.20', mac, blocked: 0, allowed: 5, banned: false, seen: true, key: 'mac', name: '', type: ''};
