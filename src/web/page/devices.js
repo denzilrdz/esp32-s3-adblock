@@ -15,7 +15,7 @@ const KINDS = [
 // A row acts on the device it shows, by hardware address if the blocker goes by it.
 const target = ({ ip, mac }) => {
   const c = client(ip);
-  return mac && (!c || c.key === "mac" || !c.ip) ? { mac } : { ip };
+  return mac && (!c || c.key === "mac") ? { mac } : { ip };
 };
 // Its numbers and the list of devices are two answers. If an address went to another device between
 // them, nothing is sent: both are read again, and the row shows who has it now.
@@ -49,7 +49,7 @@ async function pauseDevice(d, on) {
   await fresh("full");
 }
 const askPause = (d) => (e) =>
-  d.off || !isMe(d.ip)
+  d.off || !(isMe(d.ip) || (d.mac && d.mac === macOf(client(me()))))
     ? busy(e.currentTarget, "", () => pauseDevice(d, !d.off))
     : ask(
         "Pause your own device?",

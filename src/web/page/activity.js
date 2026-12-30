@@ -166,11 +166,20 @@ function whyActs(w) {
         ]),
       );
     }
-    case "ban":
+    case "ban": {
+      // The device that is named here, by the list the page has now.
+      const d = { ip: r.ip, mac: macOf(client(r.ip)) };
       return main(
         "Resume " + label(r.ip),
-        then("Resuming", () => pauseDevice({ ip: r.ip, mac: macOf(client(r.ip)) }, false)),
+        // Both answers may be old, and another device may have the address meanwhile: pauseDevice() compares
+        // the one named with a new list.
+        then("Resuming", async () => {
+          await fresh("live");
+          await askWhy(w);
+          if (w.data && w.data.by === "ban") await pauseDevice(d, false);
+        }),
       );
+    }
     case "paused":
       return main(
         "Turn blocking on",

@@ -160,7 +160,7 @@ class DashboardLogicTest(unittest.TestCase):
         await one({by: 'paused', outcome: 'forwarded'}, 'Turn blocking on', [['/api/blocking/resume', undefined]]);
         reply = () => [200, 'unbanned'];
         at('activity'); reply = () => [200, 'unbanned']; const w = {id: 'x', r: {n, ip, o: 'p'}, data: {by: 'ban', outcome: 'banned'}};
-        await press(whyActs(w), 'Resume ' + ip); assert.deepEqual(SENT, [['/api/clients/ban', {ip}]]);
+        GET['/api/why'] = () => ({by: 'ban', outcome: 'banned'}); await press(whyActs(w), 'Resume ' + ip); assert.deepEqual(SENT, [['/api/clients/ban', {ip}]]);
         // The blocker says that something else still decides.
         at('activity'); reply = () => [200, `rule set, but the DNS rewrite x still answers ${n}`]; quiet();
         const v = {id: 'x', r: {n, ip, o: 'b'}, data: {by: 'blocklist', outcome: 'blocked'}};
@@ -314,6 +314,31 @@ class DashboardLogicTest(unittest.TestCase):
         assert.deepEqual(counts(rows([c], [{ip: '', mac: m1, n: 30, b: 3}, {ip: '', mac: m1, n: 5, b: 1}])), [m1 + '35 lookups, 4 blocked']);
         // Also when only the numbers know it.
         assert.deepEqual(counts(rows([], [{ip: '', mac: m1, n: 30, b: 3}])), [m1 + '30 lookups, 3 blocked']);
+        """)
+
+    def test_resuming_from_a_lookup_means_the_device_it_names(self):
+        self.run_page(r"""
+        const ip = '192.168.1.20', A = 'aa:bb:cc:dd:ee:0a', B2 = 'aa:bb:cc:dd:ee:0b', c = {ip, mac: A, blocked: 0, allowed: 9, banned: true, seen: true, key: 'mac', name: 'Anna', type: ''};
+        const resume = async (now, by) => {
+          at('activity'); quiet(); S.clients = [c]; const w = WY = {id: 'a', r: {n: 'x.example', ip, o: 'b', t: NOW}, data: {outcome: 'banned', by: 'ban'}};
+          GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: now}); GET['/api/why'] = () => ({name: 'x.example', outcome: by === 'ban' ? 'banned' : 'allowed', by});
+          reply = () => [200, 'unbanned']; const p = whyActs(w); await press(p, 'Resume Anna'); return SENT.map(x => x[1]);
+        };
+        assert.deepEqual(await resume([c], 'ban'), [{mac: A}]);
+        // The address belongs to someone else now, who is paused too, and so is Anna's device elsewhere: neither is touched.
+        const other = {...c, mac: B2, name: 'Ben'};
+        for (const now of [[other], [other, {...c, ip: '192.168.1.21'}]]) { assert.deepEqual(await resume(now, 'ban'), []); assert.match(said(), /Another device may have this address now/) }
+        // Resumed elsewhere meanwhile.
+        assert.deepEqual(await resume([{...c, banned: false}], 'none'), []);
+        """)
+
+    def test_pausing_your_own_device_asks_at_its_other_address_too(self):
+        self.run_page(r"""
+        const mac = 'aa:bb:cc:dd:ee:01', c = {mac, blocked: 0, allowed: 9, banned: false, seen: true, key: 'mac', name: '', type: ''};
+        for (const [m, asks] of [[mac, true], ['aa:bb:cc:dd:ee:02', false], ['', false]]) {
+          at('devices'); HI.you = '192.168.1.31'; S.clients = [{...c, ip: HI.you, mac: m && mac}, {...c, ip: '192.168.1.20', mac: m}]; if (dialog()) dialog().close();
+          reply = () => [200, 'banned']; await askPause({ip: '192.168.1.20', mac: m, off: false})({currentTarget: h('button', {}, 'x')}); assert.equal(!!dialog(), asks, m); assert.equal(SENT.length, asks ? 0 : 1);
+        }
         """)
 
     def test_a_pause_for_a_shared_hardware_address(self):
