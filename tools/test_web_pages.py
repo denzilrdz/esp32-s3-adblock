@@ -856,6 +856,22 @@ class DashboardServerTest(unittest.TestCase):
         manager = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
         self.assertIn("updater_.setWritePacing(", manager)
 
+    def test_firmware_upload_checks_the_file_before_writing(self):
+        # Update only knows the first byte, which a factory image has too.
+        body = self.src[self.src.index("void Dashboard::handleFirmwareUpload()") :]
+        body = body[: body.index("\n}\n")]
+        write = body[body.index("UPLOAD_FILE_WRITE") :]
+        self.assertLess(
+            write.index("firmwareHead_.feed("), write.index("Update.write(")
+        )
+        end = write[write.index("UPLOAD_FILE_END") :]
+        for refused in ("if (firmwareFault_) return;", "wrongFirmwareFile();"):
+            self.assertLess(write.index(refused), write.index("Update.write("))
+            self.assertLess(end.index(refused), end.index("Update.end("))
+        done = self.src[self.src.index("void Dashboard::handleFirmwareUploadDone()") :]
+        done = done[: done.index("\n}\n")]
+        self.assertLess(done.index("firmwareFault_"), done.index("saveAndRestart("))
+
     def test_every_upload_has_a_total_time_limit(self):
         # WebServer only limits the gap between bytes, and calls the upload function every
         # 1.4 KB, so a trickling client could hold the web task (and the update lock) for hours.

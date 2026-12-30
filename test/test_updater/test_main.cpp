@@ -4,6 +4,7 @@
 #include <unity.h>
 
 #include <cstdio>
+#include <cstring>
 
 #include <functional>
 #include <string>
@@ -15,6 +16,7 @@
 #include "fakes/fake_http_client.h"
 #include "fakes/mem_file_system.h"
 #include "fakes/mem_kv_store.h"
+#include "update/firmware_file.h"
 #include "update/updater.h"
 
 using testbl::Bytes;
@@ -788,8 +790,63 @@ static void test_update_status_codes_and_stored_results() {
   TEST_ASSERT_FALSE(update::updateStatusFromResult("", x));
 }
 
+// The first 40 bytes of files that tools/make_factory.sh and the build made (v0.10.0+, ESP32-S3).
+static const uint8_t kAppHead[40] = {0xE9, 0x06, 0x02, 0x4F, 0x80, 0x5D, 0x37, 0x40, 0xEE, 0x00,
+                                     0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x00,
+                                     0x00, 0x00, 0x00, 0x01, 0x20, 0x00, 0x11, 0x3C, 0xAC, 0x8C,
+                                     0x05, 0x00, 0x32, 0x54, 0xCD, 0xAB, 0x00, 0x00, 0x00, 0x00};
+static const uint8_t kFactoryHead[40] = {0xE9, 0x03, 0x02, 0x4F, 0xB8, 0x88, 0x3C, 0x40, 0xEE, 0x00,
+                                         0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x00,
+                                         0x00, 0x00, 0x00, 0x01, 0x20, 0x28, 0xCE, 0x3F, 0xCC, 0x10,
+                                         0x00, 0x00, 0x50, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
+
+static int kindOf(const uint8_t* data, size_t len, size_t piece) {
+  update::FirmwareHead h;
+  for (size_t i = 0; i < len; i += piece) h.feed(data + i, len - i < piece ? len - i : piece);
+  return static_cast<int>(h.kind());
+}
+
+static void test_firmware_and_factory_files_are_told_apart() {
+  const int kFirmware = static_cast<int>(update::FileKind::kFirmware);
+  const int kFactory = static_cast<int>(update::FileKind::kFactory);
+  // In one block or in pieces of any size: the verdict is the same.
+  for (size_t piece = 1; piece <= 40; piece++) {
+    TEST_ASSERT_EQUAL(kFirmware, kindOf(kAppHead, 40, piece));
+    TEST_ASSERT_EQUAL(kFactory, kindOf(kFactoryHead, 40, piece));
+  }
+  // A piece is judged before it is written, also the one that completes the head.
+  update::FirmwareHead h;
+  TEST_ASSERT_TRUE(h.feed(kFactoryHead, 35) == update::FileKind::kUnknown);
+  TEST_ASSERT_TRUE(h.feed(kFactoryHead + 35, 1) == update::FileKind::kFactory);
+  TEST_ASSERT_TRUE(h.feed(kAppHead, 40) == update::FileKind::kFactory);  // it stays that
+}
+
+static void test_a_file_that_is_too_short_or_no_image_is_no_firmware() {
+  const int kUnknown = static_cast<int>(update::FileKind::kUnknown);
+  const int kOther = static_cast<int>(update::FileKind::kOther);
+  TEST_ASSERT_EQUAL(kUnknown, kindOf(kAppHead, 0, 1));
+  TEST_ASSERT_EQUAL(kUnknown, kindOf(kAppHead, 35, 35));
+  uint8_t f[40];
+  memcpy(f, kAppHead, sizeof(f));
+  f[12] = 5;  // ESP32-C3
+  TEST_ASSERT_EQUAL(kOther, kindOf(f, 40, 40));
+  memcpy(f, kAppHead, sizeof(f));
+  f[0] = 'B';
+  TEST_ASSERT_EQUAL(kOther, kindOf(f, 40, 40));
+}
+
+static void test_the_owner_is_told_which_file_to_choose() {
+  const std::string factory = update::notFirmwareText(update::FileKind::kFactory);
+  TEST_ASSERT_EQUAL(0, factory.find("This is the file for a new board. Choose firmware-esp32s3-"));
+  for (const auto k : {update::FileKind::kOther, update::FileKind::kUnknown})
+    TEST_ASSERT_EQUAL(0, std::string(update::notFirmwareText(k)).find("This file isn't an update"));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_firmware_and_factory_files_are_told_apart);
+  RUN_TEST(test_a_file_that_is_too_short_or_no_image_is_no_firmware);
+  RUN_TEST(test_the_owner_is_told_which_file_to_choose);
   RUN_TEST(test_successful_update_swaps_file_installs_and_stores_etag);
   RUN_TEST(test_download_rests_between_flash_writes);
   RUN_TEST(test_reports_how_long_checking_and_loading_took);

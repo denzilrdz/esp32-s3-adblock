@@ -1208,6 +1208,27 @@ void Dashboard::handleStorageReset() {
   saveAndRestart("Empty storage (dashboard)");
 }
 
+void Dashboard::wrongFirmwareFile() {
+  Update.abort();
+  firmwareFault_ = update::notFirmwareText(firmwareHead_.kind());
+  firmwareStatus_ = 400;
+  ctx_.log->log(LogLevel::kWarn, "ota", "firmware upload refused: not an update for this board");
+}
+
+void Dashboard::firmwareFailed() {
+  const uint8_t e = Update.getError();
+  ctx_.log->log(LogLevel::kWarn, "ota", "firmware upload failed: %s", Update.errorString());
+  if (e == UPDATE_ERROR_MAGIC_BYTE || e == UPDATE_ERROR_SPACE || e == UPDATE_ERROR_SIZE) {
+    wrongFirmwareFile();
+  } else if (e == UPDATE_ERROR_READ || e == UPDATE_ERROR_ACTIVATE) {  // its checksum is wrong
+    firmwareFault_ = "The file didn't arrive completely, or it is damaged. Nothing changed; try again.";
+    firmwareStatus_ = 400;
+  } else {
+    firmwareFault_ = "Couldn't write the update. Your current version keeps running.";
+    firmwareStatus_ = 507;
+  }
+}
+
 void Dashboard::handleFirmwareUpload() {
   HTTPUpload& u = ctx_.server->upload();
   if (u.status == UPLOAD_FILE_START) {
@@ -1219,7 +1240,9 @@ void Dashboard::handleFirmwareUpload() {
     }
     uploadLimit_.start(ctx_.server->client().fd());
     ctx_.log->log(LogLevel::kInfo, "ota", "firmware upload: %s", u.filename.c_str());
-    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
+    firmwareFault_ = nullptr;
+    firmwareHead_ = update::FirmwareHead{};
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) firmwareFailed();
   } else if (!uploadAuthorized_) {
     return;
   } else if (u.status == UPLOAD_FILE_WRITE) {
@@ -1232,17 +1255,28 @@ void Dashboard::handleFirmwareUpload() {
     // 1.3 MB image over a weak link took longer than the 5 s task watchdog and panicked
     // the web task mid-upload (found on hardware, 2026-10-15).
     uploadProgress();
-    if (pacedWrite([&] { return Update.write(u.buf, u.currentSize); }) != u.currentSize)
-      Update.printError(Serial);
+    if (firmwareFault_) return;  // the rest of the file is only read
+    // Judged before it is written; Update keeps the first 4 KB in RAM.
+    const update::FileKind kind = firmwareHead_.feed(u.buf, u.currentSize);
+    if (kind != update::FileKind::kFirmware && kind != update::FileKind::kUnknown) {
+      wrongFirmwareFile();
+      return;
+    }
+    if (pacedWrite([&] { return Update.write(u.buf, u.currentSize); }) != u.currentSize) firmwareFailed();
   } else if (u.status == UPLOAD_FILE_END) {
     uploadProgress();  // end() hashes and verifies the image before activating it
+    if (firmwareFault_) return;
+    if (firmwareHead_.kind() != update::FileKind::kFirmware) {  // too short to tell, or empty
+      wrongFirmwareFile();
+      return;
+    }
     uploadLimit_.pause();
     const bool ok = Update.end(true);
     uploadLimit_.resume();
     if (ok)
       ctx_.log->log(LogLevel::kInfo, "ota", "firmware %u bytes OK", u.totalSize);
     else
-      Update.printError(Serial);
+      firmwareFailed();
   } else if (u.status == UPLOAD_FILE_ABORTED) {
     Update.abort();
     uploadTimedOut();
@@ -1252,12 +1286,13 @@ void Dashboard::handleFirmwareUpload() {
 
 void Dashboard::handleFirmwareUploadDone() {
   if (!uploadDoneAllowed()) return;
-  const bool ok = !Update.hasError() && Update.isFinished();
-  sendText(ok ? 200 : 500,
-           ok ? "firmware accepted; rebooting (rolls back if unhealthy)" : "firmware update failed");
-  if (ok) {
-    saveAndRestart("firmware update (dashboard)");
+  if (!firmwareFault_ && (Update.hasError() || !Update.isFinished())) firmwareFailed();
+  if (firmwareFault_) {
+    sendText(firmwareStatus_, firmwareFault_);
+    return;
   }
+  sendText(200, "firmware accepted; rebooting (rolls back if unhealthy)");
+  saveAndRestart("firmware update (dashboard)");
 }
 
 // ---- settings file (config/backup.h) ----------------------------------------------

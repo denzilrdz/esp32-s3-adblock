@@ -1787,6 +1787,10 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     The browser can't hash the file on a plain-HTTP page (WebCrypto needs a secure
     context); the device rejects a corrupted image when it verifies the image hash
     before switching slots. Trust is the same as the web installer: GitHub + TLS.
+  - **What an upload is checked for:** before the first byte is written, the image magic, the chip and the
+    app descriptor (`update::FirmwareHead`): a factory image starts with the bootloader, which has the
+    same magic, and Arduino's `Update` checks nothing else. At the end the image hash. The answer says which
+    it was: 400 for the wrong or a damaged file, 507 if flash couldn't be written.
   - **Skipping versions:** the check always offers the latest release, so releases
     must be installable from any older version over the air. `update.json` carries
     `minUpdateFrom` (from `installer/min-update-from`: oldest version allowed to
