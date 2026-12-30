@@ -158,6 +158,7 @@
       paused: false,
       logReset: 1,
       logFrom: 0,
+      listsFrom: now - (3 * 1440 + 7 * 60 + 42) * MIN, // when names and devices were last forgotten
       cacheEntries: 0,
       testUntil: 0,
       rules: {
@@ -244,6 +245,7 @@
   if (st && st.cfg && !st.cfg.qlog) st.cfg.qlog = "full";
   if (st && !st.allowUntil) st.allowUntil = [];
   if (st && !st.logReset) Object.assign(st, { logReset: 1, logFrom: 0 });
+  if (st && !st.listsFrom) st.listsFrom = st.boot;
   if (!st || !st.n) {
     const now = Date.now();
     st = fresh(now);
@@ -329,6 +331,7 @@
     log = [];
     logSeq = st.logFrom = f(st.n.q);
     st.logReset++;
+    st.listsFrom = Date.now();
   }
   fillLog(Date.now());
   const LEVELS = ["full", "anon", "off"];
@@ -373,6 +376,69 @@
         .reverse()
         .map(({ at, ...r }) => ({ ...r, ageMs: Math.max(0, f(now - at)) })),
       more: hits.length > limit,
+    });
+  }
+
+  // ---- counters behind the charts ---------------------------------------------------
+  // The totals come from the traffic model itself, so they fit the live numbers. They
+  // survive a restart, like on the board; names and devices don't.
+  function lookups(from, to) {
+    let n = 0,
+      b = 0;
+    for (let t = from; t < to; t += 2 * MIN) {
+      const at = Math.min(t + MIN, (t + to) / 2),
+        q = (rate(at) * Math.min(2 * MIN, to - t)) / MIN;
+      n += q;
+      b += q * blockShare(at);
+    }
+    return { n, b };
+  }
+  function historyAnswer(now) {
+    const hours = [],
+      sec = (t) => f(t / 1000),
+      start = new Date(now).setMinutes(0, 0, 0),
+      midnight = new Date(now).setHours(0, 0, 0, 0);
+    for (let i = 191; i >= 0; i--) {
+      const h = start - i * 60 * MIN,
+        { n, b } = lookups(h, Math.min(now, h + 60 * MIN)),
+        rest = n - b,
+        m = f(rest * 0.58),
+        fwd = f(rest * 0.387);
+      hours.push([sec(h), f(n), f(b), m, fwd, f(b * 0.2), f(m * 0.3), f(fwd * (23 + 9 * hash(h / MIN)))]);
+    }
+    const names = st.cfg.qlog !== "off",
+      devicesOn = st.cfg.qlog === "full",
+      since = Math.max(midnight, st.listsFrom),
+      day = lookups(since, now),
+      live = st.clients.filter((c) => !c.banned),
+      share = (of) => live.reduce((s, c) => s + of(c), 0),
+      allowed = (c) => c.w * (1 - c.br),
+      blocked = (c) => c.w * c.br;
+    const devices = live
+      .map((c) => {
+        const b = f((day.b * blocked(c)) / share(blocked));
+        return { ip: c.ip, mac: c.mac, n: b + f(((day.n - day.b) * allowed(c)) / share(allowed)), b };
+      })
+      .filter((d) => d.n);
+    // A few names cause most of it.
+    const listed = NAMES.filter((x) => x[1]).map((x) => x[0]),
+      weight = (i) => 1 / (i + 1.5),
+      sum = listed.reduce((s, _, i) => s + weight(i), 0),
+      asker = (i) => live[f(hash(i + 0.4) * live.length)].ip;
+    const top = listed
+      .map((d, i) => ({ d, n: f((0.7 * day.b * weight(i)) / sum), ip: devicesOn ? asker(i) : "" }))
+      .filter((x) => x.n);
+    return json({
+      now: sec(now),
+      you: "192.168.1.23",
+      hours,
+      today: {
+        since: sec(since),
+        names,
+        devicesOn,
+        devices: devicesOn ? devices.sort((a, b) => b.n - a.n) : [],
+        top: names ? top.slice(0, 10) : [],
+      },
     });
   }
 
@@ -643,6 +709,7 @@
         });
       }
       if (path === "/api/log") return logAnswer(now, params);
+      if (path === "/api/history") return historyAnswer(now);
       if (path === "/api/why") {
         const client = params.get("client");
         if (client !== null && !lanIp(client))
@@ -847,9 +914,11 @@
         }
         const renamed = next.hostname !== st.cfg.hostname;
         const upChanged = ["up_pri", "up_sec", "up_doh", "up_plain"].some((k) => next[k] !== st.cfg[k]);
-        const stricter = LEVELS.indexOf(next.qlog) > LEVELS.indexOf(st.cfg.qlog);
+        const stricter = LEVELS.indexOf(next.qlog) > LEVELS.indexOf(st.cfg.qlog),
+          looser = LEVELS.indexOf(next.qlog) < LEVELS.indexOf(st.cfg.qlog);
         st.cfg = next;
         if (stricter) eraseLog();
+        else if (looser) st.listsFrom = now;
         if (renamed) {
           restart("hostname changed (dashboard)", now);
           msg = "saved; restarting to apply hostname";
@@ -871,6 +940,7 @@
                 if (k in st.cfg && k !== "hostname" && !k.startsWith("ip_")) st.cfg[k] = j.config[k];
             if (!LEVELS.includes(st.cfg.qlog)) st.cfg.qlog = LEVELS[old];
             if (LEVELS.indexOf(st.cfg.qlog) > old) eraseLog();
+            else if (LEVELS.indexOf(st.cfg.qlog) < old) st.listsFrom = now;
             if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow))
               st.rules = { block: j.rules.block, allow: j.rules.allow };
             if (Array.isArray(j.rewrites))

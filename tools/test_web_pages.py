@@ -1618,11 +1618,22 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
     lb.records.every(r => r.outcome === 'blocked' && r.name.includes('doubleclick'));
   out.logSince = (await get('/api/log?since=' + l0.newest)).records.length < 10;
   out.logBad = [await get('/api/log?limit=0'), await get('/api/log?client=x'), await get('/api/log?nope=1')];
+  const h0 = await get('/api/history');
+  const keys = o => Object.keys(o).sort().join();
+  out.histKeys = [keys(h0), keys(h0.today), keys(h0.today.devices[0] || {})];
+  out.histHours = h0.hours.length === 192 && h0.hours.every((h, i, a) => h.length === 8 && h.every(Number.isInteger)
+    && (!i || h[0] === a[i - 1][0] + 3600) && h[1] >= h[2] + h[3] + h[4]);
+  out.histNow = h0.now >= h0.hours[191][0] && h0.now < h0.hours[191][0] + 3600 && h0.today.since <= h0.now;
+  out.histSorted = [h0.today.devices, h0.today.top].every(l => l.length <= 32 && l.every((x, i) => !i || x.n <= l[i - 1].n));
   await post('/api/config', {qlog: 'anon'});
+  const ha = (await get('/api/history')).today;
+  out.histAnon = ha.names && !ha.devicesOn && !ha.devices.length && ha.top.every(t => t.ip === '') && ha.since >= h0.now;
   const la = await get('/api/log');
   out.logAnon = la.level === 'anon' && la.reset !== l0.reset && la.records.every(r => r.client === '');
   await post('/api/config', {qlog: 'off'});
   const lo = await get('/api/log');
+  const ho = await get('/api/history');
+  out.histOff = !ho.today.names && !ho.today.top.length && !ho.today.devices.length && ho.hours.length === 192;
   out.logOff = lo.level === 'off' && lo.records.length === 0;
   out.logBadLevel = (await post('/api/config', {qlog: 'some'}))[0];
   await post('/api/config', {qlog: 'full'});
@@ -1637,6 +1648,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.loggedOutLive = await get('/api/stats?view=live');
   out.loggedOutSettings = await get('/api/stats/settings');
   out.loggedOutLog = await get('/api/log');
+  out.loggedOutHistory = await get('/api/history');
   out.login = (await post('/api/login', {user: 'me', pass: 'anything'}))[0];
   out.back = typeof (await get('/api/stats')) === 'object';
   console.log(JSON.stringify(out));
@@ -1758,6 +1770,12 @@ class DemoSiteTest(unittest.TestCase):
             self.assertTrue(res["log" + k], "log" + k)
         self.assertEqual(res["logBad"], [400, 400, 400])
         self.assertEqual(res["logBadLevel"], 400)
+        self.assertEqual(res["histKeys"][0], "hours,now,today,you")
+        self.assertEqual(res["histKeys"][1], "devices,devicesOn,names,since,top")
+        self.assertIn(res["histKeys"][2], ("b,ip,mac,n", ""))  # "": just after midnight
+        for k in ("Hours", "Now", "Sorted", "Anon", "Off"):
+            self.assertTrue(res["hist" + k], "hist" + k)
+        self.assertEqual(res["loggedOutHistory"], 401)
         self.assertEqual(res["loggedOutLog"], 401)
         self.assertEqual(res["firmware"], 400)  # never pretends to flash
         self.assertTrue(res["rebootReset"])
