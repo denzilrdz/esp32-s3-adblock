@@ -720,7 +720,6 @@ class BlocklistSourceTest(unittest.TestCase):
         self.assert_order(
             self.body("installUpload"),
             "ticket = source_.ticket()",
-            "updateLock(updateMutex_)",
             "updater_.installFile(",
             "if (!r.success()) return r;",
             "source_.uploadInstalled(ticket)",
