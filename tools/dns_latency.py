@@ -1,19 +1,24 @@
 """DNS latency and memory of the board, to compare two builds (stdlib only, no login).
 
-usage: python3 tools/dns_latency.py <board-ip> [out.json]
+usage: python3 tools/dns_latency.py <board-ip> [new-file.json]
 
-Asks one name after the other: blocked, from the cache, and forwarded ones. ~20 s, no load to
-speak of (that is tools/dns_load.py). Run it a few times per build, in turns: Wi-Fi alone can
-double the median between two runs. "blocks" says whether doubleclick.net was blocked at all.
+Asks one name after the other, at most 50 a second for ~20 s: a blocked one, one from the
+cache, and forwarded ones. These have a random first label, so that the board can't know them:
+most answers are NXDOMAIN. The ~600 lookups count in the board's charts and query log. Run it a
+few times per build, in turns: Wi-Fi alone can double the median between two runs. "blocks" says
+whether doubleclick.net was blocked at all. An existing file is never overwritten.
 """
 
 import json
+import os
+import secrets
 import socket
 import statistics
 import struct
 import sys
 import time
-import urllib.request
+
+from board_update import health
 
 BLOCKED, CACHED = "doubleclick.net", "example.com"
 FORWARDED = """wikipedia.org python.org debian.org kernel.org mozilla.org archlinux.org
@@ -21,6 +26,7 @@ nginx.org sqlite.org gnu.org ietf.org w3.org rust-lang.org golang.org lwn.net
 openbsd.org""".split()
 HEALTH = ("version", "build", "heapFree", "heapBlock", "heapMin", "psramFree")
 HEALTH += ("crashCount", "issues")
+GIVE_UP = 5  # lost in a row
 
 
 class Asker:
@@ -62,31 +68,56 @@ def summary(results):
     return out
 
 
-def measure(asker, repeat=300):
-    asker.ask(CACHED)  # fills the cache
-    blocked = [asker.ask(BLOCKED) for _ in range(repeat)]
+def measure(asker, repeat=300, pause_s=0.02):
+    lost = 0  # in a row
+
+    def ask_all(names):
+        nonlocal lost
+        results = []
+        for name in names:
+            if lost >= GIVE_UP:
+                break
+            results.append(asker.ask(name))
+            lost = 0 if results[-1] else lost + 1
+            time.sleep(pause_s)
+        return results
+
+    ask_all([CACHED])  # fills the cache
+    blocked = ask_all([BLOCKED] * repeat)
     return {
         "blocks": any(r and is_blocked(r[1]) for r in blocked),
         "blocked": summary(blocked),
-        "cached": summary([asker.ask(CACHED) for _ in range(repeat)]),
-        "forwarded": summary([asker.ask(n) for n in FORWARDED]),
+        "cached": summary(ask_all([CACHED] * repeat)),
+        "forwarded": summary(ask_all(f"{secrets.token_hex(6)}.{n}" for n in FORWARDED)),
+        "stopped": lost >= GIVE_UP,
     }
 
 
-def main(argv):
+def main(argv, asker=None, **how):
     if len(argv) not in (2, 3):
         print(__doc__, file=sys.stderr)
         return 2
-    result = measure(Asker(argv[1]))
-    with urllib.request.urlopen(f"http://{argv[1]}/api/health", timeout=8) as r:
-        health = json.load(r)
-    result["health"] = {k: health[k] for k in HEALTH}
-    text = json.dumps(result, indent=1)
-    print(text)
-    if len(argv) == 3:
-        with open(argv[2], "w", encoding="utf-8") as f:
-            f.write(text + "\n")
-    return 0
+    host, path = argv[1], argv[2] if len(argv) == 3 else os.devnull
+    if path != os.devnull and os.path.lexists(path):
+        print(f"{path} exists: choose another name", file=sys.stderr)
+        return 1
+    before, problem = health(host)
+    if not before:
+        print(f"/api/health: {problem}", file=sys.stderr)
+        return 1
+    with open(path, "w" if path == os.devnull else "x", encoding="utf-8") as f:
+        result = measure(asker or Asker(host), **how)
+        after, problem = health(host)
+        result["before"] = {k: before.get(k) for k in HEALTH}
+        result["after"] = {"error": problem}
+        if after:
+            result["after"] = {k: after.get(k) for k in HEALTH}
+        text = json.dumps(result, indent=1)
+        print(text)
+        f.write(text + "\n")
+    if result["stopped"]:
+        print(f"stopped: {GIVE_UP} lookups in a row got no answer", file=sys.stderr)
+    return 0 if after and not result["stopped"] else 1
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import pathlib
+import re
 import socket
 import sys
 import tempfile
@@ -15,15 +16,21 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import board_update  # noqa: E402
 import dns_latency  # noqa: E402
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+IMAGE = b"\xe9" + bytes(31) + b"\x32\x54\xcd\xab" + b"...def5678\0..."  # another build
+
 
 def health(boot, pending=False):
     return dict(
         bootCount=boot, otaPending=pending, version="1.0.0", build="abc1234"
-    ) | dict(uptimeS=5, issues=[], restartCause="software", crashCount=0)
+    ) | dict(
+        uptimeS=5, issues=[], restartCause="software", crashCount=0, otaRolledBack=False
+    )
 
 
 class FakeBoard(HTTPServer):
-    """Answers /api/health with one state after the other (the last one for good)."""
+    """Answers /api/health with one state after the other (the last one for good):
+    a dict, None (nothing) or (HTTP status, text)."""
 
     def __init__(self, states, upload_code=200):
         super().__init__(("127.0.0.1", 0), Handler)
@@ -41,7 +48,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         s = self.server.states
         state = s.pop(0) if len(s) > 1 else s[0]
-        self.answer(200, json.dumps(state).encode() if state else b"")
+        code, text = state if isinstance(state, tuple) else (200, state)
+        text = json.dumps(text) if isinstance(text, dict) else text or ""
+        self.answer(code, text.encode())
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -53,18 +62,18 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class BoardUpdate(unittest.TestCase):
-    def run_with(self, states, limit_s=5, **kw):
+    def run_with(self, states, limit_s=5, image=IMAGE, **kw):
         board = FakeBoard(states, **kw)
         self.addCleanup(board.server_close)
         self.addCleanup(board.shutdown)
         with tempfile.TemporaryDirectory() as d:
-            netrc, image = pathlib.Path(d, "netrc"), pathlib.Path(d, "fw.bin")
+            netrc, path = pathlib.Path(d, "netrc"), pathlib.Path(d, "fw.bin")
             netrc.write_text("machine 127.0.0.1 login admin password not-a-real-one\n")
-            image.write_bytes(b"\xe9image")
+            path.write_bytes(image)
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                 rc = board_update.main(
-                    ["", f"127.0.0.1:{board.server_port}", str(netrc), str(image)],
+                    ["", f"127.0.0.1:{board.server_port}", str(netrc), str(path)],
                     limit_s=limit_s,
                     pause_s=0,
                 )
@@ -77,7 +86,7 @@ class BoardUpdate(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         path, header, body = uploads[0]
         self.assertEqual((path, header), ("/api/firmware", "adblock"))
-        self.assertIn(b"\xe9image", body)
+        self.assertIn(IMAGE, body)
 
     def test_kept_without_an_answer_during_the_trial(self):
         rc, out, _ = self.run_with([health(7), health(8) | {"build": "def5678"}])
@@ -95,8 +104,47 @@ class BoardUpdate(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("undecided", out)
 
+    def test_the_same_build_again(self):
+        # Seen on trial: clear. Not seen: old and new image can't be told apart.
+        same = IMAGE.replace(b"def5678", b"abc1234")
+        rc, out, _ = self.run_with([health(7), health(8, True), health(8)], image=same)
+        self.assertEqual(rc, 0, out)
+        rc, out, _ = self.run_with([health(7), health(8)], image=same)
+        self.assertEqual(rc, 1)
+        self.assertIn("can't tell", out)
+        self.assertNotIn("NOT kept", out)
+        back = health(9) | {"otaRolledBack": True}
+        rc, out, _ = self.run_with([health(7), back], image=same)
+        self.assertIn("NOT kept", out)
+
+    def test_waits_longer_than_the_board_does(self):
+        text = (ROOT / "lib/core/diag/ota_health.h").read_text(encoding="utf-8")
+        minutes = [int(m) for m in re.findall(r"kOta\w+Ms = (\d+) \* 60000", text)]
+        self.assertEqual(len(minutes), 2, minutes)
+        self.assertGreaterEqual(board_update.LIMIT_S, (max(minutes) + 1) * 60)
+
+    def test_only_an_app_image_is_sent(self):
+        factory = b"\xe9" + bytes(200)  # starts with the bootloader
+        for image in (factory, b"<html>", b""):
+            rc, out, uploads = self.run_with([health(7)], image=image)
+            self.assertEqual((rc, uploads), (1, []))
+            self.assertIn("not an app image", out)
+
+    def test_answers_that_do_not_help_are_shown(self):
+        old = {k: v for k, v in health(7).items() if k != "bootCount"}
+        cases = (((403, "wrong host"), "HTTP 403: wrong host"), (old, "bootCount"))
+        for state, text in cases:
+            rc, out, uploads = self.run_with([state])
+            self.assertEqual((rc, uploads), (1, []))
+            self.assertIn(text, out)
+        rc, out, _ = self.run_with([health(7), (500, "no memory")], limit_s=0.3)
+        self.assertEqual(rc, 1)
+        self.assertIn("HTTP 500: no memory", out)
+
     def test_refused_upload_and_a_running_trial(self):
-        self.assertEqual(self.run_with([health(7)], upload_code=401)[0], 1)
+        rc, out, _ = self.run_with([health(7)], upload_code=401)
+        self.assertEqual(rc, 1)
+        self.assertIn("HTTP 401", out)
         rc, _, uploads = self.run_with([health(7, True)])
         self.assertEqual((rc, uploads), (1, []))
 
@@ -124,23 +172,85 @@ class DnsLatency(unittest.TestCase):
         head = q[:2] + b"\x81\x80\0\1\0\1\0\0\0\0"
         return head + q[12:] + b"\xc0\x0c\0\1\0\1\0\0\0\x0a\0\4" + address
 
-    def test_measure(self):
+    def usual(self, asked, lost=b"python"):
         def answer(q):
-            if b"python" in q:
+            asked.append(q[12:])
+            if lost in q:
                 return []
             address = bytes(4) if b"doubleclick" in q else b"\1\2\3\4"
             return [b"\xff\xff late", self.reply(q, address)]
 
-        r = dns_latency.measure(self.serve(answer), repeat=5)
+        return answer
+
+    def test_measure(self):
+        asked = []
+        r = dns_latency.measure(self.serve(self.usual(asked)), repeat=5, pause_s=0)
         self.assertTrue(r["blocks"])
+        self.assertFalse(r["stopped"])
         self.assertEqual((r["blocked"]["asked"], r["blocked"]["lost"]), (5, 0))
         self.assertEqual((r["forwarded"]["asked"], r["forwarded"]["lost"]), (15, 1))
         self.assertLessEqual(r["cached"]["p50"], r["cached"]["max"])
 
+    def test_forwarded_names_are_new_every_time(self):
+        asked = []
+        asker = self.serve(self.usual(asked, lost=b"nothing"))
+        for _ in range(2):
+            dns_latency.measure(asker, repeat=1, pause_s=0)
+        names = [q for q in asked if b"doubleclick" not in q and b"\7example" not in q]
+        self.assertEqual(len(names), 30)
+        self.assertEqual(len(set(names)), 30)
+
     def test_not_blocked_and_no_answer(self):
         asker = self.serve(lambda q: [self.reply(q, b"\1\2\3\4")])
-        self.assertFalse(dns_latency.measure(asker, repeat=2)["blocks"])
+        r = dns_latency.measure(asker, repeat=2, pause_s=0)
+        self.assertFalse(r["blocks"])
         self.assertEqual(dns_latency.summary([None, None]), {"asked": 2, "lost": 2})
+
+    def test_stops_when_nothing_answers(self):
+        asked = []
+        asker = self.serve(self.usual(asked, lost=b""))
+        r = dns_latency.measure(asker, repeat=300, pause_s=0)
+        self.assertTrue(r["stopped"])
+        self.assertLessEqual(len(asked), 6)
+
+    def run_main(self, states, out_file, lost=b"nothing"):
+        board = FakeBoard(states)
+        self.addCleanup(board.server_close)
+        self.addCleanup(board.shutdown)
+        asked = []
+        asker = self.serve(self.usual(asked, lost))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = dns_latency.main(
+                ["", f"127.0.0.1:{board.server_port}", str(out_file)],
+                asker=asker,
+                repeat=2,
+                pause_s=0,
+            )
+        return rc, out.getvalue(), asked
+
+    def test_never_overwrites_a_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            backup = pathlib.Path(d, "settings-before.json")
+            backup.write_text("the owner's settings")
+            rc, out, asked = self.run_main([health(7)], backup)
+            self.assertEqual((rc, asked), (1, []))  # said before measuring
+            self.assertIn("exists", out)
+            self.assertEqual(backup.read_text(), "the owner's settings")
+
+    def test_results_and_a_board_that_is_gone(self):
+        with tempfile.TemporaryDirectory() as d:
+            new = pathlib.Path(d, "dns-new.json")
+            rc, out, asked = self.run_main([(503, "busy")], new)
+            self.assertEqual((rc, asked), (1, []))
+            self.assertIn("HTTP 503", out)
+            self.assertFalse(new.exists())
+            rc, _, _ = self.run_main([health(7), (503, "busy")], new)
+            saved = json.loads(new.read_text())
+            self.assertEqual(rc, 1)
+            self.assertEqual(saved["cached"]["lost"], 0)
+            self.assertIn("HTTP 503", saved["after"]["error"])
+            self.assertEqual(saved["before"]["build"], "abc1234")
 
 
 if __name__ == "__main__":

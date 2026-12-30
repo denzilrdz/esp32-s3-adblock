@@ -3,10 +3,10 @@
 usage: python3 tools/board_update.py <host> <netrc-file> <firmware.bin>
 
 A new image runs on trial: about a minute without problems and it is marked valid, else the
-board goes back to the one before (skill build-flash). "Uploaded" therefore says little; this
-waits for the outcome and exits non-zero unless the new image was kept. The login comes from
-a netrc file ("machine <host> login admin password ..."; curl reads it, nothing is printed).
-DNS stops for the restart, ~10 s. Changes nothing but the firmware.
+board goes back to the one before (ARCHITECTURE.md §9, Rollback). "Uploaded" therefore says
+little; this waits for the outcome and exits non-zero unless the new image was kept. The login
+comes from a netrc file ("machine <host> login admin password ..."; curl reads it, nothing is
+printed). Every restart stops DNS for ~10 s and clears the query log.
 """
 
 import json
@@ -14,47 +14,76 @@ import subprocess
 import sys
 import time
 
-LIMIT_S = 7 * 60  # the board itself gives a new image up to 5 min, then restarts
+LIMIT_S = (
+    12 * 60
+)  # the slowest rollback is an image stuck in setup(): kOtaBootGuardMs, 10 min
+NEEDED = ("bootCount", "otaPending", "otaRolledBack", "build")
 
 
 class Watch:
     """What the answers of GET /api/health say about the image just uploaded."""
 
-    def __init__(self, before):
+    def __init__(self, before, same_build):
         self.before = before
+        self.same_build = same_build
         self.trial_boot = None  # bootCount while the new image is on trial
 
     def feed(self, health):
-        """None: not decided yet. True: the new image was kept. False: it is not running."""
+        """None: not decided yet, else "kept", "back" (to the old image) or "unclear"."""
         boot = health["bootCount"]
         if boot == self.before["bootCount"]:
             return None  # hasn't restarted yet
         if health["otaPending"]:
             self.trial_boot = boot
             return None
-        # Another build that isn't on trial was kept too: no answer came during its trial.
-        return boot == self.trial_boot or health["build"] != self.before["build"]
+        if boot == self.trial_boot:
+            return "kept"
+        if health["otaRolledBack"]:
+            return "back"
+        # No answer came during the trial. The build tells which image runs, if they differ.
+        if self.same_build:
+            return "unclear"
+        return "kept" if health["build"] != self.before["build"] else "back"
+
+
+OUTCOME = {
+    "kept": "kept",
+    "back": "NOT kept: the board went back to the old image",
+    "unclear": "can't tell: it runs, but both images have the same build id",
+}
 
 
 def health(host):
+    """(the answer of GET /api/health, "") or (None, what came instead)"""
     r = subprocess.run(
-        ["curl", "-s", "-m", "4", f"http://{host}/api/health"],
+        ["curl", "-sS", "-m", "4", "-w", "\n%{http_code}", f"http://{host}/api/health"],
         capture_output=True,
         text=True,
+        errors="replace",
     )
+    text, _, code = r.stdout.rpartition("\n")
     try:
-        return json.loads(r.stdout)
+        answer = json.loads(text)
+        if code == "200" and isinstance(answer, dict):
+            return answer, ""
     except ValueError:
-        return None  # restarting
+        pass
+    return None, r.stderr.strip() or f"HTTP {code}: {text[:200]}"
 
 
-def upload(host, netrc, image):
+def is_app(image):
+    """An app image, not factory.bin or a bootloader: those have no app description."""
+    return image[:1] == b"\xe9" and image[32:36] == b"\x32\x54\xcd\xab"
+
+
+def upload(host, netrc, path):
     r = subprocess.run(
         ["curl", "-sS", "-m", "300", "--netrc-file", netrc]
-        + ["-H", "X-Requested-With: adblock", "-F", f"f=@{image}"]
+        + ["-H", "X-Requested-With: adblock", "-F", f"f=@{path}"]
         + ["-w", "\n%{http_code}", f"http://{host}/api/firmware"],
         capture_output=True,
         text=True,
+        errors="replace",
     )
     text, _, code = r.stdout.rpartition("\n")
     print(text.strip() or r.stderr.strip(), f"(HTTP {code})", flush=True)
@@ -63,35 +92,48 @@ def upload(host, netrc, image):
 
 def describe(h):
     keys = ("version", "build", "uptimeS", "issues", "restartCause", "crashCount")
-    return ", ".join(f"{k} {h[k]}" for k in keys)
+    return ", ".join(f"{k} {h.get(k)}" for k in keys)
+
+
+def fail(text):
+    print(text, file=sys.stderr)
+    return 1
 
 
 def main(argv, limit_s=LIMIT_S, pause_s=3):
     if len(argv) != 4:
         print(__doc__, file=sys.stderr)
         return 2
-    host, netrc, image = argv[1:]
-    before = health(host)
+    host, netrc, path = argv[1:]
+    with open(path, "rb") as f:
+        image = f.read()
+    if not is_app(image):
+        return fail(f"{path} is not an app image (factory.bin is for USB only)")
+    before, problem = health(host)
     if not before:
-        print("no answer from /api/health", file=sys.stderr)
-        return 1
+        return fail(f"/api/health: {problem}")
+    missing = [k for k in NEEDED if k not in before]
+    if missing:
+        return fail(f"/api/health of this version has no {', '.join(missing)}")
     print("before:", describe(before), flush=True)
     if before["otaPending"]:
-        print("the running image is still on trial: wait a minute", file=sys.stderr)
+        return fail("the running image is still on trial: wait a minute")
+    if not upload(host, netrc, path):
         return 1
-    if not upload(host, netrc, image):
-        return 1
-    watch = Watch(before)
+    watch = Watch(before, before["build"].encode() + b"\0" in image)
     end = time.monotonic() + limit_s
     while time.monotonic() < end:
-        now = health(host)
-        kept = watch.feed(now) if now else None
-        if kept is not None:
-            print("after: ", describe(now))
-            print("kept" if kept else "NOT kept: the board went back to the old image")
-            return 0 if kept else 1
+        now, why = health(host)
+        problem = why or problem
+        if now and all(k in now for k in NEEDED):
+            outcome = watch.feed(now)
+            if outcome:
+                print("after: ", describe(now))
+                print(OUTCOME[outcome])
+                return 0 if outcome == "kept" else 1
         time.sleep(pause_s)
     print("undecided: no answer, or still on trial (dashboard not answering?)")
+    print("last problem:", problem or "none")
     return 1
 
 
