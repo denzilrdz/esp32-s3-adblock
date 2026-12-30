@@ -143,11 +143,15 @@ Needs [PlatformIO](https://platformio.org/) (CLI or the VS Code extension) and P
 4. **Choose a password for the blocker** (10 or more characters, not your Wi-Fi password). The
    blocker restarts and joins your Wi-Fi.
 
-The setup network has no password, so somebody nearby could listen in while you type. Do
-the setup at home. The network closes when the blocker restarts to join your Wi-Fi. If it
+The setup network has no password and its pages aren't encrypted. Somebody nearby with
+special software can read your Wi-Fi password and the blocker's password as you send them, so
+do the setup at home. The network closes when the blocker restarts to join your Wi-Fi. If it
 couldn't join, for example because of a typing mistake, the setup network comes back after
 about a minute. Join it again: the page says what went wrong, as far as the blocker can tell,
 and you can try again.
+
+Saved a password for a network that really has none? Hold **BOOT** for 10 seconds while the
+blocker runs, let go, and set it up again.
 
 ### 3. Log in to the dashboard
 

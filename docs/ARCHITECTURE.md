@@ -134,6 +134,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
   portal/     flow.{h,cpp}        the Wi-Fi setup pages' forms: checks, token, what comes next
               pages.cpp           the pages themselves (§9.1; design rules: skill web-ui)
+              saved_wifi.{h,cpp}  the saved Wi-Fi details: reading, saving, forgetting
               html.{h,cpp}        HTML in pieces, escaping of network names
               search_gate.h       when "Search again" may use the radio
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
@@ -1342,7 +1343,7 @@ other settings are kept.
   Wi-Fi without one, or any restart, goes back to DHCP. If the attempt can't be recorded,
   the board uses DHCP.
 - **Later lockout** (a new router with another subnet): holding BOOT for 10 to 30 s while the
-  firmware runs, the wait for Wi-Fi included, then letting go clears the Wi-Fi credentials
+  firmware runs, the wait for Wi-Fi and the setup pages included, then letting go clears the Wi-Fi credentials
   and the static IP (`util::ButtonHold`). It acts on release and ignores longer holds because
   the USB bridge's DTR signal drives the same pin. Holding BOOT _during_ a reset starts the
   chip's flashing mode, not the firmware.
@@ -1590,9 +1591,22 @@ moves bytes and drives the radio. Nothing is saved before the last step.
   - Joining without a password takes a form that said so (field `o`). A typed name with an
     empty password gets that page first.
   - NVS: the old name is removed first and the new one written last, so a power cut can't leave
-    a name without its password. A name without a readable password counts as not saved.
+    a name without its password. A name without a readable password counts as not saved
+    (`portal/saved_wifi.*`).
+  - A password saved for a network that really has none is a dead end on purpose: holding BOOT
+    for 10 s, also while the setup pages run, clears the details (§8), and the page says so.
+- **Anyone nearby can listen.** The network is open and the pages are plain HTTP, so the Wi-Fi
+  password and the blocker's password can be read from the air while they are sent. The
+  board can't avoid it: a phone would warn about its certificate, and a password for the
+  setup network would have to be printed on each device. The window is short: the network
+  closes once the board has joined.
+- **Forms** with an `Origin` other than the page's own host are refused
+  (`portal::formAllowed()`); a missing one or `null` passes. The board's DNS answers every name
+  and a phone opens the page under one of its own (captive.apple.com), so "own host" is the
+  request's `Host`: this doesn't stop DNS rebinding. Pages can't be framed.
 - **Bounds:** 2 KB per form (`BoundedRoute`), one 1.4 KB buffer per page instead of the whole
-  page in internal RAM, 8 s per page, 15 networks.
+  page in internal RAM, 8 s per page (also inside a piece, with a client that reads nothing),
+  15 networks.
 - **Search again** (`portal::SearchGate`): 1 s after the answer the board scans with the setup
   network still up (AP + station), 120 ms per channel and 100 ms back on its own, about 3 s in
   all. It is given up after 8 s, and the next one has to wait 15 s, because it disturbs
@@ -1600,12 +1614,13 @@ moves bytes and drives the radio. Nothing is saved before the last step.
 - **Why a join failed** (`util::JoinWatch`, from the events of the 30 s attempt; the setup
   network opens in the same start, so nothing is stored):
 
-  | Page says                        | Events                                                                                                           |
-  | -------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-  | Probably the wrong password      | the key handshake failed (15, 204) at least twice and more often than anything else, never "not found" or joined |
-  | Couldn't find it                 | only `NO_AP_FOUND` (201)                                                                                         |
-  | Joined, but no address           | still joined at the end, for 10 s or more, without an address                                                    |
-  | Couldn't join, cause isn't clear | everything else, `AUTH_FAIL` (202) included: a router that refuses new devices sends it too                      |
+  | Page says                           | Events                                                                                                           |
+  | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+  | Probably the wrong password         | the key handshake failed (15, 204) at least twice and more often than anything else, never "not found" or joined |
+  | Couldn't find it                    | only `NO_AP_FOUND` (201)                                                                                         |
+  | Joined, but no address              | still joined at the end, for 10 s or more, without an address                                                    |
+  | Found, but its security doesn't fit | only 210 and 211: the network is there, but below WPA2, or not the kind that was saved                           |
+  | Couldn't join, cause isn't clear    | everything else, `AUTH_FAIL` (202) included: a router that refuses new devices sends it too                      |
 
   No event proves a wrong password: lost frames end a handshake the same way, hence "probably".
 
