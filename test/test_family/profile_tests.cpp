@@ -377,6 +377,11 @@ void test_a_shared_mac_goes_by_the_address_it_was_chosen_for() {
   TEST_ASSERT_TRUE(t->shared(kMacA));
   TEST_ASSERT_EQUAL(kids, t->profileOf(seenAt(kMacA, "192.168.1.20", true)));
   TEST_ASSERT_EQUAL(guests, t->profileOf(seenAt(kMacA, "192.168.1.21", true)));
+  // Another device at the address of the first one gets an entry of its own, not the first one's.
+  ASSERT_SAME(Status::kOk, t->assign(guests, seenAt(kMacB, "192.168.1.20")));
+  TEST_ASSERT_EQUAL(3, t->devices());
+  TEST_ASSERT_EQUAL(kids, t->profileOf(seenAt(kMacA, "192.168.1.20", true)));
+  TEST_ASSERT_EQUAL(guests, t->profileOf(seenAt(kMacB, "192.168.1.20")));
   TEST_ASSERT_TRUE(t->endSharing(kMacA));
   TEST_ASSERT_FALSE(t->shared(kMacA));
 }

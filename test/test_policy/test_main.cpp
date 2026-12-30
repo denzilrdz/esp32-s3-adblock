@@ -158,10 +158,14 @@ static void test_a_rewrite_for_everyone_beats_safe_search_but_no_other_limit() {
       TEST_ASSERT_EQUAL_UINT32(60, d.maxTtl);
     }
     src.hasRewrite = src.isListed = false;
-    TEST_ASSERT_TRUE(decision(kLan).byProfile);
-    TEST_ASSERT_EQUAL(
-        static_cast<int>(s == FamilyStep::kNoSafeSearch ? PolicyAction::kBlock : PolicyAction::kRewrite),
-        static_cast<int>(decide(kLan)));
+    for (const bool paused : {false, true}) {  // that is for ads
+      src.paused = paused;
+      TEST_ASSERT_TRUE(decision(kLan).byProfile);
+      TEST_ASSERT_EQUAL(
+          static_cast<int>(s == FamilyStep::kNoSafeSearch ? PolicyAction::kBlock : PolicyAction::kRewrite),
+          static_cast<int>(decide(kLan)));
+    }
+    src.paused = false;
   }
   src.hasRewrite = true;
   for (const FamilyStep s : {FamilyStep::kPaused, FamilyStep::kBlocked, FamilyStep::kRefused}) {

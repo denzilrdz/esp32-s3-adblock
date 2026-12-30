@@ -304,6 +304,28 @@ void test_devices_as_the_page_names_them() {
   ASSERT_SAME(Status::kOk, h.profiles->assign(h.kids, both));
   ASSERT_SAME(Status::kOk, h.profiles->identify(*h.devices, &both, 1));
   TEST_ASSERT_EQUAL(0, both.ip);
+  // An entry for one address of that MAC is not one for the MAC.
+  h.choose(0, "192.168.1.30");
+  h.choose(0, "192.168.1.31");
+  ASSERT_SAME(Status::kOk, h.profiles->assign(0, both));
+  h.choose(h.kids, "192.168.1.30");
+  both = key("02:00:00:00:00:05");
+  ASSERT_SAME(Status::kSharedDevice, h.profiles->identify(*h.devices, &both, 1));
+}
+
+// The device store keeps the profile per client until the generation changes.
+void test_what_is_learned_counts_for_clients_that_are_known() {
+  Home h;
+  h.choose(h.kids, "192.168.1.20");  // never seen
+  uint32_t before = h.profiles->generation();
+  h.wait(3000);
+  TEST_ASSERT_EQUAL(before, h.profiles->generation());  // nothing new
+  h.ask(20, 1);
+  h.profiles->learn(*h.devices);
+  TEST_ASSERT_NOT_EQUAL(before, h.profiles->generation());
+  before = h.profiles->generation();
+  h.profiles->learn(*h.devices);
+  TEST_ASSERT_EQUAL(before, h.profiles->generation());
 }
 
 // A restart at 23:00: the bedtime goes on as soon as the time is known, and not before.
@@ -343,5 +365,6 @@ void runNetworkTests() {
   RUN_TEST(test_what_is_found_out_is_saved_seldom);
   RUN_TEST(test_a_board_without_profiles_is_as_before);
   RUN_TEST(test_devices_as_the_page_names_them);
+  RUN_TEST(test_what_is_learned_counts_for_clients_that_are_known);
   RUN_TEST(test_a_restart_in_the_middle_of_a_bedtime);
 }
