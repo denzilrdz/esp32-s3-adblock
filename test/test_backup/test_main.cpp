@@ -703,7 +703,7 @@ static void test_profiles_round_trip_without_their_pauses() {
   TEST_ASSERT_NULL(strstr(write(in).c_str(), "profiles"));  // no table: they can't be read
   in.profiles = family::makeProfileTable(HeapMemory::get());
   family::Profile p;
-  p.setName("Kids", 4);
+  p.setName("Zoë", 4);
   p.safeSearch = true;
   p.addService("tiktok", 6);
   p.addBedtime({0x3E, 21 * 60, 7 * 60});
