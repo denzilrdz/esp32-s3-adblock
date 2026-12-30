@@ -86,6 +86,13 @@ def seeds():
         "devices": [{"mac": "02:00:00:00:00:01", "name": "Küche", "type": "tv"}],
         "profiles": [kids],
     }
+    profiles = (
+        b"profiles 1\np 1 1 2 -1 Kids\ns 1 tiktok\nb 1 62 1260 420\n"
+        b"+ 1 school.example.com\n- 1 example.com\np 2 0 0 1767229200 Guests\n"
+        b"d 1 02:00:00:00:00:0a 192.168.1.20 192.168.1.20 -\n"
+        b"d 2 - 192.168.1.21 192.168.1.21 -\n"
+        b"d 2 02:00:00:00:00:0b - 192.168.1.22 shared\n"
+    )
     return {
         "dns_query": {
             "a": query("example.com", 1),
@@ -118,10 +125,10 @@ def seeds():
             "add": b"\x03nas.home 192.168.1.10",
         },
         "profiles": {
-            "file": b"\x01profiles 1\np 1 1 2 -1 Kids\ns 1 tiktok\nb 1 62 1260 420\n"
-            b"+ 1 school.example.com\n- 1 example.com\np 2 0 0 1767229200 Guests\n"
-            b"d 1 aa:bb:cc:dd:ee:ff 192.168.1.20\nd 2 - 192.168.1.21\n",
+            "file": b"\x01" + profiles,
+            "store": b"\x03" + profiles,
             "json": b"\0" + json.dumps(kids).encode(),
+            "settings": b"\x02" + json.dumps({**kids, "newer": [1]}).encode(),
         },
         "portal": {
             "join": b"\x90\x0a486f6d65\n\n\nHome",

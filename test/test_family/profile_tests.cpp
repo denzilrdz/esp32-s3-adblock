@@ -333,6 +333,12 @@ void test_devices_in_both_forms() {
   TEST_ASSERT_EQUAL(0, who(nullptr, "192.168.1.20"));
   ASSERT_SAME(News::kMoved, t->learn(seenAt(kMacA, "192.168.1.21"), false));
   TEST_ASSERT_EQUAL(kids, who(nullptr, "192.168.1.21"));
+  // One chosen by this address counts before one that was here last; a known MAC before both.
+  ASSERT_SAME(Status::kOk, t->assign(guests, key("192.168.1.21")));
+  TEST_ASSERT_EQUAL(guests, who(nullptr, "192.168.1.21"));
+  TEST_ASSERT_EQUAL(guests, who(kMacB, "192.168.1.21"));
+  TEST_ASSERT_EQUAL(kids, who(kMacA, "192.168.1.21"));
+  ASSERT_SAME(Status::kOk, t->assign(0, key("192.168.1.21")));
   // The page shows and sends the MAC. The entry stays the one it was.
   ASSERT_SAME(Status::kOk, t->assign(guests, seenAt(kMacA, "192.168.1.21")));
   ASSERT_SAME(Status::kOk, t->assign(kids, key("02:00:00:00:00:0a")));
