@@ -39,7 +39,7 @@ bool parseLine(const char* s, size_t len, TimedAllowTable::Entry& e) {
       memcmp(e.domain, s, n) != 0)
     return false;
   e.len = static_cast<uint8_t>(n);
-  e.pending = true;
+  e.pending = e.restored = true;
   return parseDigits(a + 1, static_cast<size_t>(b - a - 1), e.from) &&
          parseDigits(b + 1, static_cast<size_t>(end - b - 1), e.until) && e.until > e.from &&
          e.until - e.from <= kMaxAllowSeconds;
@@ -178,6 +178,15 @@ TimedAllowTable::Tick TimedAllowTable::tick(const AllowClock& now) {
       e.endsMs = now.nowMs + static_cast<uint64_t>(e.until - now.unixNow) * 1000;
       t.started++;
     } else {
+      if (e.restored) {
+        if (now.unixNow >= e.until) {
+          drop(i);
+          t.ended++;
+          continue;
+        }
+        const uint64_t endsMs = now.nowMs + static_cast<uint64_t>(e.until - now.unixNow) * 1000;
+        if (endsMs < e.endsMs) e.endsMs = endsMs;
+      }
       const int64_t until = now.unixNow + static_cast<int64_t>((e.endsMs - now.nowMs) / 1000);
       if (until - e.until > kClockStepSeconds || e.until - until > kClockStepSeconds) {
         e.from = now.unixNow;

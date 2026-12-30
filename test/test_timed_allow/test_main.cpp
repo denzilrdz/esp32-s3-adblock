@@ -263,6 +263,73 @@ static void test_a_clock_set_back_across_a_restart_drops_the_rule() {
   }
 }
 
+static void test_a_wrong_clock_after_a_restart_never_adds_time() {
+  // 24 h from kUnix, a restart after 20 h; the clock comes up as kUnix + 1 h.
+  constexpr int64_t kHour = 3600;
+  for (const int64_t corrected : {23 * kHour, 24 * kHour - 1, 24 * kHour, 30 * kHour}) {
+    Device d;
+    d.add("example.com", 24 * kHour);
+    const std::string saved = d.text();
+    d.clock.setUnix(kUnix + kHour);
+    d.boot(true);
+    TEST_ASSERT_TRUE(d.allows("example.com"));
+    d.clock.advanceSeconds(600);
+    d.clock.setUnix(kUnix + corrected);
+    const TimedAllowTable::Tick t = d.tick();
+    const bool stays = corrected < 24 * kHour;
+    TEST_ASSERT_EQUAL(stays ? 0 : 1, t.ended);
+    TEST_ASSERT_EQUAL(!stays, t.changed());
+    TEST_ASSERT_EQUAL(stays, d.allows("example.com"));
+    d.tickAndSave();
+    TEST_ASSERT_EQUAL_STRING(stays ? saved.c_str() : "", d.text().c_str());
+    if (!stays) continue;
+    TEST_ASSERT_EQUAL_UINT32(24 * kHour - corrected, d.left("example.com"));
+    d.clock.advanceSeconds(24 * kHour - corrected);
+    TEST_ASSERT_FALSE(d.allows("example.com"));
+  }
+}
+
+static void test_a_restored_rule_never_gets_a_later_end() {
+  // Whatever the clock does: small steps that add up, back and forth, more restarts.
+  Device d;
+  d.add("example.com", 86400);
+  int64_t until = kUnix + 86400;
+  d.boot(true);
+  uint32_t left = d.left("example.com");
+  const int64_t steps[] = {2, 2, 2, -5000, 1, 7000, -1, 2, 300, -40};
+  for (int i = 0; i < 40; i++) {
+    if (i % 7 == 6) d.boot(true);
+    d.clock.setUnix(d.clock.unixTime() + steps[i % 10]);
+    d.tickAndSave();
+    if (!d.allows("example.com")) break;  // ended early: allowed after such steps
+    TEST_ASSERT_TRUE(d.clock.unixTime() + d.left("example.com") <= until);
+    const std::string text = d.text();
+    const int64_t saved = std::stoll(text.substr(text.rfind(' ') + 1));
+    TEST_ASSERT_TRUE(saved <= until);
+    until = saved;
+    if (i % 7 != 6) TEST_ASSERT_TRUE(d.left("example.com") <= left);
+    left = d.left("example.com");
+  }
+  // Added again it is a new rule: its own time counts from now on.
+  d.add("example.com", 3600);
+  d.clock.setUnix(d.clock.unixTime() + 90000);
+  TEST_ASSERT_TRUE(d.allows("example.com"));
+  TEST_ASSERT_EQUAL_UINT32(3600, d.left("example.com"));
+}
+
+static void test_a_restored_rule_ends_early_rather_than_late() {
+  // Stepped back during the run: it ends on time, as before.
+  Device d;
+  d.add("example.com", 3600);
+  d.clock.advanceSeconds(1000);
+  d.boot(true);
+  d.clock.setUnix(d.clock.unixTime() - 500);
+  TEST_ASSERT_TRUE(d.allows("example.com"));
+  TEST_ASSERT_EQUAL_UINT32(2600, d.left("example.com"));
+  d.clock.advanceSeconds(2600);
+  TEST_ASSERT_FALSE(d.allows("example.com"));
+}
+
 static void test_an_ended_rule_leaves_the_file() {
   Device d;
   d.add("example.com", 60);
@@ -446,6 +513,9 @@ int main(int, char**) {
   RUN_TEST(test_a_clock_step_changes_nothing_in_this_run);
   RUN_TEST(test_a_clock_step_then_a_restart_never_adds_time);
   RUN_TEST(test_a_clock_set_back_across_a_restart_drops_the_rule);
+  RUN_TEST(test_a_wrong_clock_after_a_restart_never_adds_time);
+  RUN_TEST(test_a_restored_rule_never_gets_a_later_end);
+  RUN_TEST(test_a_restored_rule_ends_early_rather_than_late);
   RUN_TEST(test_an_ended_rule_leaves_the_file);
   RUN_TEST(test_small_clock_corrections_are_not_written);
   RUN_TEST(test_limit);

@@ -213,7 +213,7 @@ void describeAfterAllow(const WhyReport& r, char* out, size_t cap) {
                name);
       break;
     case WhyLayer::kBlockRule:
-    case WhyLayer::kBlocklist:  // the rule was removed again meanwhile
+    case WhyLayer::kBlocklist:  // removed again meanwhile, or no memory for the new sets yet
       snprintf(out, cap, "%s is still blocked (%s)", name, v.rule);
       break;
     case WhyLayer::kNone:

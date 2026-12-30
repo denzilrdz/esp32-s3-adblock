@@ -2,13 +2,17 @@
 // Allow rules that end by themselves (dashboard "Allow for 1 hour", ARCHITECTURE.md §6.1).
 // Each covers a name and its subdomains, like a permanent allow rule (rule_list.h).
 //
-//  - A rule ends by monotonic time, so a wall-clock step neither extends nor shortens it.
+//  - A rule ends by monotonic time, so a wall-clock step neither extends nor shortens it in
+//    the run it was added in.
 //  - Added while the clock is synced it survives a restart: the file holds the span of wall
 //    time it may apply in, "<domain> <from> <until>\n" (Unix seconds). A loaded rule waits
 //    ("pending") until the clock is synced, then runs for the rest of the span. Outside it,
 //    also before `from` (a clock set back: nobody knows how much time has passed), it is
 //    dropped.
-//  - When the wall clock steps during a run, tick() moves the span along and asks for a save.
+//  - After a restart the saved end is all there is to trust: the clock may have been wrong
+//    when the rule was restored. A step forward brings the end closer, and nothing ever
+//    moves it later.
+//  - Otherwise, when the wall clock steps, tick() moves the span along and asks for a save.
 //  - Added before the clock is synced it lasts for this run only and never reaches the file.
 //
 // Edits are planned and saved before they are applied, as in rule_list.h. Between the two,
@@ -54,6 +58,7 @@ class TimedAllowTable {
     char domain[kMaxRuleDomain + 1];
     uint8_t len;
     bool pending;
+    bool restored;    // from the file: endsMs is only as good as the clock at that time
     uint64_t endsMs;  // unless pending
     int64_t from;     // the span in the file; until == 0: this run only
     int64_t until;
