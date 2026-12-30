@@ -4,9 +4,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Check first that it is the blocker:** on the dashboard's _Overview_, press _Pause 5 min_, then close and reopen the website or app. If it works now, the blocker is the cause. If it still fails, the problem is somewhere else.
+        **Check first that it is the blocker:** on the dashboard's _Home_, select _Pause_ and _5 minutes_, then close and reopen the website or app. If it works now, the blocker is the cause. If it still fails, the problem is somewhere else.
 
-        **Quick fix for your home:** add the site under _Blocklist & rules → Allowlist_.
+        **Quick fix for your home:** add the site under _Blocking → Allowed and blocked sites_ and select _Allow_.
 
         Issues are public. Only name sites you are happy to share.
   - type: input

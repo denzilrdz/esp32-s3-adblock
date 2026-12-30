@@ -166,8 +166,7 @@ in your router's list of connected devices and open its address instead, for exa
 
 Then there is no setup page. Unless `WEB_PASS` is a real password, the serial console
 prints a **one-time setup code** (`pio device monitor`, or _Logs & Console_ in the web
-installer; press _Reset Device_ if it stays empty). Log in as `admin` with the code, then
-set a password in the banner. Until a password is set, nothing can be changed, so nobody
+installer; press _Reset Device_ if it stays empty). Log in as `admin` with the code, then choose a password of your own on the page that opens. Until a password is set, nothing can be changed, so nobody
 else on your network can claim the blocker.
 
 </details>
@@ -488,7 +487,7 @@ The same works for a printer or any other device. Good endings are `.home`, `.la
 
 ### Device names and bans
 
-A name says more than `192.168.1.23`. For now a command sets it; the _Clients_ list shows it:
+A name says more than `192.168.1.23`. For now a command sets it:
 
 ```bash
 curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --data-urlencode "name=Dana's phone" -d type=phone http://s3adblock.local/api/devices/set
@@ -664,8 +663,9 @@ The answer lists `records`, newest first, each with `seq`, `ageMs`, `client`, `n
 changes, the log was cleared or the board restarted: start again without `since`.
 `available` is `false` if the board had no memory for the log.
 
-To keep less, set `qlog` to `anon` (no client addresses) or `off`. This erases what was
-recorded so far and needs no restart; `/api/log/clear` only erases. Both also apply to today's
+To keep less, choose _No devices_ or _Nothing_ under _Settings → Privacy_ (`qlog` = `anon` or
+`off` for scripts). This erases what was
+recorded so far and needs no restart; _Clear_ there (`/api/log/clear`) only erases. Both also apply to today's
 devices and most blocked names (`/api/history`); the hourly totals stay. Blocking works the same
 at every setting:
 
@@ -779,8 +779,7 @@ included). Example: `curl http://s3adblock.local/api/health`.
 
 ### Stricter blocklists
 
-Three lists are rebuilt every day. To use another one, set its address as the list URL under
-_Blocklist & rules_:
+Three lists are rebuilt every day. To use another one, set its address under _Blocking → List updates → Change_:
 
 | List     | Address: `https://denzilrdz.github.io/esp32-s3-adblock/…` | Names (Dec 2026) | Made from                                      | What may stop working                                                                                                 |
 | -------- | --------------------------------------------------------- | ---------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -819,8 +818,7 @@ who can see it:
 - **On the blocker, until it restarts:** the last 4,800 or so lookups (which device asked for
   which name, and when), and today's most blocked names. For each device also its IP
   addresses, its MAC address and how many lookups were allowed and blocked. Reading this needs the dashboard password. You can leave the
-  device addresses out of the log or turn the log off; for now that takes a command, see
-  [Query log](#query-log). That covers the most blocked names and today's lookups per device too.
+  device addresses out of the log or turn the log off under _Settings → Privacy_. That covers the most blocked names and today's lookups per device too.
 - **On the blocker for 8 days, also after a restart:** how many lookups there were in each hour,
   how many were blocked, and how long answers took. These are numbers without names or devices,
   and they are kept whatever you choose for the log.

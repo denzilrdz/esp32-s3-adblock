@@ -150,7 +150,7 @@ for i in $(seq 50); do dig @<ip> +short r$i.example.com & done; wait   # burst
   state changes.
 - A standby upstream (Quad9, DoH, plain) shows **down/degraded with 0 OK** for days →
   usually stale: a short outage made it fail, and a standby is only used again when
-  the active one fails. _Test all upstreams_ under Upstream DNS (`POST
+  the active one fails. _Settings → DNS provider → Connections → Test all_ (`POST
 /api/upstreams/test`) sends `example.com` through every upstream once and shows the
   result per upstream (`[up] test <name>: ...` in the log); a pass puts it back to standby.
   Quad9 sometimes closes a test connection that a run seconds earlier left open
@@ -171,7 +171,7 @@ for i in $(seq 50); do dig @<ip> +short r$i.example.com & done; wait   # burst
 - Encrypted upstreams no longer go down because one website's own DNS servers are
   slow: silence counts once per upstream per 1.2 s, never if it answered anything
   meanwhile. Repeated "down" with plain fallback is a real outage of port 853/443.
-- Dashboard **Plain DNS in use** banner → ports 853 and 443 to 1.1.1.1/9.9.9.9 are blocked
+- Dashboard says **Lookups are not encrypted right now** → ports 853 and 443 to 1.1.1.1/9.9.9.9 are blocked
   or failing. While it shows, the encrypted upstreams are retried every 10 s. Test from the Mac: `kdig @1.1.1.1 +tls example.com` (knot) or
   `openssl s_client -connect 1.1.1.1:853 -servername cloudflare-dns.com`.
 - Clients bypassing the blocker → IPv6 RDNSS or browser DoH (docs/ROUTER_SETUP.md).

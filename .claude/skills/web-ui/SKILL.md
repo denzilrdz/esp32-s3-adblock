@@ -19,7 +19,8 @@ forbid them, the setup portal has no internet, and the dashboard lives in flash.
 `tools/test_web_pages.py` checks size, CSP, no markup from strings, no external loads and one
 single place for POSTs. `tools/test_dashboard_script.py` runs parts of the script in Node,
 `tools/test_dashboard_logic.py` all of it: tables of what each button sends and each answer says.
-A new button gets a line there.
+A new button gets a line there. To see whether a test holds, put one
+wrong line into the page and run them: something has to fail.
 
 # Dashboard
 
@@ -62,6 +63,8 @@ The owner approved this look and turned down earlier ones as machine-made. Keep 
   terms only under _Technical details_. `plain()` in `data.js` turns server texts into these
   words; a new server text the user can see needs a line there.
 - Status = colour **and** icon **and** words.
+- The link to the author is at the foot of _Settings_, not on every page. Links to other sites:
+  `target="_blank"` with `rel="noopener noreferrer"`, or the blocker's address is passed on.
 - No dead ends: something that isn't there (charts without `/api/history`) leaves no hole and
   no "coming soon".
 - Confirm only what destroys or restarts (`ask()`), otherwise act and offer _Undo_ (`toast()`).
@@ -86,9 +89,10 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 
 - `h(tag, props, ...children)` and `s()` (SVG) make elements; children are **text**, never
   markup. `morph()`/`kids()` change what is on the page into the new version, so focus,
-  scrolling and open menus survive the next answer. Give items in changing lists a `k`.
+  scrolling and open menus survive the next answer. Give items in changing lists a `data-id`, and
+  what can have the focus a `k` (`data-k`), so that both are found again.
 - `card()`, `btn()`, `sm()`, `rnd()` (round icon button; label required), `seg()`, `fld()` (label,
-  help and error of a field), `drop()` (dropdown), `sheet()`/`ask()`, `note()`, `toast()`, `table()`.
+  help and error of a field), `sel()` (dropdown), `drop()` (choose or drop a file), `sheet()`/`ask()` (dialogs), `note()`, `toast()`, `table()`.
 - `label(ip)`, `dic(ip)`, `mineTag(ip)` are the only places that name a device or draw its circle:
   names and icons go there later.
 - Every chart has its main numbers in text and a table behind the button in its corner: that is
@@ -103,34 +107,18 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 
 - One request at a time, for everything: `round()` in `data.js` picks what is most overdue for
   the open page, one request every 10 s. A new kind of data goes into `wants()` and `ASK`,
-  never into a timer of its own.
+  never into a timer of its own. `begin()` (after a login) clears every wait.
 - Every change goes through `post()` (the only one that sends a POST, with
   `X-Requested-With: adblock`), mostly as `act()`. **Any 401 means "session ended"**: a route
   that turns down a value the user typed answers 400, not 401.
-- `kids()` keeps elements between drawings; what a form holds stays in it (`_keep`).
+- `kids()` leaves forms alone (`_keep`): what is typed stays. A search field stays while it has the
+  focus (`inUse()`).
 - Messages: `toast()` puts them into the `.toast` of the open dialog or of the page. Those places
   never move, or a screen reader misses what is said in them.
 - What a session has read is dropped in `forget()` (`entry.js`): a new variable that keeps
   answers belongs there.
-- `load.js` carries the script's SHA-256 (`{{sum}}`, filled in by `web_page.py`). Keep it and the
-  `?n` of the retries: they stop a script that another device left in the browser's cache.
+- `load.js` carries the script's SHA-256 (`{{sum}}`, filled in by `web_page.py`). Keep it and the time in the address of the retries: they stop a script that another device left in the browser's cache.
 - A 200 whose text says "not saved" or "not applied" is an error to the user (`isBad()`).
-
-# Setup portal
-
-The same look as the dashboard, but with its own small style sheet in `pages.cpp`: Ocean colours
-only, dark first, light with the phone, system font. The tokens above don't apply to it.
-
-- Blue panel (`panel()`: three arcs, 0 to 3 full = progress, 0 = something is wrong), then
-  cards `.c`, notes `.nt` (red outline + icon; `.i` for information), rows `.nw`, buttons
-  `.bt` / `.b2`, fields `.t` with a label above and a line `.h` below.
-- Name: "S3 AdBlock"; in sentences "the blocker". A "device" is a phone or TV.
-- CSS that phones from about 2017 understand: no `:has()`, `color-mix()`, nesting, `gap`.
-- A control that needs a script starts `hidden` and the script shows it.
-- Never claim more than the board knows ("probably the wrong password", ARCHITECTURE.md §9.1).
-- About 10 KB with 10 networks. `test_portal` checks size, words and hostile names. To look at
-  it: a small host program that calls `portal::Flow` and `render()`, in Chrome at 390 and
-  320 px, dark and light, and with scripts off.
 
 ## Security (also security-checklist)
 
@@ -167,10 +155,26 @@ Headless gotchas: the viewport is never narrower than **500 px** whatever
 the page script runs.
 Pillow isn't in `.venv`: `uv run --no-project --with pillow python compress.py`.
 
-# Setup portal and installer
+# Setup portal
 
-They follow the OS theme only (`@media (prefers-color-scheme:dark)`), with their own tokens in
-each file: `--page`, `--surface`, `--raised`, `--line`, `--axis`, `--ink`, `--ink2`, `--muted`,
+The same look as the dashboard, but with its own small style sheet in `pages.cpp`: Ocean colours
+only, dark first, light with the phone, system font. The dashboard's tokens don't apply to it.
+
+- Blue panel (`panel()`: three arcs, 0 to 3 full = progress, 0 = something is wrong), then
+  cards `.c`, notes `.nt` (red outline + icon; `.i` for information), rows `.nw`, buttons
+  `.bt` / `.b2`, fields `.t` with a label above and a line `.h` below.
+- Name: "S3 AdBlock"; in sentences "the blocker". A "device" is a phone or TV.
+- CSS that phones from about 2017 understand: no `:has()`, `color-mix()`, nesting, `gap`.
+- A control that needs a script starts `hidden` and the script shows it.
+- Never claim more than the board knows ("probably the wrong password", ARCHITECTURE.md §9.1).
+- About 10 KB with 10 networks. `test_portal` checks size, words and hostile names. To look at
+  it: a small host program that calls `portal::Flow` and `render()`, in Chrome at 390 and
+  320 px, dark and light, and with scripts off.
+
+# Installer
+
+It follows the OS theme only (`@media (prefers-color-scheme:dark)`), with its own tokens in
+`index.html` and `404.html`: `--page`, `--surface`, `--raised`, `--line`, `--axis`, `--ink`, `--ink2`, `--muted`,
 `--accent`, `--good`/`--warn`/`--bad`. Font: the `system-ui` stack. Tap targets ≥ 44 px,
 one column on phones, `inputmode`/`autocomplete`/`autocapitalize=off` on technical fields.
 `[hidden]{display:none!important}` is required: component classes set `display`.

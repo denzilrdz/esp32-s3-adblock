@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: Firmware version
-      description: Shown on the dashboard under Device → Health (e.g. v0.10.0). Can't open the dashboard? Write the version you installed.
+      description: Shown on the dashboard under Settings → Update (e.g. 0.10.0). Can't open the dashboard? Write the version you installed.
     validations:
       required: true
   - type: dropdown
@@ -37,7 +37,7 @@ body:
     id: logs
     attributes:
       label: What the dashboard shows (optional)
-      description: "From Device → Health, copy the lines Last restart, Crash record and Backtrace, if they are there. If the dashboard shows a coloured banner, add its text."
+      description: "Select Copy support info under Settings → Technical details and paste it here. If the dashboard shows a warning, add its text."
   - type: textarea
     id: serial
     attributes:
