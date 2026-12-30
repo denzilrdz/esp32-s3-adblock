@@ -1,0 +1,45 @@
+name: Site blocked by mistake
+description: A website or app doesn't work while the blocker is on
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Check first that it is the blocker:** on the dashboard's _Overview_, press _Pause 5 min_, then close and reopen the website or app. If it works now, the blocker is the cause. If it still fails, the problem is somewhere else.
+
+        **Quick fix for your home:** add the site under _Blocklist & rules → Allowlist_.
+
+        Issues are public. Only name sites you are happy to share.
+  - type: input
+    id: site
+    attributes:
+      label: Which website or app?
+      placeholder: "e.g. shop.example, or the name of the app"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What doesn't work?
+      placeholder: "e.g. The page opens, but the pay button does nothing."
+    validations:
+      required: true
+  - type: dropdown
+    id: paused
+    attributes:
+      label: Does it work while blocking is paused?
+      options: ["Yes", "No", "I haven't tried"]
+    validations:
+      required: true
+  - type: dropdown
+    id: list
+    attributes:
+      label: Which blocklist do you use?
+      options: [The one it came with, My own list, I don't know]
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Blocked name (optional)
+      description: "If you know the exact name that is blocked. The [query log](https://github.com/denzilrdz/esp32-s3-adblock#query-log) shows it; reading the log takes a command for now."
+      placeholder: "e.g. cdn.shop.example"
