@@ -35,7 +35,7 @@ Dashboard updates skip versions: a board jumps from whatever it runs to the late
    a new login password or Wi-Fi setup. Then back to the last release and forward again.
 3. On a branch `release/vX.Y.Z`: `FW_VERSION` in `platformio.ini` (`[esp32_base]`; the workflow fails if
    tag and version differ), and `CHANGELOG.md`: the `[Unreleased]` items under
-   `## [X.Y.Z] - YYYY-MM-DD`, an empty `[Unreleased]`, the compare links at the bottom. The
+   `## [X.Y.Z] - YYYY-MM-DD`, an empty `[Unreleased]`, the compare links at the bottom. No `<!-- after merge` comment may be left. The
    section becomes the release notes (the workflow fails without it): start it with what users have to do, as the ones before.
 4. Commit `chore(release): vX.Y.Z` (signed). **Ask the user before pushing**, open a PR with that title.
    After CI the user (or Claude, if asked) squash-merges it.

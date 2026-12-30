@@ -6,50 +6,141 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+<!-- Draft for 1.0.0. Text in "after merge" comments is only true with that branch: use it once the branch is
+     merged, then delete the comment. None of them may be left when the version is tagged. -->
+
+The first stable release. Setup is easier, a forgotten password can be reset without a computer,
+you can find out why a site is blocked, and bans stay with a device. Version 1.0.0 follows 0.10.0
+directly.
+
+Update from the dashboard (_Device → Check for updates_). Your password, Wi-Fi, settings, rules,
+bans and rewrites stay. **If you set up the Wi-Fi with version 0.2.2 to 0.10.0 and typed the
+network's name yourself, read _Security_ first.**
+
+What is different after the update, without you doing anything:
+
+- The blocker remembers the last ~4,800 lookups with the device that asked. This stays in its
+  memory, needs the login and is gone after a restart. [How to keep
+  less](https://github.com/denzilrdz/esp32-s3-adblock#query-log).
+- It also counts lookups per hour for 8 days and saves these numbers, without names or devices.
+- Bans follow the device instead of its IP address.
+- Names that end in `.lan`, `.internal` or `home.arpa` are no longer sent to the internet.
+- Holding **BOOT** for 10 seconds now also removes the dashboard password.
+
+The blocklist stays the one you chose, and it is still updated daily, at 02:00 unless you changed
+that.
+
+<!-- after merge of the dashboard (feat/dashboard-on-stage3), one more point in the list:
+- The dashboard looks different, and things have moved: _Home_, _Activity_, _Devices_, _Blocking_ and
+  _Settings_. It needs Safari 16.4, Chrome 111, Firefox 113 or newer. -->
+
+### Security
+
+- **The Wi-Fi setup of versions 0.2.2 to 0.10.0 could lose your Wi-Fi password.** It happened if
+  you typed the network's name under _Other network_, and the strongest network of that name
+  nearby was one without a password when the blocker searched. The blocker then saved your network
+  as one without a password. It can join any open network of that name, also a stranger's, which
+  then carries its traffic and can reach its login page.
+  - **Who is not affected:** you tapped your network in the list and were asked for its password,
+    or the blocker works in a Wi-Fi that can only be joined with a password.
+  - **How to notice it:** nothing on the dashboard says so. A sign is that the setup seemed to
+    work, but the blocker doesn't appear in your router's list of devices. If you aren't sure,
+    repair it.
+  - **Repair: updating alone doesn't help.** Update first, then select _Forget Wi-Fi_ on the
+    dashboard and set up the Wi-Fi again. You can't open the dashboard? With 0.10.0, hold **BOOT**
+    for 10 seconds and let go, tap your network in the list (it must ask for the password), and
+    update afterwards. With an older version or a hidden network, use the [web
+    installer](https://denzilrdz.github.io/esp32-s3-adblock/); it removes the password, the Wi-Fi
+    details and all settings.
+- The setup never joins an open network in place of yours when you entered a password, and says so
+  before it joins one without a password.
+- The setup pages refuse most forms sent by other websites and can't be shown inside them.
+
+<!-- after merge of the dashboard:
+- The dashboard only runs the scripts it was built with, and checks new firmware from the internet
+  against its checksum before it is installed. -->
+
 ### Added
 
-- DNS rewrites that stay: choose _Always_ to give a device at home a name for good, such as
-  `nas.home`. They work right after a restart, also without internet, and are part of settings
-  exports and imports. Older firmware ignores them. For scripts: `m=0`.
-- Devices can have a name and a type (`POST /api/devices/set`, for scripts so far); the _Clients_
-  list shows the name. Names are part of settings exports and imports.
-- Bans follow a device to a new IP address, and no longer hit the device that gets its old one.
-  Your bans carry over. Exceptions, and what happens if you go back to v0.10.0: see _Device names
-  and bans_ in the README.
-- Allow a name for a while: an allow rule can end by itself after 1 minute to 24 hours, so
-  blocking comes back without you having to remember it. It also ends on time after a restart.
-  Up to 32 at once, not part of settings exports. For scripts so far
-  (`POST /api/rules/add` with `s`), not on the dashboard.
-- Find out why a site is blocked: `GET /api/why?name=…` says what the board does with a name,
-  which rule or list entry decides that, and what would decide without it.
-- Query log: the last ~4,800 queries with device, name, result and time taken, for scripts
-  (`GET /api/log`, login needed). It is kept in memory only and a restart clears it. It is on by
-  default, also after an update; the setting `qlog` leaves out the devices (`anon`) or turns it
-  off (`off`), and `POST /api/log/clear` erases it.
-- Two stricter blocklists, built daily next to the default one: Balanced (about 261,000 names)
-  and Strong (about 398,000, with malware and phishing sites; it may break a site now and then).
-  Set their address as the list URL, see the README. The default list stays as it is.
+<!-- after merge of the dashboard, first in this list:
+- **A new dashboard.** _Home_ shows how much was blocked today and this week, with charts. _Activity_
+  shows every lookup and why it was blocked, and allows a site for an hour or for good. Dark, light or
+  like your device, in six colours. -->
+<!-- after merge of feat/family and its page (not finished yet, check every word):
+- **Profiles for the devices of your family:** bedtimes, pausing the internet, blocked services such as
+  YouTube or TikTok, safe search, and rules of their own. Mobile data, a VPN or an app's own
+  encrypted DNS get around them. -->
+<!-- after merge of feat/check and its page:
+- **"Is it working?"** checks whether the browser you use really asks the blocker, also while blocking is
+  paused. If its lookups go around the blocker, it asks GitHub Pages for six random names. -->
+
+- **New Wi-Fi setup pages**, dark or light like your phone. They can search again without a
+  restart, mark networks that may not work, and say why joining failed, as far as the blocker can
+  tell.
+- **Forgot the dashboard password?** Hold **BOOT** for 10 seconds and choose a new one in the
+  setup. No computer needed; rules, bans and other settings stay.
+- **Find out why a site is blocked:** `GET /api/why?name=…` says what the blocker does with a
+  name, which rule or list decides that, and what would decide without it. For scripts so far.
+- **Allow a site for a while,** from 1 minute to 24 hours. Blocking comes back by itself, also
+after a restart. Up to 32 at once, not part of settings exports. For scripts so far (`POST
+  /api/rules/add` with `s`).
+<!-- after merge of the dashboard, replace these two points with:
+- **Find out why a site is blocked,** and allow it for an hour or for good: select it under _Activity_.
+  Scripts can choose 1 minute to 24 hours. Blocking comes back by itself, also after a restart. -->
+- **Bans follow a device** to a new IP address, and no longer hit the device that gets its old
+  one. Your bans carry over. There are exceptions, mostly behind repeaters: see [Device names and
+  bans](https://github.com/denzilrdz/esp32-s3-adblock#device-names-and-bans).
+- **Devices can have a name and a type,** shown in the _Clients_ list and part of settings
+exports. For scripts so far (`POST /api/devices/set`).
+<!-- after merge of the page part for names: say where to set the name, drop "For scripts so far". -->
+- **DNS rewrites that stay:** choose _Always_ to give a device at home a name for good, such as
+`nas.home`. They work right after a restart, also without internet, and are part of settings
+exports.
+<!-- after merge of the dashboard: they are called _Redirects_ there, under _Blocking_. -->
+- **Two stricter blocklists,** built daily next to the default one: Balanced (about 261,000 names)
+and Strong (about 398,000, with malware and phishing sites; it may break a site now and then).
+Set their address as the list URL, [see the
+README](https://github.com/denzilrdz/esp32-s3-adblock#stricter-blocklists).
+<!-- after merge of the page part for the lists: say where to choose them instead. -->
+- **Query log** for scripts: device, name, result and time taken (`GET /api/log`). The setting
+  `qlog` leaves out the devices (`anon`) or turns it off (`off`), and `POST /api/log/clear` erases
+  it.
+- **Counters for charts** for scripts (`GET /api/history`): lookups, blocked, answered from memory
+and sent on per hour for 8 days, and for today the lookups per device and the most blocked
+names. Names and devices stay in memory and follow the query log setting.
+<!-- after merge of the dashboard, replace these two points with:
+- **Privacy:** _Settings → Privacy_ says what the blocker remembers: everything, no devices, or nothing.
+  Scripts can read the lookups (`GET /api/log`) and the counters (`GET /api/history`). -->
 
 ### Changed
 
-- Names under `.lan`, `.internal` and `home.arpa` stay in your network: the board answers "no
+- **Holding BOOT for 10 seconds now also removes the dashboard password,** not only the Wi-Fi
+  details and a static IP. The setup then asks for a new one and ends with a short press of
+  **BOOT**, so that nobody nearby can finish it without touching the blocker. To change only the
+  Wi-Fi, use _Forget Wi-Fi_ on the dashboard: it keeps the password.
+- Your Wi-Fi password is refused as the dashboard password in the setup.
+- Names under `.lan`, `.internal` and `home.arpa` stay in your network: the blocker answers "no
   such name" itself instead of asking the public DNS servers, unless a DNS rewrite covers them.
-  **If your own upstream DNS server knows such names, turn off** _Answer private names and
-  reverse lookups locally_.
-- The dashboard loads faster: it is sent compressed, at about a third of the size. Scripts that
-  fetch the page with curl need `--compressed`.
-- A large blocklist upload takes longer over a fast network, about 100 s for 880,000 domains,
-  because the board now keeps answering DNS meanwhile. Uploads are cut off after 5 minutes.
-- Counts per device, and the query log's filter by device, stay with a device that gets another IP
-  address. `/api/stats` also lists devices with a name or ban that haven't asked since the last
-  start (`seen` is `false`, `ip` can be empty).
-- The board's own address (127.x) can't be banned any more. That ban never did anything.
-- Adding an allow rule through the API answers with what now applies to the name, instead of `ok`.
-- `/api/stats` says whether the blocklist was uploaded (`blocklist.source`) and whether custom
-  rules are not in use (`rulesState`); `/api/health` has the new issues `rules_off` and
+  **If your own upstream DNS server knows such names, turn off** _Answer private names and reverse
+  lookups locally_.
+- The dashboard loads faster: it is sent compressed, at about a third of the size.
+- A large blocklist upload takes longer over a fast network, about 100 s for 880,000 names,
+because the blocker now keeps answering DNS meanwhile. Uploads are cut off after 5 minutes.
+<!-- after merge of feat/polish: "Uploads of lists, firmware and settings are cut off after 5 minutes." -->
+- The blocker's own address (127.x) can't be banned any more. That ban never did anything.
+- Going back to 0.10.0 is possible, but it ignores device names, can lose rewrites without an end,
+  and applies bans to the last known IP address. Export your settings first.
+
+For scripts:
+
+- `GET /` always answers compressed: curl needs `--compressed`.
+- Adding an allow rule answers with what now applies to the name, instead of `ok`.
+- `/api/stats` lists devices with a name or ban that haven't asked since the last start (`seen` is
+  `false`, `ip` can be empty). Counts per device stay with a device that gets another IP address.
+- `/api/stats` has new fields: where the blocklist came from (`blocklist.source`,
+  `blocklist.from`), whether one is being downloaded (`blocklist.downloading`), and whether custom
+  rules are not in use (`rulesState`). `/api/health` has the new issues `rules_off` and
   `rules_incomplete`.
-- `/api/stats` also says whether a blocklist is being downloaded (`blocklist.downloading`) and
-  which URL the loaded one came from (`blocklist.from`).
 
 ### Fixed
 
@@ -68,6 +159,8 @@ All notable changes to this project are documented here. The format follows
 - The previous list is kept until the new one is installed and checked, and a read error on
   flash is no longer taken for a damaged list.
 - A list URL or update time that can't be saved is reported, also by a settings import.
+- The daily default list no longer shrinks when one of its sources is suddenly almost empty: the last
+  good one stays online.
 
 **Custom rules, bans and rewrites**
 
@@ -99,6 +192,11 @@ All notable changes to this project are documented here. The format follows
 - The board gets back on its feet by itself when the router loses its address, when Wi-Fi drops
   during a blocklist download, or when the DNS service can't start at first. The dashboard stays
   reachable in the last case.
+
+<!-- after merge of feat/polish, under "Blocklist" and "Custom rules, bans and rewrites":
+- "Back to the default list" is only reported as saved once it is.
+- If the storage can't be read at a start, nothing on it is erased any more. The board answers DNS
+  without lists and says so (`storage_unreadable` in `/api/health`). See _Troubleshooting_ in the README. -->
 
 ### Documentation
 
