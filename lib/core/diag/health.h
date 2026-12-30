@@ -43,8 +43,10 @@ enum HealthIssue : uint32_t {
   kIssueStorageUnreadable = 1u << 19,
   kIssueDnsDown = 1u << 20,
   kIssueProfilesIncomplete = 1u << 21,
+  kIssueBansIncomplete = 1u << 22,
+  kIssueRewritesIncomplete = 1u << 23,
 };
-constexpr size_t kHealthIssueCount = 22;
+constexpr size_t kHealthIssueCount = 24;
 
 // The last successful blocklist update may be this old (the daily run plus a day of
 // failed retries); one second more is stale.
@@ -145,6 +147,8 @@ struct HealthInput {
   bool storageOk = true;            // diag::StorageState::kOk
   bool dnsRunning = true;           // false: port 53 is closed, main.cpp tries again every 10 s
   bool profilesIncomplete = false;  // limits of devices may be missing
+  bool bansIncomplete = false;      // a banned device may be online
+  bool rewritesIncomplete = false;
 };
 
 struct HealthReport {

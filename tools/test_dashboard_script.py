@@ -808,6 +808,10 @@ class DashboardScriptTest(unittest.TestCase):
           S = {rulesState: {}, version: '1', dnsRunning: c !== 'dns_down', storage: c === 'storage_unreadable' ? 'unreadable' : 'ok'}; HL = {issues: [c]};
           assert.deepEqual(issues(), [c]);
         }
+        // One cause, one message.
+        S.storage = 'unreadable'; HL = {issues: codes.filter(c => /_incomplete$/.test(c))};
+        assert.equal(HL.issues.length, 4);
+        assert.deepEqual(issues(), ['storage_unreadable']);
         """,
         )
 

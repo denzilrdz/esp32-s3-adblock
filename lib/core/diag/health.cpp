@@ -40,6 +40,8 @@ HealthReport evaluateHealth(const HealthInput& in) {
   if (!in.storageOk) r.issues |= kIssueStorageUnreadable;
   if (!in.dnsRunning) r.issues |= kIssueDnsDown;
   if (in.profilesIncomplete) r.issues |= kIssueProfilesIncomplete;
+  if (in.bansIncomplete) r.issues |= kIssueBansIncomplete;
+  if (in.rewritesIncomplete) r.issues |= kIssueRewritesIncomplete;
   return r;
 }
 
@@ -71,6 +73,8 @@ const char* healthIssueCode(uint32_t issue) {
     case kIssueStorageUnreadable: return "storage_unreadable";
     case kIssueDnsDown: return "dns_down";
     case kIssueProfilesIncomplete: return "profiles_incomplete";
+    case kIssueBansIncomplete: return "bans_incomplete";
+    case kIssueRewritesIncomplete: return "rewrites_incomplete";
     default: return nullptr;
   }
 }

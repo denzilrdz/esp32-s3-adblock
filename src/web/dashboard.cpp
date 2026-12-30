@@ -653,6 +653,8 @@ void Dashboard::handleHealth() {
   in.rulesSkipped = rp.skipped;
   in.rulesIncomplete = rp.blockIncomplete || rp.allowIncomplete || rp.timedIncomplete;
   in.profilesIncomplete = ctx_.profiles->store().incomplete();
+  in.bansIncomplete = ctx_.clients->devices().bansIncomplete();
+  in.rewritesIncomplete = ctx_.rewrites && ctx_.rewrites->incomplete();
   if (const HealthSources* h = ctx_.health) {
     in.fsKnown = h->fsKnown.load();
     in.fsUsedPct = h->fsUsedPct.load();

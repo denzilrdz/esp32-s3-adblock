@@ -542,6 +542,12 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
   banned device whose address has gone to another one is not banned there. Behind a repeater the
   ban can be on the wrong device at that moment, and v0.10.0 keeps it there if you change any ban.
   Check your bans, also after coming back.
+- If the saved bans can't be read completely, those that could be read still apply. The others don't:
+  **a banned device may be online again.** `bansIncomplete` in `/api/stats` and `bans_incomplete` in
+  `/api/health` say so, and bans can't be changed or exported meanwhile. Restart the board first. If that
+  doesn't help, import a settings file, or start again with those that could be read; the others are lost:
+  `curl -u admin:<password> -X POST -H "X-Requested-With: adblock" http://s3adblock.local/api/bans/reset`.
+  Then look at your bans.
 - If the saved names can't be read, the dashboard says so (`devicesIncomplete` in `/api/stats`).
   Restart the board first. _Start again_ under _Devices_ (`POST /api/devices/reset`) starts again with those that could be read; the others are lost.
 
@@ -775,6 +781,8 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 | `storage_unreadable`      | The flash storage can't be read, so there are no lists (see below)                         |
 | `dns_down`                | The blocker doesn't answer lookups at all; it tries to start again every 10 seconds        |
 | `profiles_incomplete`     | The saved profiles could not be read completely: limits of devices may be missing          |
+| `bans_incomplete`         | The saved bans could not be read completely: a banned device may be online again           |
+| `rewrites_incomplete`     | The saved DNS rewrites could not be read completely: some may not apply                    |
 
 With `storage_unreadable`, `storage` in `/api/stats` says more. `unreadable`: nothing on it was erased.
 `broken`: erasing it, at the first start or because you asked for it, failed too; the flash is

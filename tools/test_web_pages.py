@@ -532,6 +532,13 @@ class DashboardServerTest(unittest.TestCase):
             r'\n  j << "\],\\"devicesIncomplete\\":" << b\([^;]*namesIncomplete\(\)\)'
             r'\s+<< ",\\"bansIncomplete\\":" << b\(ctx_\.clients->devices\(\)\.bansIncomplete\(\)\)',
         )
+        health = self.src[self.src.index("void Dashboard::handleHealth()") :]
+        health = health[: health.index("evaluateHealth(")]
+        for line in (
+            "in.bansIncomplete = ctx_.clients->devices().bansIncomplete();",
+            "in.rewritesIncomplete = ctx_.rewrites && ctx_.rewrites->incomplete();",
+        ):
+            self.assertIn(line, health)
         for path, bans in (("devices", "false"), ("bans", "true")):
             self.assertIn(
                 f'route("/api/{path}/reset", HTTP_POST, [this]() {{ handleDevicesReset({bans}); }});',

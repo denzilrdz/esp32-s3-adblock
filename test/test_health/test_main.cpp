@@ -464,6 +464,7 @@ static void test_json_has_exactly_the_allowed_fields() {
   worst.otaPending = true;
   worst.otaRolledBack = true;
   worst.rulesSkipped = worst.rulesIncomplete = worst.profilesIncomplete = true;
+  worst.bansIncomplete = worst.rewritesIncomplete = true;
   worst.storageOk = false;
   worst.dnsRunning = false;
   HealthInput worstUnsynced = worst;
@@ -601,6 +602,12 @@ static void test_custom_rules_that_do_not_apply() {
   in = healthy();
   in.profilesIncomplete = true;
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueProfilesIncomplete, issuesOf(in));
+  in = healthy();
+  in.bansIncomplete = true;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBansIncomplete, issuesOf(in));
+  in = healthy();
+  in.rewritesIncomplete = true;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueRewritesIncomplete, issuesOf(in));
 }
 
 static void test_storage_that_cannot_be_read() {
@@ -620,8 +627,11 @@ static void test_new_issue_codes_are_appended_in_order() {
   TEST_ASSERT_EQUAL_STRING("wifi_weak", diag::healthIssueCode(1u << 9));
   const char* added[] = {"dns_slow",         "socket_pressure",    "queries_dropped", "fs_low",
                          "temp_high",        "task_stalled",       "ota_rolled_back", "rules_off",
-                         "rules_incomplete", "storage_unreadable", "dns_down",        "profiles_incomplete"};
-  for (size_t i = 0; i < 12; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
+                         "rules_incomplete", "storage_unreadable", "dns_down",        "profiles_incomplete",
+                         "bans_incomplete",  "rewrites_incomplete"};
+  TEST_ASSERT_EQUAL(10 + 14, diag::kHealthIssueCount);
+  TEST_ASSERT_NULL(diag::healthIssueCode(1u << diag::kHealthIssueCount));
+  for (size_t i = 0; i < 14; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
 }
 
 // --- inputs: rolling average, drop window, boot counters -----------------------------

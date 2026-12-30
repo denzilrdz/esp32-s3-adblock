@@ -184,6 +184,10 @@ For scripts:
   power cut during a save can no longer empty a list.
 - A list that can't be read completely is never overwritten by an edit or left out of an export
   without a word. The page _Blocking_ says so.
+- If the saved bans or rewrites can't be read completely, `/api/health` says so (`bans_incomplete`,
+  `rewrites_incomplete`), for bans also `/api/stats` (`bansIncomplete`). A banned device can be online
+  again then, and nothing said so. Those that could be read still apply, and `POST /api/bans/reset`
+  starts again with them.
 - Many long rules no longer use up the memory that Wi-Fi needs, which could stop the board from
   starting. If memory is short, a change, import or export is refused with that reason, and
   nothing is lost.
