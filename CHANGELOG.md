@@ -152,7 +152,8 @@ names. Names and devices stay in memory and follow the query log setting.
 - Refused settings and failed updates say in plain words what is wrong.
 - The blocker's own address (127.x) can't be banned any more. That ban never did anything.
 - Going back to 0.10.0 is possible, but it ignores device names, can lose rewrites without an end,
-  and applies bans to the last known IP address. Export your settings first.
+  applies bans to the last known IP address, and it erases the storage if it can't read it at a
+  start. Export your settings first.
   Its Wi-Fi setup has the fault described under _Security_, so don't set up the Wi-Fi with it.
 
 For scripts:
@@ -191,7 +192,7 @@ For scripts:
 - The previous list is kept until the new one is installed and checked, and a read error on
   flash is no longer taken for a damaged list.
 - A list URL or update time that can't be saved is reported, also by a settings import.
-- "Back to the default list" is only reported as saved once it is.
+- Going back to the default blocklist is only reported as saved once it is.
 - The daily default list no longer shrinks when one of its sources is suddenly almost empty: the last
   good one stays online.
 
