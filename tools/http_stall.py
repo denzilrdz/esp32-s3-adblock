@@ -2,7 +2,7 @@
 
 usage: python3 tools/http_stall.py <board-ip> [hold-seconds] [stall|trickle|slowread]
 
-stall:    full request, then never read the 46 KB answer (blocked send)
+stall:    full request, then never read the answer (blocked send)
 trickle:  request headers one short line per second, never finished (slow parse)
 slowread: full request, then read the answer a few bytes a second; reports when the
           dashboard answers other clients again (from v0.2.8 the page send to the slow

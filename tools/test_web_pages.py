@@ -102,10 +102,13 @@ class GzippedPageTest(unittest.TestCase):
             self.assertEqual(gzip.decompress(data), b"<p>two</p>")
 
     def test_firmware_serves_only_the_compressed_page(self):
-        for f in (ROOT / "src").rglob("*.cpp"):
-            self.assertNotIn(
-                '#include "web/page.h"', f.read_text(encoding="utf-8"), f.name
-            )
+        # Any spelling of the include, from any directory (page_gz.h is the allowed one).
+        plain = r'#\s*include\s*[<"](?:[^">]*/)?page\.h[">]'
+        self.assertRegex('#include "page.h"', plain)
+        self.assertNotRegex('#include "page_gz.h"', plain)
+        for ext in ("*.cpp", "*.h"):
+            for f in (ROOT / "src").rglob(ext):
+                self.assertNotRegex(f.read_text(encoding="utf-8"), plain, f.name)
         cpp = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
         root = cpp[cpp.index('route("/", HTTP_GET') : cpp.index('route("/api/stats"')]
         for needed in (
