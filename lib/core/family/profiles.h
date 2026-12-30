@@ -194,6 +194,7 @@ void closureText(const Closure& c, char* out, size_t cap);
 // Without the time only a pause until it is ended counts. One that ends later than any can was made
 // while the clock was ahead: it is over.
 Closed closedNow(const Profile& p, const hal::IClock& clock);
+bool pausedByMistake(const Profile& p, const hal::IClock& clock);  // such a pause
 
 // Names that a device needs to notice that the network is there (without, a phone leaves the
 // Wi-Fi for mobile data, where nothing here applies), and to set its clock.

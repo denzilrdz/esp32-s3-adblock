@@ -273,8 +273,26 @@ void ProfileStore::tick(bool now) {
   reckonedAt_ = t;
 }
 
+// closedNow() skips such a pause, but only until its end is near.
+void ProfileStore::endPausesByMistake() {
+  const auto isOne = [&](size_t i) { return pausedByMistake(table_->at(i), clock_); };
+  size_t i = 0;
+  while (i < table_->size() && !isOne(i)) i++;
+  if (i == table_->size() || clock_.monotonicMs() < retryAtMs_) return;
+  const ProfileTablePtr next = makeProfileTable(memory_, table_.get());
+  if (next)
+    for (; i < next->size(); i++)
+      if (isOne(i)) next->setPause(i, 0);
+  if (next && incomplete_)
+    use(next);  // the file stays as it is
+  else if (!next || commit(next, util::SaveMode::kEdit) != Status::kOk)
+    retryAtMs_ = clock_.monotonicMs() + kRetryMs;
+}
+
 void ProfileStore::learn(clients::DeviceStore& seen) {
-  if (!table_ || !table_->devices()) return;
+  if (!table_) return;
+  endPausesByMistake();
+  if (!table_->devices()) return;
   clients::SeenDevice d;
   bool news = false;
   for (size_t i = 0; seen.seen(i, d); i++) {

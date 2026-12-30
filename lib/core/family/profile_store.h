@@ -87,6 +87,7 @@ class ProfileStore final : public clients::IDeviceProfiles {
   // Every few seconds, one task: starts and ends bedtimes and pauses. `now`: the time zone was
   // changed.
   void tick(bool now = false);
+  // Also ends for good a pause that was made while the clock was ahead.
   // What was found out about devices applies at once. It is saved at once when a device chosen by
   // address turns out to have a MAC, which happens once for each. The rest is up to the devices, as
   // often as they like: saved with the next edit, or an hour after the last save. A failed save is
@@ -108,6 +109,7 @@ class ProfileStore final : public clients::IDeviceProfiles {
   Status commit(const ProfileTablePtr& next, util::SaveMode mode);
   bool write(const ProfileTable& t, util::SaveMode mode);
   void use(const ProfileTablePtr& next);
+  void endPausesByMistake();
 
   util::Memory memory_;
   hal::ILock& lock_;

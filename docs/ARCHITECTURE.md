@@ -927,8 +927,8 @@ answers itself (§5.5) come before all of it.
   day, the same time is 24 hours. `bedtimeAt()` turns each into two moments, so clock changes and
   half-hour zones need no rules of their own: a time that the clock skips is the moment it jumps, a
   time that comes twice is the first one. Until the clock is set no bedtime and no timed pause
-  applies: the internet stays on. A pause that ends more than 7 days ahead was made with a wrong clock and
-  is over.
+  applies: the internet stays on. A pause that ends more than 7 days ahead was made with a wrong clock: it
+  is over, and `learn()` takes it out of the file.
 - **A blocked device** gets the reply of a blocked name (§5.2), in a bedtime or pause with a TTL of
   10 s (`dns::kPauseTtl`), whatever `blocked_ttl` says: devices keep that answer, and the internet
   should be back soon after the end.

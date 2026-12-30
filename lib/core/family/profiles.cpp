@@ -394,8 +394,13 @@ ProfileTablePtr makeProfileTable(util::Memory memory, const ProfileTable* copyOf
 
 // ---- Decisions
 
-Closed closedNow(const Profile& p, const hal::IClock& clock) {
+bool pausedByMistake(const Profile& p, const hal::IClock& clock) {
   constexpr int64_t kLongestPause = int64_t{kMaxPauseMinutes} * 60 + 3600;  // the clock may go back a little
+  return clock.wallClockSynced() && p.pausedUntil > clock.unixTime() &&
+         p.pausedUntil - clock.unixTime() > kLongestPause;
+}
+
+Closed closedNow(const Profile& p, const hal::IClock& clock) {
   const bool synced = clock.wallClockSynced();
   const int64_t now = synced ? clock.unixTime() : 0;
   const auto inWords = [&](int64_t until, char (&out)[12]) {
@@ -417,7 +422,7 @@ Closed closedNow(const Profile& p, const hal::IClock& clock) {
     closed = b.active;
     bedtime.until = b.until;
     inWords(b.until, bedtime.untilText);
-    if (p.pausedUntil > now && p.pausedUntil - now <= kLongestPause) {
+    if (p.pausedUntil > now && !pausedByMistake(p, clock)) {
       paused = true;
       pause.until = p.pausedUntil;
       inWords(pause.until, pause.untilText);

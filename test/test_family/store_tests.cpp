@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 
+#include "clients/device_store.h"
 #include "fakes/capturing_logger.h"
 #include "fakes/fake_clock.h"
 #include "fakes/heap_memory.h"
@@ -26,6 +27,10 @@ struct Lock final : hal::ILock {
   std::mutex m;
   void lock() override { m.lock(); }
   void unlock() override { m.unlock(); }
+};
+
+struct Arp final : hal::IArpTable {
+  bool macOf(uint32_t, uint8_t (&)[6]) override { return false; }
 };
 
 const uint8_t kMac[6] = {0x02, 0, 0, 0, 0, 0x0A};
@@ -237,6 +242,53 @@ void test_a_pause_from_a_wrong_clock() {
   b.clock.setLocal(2026, 1, 2, 19, 59, 58);
   b.store->tick();
   ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
+}
+
+// Not only skipped: it would come back when its end is less than a week away.
+void test_a_pause_from_a_wrong_clock_does_not_come_back() {
+  Board b;
+  Arp arp;
+  clients::DeviceStore seen(b.fs, {}, HeapMemory::get(), b.lock, arp, b.log, b.clock);
+  const uint8_t id = b.add(profile("Kids")), other = b.add(profile("Guests"));
+  b.clock.setLocal(2026, 1, 12, 20, 0);
+  ASSERT_SAME(Status::kOk, b.store->pause(id, 30));
+  ASSERT_SAME(Status::kOk, b.store->pause(other, ProfileStore::kUntilResumed));
+  const std::string paused = b.file();
+  b.clock.setLocal(2026, 1, 2, 20, 0);
+  b.clock.setSynced(false);
+  b.store->learn(seen);  // nobody can know yet
+  TEST_ASSERT_TRUE(paused == b.file());
+  b.clock.setSynced(true);
+  b.fs.failOpenWrite = true;
+  b.store->learn(seen);
+  TEST_ASSERT_TRUE(paused == b.file());
+  b.fs.failOpenWrite = false;
+  b.clock.advanceSeconds(61);
+  b.store->learn(seen);
+  TEST_ASSERT_FALSE(paused == b.file());
+  int writes = 0;
+  b.fs.onWrite = [&] { writes++; };
+  for (const bool restarted : {false, true}) {
+    if (restarted) b.restart();
+    b.clock.setLocal(2026, 1, 2, 20, 0);
+    for (int h = 0; h < 12 * 24; h++) {
+      b.pass(3600);
+      b.store->learn(seen);
+      ASSERT_SAME(FamilyStep::kNone, b.ask(id));
+      ASSERT_SAME(FamilyStep::kPaused, b.ask(other));
+    }
+  }
+  TEST_ASSERT_EQUAL(0, writes);
+  // A file that can't be read stays as it is; the pause is gone all the same.
+  const std::string damaged = paused + "z\n";
+  b.clock.setLocal(2026, 1, 2, 20, 0);
+  b.fs.put(kFile, MemFileSystem::Bytes(damaged.begin(), damaged.end()));
+  b.restart();
+  b.store->learn(seen);
+  b.pass(9 * 86400);
+  ASSERT_SAME(FamilyStep::kNone, b.ask(id));
+  TEST_ASSERT_TRUE(damaged == b.file());
+  TEST_ASSERT_TRUE(b.store->incomplete());
 }
 
 // tick() reckons for a table; an edit may put another one in its place before or meanwhile.
@@ -553,6 +605,7 @@ void runStoreTests() {
   RUN_TEST(test_a_pause_that_ends_in_a_bedtime);
   RUN_TEST(test_the_day_is_named_from_24_hours_on);
   RUN_TEST(test_a_pause_from_a_wrong_clock);
+  RUN_TEST(test_a_pause_from_a_wrong_clock_does_not_come_back);
   RUN_TEST(test_a_tick_and_an_edit);
   RUN_TEST(test_an_edit_that_cannot_be_saved_changes_nothing);
   RUN_TEST(test_an_old_page_does_not_change_another_profile);
