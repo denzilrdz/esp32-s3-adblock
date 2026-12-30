@@ -36,9 +36,13 @@ The size report's `Flash:` is the percentage of one 4 MB OTA slot. The version i
 ```bash
 pio device list                              # find the port
 pio run -e esp32s3 -t upload                 # firmware; settings and list stay
-pio run -e esp32s3 -t erase                  # full erase: wipes NVS (settings, password) + list
+pio run -e esp32s3 -t erase                  # wipes everything, see below
 pio device monitor -e esp32s3                # 115200 baud, esp32_exception_decoder
 ```
+
+**Ask the owner before `-t erase`.** It removes the firmware, Wi-Fi, passwords, settings, blocklist,
+rules, bans, device names, rewrites and charts; the board does nothing until the next upload. Only
+part of that is in a settings export (skill `board-test`).
 
 The DevKitC-1 has **two USB-C ports**:
 
@@ -61,9 +65,10 @@ rollback. Stop any logger first, or the port is busy. Logging without restarting
 Fix the port with `upload_port = /dev/cu.usbserial-XXXX` in a gitignored
 `platformio_override.ini` (`[env:esp32s3]` section), or pass `--upload-port`.
 
-Optional: preload a blocklist without network by putting a v2 list at
-`data/blocklist.bin` and running `pio run -e esp32s3 -t uploadfs` (normally the device
-downloads it itself).
+**Only on a new board:** `pio run -e esp32s3 -t uploadfs` preloads a v2 list from
+`data/blocklist.bin` without network. It replaces the whole file system, so rules, bans, device
+names, rewrites and charts are gone. On a board in use: only with the owner's consent and after an
+export. Normally the device downloads the list itself.
 
 ## First boot
 
@@ -77,13 +82,15 @@ downloads it itself).
 
 - Dashboard: _Device → Install a firmware file manually → Flash firmware_ with `.pio/build/esp32s3/firmware.bin`.
 - Script: `tools/board_update.py` uploads and waits until the image is kept (skill `board-test`).
-- API (session cookie from the browser, or a netrc file):
-  `curl -b 'ab_session=<token>' -H 'X-Requested-With: adblock' -H 'Origin: http://s3adblock.local' -F 'f=@.pio/build/esp32s3/firmware.bin' http://s3adblock.local/api/firmware`.
+- API:
+  `curl --netrc-file <netrc> -H 'X-Requested-With: adblock' -F 'f=@.pio/build/esp32s3/firmware.bin' http://s3adblock.local/api/firmware`.
   Sessions live in RAM: the reboot after the upload logs every browser out.
 - Network: `pio run -e esp32s3 -t upload --upload-port s3adblock.local --upload-protocol espota --upload-flags="--auth=<OTA_PASS>"`.
+  The one place where a password goes on a command line (espota takes it no other way), where
+  other users of the computer and the shell history can see it.
 
-A new image must be healthy (Wi-Fi + DNS running 60 s) within 5 minutes or the
-bootloader rolls back (`maintainOtaHealth()` in `src/main.cpp`).
+A new image is on trial first and is rolled back if it isn't healthy: times and conditions in
+ARCHITECTURE.md §9 (_Rollback_), code in `maintainOtaHealth()` (`src/main.cpp`).
 
 ## Common errors
 

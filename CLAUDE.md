@@ -131,7 +131,8 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - All commits and tags are GPG-signed. Never skip signing or hooks.
 - Never change global git config. Never force-push without asking. Ask before pushing.
 - Never commit `src/secrets.h` or any real password, key, or token.
-- The code comes from M-Abozaid/esp32-c3-adblock (unrelated history: cherry-pick, don't merge).
+- The code comes from M-Abozaid/esp32-c3-adblock (unrelated history: cherry-pick, don't
+  merge). Fetch it with `--no-tags`: its `v*` tags, once pushed, would start `release.yml`.
 - Add user-visible changes to `CHANGELOG.md` under `[Unreleased]`.
 - When you learn a new command, gotcha, or convention, update this file or the
   relevant skill in the same commit.
@@ -154,8 +155,8 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   2 × 1000 long rules as Strings hung the next boot in `WiFi.mode()`. Data that grows with
   user input is one block from `platform::kLargeMemory` (`util::Block`, `rules::RuleList`),
   never one object per entry; hand out a `RuleListPtr` instead of a copy.
-- **mbedTLS buffers are internal RAM only** (prebuilt libs): about 45 KB per TLS
-  session. The forwarder keeps at most 2 (`maxTlsConnections`); the 02:00 blocklist
+- **mbedTLS buffers are internal RAM only** (prebuilt libs; sizes in
+  ARCHITECTURE.md §11). The forwarder keeps at most 2 (`maxTlsConnections`); the 02:00 blocklist
   download briefly adds a third: watch `heapBlock` in `/api/stats` before adding any.
 - **Build id:** `tools/fw_build_info.py` (pre-script) writes `fw_build.h` (`FW_BUILD`,
   short git commit, `+dirty`) into the build dir; only `main.cpp` includes it.

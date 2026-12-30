@@ -40,8 +40,8 @@ network as hostile.
 - [ ] Anything that checks a password (login, password change, future re-auth)
       goes through `verifyPassword()`: lockout + 1 s delay. Never call
       `PasswordStore::verify()`/`change()` on user input without it.
-- [ ] Data GET routes call `guard(Access::kRead)` (login + Host check); only the
-      page shell and 404 use `guard(Access::kPublic)`. Never send
+- [ ] Data GET routes call `guard(Access::kRead)` (login + Host check); only the page shell, 404,
+      `/api/health`, `/api/login` and `/api/logout` use `guard(Access::kPublic)`. Never send
       `WWW-Authenticate` (it pops up the browser's login box over the page's own).
 - [ ] The page's CSP (`pageCsp()` in `dashboard.cpp`) keeps `connect-src` to
       `'self'` plus the update origin only; a new external fetch needs its origin

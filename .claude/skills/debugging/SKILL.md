@@ -62,10 +62,9 @@ pio device monitor -e esp32s3        # 115200 baud, filters: esp32_exception_dec
 
 - `/api/stats` (and the dashboard's _Device → Health_) reports `heap` (internal free),
   `heapMin` (lowest since boot) and `psram` (free PSRAM). From v0.2.6 it needs the
-  login: `curl -u admin:<password> http://s3adblock.local/api/stats`.
+  login: `curl --netrc-file <netrc> http://s3adblock.local/api/stats`.
 - Warning signs:
-  - **heapMin < 40 KB**: TLS handshakes will fail (each session needs ~45 KB of
-    internal RAM; mbedTLS buffers can't go to PSRAM with the prebuilt libs);
+  - **heapMin < 40 KB**: TLS handshakes will fail (what a session needs: ARCHITECTURE.md §11);
   - `heap` drifting down over days: a leak or fragmentation (nothing in the DNS path
     should allocate);
   - stack overflow panics name the task: raise its stack (sizes in
@@ -98,8 +97,7 @@ crash record. Provoking all this on purpose, under load: skill `board-test`.
 ## Firmware update rollback
 
 - `[E][ota] rollback: new firmware without Wi-Fi or DNS after 5 min` / `... never
-finished booting` (10-min `esp_timer` from the start of `setup()`, e.g. a Wi-Fi
-  regression) → the previous image runs again; the reason is under _Device →
+finished booting` (stuck in `setup()`, e.g. a Wi-Fi regression; times in ARCHITECTURE.md §9) → the previous image runs again; the reason is under _Device →
   Health_.
 - An image stays **pending** (no "marked valid" line) while the dashboard doesn't
   answer its local self-check (`GET /api/stats` over 127.0.0.1 with the board's IP as Host, 401
