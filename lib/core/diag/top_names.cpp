@@ -102,12 +102,17 @@ void TopNames::raise(size_t item) {
   r[lo].count = count + 1;
 }
 
-// The place in the ranking that a new name gets when all are taken: any but the first kRanked.
+// The place in the ranking that a new name gets when all are taken: of two random ones behind
+// the first kRanked, the one with the lower count. With one draw a name that becomes popular
+// late is thrown out again and again before it gets into the first kRanked; the lowest count of
+// all would always hit the newest names.
 size_t TopNames::victim() {
   random_ ^= random_ << 13;
   random_ ^= random_ >> 17;
   random_ ^= random_ << 5;
-  return kRanked + random_ % (kNames - kRanked);
+  const size_t a = kRanked + (random_ & 0xFFFF) % (kNames - kRanked);
+  const size_t b = kRanked + (random_ >> 16) % (kNames - kRanked);
+  return t_->ranks[b].count < t_->ranks[a].count ? b : a;
 }
 
 void TopNames::add(const char* name, size_t len, uint32_t hash, uint32_t client) {

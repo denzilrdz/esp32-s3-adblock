@@ -19,7 +19,8 @@
 //     were counted.
 //   - An hour that begins because time passed starts from zero. What is there already was
 //     counted while the clock was ahead. Only a clock put back by a few seconds may enter the
-//     same hour twice.
+//     same hour twice. The price: a clock that is wrongly behind for hours erases the real
+//     hours it goes through, one as each of them begins.
 //   - Today's lists start again if they reach back to before today's midnight.
 
 #include <cstddef>

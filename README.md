@@ -509,7 +509,7 @@ curl -u admin:<password> http://s3adblock.local/api/history
   different blocked names a day the counts in `top` are exact. With more they can be too low, but
   never too high, and a name that is asked for rarely may be missing. A device that asks for
   thousands of made-up names doesn't push the usual ones out, unless it asks for each of them
-  several times; the counts are lower on such a day, though.
+  more than once; the counts are lower on such a day, though.
 - The hourly totals are numbers only. They are saved once an hour and survive a restart.
   Names and devices are kept in memory only and follow the query log setting below.
 

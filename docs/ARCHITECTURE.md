@@ -418,25 +418,26 @@ other than QUERY, and sources outside the LAN.
   names. 96 devices are counted, the 32 busiest shown; if more addresses than that turn up in a
   day, a new one replaces the quietest.
 - **Most blocked names** (`diag::TopNames`): 256 names, the first 64 of them ranked by count. Up
-  to 256 different blocked names a day every count is exact. After that a new name replaces a
-  random one below the first 64 and counts from 1, so a count is never too high; it is too low by
-  what came before the name got its place for the last time. The usual method (Space-Saving: a new
-  name goes on from the smallest count) was replaced because a flood of made-up names filled the
-  list with false counts. "Who asked most" still uses it, with 4 places per name, so it can be
-  wrong when many devices ask for one name. Names that share a hash chain (at most 8 are kept, the
-  hash is seeded at boot) can't make a lookup slow.
+  to 256 different blocked names a day every count is exact. After that a new name replaces the
+  less frequent of two picked at random below the first 64 and counts from 1, so a count is
+  never too high; it is too low by what came before the name got its place for the last time.
+  (With one pick a name that becomes popular late on a busy day was often missing.) The usual
+  method (Space-Saving: a new name goes on from the smallest count) was replaced because a flood
+  of made-up names filled the list with false counts. "Who asked most" still uses it, with 4
+  places per name, so it can be wrong when many devices ask for one name. Names that share a
+  hash chain (at most 8 are kept, the hash is seeded at boot) can't make a lookup slow.
 
   Under a flood of made-up names, simulated with 5,000 ordinary blocked lookups a day, 30 runs
   each; "shown" is the lowest part of its true count that one of the five most blocked names had,
   the average of the runs and the worst one:
 
-  | Made-up lookups a day      | Of the ten names shown, made up | The real first five                      |
-  | -------------------------- | ------------------------------- | ---------------------------------------- |
-  | 100,000, each name once    | 0                               | all there, shown 98% (94%)               |
-  | 850,000, each name once    | 0                               | all there, shown 80% (64%)               |
-  | 300,000, each name twice   | 0.5                             | 1 of 150 missing, shown 65%              |
-  | 300,000, each name 3 times | 4                               | 10 of 150 missing, shown 38%             |
-  | 850,000, each name 3 times | 7                               | about half missing: the list says little |
+  | Made-up lookups a day      | Of the ten names shown, made up | The real first five                |
+  | -------------------------- | ------------------------------- | ---------------------------------- |
+  | 100,000, each name once    | 0                               | all there, shown 98% (89%)         |
+  | 850,000, each name once    | 0                               | all there, shown 80% (50%)         |
+  | 300,000, each name twice   | 1.4                             | 1 of 150 missing, shown 49%        |
+  | 300,000, each name 3 times | 5.5                             | 34 of 150 missing, shown 9%        |
+  | 850,000, each name 3 times | 8                               | most missing: the list says little |
 
   The made-up names shown there are real counts too: they were asked for that often.
 
@@ -461,12 +462,12 @@ On the board the DNS latency was the same with and without the counters.
 **Clock.** Hours are identified by the unix time of their start; that time and midnight come
 from the time zone rules, so half-hour zones and days of 23 or 25 hours need no special case.
 
-| Case                      | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Clock not set yet         | Hours are counted by uptime and moved once it is set, each to the clock hour that holds its middle. If that takes over an hour they can be up to half an hour off. Restarting before the clock was set loses them                                                                                                                                                                                                                                                                            |
-| Clock stepped             | Counting goes on in the hour that is right now, new or existing. Nothing is deleted then, as the new time may be the wrong one: hours a wrong clock made fall outside the last 8 days, which is all that is shown, and later make room. An hour that begins because time passed starts from zero, so what a clock that was ahead counted in it doesn't come back. Exceptions: an hour the clock was put back into by up to 5 min goes on, and so does one that began while the board was off |
-| New time zone             | New hours start at the new zone's full hours; old ones keep their start                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Lists older than midnight | After a clock step or a new zone, lists that reach back more than 5 min before today's midnight start again. `since` always says from when they count: midnight, the start, or when they were cleared or the level changed                                                                                                                                                                                                                                                                   |
+| Case                      | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clock not set yet         | Hours are counted by uptime and moved once it is set, each to the clock hour that holds its middle. If that takes over an hour they can be up to half an hour off. Restarting before the clock was set loses them                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Clock stepped             | Counting goes on in the hour that is right now, new or existing. Nothing is deleted then, as the new time may be the wrong one: hours a wrong clock made fall outside the last 8 days, which is all that is shown, and later make room. An hour that begins because time passed starts from zero, so what a clock that was ahead counted in it doesn't come back. The price: a clock that is wrongly behind for hours erases the real hours it goes through, one as each of them begins. Exceptions: an hour the clock was put back into by up to 5 min goes on, and so does one that began while the board was off |
+| New time zone             | New hours start at the new zone's full hours; old ones keep their start                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Lists older than midnight | After a clock step or a new zone, lists that reach back more than 5 min before today's midnight start again. `since` always says from when they count: midnight, the start, or when they were cleared or the level changed                                                                                                                                                                                                                                                                                                                                                                                          |
 
 **Privacy.** The lists follow the query log's level (§4.4), under the same lock as the
 counting: `anon` keeps names without devices, `off` keeps neither. Any change of the level

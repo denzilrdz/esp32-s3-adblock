@@ -2,8 +2,8 @@
 // The names seen most often, in fixed memory and with bounded work per name.
 //
 // While no more than kNames different names came, every count is exact. After that a new name
-// takes the place of another one, picked at random among those below the first kRanked, and
-// counts from 1. So for any names whatsoever:
+// takes the place of another one and counts from 1: the less frequent of two that are picked at
+// random below the first kRanked. So for any names whatsoever:
 //   - a count is never too high. It is too low by what came before the name got its place for
 //     the last time;
 //   - a name among the first kRanked loses its place only to names that came more often since

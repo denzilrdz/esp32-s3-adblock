@@ -141,10 +141,31 @@ inline void test_flood_of_made_up_names() {
       TEST_ASSERT_FALSE(f.tooHigh);
       TEST_ASSERT_EQUAL_UINT(0, f.madeUp);
       TEST_ASSERT_EQUAL_UINT(5, f.leaders);
-      TEST_ASSERT_TRUE(f.lowest > (lookups == 100000 ? 0.85 : 0.5));
+      TEST_ASSERT_TRUE(f.lowest > (lookups == 100000 ? 0.8 : 0.4));
     }
     // Asked for again and again they do count, but never for more than they were asked.
     TEST_ASSERT_FALSE(flood(seed, 100000, 3).tooHigh);
+  }
+}
+
+// A name that becomes popular late on a busy day, when the first places are taken by names with
+// a head start, has to last among 3,000 rare ones until it has more than those.
+inline void test_a_name_that_becomes_popular_late() {
+  for (uint32_t seed = 1; seed <= 30; seed++) {
+    Names t(seed);
+    std::mt19937 rnd(seed);
+    for (int k = 0; k < 100; k++)
+      for (int i = 0; i < 64; i++) t.add("early" + std::to_string(i) + ".example");
+    uint32_t late = 0;
+    for (int i = 0; i < 10000; i++) {
+      const bool isLate = rnd() % 20 == 0;
+      late += isLate;
+      t.add(isLate ? "late.example" : "rare" + std::to_string(rnd() % 3000) + ".example");
+    }
+    TopNames::Entry e;
+    t.top.top(0, e);
+    TEST_ASSERT_EQUAL_STRING("late.example", e.name);
+    TEST_ASSERT_TRUE(e.count <= late && e.count >= late / 2);
   }
 }
 
@@ -250,6 +271,7 @@ inline void run() {
   RUN_TEST(test_exact_while_the_table_has_room);
   RUN_TEST(test_never_too_high_with_far_more_names_than_places);
   RUN_TEST(test_flood_of_made_up_names);
+  RUN_TEST(test_a_name_that_becomes_popular_late);
   RUN_TEST(test_who_asked_most);
   RUN_TEST(test_a_replaced_name_leaves_nothing_behind);
   RUN_TEST(test_long_root_and_similar_names);
