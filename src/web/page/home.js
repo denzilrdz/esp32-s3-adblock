@@ -576,8 +576,9 @@ const pbar = (c, v, m) =>
       pbar("s-ye", d.q > d.b ? d.q / mx : 0, 24),
       pbar("s-or", d.b / mx, 12),
     ),
-  // What stands for a device in a circle: the last number of its address, until devices have names.
-  dic = (d) => h("span", { class: "dic tn", "aria-hidden": "true" }, d.ip.split(/[.:]/).pop()),
+  // What stands for a device in a circle: its type, or else the last number of its address.
+  dic = (d) =>
+    h("span", { class: "dic tn", "aria-hidden": "true" }, d.type ? ic(d.type) : d.ip.split(/[.:]/).pop()),
   mineTag = (ip) => (isMe(ip) ? h("span", { class: "sub" }, " this device") : null);
 function who() {
   const { list, today } = devices(),

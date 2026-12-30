@@ -49,7 +49,7 @@
   const CLIENTS = [
     ["192.168.1.10", "3c:22:fb:91:0a:4e", 14, 0.16, "Dana's laptop", "laptop"],
     ["192.168.1.11", "f0:18:98:6c:21:d3", 17, 0.24, "Dana's phone", "phone"],
-    ["192.168.1.12", "a4:83:e7:3b:5f:90", 12, 0.22, "Sam's phone", "phone"],
+    ["192.168.1.12", "a6:83:e7:3b:5f:90", 12, 0.22, "Sam's phone", "phone"],
     ["192.168.1.20", "00:11:32:7a:c4:08", 4, 0.03, "NAS", "other"],
     ["192.168.1.23", "b8:27:eb:19:e2:61", 6, 0.08],
     ["192.168.1.31", "64:1c:ae:52:9d:17", 21, 0.41, "Living room TV", "tv"],
@@ -57,6 +57,7 @@
     ["192.168.1.40", "50:ec:50:0d:77:2a", 7, 0.47, "Speaker", "speaker"],
     ["192.168.1.41", "d8:f1:5b:63:0c:e5", 5, 0.58],
     ["192.168.1.47", "cc:50:e3:a1:3f:72", 3, 0.71, "Doorbell", "camera"],
+    ["", "8c:85:90:2f:61:d4", 0, 0, "Old tablet", "tablet"], // has a name, but hasn't been seen
   ];
 
   // Names for the query log: [name, blocked by the list].
@@ -601,7 +602,7 @@
       devicesOn = st.cfg.qlog === "full",
       since = Math.max(midnight, st.listsFrom),
       day = lookups(since, now),
-      live = st.clients.filter((c) => !c.banned),
+      live = st.clients.filter((c) => !c.banned && c.ip),
       share = (of) => live.reduce((s, c) => s + of(c), 0),
       allowed = (c) => c.w * (1 - c.br),
       blocked = (c) => c.w * c.br;
@@ -874,7 +875,7 @@
         name: c.name || "",
         type: c.type || "",
         key: "mac",
-        seen: true,
+        seen: !!c.ip,
         ...(profileOf(c) ? { profile: profileOf(c).id } : {}),
       })),
       devicesIncomplete: false,
@@ -1023,7 +1024,7 @@
           config,
           blocklist: { url: st.bl.url, time: st.bl.time },
           rules: st.rules,
-          bans: st.clients.filter((c) => c.banned).map((c) => c.ip),
+          bans: st.clients.filter((c) => c.banned && c.ip).map((c) => c.ip),
           bansByMac: st.clients.filter((c) => c.banned).map((c) => ({ mac: c.mac, ip: c.ip })),
           devices: st.clients
             .filter((c) => c.name || c.type)

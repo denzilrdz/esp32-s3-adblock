@@ -1,8 +1,21 @@
-// Devices: who asks, how much, and pausing one.
+// Devices: who asks, how much, naming one and pausing one.
+const KINDS = [
+  ["", "Not set"],
+  ["phone", "Phone"],
+  ["tablet", "Tablet"],
+  ["laptop", "Computer"],
+  ["tv", "TV"],
+  ["speaker", "Speaker"],
+  ["console", "Game console"],
+  ["camera", "Camera"],
+  ["printer", "Printer"],
+  ["watch", "Watch"],
+  ["other", "Something else"],
+];
 // A row acts on the device it shows, by hardware address if the blocker goes by it.
 const target = ({ ip, mac }) => {
   const c = client(ip);
-  return mac && !(c && c.key !== "mac") ? { mac } : { ip };
+  return mac && (!c || c.key === "mac" || !c.ip) ? { mac } : { ip };
 };
 // Its numbers and the list of devices are two answers. If an address went to another device between
 // them, nothing is sent: both are read again, and the row shows who has it now.
@@ -34,17 +47,104 @@ const askPause = (d) => (e) =>
         () => pauseDevice(d, true),
         "p" + d.ip,
       );
+function nameIt(d) {
+  let type = d.type || "";
+  sheet(
+    d.name ? "Rename this device" : "Name this device",
+    "",
+    (x) =>
+      form(
+        async (el, b) => {
+          const name = el.dn.value.trim();
+          if ([...name].length > 32) return bad(el.dn, "Use up to 32 characters.");
+          if (await moved(d)) return x();
+          const r = await busy(b, "Saving", () => act("/api/devices/set", { ...target(d), name, type }));
+          if (r.ok && !r.bad) x();
+        },
+        fld({
+          id: "dn",
+          label: "Name",
+          ph: "Kitchen tablet",
+          val: d.name,
+          clear: 1,
+          hint: d.name ? "Leave it empty to remove the name." : "",
+        }),
+        h(
+          "ul",
+          { class: "set" },
+          row(
+            "Kind of device",
+            "",
+            sel("Kind of device", KINDS, type, (v) => (type = v), "", "lt"),
+          ),
+        ),
+        two("Cancel", submit("Save"), x),
+      ),
+    "n" + d.ip,
+  );
+}
+// Which hardware address, and what the name and the pause go by.
+const hwRow = (d) =>
+  row(
+    "Hardware address",
+    !d.mac
+      ? "Not known, so name and pause go by the address."
+      : [
+          d.mac,
+          d.key === "ip"
+            ? [
+                h("br"),
+                "Several devices share it, probably behind a repeater. Name and pause go by the address.",
+              ]
+            : // The second digit says that the device made it up.
+              /^.[26ae]/i.test(d.mac)
+              ? [
+                  h("br"),
+                  "This is a private address. If the device changes it, it shows up as a new one, without its name and pause.",
+                ]
+              : null,
+        ],
+  );
+const damaged = () =>
+  note(
+    "dv",
+    0,
+    "warn",
+    [
+      B("Some device names couldn’t be read,"),
+      " so no name can be changed. Restart the blocker first, under Settings. If this stays, start again with the names that are left.",
+    ],
+    sm(
+      "Start again",
+      () =>
+        ask(
+          "Start again with the names that are left?",
+          "Names shown on this page stay. The others are lost.",
+          "Start again",
+          async () => {
+            const r = await act("/api/devices/reset", {});
+            if (r.ok && !r.bad) toast(plain(r.text));
+          },
+          "dz",
+        ),
+      { k: "dz" },
+    ),
+  );
 function devicesPage() {
   const { list, today } = devices(),
     off = list.filter((d) => d.off).length,
     q = st.dq || "",
     o = list
-      .filter((d) => !q || d.ip.includes(q) || (d.mac || "").toLowerCase().includes(q))
-      .sort((a, b) => (st.sort === "n" ? 0 : b[st.sort] - a[st.sort]) || ipn(a.ip) - ipn(b.ip)),
+      .filter((d) => [d.name, d.ip, d.mac].some((x) => (x || "").toLowerCase().includes(q)))
+      .sort((a, b) => (st.sort === "n" ? 0 : b[st.sort] - a[st.sort]) || byName(a, b)),
     mx = Math.max(1, ...list.map((d) => d.q)),
     day = today ? sinceWords() : "since the last start",
     asked = (d) =>
-      d.q ? `${many(d.q, "lookup", "lookups")}, ${d.b ? f(d.b) : "none"} blocked` : "No lookups " + day;
+      d.q
+        ? `${many(d.q, "lookup", "lookups")}, ${d.b ? f(d.b) : "none"} blocked`
+        : d.seen === false
+          ? "Not seen since the last start"
+          : "No lookups " + day;
   return [
     h(
       "div",
@@ -57,7 +157,7 @@ function devicesPage() {
           "p",
           {},
           list.length
-            ? `${f(list.length)} at home, ${off ? off + " paused" : "none paused"}. Counted ${day}`
+            ? `${many(list.length, "device", "devices")}, ${off ? off + " paused" : "none paused"}. Counted ${day}`
             : "Everything that uses the blocker",
         ),
       ),
@@ -67,7 +167,7 @@ function devicesPage() {
             [
               ["q", "Most lookups"],
               ["b", "Most blocked"],
-              ["n", "By address"],
+              ["n", "By name"],
             ],
             st.sort,
             (v) => go("sort", v),
@@ -75,6 +175,7 @@ function devicesPage() {
           )
         : null,
     ),
+    S.devicesIncomplete ? damaged() : null,
     list.length > 12 || q || inUse("dq")
       ? h(
           "div",
@@ -83,7 +184,7 @@ function devicesPage() {
             id: "dq",
             label: "Find a device",
             type: "search",
-            ph: "Part of its address",
+            ph: "Part of its name or address",
             icon: "search",
             clear: 1,
             max: 40,
@@ -139,7 +240,18 @@ function devicesPage() {
           ? h(
               "ul",
               { class: "set swap" },
-              d.mac ? row("Hardware address", d.mac) : null,
+              c
+                ? row(
+                    "Name",
+                    d.name || "None yet",
+                    sm(d.name ? "Rename" : "Name", () => nameIt(d), {
+                      k: "n" + d.ip,
+                      l: (d.name ? "Rename " : "Name ") + label(d.ip),
+                    }),
+                  )
+                : null,
+              c && d.name ? row("Address", c.ip || "None at the moment") : null,
+              c ? hwRow(d) : null,
               c ? row("Since the last start", many(c.blocked + c.allowed, "lookup", "lookups")) : null,
               CF && CF.qlog === "full" && !d.ip.includes(":")
                 ? row(

@@ -401,6 +401,7 @@ const FIX = {
   fs_low: (e) => see("blocking")(e),
   // Trying again there can drop rules that stay unreadable, so the card explains it before the click.
   rules_incomplete: (e) => see("blocking")(e),
+  devices_incomplete: (e) => see("devices")(e),
   queries_dropped: (e) => see("devices", { sort: "q" })(e),
 };
 FIX.blocklist_stale = FIX.blocklist_empty;

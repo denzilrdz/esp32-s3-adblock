@@ -269,9 +269,10 @@ class DashboardLogicTest(unittest.TestCase):
         at('devices'); S.clients = [{...base, ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:01', allowed: 5, seen: true, banned: false},
           {...base, ip: '', mac, seen: false, banned: true}, {...base, ip: '', mac: 'aa:bb:cc:dd:ee:10', seen: false, banned: true},
           {...base, ip: '', mac: 'aa:bb:cc:dd:ee:11', name: 'Only a name', seen: false, banned: false}];
-        // A paused one stays in the list, or nobody could resume it. One that only has a name has nothing to show.
-        const p = devicesPage(); assert.equal(inside(p, '.dv').length, 3); assert.match(text(p), /3 at home, 2 paused/);
-        assert.deepEqual(inside(p, '.dic').map(text), ['20', '0f', '10']);
+        // They stay in the list, or nobody could resume them or take their name away.
+        const p = devicesPage(); assert.equal(inside(p, '.dv').length, 4); assert.match(text(p), /4 devices, 2 paused/);
+        assert.deepEqual(inside(p, '.dic').map(text), ['11', '20', '0f', '10']);
+        assert.match(text(inside(p, '.dv')[0]), /Only a name.*Not seen since the last start/);
         reply = () => [200, 'unbanned']; await press(p, 'Resume ' + mac); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
         // By hardware address where the blocker knows it: the address may have gone to another device since.
         at('devices'); S.clients = [{...base, ip: '192.168.1.20', mac, seen: true, banned: false}]; reply = () => [200, 'banned'];
@@ -305,6 +306,74 @@ class DashboardLogicTest(unittest.TestCase):
         at('devices'); S.clients = [{ip, mac, blocked: 0, allowed: 1, banned: false, seen: true, key: 'ip', name: '', type: ''}]; st.dopen = ip;
         for (const m of ['', mac]) { HI.today.devices = [{ip, mac: m, n: 3, b: 1}]; assert.doesNotMatch(text(devicesPage()), /00:00/) }
         reply = () => [200, 'banned']; await press(devicesPage(), 'Pause ' + ip); assert.deepEqual(SENT, [['/api/clients/ban', {ip}]]);
+        """)
+
+    def test_names_stand_for_devices_everywhere(self):
+        self.run_page(r"""
+        const c = {ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:01', blocked: 9, allowed: 91, banned: false, seen: true, key: 'mac', name: '<b>Dana</b>', type: 'phone'};
+        const other = {...c, ip: '192.168.1.100', mac: 'a8:bb:cc:dd:ee:02', name: '', type: ''}, third = {...other, ip: '192.168.1.31'};
+        const set = v => { at(v); S.clients = [other, third, {...c, allowed: 191}] };
+        set('devices'); let p = devicesPage(); assert.equal(inside(p, 'h2').map(text).filter(x => x === '<b>Dana</b>').length, 1); assert.equal(inside(p, 'b').length, 0);
+        assert.ok(button(p, 'Pause <b>Dana</b>')); assert.equal(inside(p, '.dic svg').length, 1);
+        // By name: named ones first, addresses by their numbers.
+        st.sort = 'n'; assert.deepEqual(inside(devicesPage(), 'h2').map(text), ['<b>Dana</b>', '192.168.1.31 this device', '192.168.1.100']); st.sort = 'q';
+        // Found by name, address and hardware address.
+        for (const [q, n] of [['dana', 1], ['1.20', 1], ['ee:02', 2], ['phone', 0]]) { st.dq = q; assert.equal(inside(devicesPage(), '.dv').length, n, q) } st.dq = '';
+        HI.today.devicesOn = false; assert.match(text(who()), /<b>Dana<\/b> makes/);
+        set('activity'); Object.assign(LG, {key: logKey(), reset: 1, rows: [{seq: 1, name: 'a.example', client: c.ip, outcome: 'blocked', at: NOW, ms: 1}]});
+        assert.match(text(inside(activity(), '.lg')), /<b>Dana<\/b>/); assert.deepEqual(inside(activity(), 'option').map(text), ['All devices', '<b>Dana</b>', '192.168.1.31 (this one)', '192.168.1.100']);
+        // An address nobody has now stays an address.
+        assert.equal(label('192.168.1.99'), '192.168.1.99'); assert.equal(label(''), 'unknown device');
+        """)
+
+    def test_naming_a_device(self):
+        self.run_page(r"""
+        const mac = '3a:bb:cc:dd:ee:01', c = {ip: '192.168.1.20', mac, blocked: 0, allowed: 5, banned: false, seen: true, key: 'mac', name: '', type: ''};
+        const open = o => { quiet(); if (dialog()) dialog().close(); at('devices'); S.clients = [{...c, ...o}]; st.dopen = idOf(S.clients[0]); return devicesPage() };
+        const save = async (name, type) => { const d = dialog(), i = d.querySelector('#dn'); if (name != null) i.value = name;
+          if (type != null) d.querySelector('select').onchange({target: {value: type}});
+          const F = d.querySelector('form'); await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: d.querySelector('.main')}); await flush() };
+        // What is set goes to the hardware address, or to the address where only that is known.
+        for (const [o, who] of [[{}, {mac}], [{key: 'ip'}, {ip: c.ip}], [{key: 'ip', mac: ''}, {ip: c.ip}], [{ip: '', seen: false, name: 'x'}, {mac}]]) {
+          press(open(o), o.name ? 'Rename x' : 'Name ' + c.ip); await save('  Dana’s phone ', 'phone');
+          assert.deepEqual(SENT, [['/api/devices/set', {...who, name: 'Dana’s phone', type: 'phone'}]]); assert.ok(!dialog());
+        }
+        // What was there is in the form. Empty takes the name away, and the type stays as chosen.
+        press(open({name: 'Old', type: 'tv'}), 'Rename Old'); assert.equal(dialog().querySelector('#dn').value, 'Old'); assert.equal(dialog().querySelector('option[selected]').value, 'tv');
+        await save('', ''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: '', type: ''}]]);
+        // 32 characters, however many bytes or halves they have.
+        press(open(), 'Name ' + c.ip); await save('😀'.repeat(33)); assert.deepEqual(SENT, []); assert.match(text(dialog()), /up to 32 characters/i);
+        await save('😀'.repeat(32)); assert.equal(SENT.length, 1);
+        // Refused: the dialog stays with what was typed, and says why.
+        press(open(), 'Name ' + c.ip); reply = () => [409, 'device list full (96): remove a name first']; await save('TV'); assert.ok(dialog()); assert.match(text(dialog()), /Device list full/);
+        // The address went to another device while the dialog was open: that one must not get the name.
+        press(open(), 'Name ' + c.ip); const taken = {...c, mac: 'a8:bb:cc:dd:ee:99'}; S.clients = [taken]; GET['/api/stats'] = () => aStats({clients: [taken]});
+        await save('TV'); assert.deepEqual(SENT, []); assert.ok(!dialog()); assert.match(said(), /Nothing was changed/);
+        """)
+
+    def test_what_a_name_and_a_pause_count_for(self):
+        self.run_page(r"""
+        const c = {ip: '192.168.1.20', mac: 'a8:bb:cc:dd:ee:01', blocked: 0, allowed: 5, banned: false, seen: true, key: 'mac', name: '', type: ''};
+        const say = o => { at('devices'); S.clients = [{...c, ...o}]; st.dopen = idOf(S.clients[0]); return text(devicesPage()) };
+        const priv = /private address/, shared = /Several devices share it/, unknown = /Not known/;
+        for (const [o, p, s, u] of [[{}, 0, 0, 0], [{mac: 'a9:bb:cc:dd:ee:01'}, 0, 0, 0], [{mac: 'a2:bb:cc:dd:ee:01'}, 1, 0, 0], [{mac: '36:bb:cc:dd:ee:01'}, 1, 0, 0], [{mac: 'fa:bb:cc:dd:ee:01'}, 1, 0, 0],
+          [{mac: '0e:bb:cc:dd:ee:01'}, 1, 0, 0], [{key: 'ip'}, 0, 1, 0], [{key: 'ip', mac: 'a2:bb:cc:dd:ee:01'}, 0, 1, 0], [{key: 'ip', mac: ''}, 0, 0, 1]]) {
+          const t = say(o); assert.deepEqual([priv, shared, unknown].map(x => +x.test(t)), [p, s, u], JSON.stringify(o));
+        }
+        // The address is there too when a name stands above it.
+        assert.match(say({name: 'TV'}), /Address192\.168\.1\.20/); assert.doesNotMatch(say({}), /Address192/);
+        """)
+
+    def test_damaged_device_names(self):
+        self.run_page(r"""
+        at('devices'); assert.doesNotMatch(text([notices(), devicesPage()]), /couldn’t be read/); assert.ok(!issues().includes('devices_incomplete'));
+        // The short answer says it too, and Home leads there.
+        S = merge(S, {...aStats(), rules: undefined, devicesIncomplete: true}); assert.ok(issues().includes('devices_incomplete'));
+        st.v = 'home'; assert.match(text(notices()), /device names couldn’t be read/i); st.v = 'devices';
+        const p = devicesPage(); assert.match(text(p), /Restart the blocker first/);
+        press(p, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /others are lost/);
+        const words = 'started again with the device names that could be read; the rest is lost'; reply = () => [200, words];
+        await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT, [['/api/devices/reset', {}]]); assert.match(said(), /Started again with the device names/);
         """)
 
     def test_which_settings_restart_the_blocker(self):
