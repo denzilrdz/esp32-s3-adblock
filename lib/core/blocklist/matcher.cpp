@@ -21,6 +21,19 @@ bool DomainSet::contains(uint64_t hash48) const {
   return std::binary_search(hashes_.data(), hashes_.data() + hashes_.size(), hash48);
 }
 
+void DomainSet::remove(uint64_t hash48) {
+  uint64_t* const end = hashes_.data() + hashes_.size();
+  uint64_t* const at = std::lower_bound(hashes_.data(), end, hash48);
+  if (at == end || *at != hash48) return;
+  std::copy(at + 1, end, at);
+  hashes_.truncate(hashes_.size() - 1);
+}
+
+void Matcher::dropAllow(uint64_t hash48) {
+  std::lock_guard<std::mutex> lock(customMutex_);
+  customAllow_.remove(hash48);
+}
+
 void Matcher::setCustom(DomainSet block, DomainSet allow) {
   // The old sets are freed after the lock: every lookup takes it.
   std::lock_guard<std::mutex> lock(customMutex_);

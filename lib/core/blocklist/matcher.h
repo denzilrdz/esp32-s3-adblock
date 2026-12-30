@@ -22,6 +22,7 @@ class DomainSet {
   bool ok() const { return hashes_.ok(); }  // false: out of memory, names are missing
   void finalize();                          // sort + dedupe; call after adding
   bool contains(uint64_t hash48) const;
+  void remove(uint64_t hash48);  // after finalize(); moves at most the whole set, no allocation
   size_t size() const { return hashes_.size(); }
 
  private:
@@ -48,6 +49,9 @@ class Matcher {
 
   // Replaces both custom sets at once. Lookups never see a half-update.
   void setCustom(DomainSet block, DomainSet allow);
+  // Takes one custom allow rule away, in place: works without memory. Lookups wait while up
+  // to 8 KB are moved.
+  void dropAllow(uint64_t hash48);
 
   // `name`: lowercase, no trailing dot. Allocation-free.
   MatchResult match(const char* name, size_t len, MatchTrace* trace = nullptr) const;

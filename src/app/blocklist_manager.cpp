@@ -369,14 +369,20 @@ rules::RuleStatus BlocklistManager::replaceRules(bool allow, const rules::RuleLi
   return rules_.replace(allow, next);
 }
 
-rules::RuleStatus BlocklistManager::reloadRules() {
+void BlocklistManager::replaceRules(const rules::RuleListPtr& block, const rules::RuleListPtr& allow,
+                                    rules::RuleStatus& blockStatus, rules::RuleStatus& allowStatus) {
   platform::LongLockGuard r(rulesLock_);
-  return rules_.reload();
+  rules_.replaceBoth(block, allow, blockStatus, allowStatus);
 }
 
-rules::RuleListPtr BlocklistManager::completeRules(bool allow) {
+rules::RuleStatus BlocklistManager::reloadRules(bool& gaveUp) {
   platform::LongLockGuard r(rulesLock_);
-  return rules_.complete(allow);
+  return rules_.reload(&gaveUp);
+}
+
+rules::RuleListPtr BlocklistManager::completeRules(bool allow, rules::RuleStatus& why) {
+  platform::LongLockGuard r(rulesLock_);
+  return rules_.complete(allow, &why);
 }
 
 BlocklistHealth BlocklistManager::health() {

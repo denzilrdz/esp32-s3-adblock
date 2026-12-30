@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -469,6 +470,32 @@ static void test_two_largest_lists_fit_in_flash() {
   TEST_ASSERT_FALSE(2 * blocklist::fileSizeFor(1000000) + margin <= blocklist::kListPartitionBytes);
 }
 
+static void test_dropping_one_allow_rule_in_place() {
+  IndexHolder index;
+  Matcher matcher(index);
+  matcher.dropAllow(hashDomain("a.com", 5));  // nothing there
+  DomainSet allow(HeapMemory::get()), block(HeapMemory::get());
+  const std::vector<std::string> names = {"a.com", "b.com", "c.com", "d.com"};
+  for (const auto& n : names) {
+    allow.add(n.data(), n.size());
+    block.add(n.data(), n.size());
+  }
+  allow.finalize();
+  block.finalize();
+  matcher.setCustom(std::move(block), std::move(allow));
+  HeapMemory::allocs = 0;
+  matcher.dropAllow(hashDomain("x.com", 5));
+  std::set<std::string> gone;
+  for (const auto& n : names) {
+    matcher.dropAllow(hashDomain(n.data(), n.size()));
+    gone.insert(n);
+    for (const auto& m : names)
+      TEST_ASSERT_EQUAL(static_cast<int>(gone.count(m) ? MatchResult::kBlocked : MatchResult::kAllowed),
+                        static_cast<int>(matcher.match(m.data(), m.size())));
+  }
+  TEST_ASSERT_EQUAL(0, HeapMemory::allocs);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_two_largest_lists_fit_in_flash);
@@ -493,5 +520,6 @@ int main(int, char**) {
   RUN_TEST(test_domain_set_sorts_and_drops_duplicates);
   RUN_TEST(test_empty_holder_blocks_nothing);
   RUN_TEST(test_publish_while_readers_run_never_uses_freed_index);
+  RUN_TEST(test_dropping_one_allow_rule_in_place);
   return UNITY_END();
 }

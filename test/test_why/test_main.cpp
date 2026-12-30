@@ -53,7 +53,6 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   blocklist::Matcher matcher{holder};
   dns::LocalZoneOptions zones;
   uint64_t now = kNow;
-  std::unique_ptr<std::string> removed;  // no longer a rule, but still in the matcher
   int counted = 0;
   bool rulesOff = false;  // the last start left the custom rules on flash
 
@@ -109,7 +108,6 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
     m.result = matcher.match(q.qname, q.qnameLen, &t);
     if (t.source == blocklist::MatchSource::kCustomAllow)
       m.timed = timed.active(q.qname + t.offset, q.qnameLen - t.offset, now, m.secondsLeft);
-    m.removed = removed && q.qname + t.offset == *removed;
     return m;
   }
 
@@ -352,25 +350,6 @@ static void test_input() {
     TEST_ASSERT_FALSE_MESSAGE(addr(bad), bad);  // real queries from outside the LAN are dropped
 }
 
-static void test_a_removed_rule_that_still_applies() {
-  Board b;
-  b.setList({"ads.example.com"});
-  b.allow = {"ads.example.com"};
-  b.block = {"other.com"};
-  b.publish();
-  b.removed.reset(new std::string("ads.example.com"));
-  TEST_ASSERT_EQUAL_STRING(
-      "{\"name\":\"x.ads.example.com\",\"client\":\"\",\"outcome\":\"forwarded\",\"by\":\"allow\","
-      "\"rule\":\"ads.example.com\",\"removed\":true,"
-      "\"next\":{\"outcome\":\"blocked\",\"by\":\"blocklist\",\"rule\":\"ads.example.com\"}}",
-      json(b.why("x.ads.example.com")).c_str());
-  TEST_ASSERT_EQUAL_STRING("x.ads.example.com is allowed by the removed rule ads.example.com",
-                           afterAllow(b.why("x.ads.example.com")).c_str());
-  b.removed.reset(new std::string("other.com"));
-  TEST_ASSERT_TRUE(b.why("other.com").now.removed);
-  TEST_ASSERT_FALSE(b.why("ads.example.com").now.removed);
-}
-
 static void test_says_that_the_custom_rules_are_off() {
   Board b;
   b.setList({"ads.example.com"});
@@ -507,7 +486,6 @@ int main(int, char**) {
   RUN_TEST(test_names_the_device_answers_itself);
   RUN_TEST(test_the_devices_own_lookups);
   RUN_TEST(test_input);
-  RUN_TEST(test_a_removed_rule_that_still_applies);
   RUN_TEST(test_says_that_the_custom_rules_are_off);
   RUN_TEST(test_text_after_allowing);
   RUN_TEST(test_agrees_with_real_queries);

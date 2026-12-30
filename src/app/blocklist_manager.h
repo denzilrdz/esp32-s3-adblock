@@ -103,8 +103,12 @@ class BlocklistManager final : public update::IListInstaller {
   rules::RuleStatus removeRule(bool allow, const String& domain);
   // Import: `next` in PSRAM, without duplicates.
   rules::RuleStatus replaceRules(bool allow, const rules::RuleListPtr& next);
-  rules::RuleStatus reloadRules();
-  rules::RuleListPtr completeRules(bool allow);  // export: null if the list can't be read
+  // The same for both, which needs no memory for the old lists.
+  void replaceRules(const rules::RuleListPtr& block, const rules::RuleListPtr& allow,
+                    rules::RuleStatus& blockStatus, rules::RuleStatus& allowStatus);
+  rules::RuleStatus reloadRules(bool& gaveUp);  // RuleStore::reload()
+  // Export: null if the list can't be read, or no memory (`why`).
+  rules::RuleListPtr completeRules(bool allow, rules::RuleStatus& why);
   rules::RuleListPtr rules(bool allow) const { return rules_.list(allow); }
   rules::RuleProblems ruleProblems() const { return rules_.problems(); }
   // Allow rules that end by themselves. `thisRunOnly`: no clock yet, so a restart ends it.

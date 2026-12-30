@@ -594,7 +594,7 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 | `task_stalled`            | A watched task stopped making progress (the board restarts itself soon after)              |
 | `ota_rolled_back`         | A firmware update was rolled back since the last boot                                      |
 | `rules_off`               | Custom rules are off after a failed start (still stored; load them again on the dashboard) |
-| `rules_incomplete`        | A custom rule list could not be read completely                                            |
+| `rules_incomplete`        | Custom rules, or allow rules with an end, could not be read completely                     |
 
 The response never includes client addresses, names, settings, URLs or crash
 details, but anyone on your network can read it (firmware version and build

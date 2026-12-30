@@ -402,11 +402,12 @@ static void test_a_rule_that_ends_during_a_save_stays_ended() {
   }
 }
 
-// An edit needs its memory before the save. What ends by itself can't be refused: the old
-// sets stay, that is said, and the next tick tries again.
-static void test_no_memory_with_timed_rules() {
+// An edit is refused without memory. An end needs none: the rule stops on time.
+static void test_a_timed_rule_ends_without_memory() {
   Rig r;
+  r.put(kTimed, span("later.example.com", kUnix, kUnix + 3600));
   r.store.begin(true);
+  r.store.tickTimed();
   expect(RuleStatus::kOk, addTimed(r, "ads.example.com", 60));
   const std::string saved = r.file(kTimed);
   HeapMemory::limit = HeapMemory::used;
@@ -414,46 +415,71 @@ static void test_no_memory_with_timed_rules() {
   expect(RuleStatus::kNoMemory, r.store.remove(true, rule("ads.example.com")));
   expectText(saved, r.file(kTimed));
   TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
-  TEST_ASSERT_FALSE(why(r, "ads.example.com").removed);
-  TEST_ASSERT_FALSE(r.store.problems().stale);
 
   r.clock.advanceSeconds(60);
+  HeapMemory::allocs = 0;
+  r.store.tickTimed();
+  TEST_ASSERT_EQUAL(0, HeapMemory::allocs);
+  TEST_ASSERT_FALSE(r.store.problems().stale);
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("x.ads.example.com"));
+  why(r, "ads.example.com");
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("good.example.com"));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("later.example.com"));
+}
+
+// Only a restored rule that starts needs new sets. Until there is memory it stays blocked,
+// that is said, and other rules end all the same.
+static void test_a_timed_rule_that_cannot_start_yet() {
+  Rig r;
+  r.put(kTimed, span("ads.example.com", kUnix, kUnix + 3600));
+  r.clock.setSynced(false);
+  r.store.begin(true);
+  expect(RuleStatus::kOk, addTimed(r, "short.example.com", 60));
+  r.clock.setSynced(true);
+  HeapMemory::limit = HeapMemory::used;
   for (int i = 0; i < 3; i++) r.store.tickTimed();
   TEST_ASSERT_TRUE(r.store.problems().stale);
   TEST_ASSERT_EQUAL(1, r.log.count(hal::LogLevel::kError, "out of memory"));
-  TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));  // still, and the report agrees
-  TEST_ASSERT_TRUE(why(r, "ads.example.com").removed);
-  TEST_ASSERT_FALSE(why(r, "good.example.com").removed);
-  TEST_ASSERT_FALSE(why(r, "example.com").removed);
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+  why(r, "ads.example.com");
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("short.example.com"));
   expect(RuleStatus::kNoMemory, r.store.reload());
-
+  r.clock.advanceSeconds(60);
+  r.store.tickTimed();
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("short.example.com"));
   HeapMemory::reset();
   r.store.tickTimed();
   TEST_ASSERT_FALSE(r.store.problems().stale);
-  TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
 }
 
-static void test_a_rule_ends_during_a_save_and_memory_runs_out() {
-  Rig r;
-  r.store.begin(true);
-  expect(RuleStatus::kOk, addTimed(r, "short.example.com", 60));
-  bool done = false;
-  r.fs.onChange = [&] {
-    if (done) return;
-    done = true;
-    r.clock.advanceSeconds(60);
-    HeapMemory::limit = HeapMemory::used;
-  };
-  expect(RuleStatus::kOk, r.store.add(false, rule("b.net")));  // saved
-  TEST_ASSERT_TRUE(r.store.problems().stale);                  // but not applied yet
-  TEST_ASSERT_EQUAL_STRING("-", r.verdict("b.net"));
-  TEST_ASSERT_EQUAL(static_cast<int>(blocklist::MatchResult::kNone),
-                    static_cast<int>(why(r, "b.net").result));
-  HeapMemory::reset();
-  r.store.tickTimed();
-  TEST_ASSERT_EQUAL_STRING("b", r.verdict("b.net"));
-  TEST_ASSERT_EQUAL_STRING("b", r.verdict("short.example.com"));
-  TEST_ASSERT_FALSE(r.store.problems().stale);
+// Rules end and start during the save, and all memory goes: what was saved applies.
+static void test_an_edit_applies_whatever_happens_during_its_save() {
+  for (const bool tick : {false, true}) {
+    Rig r;
+    r.put(kTimed, span("starts.example.com", kUnix, kUnix + 3600));
+    r.clock.setSynced(false);
+    r.store.begin(true);
+    expect(RuleStatus::kOk, addTimed(r, "short.example.com", 60));
+    bool done = false;
+    r.fs.onChange = [&] {
+      if (done) return;
+      done = true;
+      r.clock.advanceSeconds(60);
+      r.clock.setSynced(true);
+      HeapMemory::limit = HeapMemory::used;
+      if (tick) r.store.tickTimed();
+    };
+    expect(RuleStatus::kOk, r.store.add(false, rule("b.net")));
+    HeapMemory::reset();
+    TEST_ASSERT_TRUE(done);
+    TEST_ASSERT_FALSE(r.store.problems().stale);
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("b.net"));
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("short.example.com"));
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("starts.example.com"));
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("good.example.com"));
+  }
 }
 
 static void test_a_failed_save_of_a_timed_rule_changes_nothing() {
@@ -602,9 +628,15 @@ static void test_no_memory_while_reading_timed_rules_again() {
     r.store.begin(true);
     TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
     r.fs.shortReadPath.clear();
+    const std::string saved = r.file(kTimed);
     HeapMemory::limit = HeapMemory::used + room;
     const RuleStatus st = r.store.reload();
     HeapMemory::reset();
+    TEST_ASSERT_FALSE(r.store.problems().stale);
+    TEST_ASSERT_EQUAL(st != RuleStatus::kOk, r.store.problems().timedIncomplete);
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+    TEST_ASSERT_EQUAL_STRING(st == RuleStatus::kOk ? "a" : "b", r.verdict("more.example.com"));
+    expectText(saved, r.file(kTimed));
     r.clock.advanceSeconds(500);
     r.store.tickTimed();
     TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
@@ -614,6 +646,192 @@ static void test_no_memory_while_reading_timed_rules_again() {
     refused++;
   }
   TEST_ASSERT_GREATER_THAN(20, refused);
+}
+
+// A timed file that is damaged for good: "Try again" gives up on what can't be read, but
+// only after a second failure of the file itself, and nothing else does.
+static void test_trying_again_gives_up_on_a_damaged_timed_file() {
+  for (const bool openFails : {false, true}) {
+    Rig r;
+    const std::string first = span("ads.example.com", kUnix, kUnix + 500);
+    const std::string saved = first + span("lost.example.com", kUnix, kUnix + 500);
+    r.put(kTimed, saved);
+    if (openFails) r.fs.failReadPath = kTimed;
+    r.fs.shortReadPath = kTimed;
+    r.fs.shortReadAt = first.size() + 5;
+    r.store.begin(true);
+    expect(RuleStatus::kTimedNotLoaded, addTimed(r, "b.net", 60));
+    bool gaveUp = true;
+    HeapMemory::limit = HeapMemory::used;  // says nothing about the file
+    expect(RuleStatus::kNoMemory, r.store.reload(&gaveUp));
+    TEST_ASSERT_FALSE(gaveUp);
+    HeapMemory::reset();
+    r.fs.failOpenWrite = true;
+    expect(RuleStatus::kNotSaved, r.store.reload(&gaveUp));
+    TEST_ASSERT_FALSE(gaveUp);
+    expectText(saved, r.file(kTimed));
+    TEST_ASSERT_TRUE(r.store.problems().timedIncomplete);
+    r.fs.failOpenWrite = false;
+
+    expect(RuleStatus::kOk, r.store.reload(&gaveUp));
+    TEST_ASSERT_TRUE(gaveUp);
+    TEST_ASSERT_FALSE(r.store.problems().any());
+    TEST_ASSERT_EQUAL(1, r.log.count(hal::LogLevel::kWarn, "removed"));
+    expectText(openFails ? "" : first, r.file(kTimed));  // what was read stays
+    TEST_ASSERT_EQUAL_STRING(openFails ? "b" : "a", r.verdict("ads.example.com"));
+    r.fs.shortReadPath.clear();
+    r.fs.failReadPath.clear();
+    expect(RuleStatus::kOk, addTimed(r, "b.net", 60));
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("b.net"));
+    expect(RuleStatus::kOk, r.store.reload(&gaveUp));
+    TEST_ASSERT_FALSE(gaveUp);
+  }
+}
+
+static void test_trying_again_never_gives_up_on_a_list() {
+  Rig r;
+  r.put(kAllow, "good.example.com\nlost.example.com\n");
+  const std::string saved = r.file(kAllow);
+  r.fs.shortReadPath = kAllow;
+  r.fs.shortReadAt = 20;
+  r.store.begin(true);
+  bool gaveUp = true;
+  for (int i = 0; i < 3; i++) expect(RuleStatus::kNotLoaded, r.store.reload(&gaveUp));
+  TEST_ASSERT_FALSE(gaveUp);
+  expectText(saved, r.file(kAllow));
+}
+
+// ---- an import of both lists ----
+
+struct Both {
+  RuleStatus block, allow;
+};
+static Both replaceBoth(Rig& r, const char* block, const char* allow) {
+  const RuleListPtr b = listOf(block), a = listOf(allow);
+  Both st;
+  r.store.replaceBoth(b, a, st.block, st.allow);
+  return st;
+}
+
+static std::string longRules(int n) {
+  std::string text;
+  for (int i = 0; i < n; i++) text += std::string(60, 'x') + std::to_string(i) + ".example.com\n";
+  return text;
+}
+
+// The old lists never fit in memory here, so no start and no other edit gets past them.
+static void test_an_import_of_both_lists_needs_no_room_for_the_old_ones() {
+  Rig r;
+  r.put(kBlock, longRules(800));
+  r.put(kAllow, longRules(800));
+  r.put(kTimed, span("ads.example.com", kUnix, kUnix + 500));
+  HeapMemory::limit = 40000;
+  r.store.begin(true);
+  expectNothingActive(r);
+  expect(RuleStatus::kNoMemory, r.store.reload());
+  expect(RuleStatus::kNoMemory, r.store.replace(false, listOf("example.com")));
+  const Both st = replaceBoth(r, "example.com", "good.example.com");
+  expect(RuleStatus::kOk, st.block);
+  expect(RuleStatus::kOk, st.allow);
+  expectText(kBlockText, r.file(kBlock));
+  expectText(kAllowText, r.file(kAllow));
+  expectProblems(false, false, false, r.store);
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("example.com"));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("good.example.com"));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));  // timed rules are not in the file
+}
+
+// Without the memory nothing is written: at every point both lists are the old or the new.
+static void test_an_import_of_both_lists_without_memory_changes_nothing() {
+  for (const bool started : {false, true}) {
+    int refused = 0;
+    for (size_t room = 0;; room += 20) {
+      Rig r;
+      r.put(kTimed, span("while.example.com", kUnix, kUnix + 500));
+      r.store.begin(started);
+      if (started) r.store.tickTimed();
+      const RuleListPtr b = listOf("new.net"), a = listOf("new.org");
+      HeapMemory::limit = HeapMemory::used + room;
+      Both st;
+      r.store.replaceBoth(b, a, st.block, st.allow);
+      HeapMemory::reset();
+      if (st.block == RuleStatus::kOk && st.allow == RuleStatus::kOk) {
+        TEST_ASSERT_EQUAL_STRING("b", r.verdict("new.net"));
+        TEST_ASSERT_EQUAL_STRING("-", r.verdict("example.com"));
+        TEST_ASSERT_EQUAL_STRING("a", r.verdict("while.example.com"));
+        break;
+      }
+      refused++;
+      expect(RuleStatus::kNoMemory, st.block);
+      expect(RuleStatus::kNoMemory, st.allow);
+      expectText(kBlockText, r.file(kBlock));
+      expectText(kAllowText, r.file(kAllow));
+      expect(RuleStatus::kOk, r.store.reload());
+      expectBothActive(r);
+      TEST_ASSERT_EQUAL_STRING("a", r.verdict("while.example.com"));
+    }
+    TEST_ASSERT_GREATER_THAN(5, refused);
+  }
+}
+
+// Flash fails at the first or the second list. What isn't replaced is still there, and what
+// is on flash applies, or all of it is off.
+static void test_an_import_of_both_lists_that_fails_halfway_loses_nothing() {
+  for (const bool started : {false, true}) {
+    for (const bool secondFails : {false, true}) {
+      Rig r;
+      r.store.begin(started);
+      r.fs.failRenameFrom = {secondFails ? "/allow.txt.new" : "/custom.txt.new"};
+      r.fs.onChange = [&] { TEST_ASSERT_FALSE(r.lock.held); };
+      const Both st = replaceBoth(r, "new.net", "new.org");
+      expect(secondFails ? RuleStatus::kOk : RuleStatus::kNotSaved, st.block);
+      expect(RuleStatus::kNotSaved, st.allow);  // not even tried after a failure
+      expectProblems(false, false, false, r.store);
+      expectText(secondFails ? "new.net\n" : kBlockText, r.file(kBlock));
+      expectText(kAllowText, r.file(kAllow));
+      expectText(r.file(kBlock), r.list(false));
+      expectText(r.file(kAllow), r.list(true));
+      TEST_ASSERT_EQUAL_STRING(secondFails ? "b" : "-", r.verdict("new.net"));
+    }
+  }
+  // The same, but the old allow rules don't fit: off, and still on flash.
+  Rig r;
+  const std::string old = longRules(800);
+  r.put(kAllow, old);
+  HeapMemory::limit = 40000;
+  r.store.begin(false);
+  r.fs.failRenameFrom = {"/allow.txt.new"};
+  const Both st = replaceBoth(r, "new.net", "new.org");
+  expect(RuleStatus::kOk, st.block);
+  expect(RuleStatus::kNotSaved, st.allow);
+  expectNothingActive(r);
+  expectText(old, r.file(kAllow));
+}
+
+static void test_an_import_of_both_lists_over_damaged_ones() {
+  Rig r;
+  r.fs.failReadPath = kBlock;
+  r.store.begin(true);
+  expectProblems(false, true, false, r.store);
+  const Both st = replaceBoth(r, "new.net", "new.org");
+  expect(RuleStatus::kOk, st.block);
+  expect(RuleStatus::kOk, st.allow);
+  expectProblems(false, false, false, r.store);
+}
+
+static void test_why_a_list_is_not_complete() {
+  Rig r;
+  r.store.begin(false);
+  RuleStatus why = RuleStatus::kOk;
+  HeapMemory::limit = HeapMemory::used;
+  TEST_ASSERT_NULL(r.store.complete(false, &why).get());
+  expect(RuleStatus::kNoMemory, why);
+  HeapMemory::reset();
+  r.fs.failReadPath = kBlock;
+  TEST_ASSERT_NULL(r.store.complete(false, &why).get());
+  expect(RuleStatus::kNotLoaded, why);
+  TEST_ASSERT_NOT_NULL(r.store.complete(true, &why).get());
+  expect(RuleStatus::kOk, why);
 }
 
 // Time goes on between two readings of the clock.
@@ -734,14 +952,22 @@ int main(int, char**) {
   RUN_TEST(test_timed_rules_apply_and_end);
   RUN_TEST(test_a_permanent_allow_rule_wins_over_a_timed_one);
   RUN_TEST(test_a_rule_that_ends_during_a_save_stays_ended);
-  RUN_TEST(test_no_memory_with_timed_rules);
-  RUN_TEST(test_a_rule_ends_during_a_save_and_memory_runs_out);
+  RUN_TEST(test_a_timed_rule_ends_without_memory);
+  RUN_TEST(test_a_timed_rule_that_cannot_start_yet);
+  RUN_TEST(test_an_edit_applies_whatever_happens_during_its_save);
   RUN_TEST(test_a_failed_save_of_a_timed_rule_changes_nothing);
   RUN_TEST(test_a_skipped_start_brings_timed_rules_back_with_the_lists);
   RUN_TEST(test_removing_a_timed_rule_after_a_skipped_start);
   RUN_TEST(test_no_memory_after_a_skipped_start_keeps_timed_rules_off_too);
   RUN_TEST(test_a_damaged_timed_file);
   RUN_TEST(test_no_memory_while_reading_timed_rules_again);
+  RUN_TEST(test_trying_again_gives_up_on_a_damaged_timed_file);
+  RUN_TEST(test_trying_again_never_gives_up_on_a_list);
+  RUN_TEST(test_an_import_of_both_lists_needs_no_room_for_the_old_ones);
+  RUN_TEST(test_an_import_of_both_lists_without_memory_changes_nothing);
+  RUN_TEST(test_an_import_of_both_lists_that_fails_halfway_loses_nothing);
+  RUN_TEST(test_an_import_of_both_lists_over_damaged_ones);
+  RUN_TEST(test_why_a_list_is_not_complete);
   RUN_TEST(test_a_rule_that_ends_between_two_clock_readings);
   RUN_TEST(test_a_restored_rule_waits_for_the_clock);
   RUN_TEST(test_rules_json_in_pieces_of_any_size);

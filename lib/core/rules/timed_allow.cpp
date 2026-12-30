@@ -166,13 +166,17 @@ size_t TimedAllowTable::parse(const char* text, size_t len) {
   return count_;
 }
 
-TimedAllowTable::Tick TimedAllowTable::tick(const AllowClock& now) {
+TimedAllowTable::Tick TimedAllowTable::tick(const AllowClock& now, const Ended& ended) {
   Tick t;
+  const auto end = [&](size_t i) {
+    if (ended) ended(entries_[i].domain, entries_[i].len);
+    drop(i);
+    t.ended++;
+  };
   for (size_t i = count_; i-- > 0;) {
     Entry& e = entries_[i];
     if (over(e, now.nowMs)) {
-      drop(i);
-      t.ended++;
+      end(i);
     } else if (!now.synced || !e.until) {
       continue;
     } else if (e.pending) {
@@ -187,8 +191,7 @@ TimedAllowTable::Tick TimedAllowTable::tick(const AllowClock& now) {
     } else {
       if (e.restored) {
         if (now.unixNow >= e.until) {
-          drop(i);
-          t.ended++;
+          end(i);
           continue;
         }
         const uint64_t endsMs = now.nowMs + static_cast<uint64_t>(e.until - now.unixNow) * 1000;

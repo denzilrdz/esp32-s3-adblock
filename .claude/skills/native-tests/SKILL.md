@@ -52,7 +52,7 @@ test/
                                  names, duplicates, no memory at every step (HeapMemory fake)
   test_rule_store/test_main.cpp  both rule lists with their files: saves first, a start without
                                  them, damaged files, no memory; timed allow rules next to
-                                 them (one ends during a save); rules as JSON in pieces
+                                 them (one ends during a save); import of both; rules as JSON in pieces
   test_soak/test_main.cpp        DNS pipeline soak under ASan (-DSOAK_SCALE=10 for long)
   test_netsim/test_main.cpp      90 days of bad internet: scheduler + updater + watchdog
   test_local_zones/test_main.cpp localhost, canaries, private zones, resolver.arpa

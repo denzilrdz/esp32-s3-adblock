@@ -480,8 +480,14 @@ class DashboardPageTest(unittest.TestCase):
         assert.deepEqual(calls, ['/api/rules/load', '/api/rules/load']);
         assert.equal(rulesNote({allowIncomplete: true}, 'block').length, 0);
         assert.match(rulesNote({allowIncomplete: true}, 'allow')[0].kids[0].text, /completely/);
-        for (const list of ['block', 'allow'])
-            assert.match(rulesNote({stale: true}, list)[0].kids[0].text, /saved but does not apply yet/);
+        const timed = {stale: /can't start yet: out of memory/, timedIncomplete: /removes what still can't be read/};
+        for (const [name, text] of Object.entries(timed)) {
+            assert.equal(rulesNote({[name]: true}, 'block').length, 0);
+            assert.match(rulesNote({[name]: true}, 'allow')[0].kids[0].text, text);
+            const both = rulesNote({[name]: true, allowIncomplete: true}, 'allow')[0].kids[0].text;
+            assert.match(both, text);
+            assert.match(both, /This list could not be read completely/);
+        }
         """
         )
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
@@ -836,8 +842,8 @@ class DashboardServerTest(unittest.TestCase):
         helper = self.src[self.src.index("String collectLists(") :]
         helper = helper[: helper.index("\n}\n")]
         for call in (
-            "completeRules(false)",
-            "completeRules(true)",
+            "completeRules(false, block)",
+            "completeRules(true, allow)",
             "completeBans(b.bans)",
         ):
             self.assertIn(call, helper)
@@ -845,6 +851,10 @@ class DashboardServerTest(unittest.TestCase):
         body = body[: body.index("\n}\n")]
         self.assertLess(body.index("sendText(507,"), body.index("sendBody("))
         self.assertIn("could not be loaded completely", body)
+        self.assertLess(
+            body.index("not enough free memory to load the"),
+            body.index("could not be loaded completely"),
+        )
         # The plain getters return whatever was read.
         self.assertNotRegex(body + helper, r"->(rules|bans)\(")
 
@@ -874,6 +884,8 @@ class DashboardServerTest(unittest.TestCase):
         self.assertIn("app::BlocklistManager::SetUrl::kSaved", body)
         self.assertIn('part("blocklist URL", urlSaved);', body)
         self.assertIn('part("blocklist time", timeSaved);', body)
+        # Both lists in one step: the old ones may not fit in memory.
+        self.assertIn("replaceRules(b.blockRules, b.allowRules, block, allow)", body)
         self.assertLess(body.index("applyLive("), body.index("platform::restart("))
 
     def test_rules_are_written_first_and_applied_after(self):
@@ -903,7 +915,7 @@ class DashboardServerTest(unittest.TestCase):
         health = self.src[self.src.index("void Dashboard::handleHealth()") :]
         self.assertIn("in.rulesSkipped = rp.skipped;", health)
         load = self.src[self.src.index("void Dashboard::handleRulesLoad()") :]
-        self.assertIn("guard(Access::kAuth)", load[: load.index("reloadRules()")])
+        self.assertIn("guard(Access::kAuth)", load[: load.index("reloadRules(")])
 
     def test_import_without_memory_does_not_blame_the_storage(self):
         body = self.src[self.src.index("void Dashboard::handleImportDone()") :]
@@ -1110,9 +1122,9 @@ class SchedulingTest(unittest.TestCase):
         rules = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
         self.assertIn("rules_(fs, platform::flashPacing(clock),", rules)
         store = (ROOT / "lib/core/rules/rule_store.cpp").read_text(encoding="utf-8")
-        for fn in ("save", "writeTimed"):  # also tested natively
-            body = self.body(store, f"RuleStatus RuleStore::{fn}(")
-            before = body[: body.index(".save(")]
+        for fn in ("write", "replaceBoth", "writeTimed"):  # also tested natively
+            body = self.body(store, f" RuleStore::{fn}(")
+            before = body[: re.search(r"\.save\(|\bwrite\(", body[10:]).start() + 10]
             self.assertLessEqual(before.count("{"), before.count("}") + 2)
             self.assertNotRegex(before, r"(?m)^  std::lock_guard")
 
@@ -1204,15 +1216,7 @@ class WhyAndTimedAllowTest(unittest.TestCase):
         self.assertIn("platform::TryLockGuard r(rulesLock_);", save)
         self.assertNotIn("LongLockGuard", save)
 
-    def test_a_rule_change_that_does_not_apply_yet_is_said(self):
-        # One state for the replies, the stats and the page.
-        body = self.body(self.dash, "void Dashboard::handleRule(bool add)")
-        self.assertLess(
-            body.index("addTimedAllow("), body.index("ruleProblems().stale")
-        )
-        self.assertIn(
-            '"saved, but not applied yet: out of memory, trying again"', self.dash
-        )
+    def test_rules_that_do_not_apply_are_in_the_stats(self):
         state = self.body(self.dash, "void writeRulesState(")
         for name in ("skipped", "blockIncomplete", "allowIncomplete"):
             self.assertIn(f"p.{name}", state)
@@ -1229,7 +1233,7 @@ class WhyAndTimedAllowTest(unittest.TestCase):
         for name in ("kTimedNotAdded", "kTimedNotRemoved"):
             text = self.dash[self.dash.index(f"constexpr const char* {name}") :]
             text = text[: text.index(";\n")]
-            self.assertIn("restart the device", text)
+            self.assertIn('press \\"Try again\\" on the Allowlist card', text)
             self.assertNotIn("import", text.split('"', 1)[1])
 
     def test_timed_rules_are_listed_but_never_exported(self):

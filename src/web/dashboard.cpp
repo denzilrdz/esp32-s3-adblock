@@ -39,12 +39,13 @@ constexpr const char* kNotSaved = "not saved: storage is full or failing";  // w
 constexpr const char* kNotLoaded =
     "not saved: the list on flash can't be read; restart the device, or import a settings file";  // with 507
 
-constexpr const char* kNotApplied = "saved, but not applied yet: out of memory, trying again";  // with 200
 // The same for the timed allow rules, which no import replaces.
 constexpr const char* kTimedNotAdded =
-    "not saved: the timed allow rules on flash can't be read; restart the device, or allow the name for good";
+    "not saved: the timed allow rules on flash can't be read; "
+    "press \"Try again\" on the Allowlist card, or allow the name for good";
 constexpr const char* kTimedNotRemoved =
-    "not removed: it may be a timed allow rule, and those can't be read from flash; restart the device";
+    "not removed: it may be a timed allow rule, and those can't be read from flash; "
+    "press \"Try again\" on the Allowlist card";
 
 // Where the dashboard's "Check for updates" looks for update.json and the firmware
 // (published to GitHub Pages by release.yml: Pages sends CORS headers, release
@@ -796,10 +797,7 @@ void Dashboard::handleRule(bool add) {
                 : ctx_.blocklist->removeRule(allow, d)) {
     case rules::RuleStatus::kOk: {
       String msg = add && allow ? allowedText(d, client) : String();
-      if (ctx_.blocklist->ruleProblems().stale)
-        msg = msg.length() ? msg + "; " + kNotApplied : String(kNotApplied);
-      else if (!msg.length())
-        msg = "ok";
+      if (!msg.length()) msg = "ok";
       if (thisRunOnly) msg += "; the clock isn't set yet, so a restart ends it";
       sendText(200, msg);
       break;
@@ -821,11 +819,16 @@ void Dashboard::handleRule(bool add) {
 // After a start without the custom rules, or one that could not read a list to its end.
 void Dashboard::handleRulesLoad() {
   if (!guard(Access::kAuth)) return;
-  switch (ctx_.blocklist->reloadRules()) {
-    case rules::RuleStatus::kOk: sendText(200, "custom rules loaded"); break;
-    case rules::RuleStatus::kNoMemory: sendText(507, "not loaded: not enough free memory"); break;
-    default: sendText(507, "a rule list on flash can't be read completely; what could be read applies");
-  }
+  bool gaveUp;
+  const rules::RuleStatus st = ctx_.blocklist->reloadRules(gaveUp);
+  String msg = st == rules::RuleStatus::kOk         ? "custom rules loaded"
+               : st == rules::RuleStatus::kNoMemory ? "not loaded: not enough free memory"
+               : st == rules::RuleStatus::kNotSaved
+                   ? "the timed allow rules can't be read, and their file can't be replaced: storage is "
+                     "full or failing"
+                   : "a rule list on flash can't be read completely; what could be read applies";
+  if (gaveUp) msg += "; timed allow rules that could not be read were removed";
+  sendText(st == rules::RuleStatus::kOk ? 200 : 507, msg);
 }
 
 void Dashboard::handleRewrite(bool add) {
@@ -1086,17 +1089,19 @@ namespace {
 
 // Puts the rules and bans into `b`. A backup that lacks some would replace the good lists
 // when it is imported: returns the names of those that can't be loaded completely.
-String collectLists(const DashboardContext& ctx, config::Backup& b, bool& complete) {
+String collectLists(const DashboardContext& ctx, config::Backup& b, bool& complete, bool& noMemory) {
   String missing;
   complete = true;
+  rules::RuleStatus block, allow;
   const auto need = [&](bool ok, const char* what) {
     if (ok) return;
     missing += (complete ? "" : ", ") + String(what);
     complete = false;
   };
-  need((b.blockRules = ctx.blocklist->completeRules(false)) != nullptr, "block rules");
-  need((b.allowRules = ctx.blocklist->completeRules(true)) != nullptr, "allow rules");
+  need((b.blockRules = ctx.blocklist->completeRules(false, block)) != nullptr, "block rules");
+  need((b.allowRules = ctx.blocklist->completeRules(true, allow)) != nullptr, "allow rules");
   need(ctx.clients->completeBans(b.bans), "banned clients");
+  noMemory = block == rules::RuleStatus::kNoMemory || allow == rules::RuleStatus::kNoMemory;
   return missing;
 }
 
@@ -1106,11 +1111,11 @@ void Dashboard::handleExport() {
   if (!guard(Access::kRead)) return;
   util::TextBlock text(platform::kLargeMemory);
   String missing;
-  bool complete;
+  bool complete, noMemory;
   char file[64];
   {
     config::Backup b;
-    missing = collectLists(ctx_, b, complete);
+    missing = collectLists(ctx_, b, complete, noMemory);
     b.settings = *ctx_.config;
     const app::BlocklistStatus bl = ctx_.blocklist->status();
     if (bl.url != app::BlocklistManager::defaultUrl()) b.blocklistUrl = bl.url.c_str();  // "" = default
@@ -1139,8 +1144,12 @@ void Dashboard::handleExport() {
     }
   }  // the lists are freed here
   if (!complete) {
-    ctx_.log->log(LogLevel::kError, kTag, "settings export refused: %s not loaded completely",
-                  missing.c_str());
+    ctx_.log->log(LogLevel::kError, kTag, "settings export refused: %s not loaded completely%s",
+                  missing.c_str(), noMemory ? " (out of memory)" : "");
+    if (noMemory) {
+      sendText(507, "not exported: not enough free memory to load the " + missing);
+      return;
+    }
     sendText(507, "not exported: the " + missing +
                       " could not be loaded completely; restart the device and try again");
     return;
@@ -1252,16 +1261,23 @@ void Dashboard::handleImportDone() {
     part("blocklist URL", urlSaved);
     part("blocklist time", timeSaved);
   }
-  const auto ruleList = [&](bool allow, const rules::RuleListPtr& list) {
+  const auto ruleList = [&](bool allow, const rules::RuleListPtr& list, rules::RuleStatus st) {
     const size_t n = list->count();
-    const rules::RuleStatus st = ctx_.blocklist->replaceRules(allow, list);
     noMemory |= st == rules::RuleStatus::kNoMemory;
     part(String(n) + (allow ? " allow rule" : " block rule") + (n == 1 ? "" : "s") +
              (st == rules::RuleStatus::kNoMemory ? ": not enough free memory" : ""),
          st == rules::RuleStatus::kOk);
   };
-  if (b.hasBlockRules) ruleList(false, b.blockRules);
-  if (b.hasAllowRules) ruleList(true, b.allowRules);
+  if (b.hasBlockRules && b.hasAllowRules) {
+    rules::RuleStatus block, allow;
+    ctx_.blocklist->replaceRules(b.blockRules, b.allowRules, block, allow);
+    ruleList(false, b.blockRules, block);
+    ruleList(true, b.allowRules, allow);
+  } else if (b.hasBlockRules) {
+    ruleList(false, b.blockRules, ctx_.blocklist->replaceRules(false, b.blockRules));
+  } else if (b.hasAllowRules) {
+    ruleList(true, b.allowRules, ctx_.blocklist->replaceRules(true, b.allowRules));
+  }
   if (b.hasBans) {
     const bool saved = ctx_.clients->replaceBans(b.bans);
     part(String(b.bans.size()) + " banned client" + (b.bans.size() == 1 ? "" : "s"), saved);

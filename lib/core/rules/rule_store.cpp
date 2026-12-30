@@ -6,6 +6,8 @@
 #include <new>
 #include <utility>
 
+#include "blocklist/hash.h"
+
 namespace rules {
 
 namespace {
@@ -80,9 +82,19 @@ RuleStatus RuleStore::read(bool allow, RuleListPtr& next) {
   return noMemory ? RuleStatus::kNoMemory : RuleStatus::kNotLoaded;
 }
 
-RuleStatus RuleStore::reload() {
+RuleStatus RuleStore::reload(bool* gaveUp) {
+  if (gaveUp) *gaveUp = false;
   if (!skipped_) {
-    const RuleStatus block = retry(false), allow = retry(true), timed = retryTimed();
+    const RuleStatus block = retry(false), allow = retry(true);
+    RuleStatus timed = retryTimed();
+    if (timed == RuleStatus::kTimedNotLoaded) {
+      timed = writeTimed(nullptr, util::SaveMode::kReplace);
+      if (timed == RuleStatus::kOk) {
+        if (gaveUp) *gaveUp = true;
+        noteProblems();
+        log_.log(hal::LogLevel::kWarn, kTag, "timed allow rules that could not be read are removed");
+      }
+    }
     if (stale_) {
       std::lock_guard<hal::ILock> g(listsLock_);
       republish();
@@ -158,51 +170,73 @@ RuleStatus RuleStore::replace(bool allow, const RuleListPtr& next) {
   return save(allow, next, util::SaveMode::kReplace);
 }
 
+void RuleStore::replaceBoth(const RuleListPtr& block, const RuleListPtr& allow, RuleStatus& blockStatus,
+                            RuleStatus& allowStatus) {
+  blockStatus = allowStatus = RuleStatus::kNoMemory;
+  const bool wasSkipped = skipped_;
+  TimedText timed;
+  Sets sets, half;  // half: if the allow rules can't be saved
+  if ((wasSkipped && readTimed(timed) == RuleStatus::kNoMemory) || !reserve(*block, *allow, sets) ||
+      (!wasSkipped && !reserve(*block, *allow_, half))) {
+    release(timed);
+    noMemory("importing the rules");
+    return;
+  }
+  blockStatus = write(false, *block, util::SaveMode::kReplace);
+  allowStatus =
+      blockStatus == RuleStatus::kOk ? write(true, *allow, util::SaveMode::kReplace) : RuleStatus::kNotSaved;
+  if (allowStatus == RuleStatus::kOk) {
+    take(block, allow, wasSkipped ? &timed : nullptr, nullptr, std::move(sets));
+    skipped_ = false;
+  } else if (blockStatus == RuleStatus::kOk && !wasSkipped) {
+    take(block, allow_, nullptr, nullptr, std::move(half));
+  }
+  release(timed);
+  if (skipped_) {
+    sets = Sets{};
+    reload();  // what is on flash now
+  }
+  noteProblems();
+  saveTimedChanges();
+}
+
 RuleStatus RuleStore::save(bool allow, const RuleListPtr& next, util::SaveMode mode) {
   RuleListPtr block = allow ? block_ : next, other = allow ? next : allow_;
   Sets sets;
-  bool built;
-  {
-    std::lock_guard<hal::ILock> g(listsLock_);
-    built = buildSets(*block, *other, nullptr, sets);
-  }
-  if (!built) {
-    log_.log(hal::LogLevel::kError, kTag, "out of memory changing the %s rules", listName(allow));
-    return RuleStatus::kNoMemory;
-  }
-  if (!file(allow).save(next->text(), next->bytes(), mode)) {
-    log_.log(hal::LogLevel::kError, kTag, "cannot write the %s rules to flash", listName(allow));
-    return RuleStatus::kNotSaved;
-  }
-  apply(std::move(block), std::move(other), std::move(sets), nullptr);
+  if (!reserve(*block, *other, sets)) return noMemory("changing the rules");
+  const RuleStatus st = write(allow, *next, mode);
+  if (st != RuleStatus::kOk) return st;
+  take(std::move(block), std::move(other), nullptr, nullptr, std::move(sets));
   noteProblems();
   if (allow) saveTimedChanges();  // a permanent rule may have taken over
   return RuleStatus::kOk;
 }
 
+RuleStatus RuleStore::write(bool allow, const RuleList& next, util::SaveMode mode) {
+  if (file(allow).save(next.text(), next.bytes(), mode)) return RuleStatus::kOk;
+  log_.log(hal::LogLevel::kError, kTag, "cannot write the %s rules to flash", listName(allow));
+  return RuleStatus::kNotSaved;
+}
+
+RuleStatus RuleStore::noMemory(const char* doing) {
+  log_.log(hal::LogLevel::kError, kTag, "out of memory %s", doing);
+  return RuleStatus::kNoMemory;
+}
+
 // ---- what lookups use ----
 
-bool RuleStore::buildSets(const RuleList& block, const RuleList& allow, const TimedAllowTable::Edit* edit,
-                          Sets& out) const {
-  const size_t timed = (timed_ ? timed_->size() : 0) + (edit && edit->adds ? 1 : 0);
+bool RuleStore::reserve(const RuleList& block, const RuleList& allow, Sets& out) const {
   out.block = blocklist::DomainSet(memory_);
   out.allow = blocklist::DomainSet(memory_);
-  out.timedRevision = timedRevision_;
-  if (!out.block.reserve(block.count()) || !out.allow.reserve(allow.count() + timed)) return false;
-  for (const Rule r : block) out.block.add(r.text, r.len);
-  for (const Rule r : allow) out.allow.add(r.text, r.len);
-  if (timed_)
-    timed_->forEachActive([&](const char* d, size_t len) {
-      if (edit && edit->entry.len == len && memcmp(edit->entry.domain, d, len) == 0) return;
-      out.allow.add(d, len);
-    });
-  if (edit && edit->adds) out.allow.add(edit->entry.domain, edit->entry.len);
-  out.block.finalize();
-  out.allow.finalize();
-  return out.block.ok() && out.allow.ok();
+  return out.block.reserve(block.count()) && out.allow.reserve(allow.count() + TimedAllowTable::kMax);
 }
 
 void RuleStore::publish(Sets& sets) {
+  for (const Rule r : *block_) sets.block.add(r.text, r.len);
+  for (const Rule r : *allow_) sets.allow.add(r.text, r.len);
+  if (timed_) timed_->forEachActive([&](const char* d, size_t len) { sets.allow.add(d, len); });
+  sets.block.finalize();
+  sets.allow.finalize();
   matcher_.setCustom(std::move(sets.block), std::move(sets.allow));
   setsRevision_++;
   stale_ = false;
@@ -210,7 +244,7 @@ void RuleStore::publish(Sets& sets) {
 
 void RuleStore::republish() {
   Sets sets;
-  if (buildSets(*block_, *allow_, nullptr, sets)) {
+  if (reserve(*block_, *allow_, sets)) {
     publish(sets);
   } else {
     stale_ = true;
@@ -218,40 +252,27 @@ void RuleStore::republish() {
 }
 
 bool RuleStore::install(RuleListPtr block, RuleListPtr allow, const TimedText* timed) {
-  std::lock_guard<hal::ILock> g(listsLock_);  // `block` and `allow` are freed after it
   Sets sets;
-  if (timed && timed_) {
-    timed_->parse(timed->data, timed->len);
-    tickLocked(readAllowClock(clock_));  // the clock is known after most restarts
-  }
-  if (!buildSets(*block, *allow, nullptr, sets)) {
-    if (timed && timed_) timed_->parse(nullptr, 0);
-    return false;
-  }
-  block_.swap(block);
-  allow_.swap(allow);
-  dropReplaced();
-  publish(sets);
+  if (!reserve(*block, *allow, sets)) return false;
+  take(std::move(block), std::move(allow), timed, nullptr, std::move(sets));
   return true;
 }
 
-void RuleStore::apply(RuleListPtr block, RuleListPtr allow, Sets sets, const TimedAllowTable::Edit* edit) {
+void RuleStore::take(RuleListPtr block, RuleListPtr allow, const TimedText* timed,
+                     const TimedAllowTable::Edit* edit, Sets sets) {
   TimedAllowTable::Tick t;
   {
     std::lock_guard<hal::ILock> g(listsLock_);
     block_.swap(block);  // the old lists are freed after the lock
     allow_.swap(allow);
-    // What ended during the save must not come back with sets from before it.
-    // One reading of the clock: what table and sets take for over must be the same.
+    if (timed && timed_) timed_->parse(timed->data, timed->len);
+    dropReplaced();
+    // What ended during a save is out of the table before the sets are filled from it.
+    // One reading of the clock: tick and edit must agree on what is over.
     const AllowClock now = readAllowClock(clock_);
     t = tickLocked(now);
     if (edit) timed_->apply(*edit, now.nowMs);
-    dropReplaced();
-    if (sets.timedRevision == timedRevision_) {
-      publish(sets);
-    } else {
-      republish();
-    }
+    publish(sets);
   }
   logTick(t);
 }
@@ -300,15 +321,12 @@ RuleStatus RuleStore::readTimed(TimedText& text) {
 
 RuleStatus RuleStore::retryTimed() {
   if (!timedFile_.loadIncomplete()) return RuleStatus::kOk;
+  Sets sets;
+  if (!reserve(*block_, *allow_, sets)) return noMemory("reading the timed allow rules");
   TimedText text;
   const RuleStatus st = readTimed(text);
-  if (st == RuleStatus::kOk) {
-    std::lock_guard<hal::ILock> g(listsLock_);
-    if (timed_) timed_->parse(text.data, text.len);  // instead of the part from the start
-    tickLocked(readAllowClock(clock_));
-    dropReplaced();
-    republish();
-  }
+  // Instead of the part from the start, which else stays.
+  if (st == RuleStatus::kOk) take(block_, allow_, &text, nullptr, std::move(sets));
   release(text);
   noteProblems();
   return st;
@@ -347,36 +365,31 @@ bool RuleStore::removeTimed(Rule r, RuleStatus& result) {
 RuleStatus RuleStore::commitTimed(const TimedAllowTable::Edit& edit) {
   if (edit.status != RuleStatus::kOk) return edit.status;
   Sets sets;
-  bool built;
-  {
-    std::lock_guard<hal::ILock> g(listsLock_);
-    built = buildSets(*block_, *allow_, &edit, sets);
-  }
-  if (!built) return RuleStatus::kNoMemory;
+  if (!reserve(*block_, *allow_, sets)) return noMemory("changing the timed allow rules");
   const RuleStatus st = edit.save ? writeTimed(&edit) : RuleStatus::kOk;
-  if (st == RuleStatus::kOk) apply(block_, allow_, std::move(sets), &edit);
+  if (st == RuleStatus::kOk) take(block_, allow_, nullptr, &edit, std::move(sets));
   return st;
 }
 
-RuleStatus RuleStore::writeTimed(const TimedAllowTable::Edit* edit) {
+RuleStatus RuleStore::writeTimed(const TimedAllowTable::Edit* edit, util::SaveMode mode) {
   constexpr size_t kCap = TimedAllowTable::kMaxTextBytes;
   TimedText text;
-  text.data = memory_.alloc ? static_cast<char*>(memory_.alloc(kCap)) : nullptr;
-  if (!text.data) return RuleStatus::kNoMemory;
-  uint32_t changes;
-  {
+  uint32_t changes = 0;
+  if (timed_) {  // else there is no rule
+    text.data = memory_.alloc ? static_cast<char*>(memory_.alloc(kCap)) : nullptr;
+    if (!text.data) return noMemory("saving the timed allow rules");
     std::lock_guard<hal::ILock> g(listsLock_);
     text.len = timed_->serialize(edit, clock_.monotonicMs(), text.data, kCap);
     changes = timed_->changes();
   }
-  const bool ok = timedFile_.save(text.data, text.len);
+  const bool ok = timedFile_.save(text.data, text.len, mode);
   release(text);
   if (!ok) {
     log_.log(hal::LogLevel::kError, kTag, "cannot write the timed allow rules to flash");
     return RuleStatus::kNotSaved;
   }
   std::lock_guard<hal::ILock> g(listsLock_);
-  timed_->markSaved(changes);
+  if (timed_) timed_->markSaved(changes);
   return RuleStatus::kOk;
 }
 
@@ -391,8 +404,12 @@ void RuleStore::saveTimedChanges() {
 
 TimedAllowTable::Tick RuleStore::tickLocked(const AllowClock& now) {
   TimedAllowTable::Tick t;
-  if (timed_) t = timed_->tick(now);
-  if (t.changed()) timedRevision_++;
+  if (timed_)
+    t = timed_->tick(now, [this](const char* d, size_t len) {
+      if (allow_->contains({d, len})) return;  // a permanent rule needs that hash
+      matcher_.dropAllow(blocklist::hashDomain(d, len));
+      setsRevision_++;
+    });
   return t;
 }
 
@@ -407,14 +424,14 @@ void RuleStore::tickTimed() {
   {
     std::lock_guard<hal::ILock> g(listsLock_);
     t = tickLocked(readAllowClock(clock_));
-    if (t.changed() || stale_) republish();
+    if (t.started || stale_) republish();
     stale = stale_;
   }
   if (stale != staleLogged_) {
     staleLogged_ = stale;
     log_.log(stale ? hal::LogLevel::kError : hal::LogLevel::kInfo, kTag,
-             stale ? "out of memory: custom rules apply as before the last change, trying again"
-                   : "custom rules are up to date again");
+             stale ? "out of memory: a timed allow rule can't start yet, trying again"
+                   : "all timed allow rules apply again");
   }
   logTick(t);
 }
@@ -436,8 +453,8 @@ bool RuleStore::timedAllows(util::Block<TimedAllowView>& out) const {
 }
 
 diag::WhyMatch RuleStore::explain(const char* name, size_t len, blocklist::MatchTrace& trace) const {
-  // match() can read flash, so not under the lock. The rule that matched is still in the
-  // list if no new sets were published meanwhile; else look again.
+  // match() can read flash, so not under the lock. If the published sets changed meanwhile,
+  // the rule that matched may be gone: look again.
   const blocklist::MatchTrace asked = trace;
   diag::WhyMatch m;
   for (int tries = 0; tries < 3; tries++) {
@@ -450,11 +467,10 @@ diag::WhyMatch RuleStore::explain(const char* name, size_t len, blocklist::Match
     m = diag::WhyMatch{};
     m.result = matcher_.match(name, len, &trace);
     const bool allow = trace.source == blocklist::MatchSource::kCustomAllow;
-    if (!allow && trace.source != blocklist::MatchSource::kCustomBlock) return m;
-    const Rule r{name + trace.offset, len - trace.offset};
+    if (!allow) return m;
     std::lock_guard<hal::ILock> g(listsLock_);
-    m.timed = allow && timed_ && timed_->active(r.text, r.len, clock_.monotonicMs(), m.secondsLeft);
-    m.removed = stale_ && !m.timed && !(allow ? allow_ : block_)->contains(r);
+    m.timed = timed_ &&
+              timed_->active(name + trace.offset, len - trace.offset, clock_.monotonicMs(), m.secondsLeft);
     if (setsRevision_ == revision) break;
   }
   return m;
@@ -465,8 +481,10 @@ RuleListPtr RuleStore::list(bool allow) const {
   return allow ? allow_ : block_;
 }
 
-RuleListPtr RuleStore::complete(bool allow) {
-  return ready(allow) == RuleStatus::kOk ? list(allow) : nullptr;
+RuleListPtr RuleStore::complete(bool allow, RuleStatus* why) {
+  const RuleStatus st = ready(allow);
+  if (why) *why = st;
+  return st == RuleStatus::kOk ? list(allow) : nullptr;
 }
 
 void RuleStore::noteProblems() {

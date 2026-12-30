@@ -260,7 +260,7 @@ thread (`tcpip_callback`), never from the DNS task.
   handshake (`dns_up`) took what was left of core 1, so the Wi-Fi supervisor starved and
   the task watchdog restarted the board (2026-12). Before each write the writing task now
   sleeps for as long as the previous one took, minus the time that has passed since
-  (waiting for the network), so while a file is written the CPUs get at least half of the
+  (waiting for the network), so one writer leaves the CPUs at least half of the
   time. The sleep comes in steps of ≤ 50 ms with the watchdogs fed after each, and is at
   most 1 s per write. This covers blocklist uploads and downloads, the dashboard's
   firmware upload (which erases 64 KB at a time) and `util::SafeFile` (§8: an import of 2 ×
@@ -593,8 +593,6 @@ that the DNS service wouldn't answer.
 
 - `next` is what would decide without that ban, rewrite (all of them), pause or that one
   custom rule: a second rule for a parent, or the blocklist behind a custom block rule.
-- `"removed":true` with `allow` or `block`: that rule is gone (removed, or its time is over),
-  but there was no memory yet for new rule sets, so it still applies (§6.1).
 - `"rulesOff":true` at the top: the last start left the custom rules on flash (§4.3). The rest
   of the answer is what queries get now, without any of them.
 - **It can't disagree with real queries by design:** `diag::explain()`
@@ -666,24 +664,34 @@ that the DNS service wouldn't answer.
   not in a settings export. For the same name a permanent rule wins and replaces the timed
   one; adding a timed one again restarts its time; `/api/rules/remove` removes either kind.
   - **Hot path:** queries see no times. The active ones are merged into the published allow
-    set, which is rebuilt when one starts or ends. The Wi-Fi supervisor task does that every
-    2 s, not the maintenance task, which a blocklist download keeps busy for minutes. So one
-    ends up to ~2.5 s late. The lock it takes (`listsLock_`) is never held across flash
-    access, logging or a lookup, at most while another task makes the hashes.
-  - **During an edit:** saving a list takes seconds, and a timed rule can end meanwhile. The
-    sets made before the save are then thrown away and made again (`RuleStore::apply()`).
-    Addresses a device has already looked up stay in its own cache for their TTL.
-  - **Memory:** an edit is refused before anything is saved (507), as for the lists. A start
-    or end by itself can't be refused: the old sets stay published, also with a rule that is
-    over, and the supervisor tries again on every tick (logged once). Until then
-    `rulesState.stale` is set, the rule cards say so, `/api/why` marks such a rule
-    (`removed`), and an edit that was saved meanwhile answers "saved, but not applied yet".
+    set. The Wi-Fi supervisor task starts and ends them every 2 s, not the maintenance task,
+    which a blocklist download keeps busy for minutes. So one ends up to ~2.5 s late
+    (measured: a 60 s rule ended after 61.3 s, and after 61.0 s in the middle of a rule
+    import). Addresses a device has already looked up stay in its own cache for their TTL.
+  - **An end needs no memory:** the rule's hash is taken out of the published set in place
+    (`Matcher::dropAllow()`; lookups wait while at most 8 KB move), unless a permanent rule has
+    the same name.
+  - **A start needs a new set** (only a rule restored after a restart starts later than it is
+    added). Without memory the old one stays: the name stays blocked, `rulesState.stale` is set,
+    the allowlist card says so, and the supervisor tries again on every tick (logged once).
+  - **During an edit:** saving a list takes seconds, and timed rules can start or end
+    meanwhile. An edit therefore only makes room for the hashes before its save, or is refused
+    with nothing changed (507), and fills them in from the lists and the table as they are
+    after it (`RuleStore::take()`). What was saved always applies.
+  - **The lock:** the supervisor is a watched task, and it takes `listsLock_`. That is never held
+    across flash access, logging or a lookup, at most while the hashes are made. Measured with
+    2 × 1000 long rules, when an end still made both sets again: held for 55 ms, 84 ms during a
+    rule import; DNS answers meanwhile p50 6, p95 22, max 45 ms, none of 2,894 lost.
   - **A start without the custom rules** (§4.3) leaves these off too, as they are allow rules,
     while their time goes on. Whatever loads the lists brings them back with them, without
     those that are over; adding a timed rule is one of the things that load them.
   - **A damaged `/allow_until.txt`:** its whole lines apply; adding and removing timed rules is
-    refused (507), the permanent ones work. `rulesState.timedIncomplete` and
-    `rules_incomplete` (§9) say so.
+    refused (507), the permanent ones work. `rulesState.timedIncomplete`, the allowlist card and
+    `rules_incomplete` (§9) say so. _Try again_ on that card (`POST /api/rules/load`) reads the
+    file once more and, if it still fails, replaces it with the rules that could be read. What
+    is lost is at most 32 allow rules that would have ended within a day; refusing them forever
+    would be worse. A lack of memory never counts as damage, and the two lists are never given
+    up like this (§8).
   - **Time:** the end is a monotonic time; wall-clock steps don't move it. For a restart
     `/allow_until.txt` holds `<name> <from> <until>` in Unix seconds:
 
@@ -787,7 +795,7 @@ stateDiagram-v2
   release safe to repeat.
 - **An upload gets 5 minutes in total** (`util::Deadline`), counted from its first file
   part; then it is dropped, the lock released and the connection closed with a 408. The
-  largest list needs about 80 s on a fast link (calculated from ~40 ms per 4 KB block, with
+  largest list needs about 100 s on a fast link (measured: 880,001 names in 102 s, with
   the rests between writes, §4.2). The limit is checked for each 1436-byte chunk WebServer
   delivers. A client so slow that one chunk takes longer keeps the lock until that chunk is
   full, or until the software watchdog restarts the board 10 min after the last one: about
@@ -1110,7 +1118,8 @@ metadata only and never imported):
 ```
 
 - **Export** (`GET /api/settings/export`, logged in): always complete: while a rule list
-  or the bans can't be read it is refused (507 `not exported: the allow rules …`). `url` is empty
+  or the bans can't be read it is refused (507 `not exported: the allow rules …`), and without
+  memory for them with `not exported: not enough free memory …`. `url` is empty
   for the built-in list, so a later default change still applies. An uploaded list isn't
   in it, nor that there is one. Never includes passwords, Wi-Fi credentials, rewrites
   and allow rules with an end (temporary), statistics or the query log.
@@ -1122,9 +1131,16 @@ metadata only and never imported):
   those); rule domains use the same normal form as the dashboard
   (`rules/rule_domain`), duplicates collapse (found with a hash table: comparing each rule
   with all before it read ~127 MB per full list); bans must be IPv4. If the lists don't fit
-  in PSRAM next to the file, nothing changes (507). The log says how long receiving, checking
-  and applying took. The first problem is
+  in PSRAM next to the file, nothing changes (507). A file with both lists doesn't need the old
+  ones: after a start without the custom rules (§4.3) they are not loaded, so an import also
+  works when they are too large for that (`RuleStore::replaceBoth()`). It saves the block rules,
+  then the allow rules, and applies both at once. If the second save fails, the old allow rules
+  stay on flash and apply with the new block rules, or, if they can't be loaded, no rule does
+  and the cards say so. The log says how long receiving, checking and applying took. The first problem is
   reported with its path (`rules.block: invalid domain "…"`).
+- **Measured** with 2 × 1000 long rules: an import takes 11 to 13 s, with DNS answers up to 155
+  to 197 ms meanwhile and none lost; an export (429 KB) takes 1.6 s, right after a restart 2.6
+  to 2.8 s. About 144 KB of internal heap stay free.
 - **Semantics:** a section present replaces that part (rules and bans as whole lists);
   a missing section leaves it unchanged. Allow rules with an end (§6.1) are in no section:
   running ones survive an import and override an imported block rule until they end, unless
@@ -1412,7 +1428,7 @@ other settings are kept.
 | **Flash full or failing** (rules, bans)                          | The change is refused (507 "not saved: storage is full or failing"); the previous list stays in memory and on flash (§8). A rewrite still applies, says it is not saved yet, and is retried every minute. A timed allow rule ends on time whatever flash does (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **Start hangs before Wi-Fi runs**                                | After 2 min one restart without the custom rules (§4.3), which stay on flash; the dashboard and `/api/health` say so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **No memory for a rule edit, import or export**                  | Refused (507 "… not enough free memory"); the lists stay as they were.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| **Rule, ban or rewrite file unreadable at boot**                 | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it (§8), except the timed allow rules' file: it is in no export.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| **Rule, ban or rewrite file unreadable at boot**                 | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it (§8). The timed allow rules are in no export: _Try again_ on the allowlist card gives up what can't be read of them (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | **PSRAM missing / wrong memory_type**                            | The boot log prints an error (check `qio_opi`); the DNS service can't allocate its cache and does not start. The firmware requires the N16R8's PSRAM.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **Clock not synced**                                             | DoT still works (validity dates are only checked once synced; see §7.1); the scheduler does nothing until sync; the dashboard shows "time not synced". NTP uses `pool.ntp.org` plus hard-coded `time.cloudflare.com` IPs (162.159.200.1, 162.159.200.123), so it works even if the device's own DNS is not ready.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **Task hangs**                                                   | TWDT panic → core dump to flash (`coredump` partition) → reboot. The dump is decoded on the Mac (see the `debugging` skill).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -1443,6 +1459,9 @@ stays: lowering it would move small driver and hot-path objects to slow memory.
 | Query pool (32 × 512 B) + queues + in-flight table                                                          | ≈ 20 KB     |
 | Web server, mDNS, ArduinoOTA, misc                                                                          | ≈ 30 KB     |
 | **Headroom**                                                                                                | ≈ 60–100 KB |
+
+Lowest free stack measured, with 2 × 1000 long rules imported and timed rules ending: Wi-Fi
+supervisor 2,120 of 4,096 bytes, `web` 3,040 of 8,192, `dns_io` 3,300 of 6,144.
 
 The forwarder keeps at most two TLS sessions open (`maxTlsConnections`). The daily
 blocklist download adds a third for its duration. A TLS session needs two 16 KB

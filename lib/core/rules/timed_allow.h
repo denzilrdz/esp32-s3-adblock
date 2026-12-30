@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 
 #include "hal/clock.h"
 #include "rules/rule_domain.h"
@@ -93,8 +94,10 @@ class TimedAllowTable {
     uint8_t dropped = 0;                               // pending ones outside their span
     bool changed() const { return started || ended; }  // the active rules differ
   };
-  // Every few seconds: how late a rule ends depends on it.
-  Tick tick(const AllowClock& now);
+  // Every few seconds: how late a rule ends depends on it. Calls ended(domain, len) for each
+  // rule that applied and is over, while it is still in the table.
+  using Ended = std::function<void(const char* domain, size_t len)>;
+  Tick tick(const AllowClock& now, const Ended& ended = {});
 
   // Whether `domain` (exactly) is a rule that applies. One that is over still does, with no
   // time left, until tick() removes it.

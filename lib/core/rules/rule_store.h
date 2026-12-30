@@ -4,8 +4,10 @@
 // it applies, and everything that can run out of memory comes before the save.
 //
 // A timed rule also starts and ends by itself, in tickTimed(), at any moment of an edit in
-// another task. Sets made before that are not published but made again. If there is no memory
-// for that, the old sets stay (`stale`) and the next tick tries again.
+// another task. So an edit only makes room for the hashes before its save (reserve()) and
+// fills them in when it applies (take()): that needs no memory. Nor does an end, which takes
+// one hash out of the published set. Only a restored rule that starts needs a new set; without
+// memory the old one stays (`stale`), the name stays blocked, and the next tick tries again.
 //
 // The lists belong together: an allow rule is often the exception to a block rule. After a
 // start that left them on flash (diag/hung_start.h) the first use brings back all or
@@ -34,7 +36,7 @@ struct RuleProblems {
   bool skipped = false;  // all are still on flash, no custom rule applies
   // Not read to the end; the rest applies.
   bool blockIncomplete = false, allowIncomplete = false, timedIncomplete = false;
-  bool stale = false;  // lookups lack the last change: no memory, tickTimed() tries again
+  bool stale = false;  // a timed rule can't start: no memory, tickTimed() tries again
   bool any() const { return skipped || blockIncomplete || allowIncomplete || timedIncomplete || stale; }
 };
 
@@ -58,16 +60,25 @@ class RuleStore {
   RuleStatus add(bool allow, Rule r);
   RuleStatus remove(bool allow, Rule r);
   RuleStatus replace(bool allow, const RuleListPtr& next);  // whole list, also over an unreadable file
+  // Both whole lists, without reading the old ones: they may not fit in memory. Memory is
+  // checked before anything is saved. If only `block` could be saved, the old allow rules stay
+  // on flash and apply with it, or no rule does (`skipped`) if they can't be loaded.
+  void replaceBoth(const RuleListPtr& block, const RuleListPtr& allow, RuleStatus& blockStatus,
+                   RuleStatus& allowStatus);
   // An allow rule for `seconds`. The same name in the allow list wins: kOk, nothing changes.
   // remove(true, ...) takes either kind. `thisRunOnly`: no clock yet, so a restart ends it.
   RuleStatus addTimed(Rule r, uint32_t seconds, bool& thisRunOnly);
 
   // Reads again what is missing. kOk: all rules apply. kNoMemory: nothing changed.
   // kNotLoaded, kTimedNotLoaded: a file is damaged; what could be read applies.
-  RuleStatus reload();
+  // The user's "Try again": a damaged file of timed rules that fails here once more is
+  // replaced by what could be read of it (`gaveUp`), as it would block these rules forever
+  // and they last a day at most. The two lists are never given up.
+  RuleStatus reload(bool* gaveUp = nullptr);
 
   RuleListPtr list(bool allow) const;  // what applies; never null
-  RuleListPtr complete(bool allow);    // null if the file can't be read, or no memory
+  // Null if the file can't be read (`why`: kNotLoaded) or no memory (kNoMemory).
+  RuleListPtr complete(bool allow, RuleStatus* why = nullptr);
   RuleProblems problems() const;
 
   // Starts and ends timed rules, in memory only: how late depends on how often this runs.
@@ -80,7 +91,6 @@ class RuleStore {
  private:
   struct Sets {
     blocklist::DomainSet block, allow;
-    uint32_t timedRevision = 0;
   };
   struct TimedText {
     char* data = nullptr;
@@ -92,25 +102,28 @@ class RuleStore {
   // `next`: what could be read, also after an error.
   RuleStatus read(bool allow, RuleListPtr& next);
   RuleStatus save(bool allow, const RuleListPtr& next, util::SaveMode mode);
+  RuleStatus write(bool allow, const RuleList& next, util::SaveMode mode);
+  RuleStatus noMemory(const char* doing);
   RuleStatus readTimed(TimedText& text);
   RuleStatus retryTimed();
   bool removeTimed(Rule r, RuleStatus& result);  // false: there is none
   RuleStatus commitTimed(const TimedAllowTable::Edit& edit);
-  RuleStatus writeTimed(const TimedAllowTable::Edit* edit);  // null: as they are now
+  // Null: as they are now.
+  RuleStatus writeTimed(const TimedAllowTable::Edit* edit, util::SaveMode mode = util::SaveMode::kEdit);
   bool makeTable();
   void release(TimedText& text);
 
-  // Without a save in between: takes `block` and `allow` (and the timed rules in `timed`) into
-  // use, or changes nothing if there is no memory.
-  bool install(RuleListPtr block, RuleListPtr allow, const TimedText* timed);
-  // After a save, with the sets made before it. Never fails, see `stale`.
-  void apply(RuleListPtr block, RuleListPtr allow, Sets sets, const TimedAllowTable::Edit* edit);
+  // Room for the hashes of these lists and of a full table of timed rules. False: no memory.
+  bool reserve(const RuleList& block, const RuleList& allow, Sets& out) const;
+  // Takes the lists into use, with the timed rules in `timed` instead of those in the table and
+  // with `edit` made (both may be null). `sets`: reserved for these lists. Can't fail.
+  void take(RuleListPtr block, RuleListPtr allow, const TimedText* timed, const TimedAllowTable::Edit* edit,
+            Sets sets);
+  bool install(RuleListPtr block, RuleListPtr allow, const TimedText* timed);  // both; false: no memory
   void logTick(const TimedAllowTable::Tick& t);
 
   // The caller holds listsLock_ for these.
-  bool buildSets(const RuleList& block, const RuleList& allow, const TimedAllowTable::Edit* edit,
-                 Sets& out) const;
-  void publish(Sets& sets);
+  void publish(Sets& sets);  // fills them first
   void republish();
   TimedAllowTable::Tick tickLocked(const AllowClock& now);
   void dropReplaced();
@@ -130,7 +143,6 @@ class RuleStore {
   // Written under listsLock_.
   RuleListPtr block_, allow_;
   TimedAllowTable* timed_ = nullptr;  // from memory_ once it is needed (9 KB)
-  uint32_t timedRevision_ = 0;        // counts starts and ends
   uint32_t setsRevision_ = 0;         // counts what the matcher got
 };
 

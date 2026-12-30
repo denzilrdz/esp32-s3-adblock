@@ -448,7 +448,7 @@ function blocklistInfo(bl){const up=bl.source==='uploaded',st=el('div',undefined
  const row=el('div',undefined,'row');row.append(st);
  return up?[dl,row,el('div','Uploaded list: daily updates are off. Update now, or saving a different URL, returns to the list URL.','hint')]:[dl,row]}
 // Rules that are stored but don't apply: never show them as "No rules yet".
-function rulesNote(p,list){const text=p.skipped?'Custom rules are switched off after a failed start. They are still stored.':p[list+'Incomplete']?'This list could not be read completely. Only the rules shown here apply.':p.stale?'The last rule change is saved but does not apply yet: out of memory. The device keeps trying.':'';if(!text)return [];
+function rulesNote(p,list){const allow=list==='allow',text=p.skipped?'Custom rules are switched off after a failed start. They are still stored.':[p[list+'Incomplete']&&'This list could not be read completely. Only the rules shown here apply.',allow&&p.timedIncomplete&&'Some rules that allow a name for a while could not be read. Try again reads them once more, and removes what still can\'t be read.',allow&&p.stale&&'A rule that allows a name for a while can\'t start yet: out of memory. The device keeps trying.'].filter(Boolean).join(' ');if(!text)return [];
  const n=el('div',undefined,'banner warn'),b=el('button',p.skipped?'Load custom rules':'Try again');n.style.width='100%';b.onclick=()=>api('/api/rules/load');n.append(el('p',text),b);return [n]}
 let renderedRules=null;
 function render(s){const d=s.dns,bl=s.blocklist;
