@@ -917,8 +917,8 @@ through that is blocked for everyone.
 4. a block rule of the profile;
 5. a blocked service;
 6. safe search, also for a name that step 3 allows; but if the rules or lists for everyone block the
-   name and the profile doesn't allow it, it stays blocked. It also comes before a rewrite for
-   everyone;
+   name and the profile doesn't allow it, it stays blocked. A DNS rewrite for the name wins over safe
+   search, wherever it leads: that is the owner's own choice;
 7. nothing: as for everyone. A DNS rewrite also answers a name that step 3 allows.
 
 Pausing the blocker (§6) doesn't open any of these: that button is for ads. Names that the device

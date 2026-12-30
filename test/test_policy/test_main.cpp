@@ -119,10 +119,6 @@ static void test_the_profile_comes_after_a_ban_and_before_the_rest() {
   expect(dns::FamilyStep::kPaused, PolicyAction::kPause, true);
   expect(dns::FamilyStep::kBlocked, PolicyAction::kBlock, true);
   expect(dns::FamilyStep::kRefused, PolicyAction::kRefuse, true);
-  for (const auto step : {dns::FamilyStep::kRewrite, dns::FamilyStep::kRewriteAllowed}) {
-    expect(step, PolicyAction::kRewrite, false);
-    for (const std::string& c : src.calls) TEST_ASSERT_TRUE(c != "rewrite");  // not those for everyone
-  }
   expect(dns::FamilyStep::kAllowed, PolicyAction::kRewrite, false);
   src.hasRewrite = src.paused = false;
   src.isListed = true;
@@ -147,6 +143,35 @@ static void test_safe_search_does_not_open_what_is_blocked_for_everyone() {
   src.step = dns::FamilyStep::kRewriteAllowed;  // the profile has an allow rule for it
   TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kRewrite), static_cast<int>(decide(kLan)));
   TEST_ASSERT_TRUE(decision(kLan).byProfile);
+}
+
+// The owner's own choice, wherever it leads: 0.0.0.0 must not be opened by a limit.
+static void test_a_rewrite_for_everyone_beats_safe_search_but_no_other_limit() {
+  using dns::FamilyStep;
+  src.profile = 1;
+  src.limited = true;
+  for (const FamilyStep s : {FamilyStep::kRewrite, FamilyStep::kRewriteAllowed, FamilyStep::kNoSafeSearch}) {
+    src.step = s;
+    src.hasRewrite = true;
+    for (const bool listed : {false, true}) {
+      src.isListed = listed;
+      const dns::Decision d = decision(kLan);
+      TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kRewrite), static_cast<int>(d.action));
+      TEST_ASSERT_FALSE(d.byProfile);
+      TEST_ASSERT_EQUAL_UINT32(60, d.maxTtl);
+    }
+    src.hasRewrite = src.isListed = false;
+    TEST_ASSERT_TRUE(decision(kLan).byProfile);
+    TEST_ASSERT_EQUAL(
+        static_cast<int>(s == FamilyStep::kNoSafeSearch ? PolicyAction::kBlock : PolicyAction::kRewrite),
+        static_cast<int>(decide(kLan)));
+  }
+  src.hasRewrite = true;
+  for (const FamilyStep s : {FamilyStep::kPaused, FamilyStep::kBlocked, FamilyStep::kRefused}) {
+    src.step = s;
+    TEST_ASSERT_TRUE(decision(kLan).byProfile);
+    TEST_ASSERT_NOT_EQUAL(static_cast<int>(PolicyAction::kRewrite), static_cast<int>(decide(kLan)));
+  }
 }
 
 static void test_a_device_without_a_profile_costs_no_question() {
@@ -285,6 +310,7 @@ int main(int, char**) {
   RUN_TEST(test_rewrite_beats_the_lists_and_applies_while_paused);
   RUN_TEST(test_the_profile_comes_after_a_ban_and_before_the_rest);
   RUN_TEST(test_safe_search_does_not_open_what_is_blocked_for_everyone);
+  RUN_TEST(test_a_rewrite_for_everyone_beats_safe_search_but_no_other_limit);
   RUN_TEST(test_a_device_without_a_profile_costs_no_question);
   RUN_TEST(test_a_device_with_limits_keeps_every_answer_for_a_minute_at_most);
   RUN_TEST(test_pause_lets_listed_names_through);

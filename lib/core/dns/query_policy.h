@@ -38,6 +38,7 @@ enum class FamilyStep : uint8_t {
   // stays blocked, but for a profile that allows it.
   kRewrite,
   kRewriteAllowed,
+  kNoSafeSearch,  // blocked, as this search page has no safe version
 };
 
 struct Decision {
@@ -67,6 +68,7 @@ class IPolicySources {
                             bool& /*limited*/) {
     return FamilyStep::kNone;
   }
+  // False leaves `out` as it is: it may have the answer of safe search.
   virtual bool rewrite(const Query& q, RewriteAnswer& out) = 0;
   virtual bool blockingOn() = 0;            // false while blocking is paused
   virtual bool listed(const Query& q) = 0;  // custom allow > custom block > main list
@@ -78,7 +80,8 @@ class IPolicySources {
 //  2. a banned client gets kBan, whatever else applies;
 //  3. the profile of the device: a pause or bedtime, its rules, blocked services, safe search.
 //     They hold while blocking is paused, which is meant for ads and not for a bedtime. Safe
-//     search doesn't open a name that the lists block, unless the profile allows it;
+//     search comes after 4, and doesn't open a name that the lists block, unless the profile
+//     allows it: a limit never loosens anything;
 //  4. DNS rewrites, also while blocking is paused, and before the lists;
 //  5. the blocking pause;
 //  6. the lists, unless the profile allows the name.
@@ -104,13 +107,17 @@ inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clien
     d.action = family == FamilyStep::kPaused    ? PolicyAction::kPause
                : family == FamilyStep::kBlocked ? PolicyAction::kBlock
                                                 : PolicyAction::kRefuse;
-  } else if (family == FamilyStep::kRewrite && src.blockingOn() && src.listed(q)) {
+  } else if (src.rewrite(q, rewrite)) {
+    d.action = PolicyAction::kRewrite;
+    d.byProfile = false;
+  } else if (family == FamilyStep::kNoSafeSearch) {
+    d.action = PolicyAction::kBlock;
+  } else if (family != FamilyStep::kAllowed && family != FamilyStep::kRewriteAllowed && src.blockingOn() &&
+             src.listed(q)) {
     d.action = PolicyAction::kBlock;
     d.byProfile = false;
-  } else if (d.byProfile || src.rewrite(q, rewrite)) {
-    d.action = PolicyAction::kRewrite;
-  } else if (family != FamilyStep::kAllowed && src.blockingOn() && src.listed(q)) {
-    d.action = PolicyAction::kBlock;
+  } else if (d.byProfile) {
+    d.action = PolicyAction::kRewrite;  // safe search
   }
   src.record(clientIpv4, d.action != PolicyAction::kForward && d.action != PolicyAction::kRewrite);
   return d;

@@ -709,10 +709,12 @@
     if (client && !off("ban") && st.clients.some((c) => c.ip === client && c.banned))
       return v("banned", "ban");
     const fam = client && familyVerdict(name, profileOf(st.clients.find((c) => c.ip === client)), now);
-    let allowed = null;
+    let allowed = null,
+      safe = null;
     if (fam && !off(fam.by)) {
       if (fam.by === "profile_allow") allowed = fam;
-      else if (fam.by !== "safe_search" || !blockedForAll()) return fam;
+      else if (fam.by === "safe_search") safe = fam;
+      else return fam;
     }
     const rw = st.rewrites
       .filter(
@@ -720,6 +722,7 @@
       )
       .sort((a, b) => a.d.startsWith("*.") - b.d.startsWith("*.") || b.d.length - a.d.length)[0];
     if (rw && !off("rewrite")) return v("rewritten", "rewrite", rw.d);
+    if (safe && !blockedForAll()) return safe;
     if (allowed) return allowed;
     let out = v("forwarded", "none");
     if (st.paused && !off("paused")) out = v("forwarded", "paused");

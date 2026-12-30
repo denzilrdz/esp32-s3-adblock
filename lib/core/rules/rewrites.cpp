@@ -493,13 +493,16 @@ bool RewriteTable::findGroup(const char* name, size_t len, uint64_t nowMs, bool 
 }
 
 bool RewriteTable::resolve(const char* qname, size_t len, uint64_t nowMs, dns::RewriteAnswer& out) const {
-  out.clear();
   const char* name = qname;
   size_t nameLen = len;
-  while (true) {
+  for (bool first = true;; first = false) {
     int v4, v6, alias;
-    if (!findGroup(name, nameLen, nowMs, false, v4, v6, alias)) {
-      if (out.hops == 0) return false;
+    const bool found = findGroup(name, nameLen, nowMs, false, v4, v6, alias);
+    if (first) {
+      if (!found) return false;
+      out.clear();
+    }
+    if (!found) {
       out.end = dns::RewriteAnswer::End::kForward;  // the last alias target goes upstream
       return true;
     }

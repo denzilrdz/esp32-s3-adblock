@@ -174,7 +174,7 @@ void test_side_doors_of_duckduckgo() {
     ASSERT_SAME(FamilyStep::kAllowed, ask(p, n));
     p.safeSearch = true;
     family::Trace t;
-    ASSERT_SAME(FamilyStep::kBlocked, ask(p, n, &t));
+    ASSERT_SAME(FamilyStep::kNoSafeSearch, ask(p, n, &t));
     ASSERT_SAME(Layer::kSafeSearch, t.layer);
     t.skipSafeSearch = true;
     ASSERT_SAME(FamilyStep::kAllowed, ask(p, n, &t));

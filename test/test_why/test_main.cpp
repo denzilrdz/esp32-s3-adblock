@@ -427,6 +427,34 @@ static void test_safe_search_of_a_name_that_is_blocked_for_everyone() {
   expect(b.why("duckduckgo.com", kPhone).now, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");
 }
 
+static void test_the_owners_rewrite_beats_safe_search() {
+  for (const char* target : {"0.0.0.0", "192.168.1.5"}) {
+    Board b;
+    b.addProfile();
+    b.profile.safeSearch = true;
+    b.profile.youtube = family::YoutubeMode::kStrict;
+    // Another rewrite must not disturb the answer of safe search.
+    b.rewrites->add("nas.home", target, 60, b.now);
+    auto r = b.why("www.youtube.com", kPhone);
+    expect(r.now, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");
+    TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kRewritten),
+                      static_cast<int>(b.query("www.youtube.com", kPhone)));
+    b.rewrites->add("*.youtube.com", target, 60, b.now);
+    b.rewrites->add("lite.duckduckgo.com", target, 60, b.now);
+    r = b.why("www.youtube.com", kPhone);
+    expect(r.now, QueryOutcome::kRewritten, WhyLayer::kRewrite, "*.youtube.com");
+    TEST_ASSERT_EQUAL(0, r.now.profileId);
+    expect(r.next, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");
+    TEST_ASSERT_EQUAL(3, r.next.profileId);
+    r = b.why("lite.duckduckgo.com", kPhone);
+    expect(r.now, QueryOutcome::kRewritten, WhyLayer::kRewrite, "lite.duckduckgo.com");
+    expect(r.next, QueryOutcome::kBlocked, WhyLayer::kSafeSearch, "");
+    // The other limits still come first.
+    b.profile.services = bit(family::Service::kYoutube);
+    expect(b.why("www.youtube.com", kPhone).now, QueryOutcome::kBlocked, WhyLayer::kService, "");
+  }
+}
+
 static void test_names_the_device_answers_itself() {
   Board b;
   b.setList({"use-application-dns.net", "printer.local", "nas.lan"});
@@ -669,6 +697,7 @@ int main(int, char**) {
   RUN_TEST(test_paused);
   RUN_TEST(test_the_profile_of_a_device);
   RUN_TEST(test_safe_search_of_a_name_that_is_blocked_for_everyone);
+  RUN_TEST(test_the_owners_rewrite_beats_safe_search);
   RUN_TEST(test_names_the_device_answers_itself);
   RUN_TEST(test_the_devices_own_lookups);
   RUN_TEST(test_input);

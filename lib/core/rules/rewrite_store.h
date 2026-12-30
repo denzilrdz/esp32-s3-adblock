@@ -33,7 +33,7 @@ class RewriteStore {
 
   bool begin();  // boot: makes the table and loads the file; false: no memory for it
 
-  // DNS tasks. False if no rewrite applies to q.
+  // DNS tasks. False if no rewrite applies to q; `out` is then as it was.
   bool resolve(const dns::Query& q, dns::RewriteAnswer& out) const;
   // The same, and which entry it was (GET /api/why).
   bool explain(const dns::Query& q, dns::RewriteAnswer& out, char* rule, size_t cap) const;

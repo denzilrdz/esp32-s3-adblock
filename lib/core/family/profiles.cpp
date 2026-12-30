@@ -496,7 +496,7 @@ dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, siz
   if (p.safeSearch && !t.skipSafeSearch && unsafeSearch(name, len)) {
     t.layer = Layer::kSafeSearch;
     t.offset = 0;
-    return FamilyStep::kBlocked;
+    return FamilyStep::kNoSafeSearch;
   }
   const char* const target =
       t.skipSafeSearch ? nullptr : safeSearchTarget(name, len, p.safeSearch, p.youtube);

@@ -2198,6 +2198,9 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.whyOther = await why('www.tiktok.com', '192.168.1.11');
   out.whySafe = await why('www.google.com', '192.168.1.12');
   out.whyRelay = await why('mask.icloud.com', '192.168.1.12');
+  await post('/api/rewrites/add', {d: 'www.google.com', t: '0.0.0.0', m: 15});
+  out.whyOwnRewrite = await why('www.google.com', '192.168.1.12');
+  await post('/api/rewrites/remove', {d: 'www.google.com', t: '0.0.0.0'});
   out.whyOwnAllow = await why('www.wikipedia.org', '192.168.1.12');
   out.profilePause = [await pform('pause', {id: 1, was: 'Kids', minutes: 'until_resumed'}), await why('example.com', '192.168.1.12')];
   out.profileOpen = await pform('pause', {id: 1, was: 'Kids', minutes: 0});
@@ -2432,6 +2435,10 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["whyService"][1:], ["blocked", "service", "", "none"])
         self.assertEqual(res["whyOther"][1:], ["forwarded", "none", "", None])
         self.assertEqual(res["whySafe"][1:], ["rewritten", "safe_search", "", "none"])
+        self.assertEqual(
+            res["whyOwnRewrite"][1:],
+            ["rewritten", "rewrite", "www.google.com", "safe_search"],
+        )
         self.assertEqual(res["whyRelay"][1:], ["blocked", "private_relay", "", None])
         self.assertEqual(
             res["whyOwnAllow"][1:],

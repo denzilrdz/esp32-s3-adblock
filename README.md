@@ -547,6 +547,7 @@ to 8 profiles for 96 devices. A profile can have:
   knows the time, so after a power cut the internet can be open for a moment.
 - **Blocked services**: YouTube, TikTok, Roblox, ChatGPT and others.
 - **Safe search** for Google, Bing, DuckDuckGo, Brave, Ecosia and Pixabay, and YouTube's restricted mode.
+  If you made a DNS rewrite for such a name, your rewrite counts instead.
 - **Rules of its own**: allow or block a domain for these devices only.
 - **A pause**: no internet for a while, or until you end it.
 

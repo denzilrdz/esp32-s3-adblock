@@ -139,6 +139,25 @@ static void test_a_failed_write_is_retried_every_minute() {
 
 static const std::string kTwo = "nas.home 10.0.0.1 0\nlong.home 10.0.0.2 0\n";
 
+// Safe search has put its answer there before the rewrites are asked.
+static void test_a_name_without_a_rewrite_leaves_the_answer_as_it_is() {
+  Rig r(kTwo);
+  r.store.begin();
+  dns::RewriteAnswer a;
+  a.hops = 1;
+  a.ttl = 7;
+  a.hasV6 = true;
+  dns::Query q{};
+  q.qnameLen = strlen("www.google.com");
+  memcpy(q.qname, "www.google.com", q.qnameLen);
+  TEST_ASSERT_FALSE(r.store.resolve(q, a));
+  TEST_ASSERT_TRUE(a.hops == 1 && a.ttl == 7 && a.hasV6);
+  q.qnameLen = strlen("nas.home");
+  memcpy(q.qname, "nas.home", q.qnameLen);
+  TEST_ASSERT_TRUE(r.store.resolve(q, a));
+  TEST_ASSERT_TRUE(a.hops == 0 && a.ttl != 7 && a.hasV4 && !a.hasV6);
+}
+
 static void test_a_damaged_file_is_left_alone_until_the_owner_decides() {
   Rig r(kTwo);
   r.damage(30);
@@ -336,6 +355,7 @@ int main() {
   RUN_TEST(test_changes_are_saved_and_come_back);
   RUN_TEST(test_without_a_clock_the_permanent_ones_are_saved);
   RUN_TEST(test_a_failed_write_is_retried_every_minute);
+  RUN_TEST(test_a_name_without_a_rewrite_leaves_the_answer_as_it_is);
   RUN_TEST(test_a_damaged_file_is_left_alone_until_the_owner_decides);
   RUN_TEST(test_starting_again_keeps_the_better_read_and_the_timed_ones);
   RUN_TEST(test_a_worse_read_takes_nothing_away);

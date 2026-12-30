@@ -91,7 +91,8 @@ class RewriteTable {
   void clear() { count_ = 0; }
 
   // `qname`: lowercase, no trailing dot (dns::Query::qname). Follows aliases through
-  // the table (up to dns::kMaxRewriteHops). False if no active rewrite matches.
+  // the table (up to dns::kMaxRewriteHops). False if no active rewrite matches: `out` is
+  // then as it was.
   bool resolve(const char* qname, size_t len, uint64_t nowMs, dns::RewriteAnswer& out) const;
 
   // The entry that resolve() starts from, as the user typed it ("*.example.com"), for
