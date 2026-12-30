@@ -85,6 +85,7 @@ config::AppConfig gConfig;
 app::ClientTable gClients(gFs, gClock, gLog);
 app::BlocklistManager* gBlocklist = nullptr;
 app::RewriteManager* gRewrites = nullptr;
+app::ProfileManager* gProfiles = nullptr;
 app::AppPolicy* gPolicy = nullptr;
 diag::DnsCheck* gCheck = nullptr;  // null if there was no memory for its lock
 app::DnsService* gDns = nullptr;
@@ -175,6 +176,7 @@ void bootListProgress() {
 void applyLiveConfig(const config::AppConfig& c) {
   setenv("TZ", c.timezone, 1);
   tzset();
+  if (gProfiles) gProfiles->timeZoneChanged();
   gLog.setLevel(static_cast<hal::LogLevel>(c.logLevel));
   if (gQueryLog) gQueryLog->setLevel(c.queryLog);           // a stricter level erases the log
   if (gHistory) gHistory->counters().setLevel(c.queryLog);  // and today's names and devices
@@ -580,7 +582,9 @@ void superviseWifi(bool ownTask) {
 // from filesystem and HTTP operations, with an independent hardware watchdog.
 void superviseNetwork(bool ownTask) {
   superviseWifi(ownTask);
-  gBlocklist->tickTimedAllows();  // here, so that a download doesn't let one run on
+  // Here, so that a download doesn't let them run on:
+  gBlocklist->tickTimedAllows();
+  gProfiles->tick();  // bedtimes and pauses
   if (gDashboard) gDashboard->endSlowUpload();
   static uint32_t lastResolverFix = 0;
   if (millis() - lastResolverFix > 60000) {
@@ -771,10 +775,12 @@ void setup() {
   gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, bootListProgress);
   gBlocklist->begin(!platform::guardStart(pendingVerify()), gHealth.storage == diag::StorageState::kOk);
   gBlocklist->setProgress(listProgress);
-  gClients.begin(gHistory);
+  gProfiles = new app::ProfileManager(gFs, gClock, gLog);
+  gProfiles->begin(gHostname);
+  gClients.begin(gHistory, &gProfiles->store());
   gRewrites = new app::RewriteManager(gFs, gClock, gLog);
   gRewrites->begin();
-  gPolicy = new app::AppPolicy(gClients, *gBlocklist, *gRewrites);
+  gPolicy = new app::AppPolicy(gClients, gProfiles->store(), *gBlocklist, *gRewrites);
 
   WiFi.setHostname(gHostname);  // before starting Wi-Fi, for the DHCP hostname
   if (!web::connectWifi(gConfig.ip, gKv))
@@ -798,6 +804,7 @@ void setup() {
   ctx.clients = &gClients;
   ctx.blocklist = gBlocklist;
   ctx.rewrites = gRewrites;
+  ctx.profiles = gProfiles;
   ctx.dns = gDns;
   ctx.queryLog = gQueryLog;
   ctx.history = &gHistory->counters();
@@ -860,6 +867,7 @@ void loop() {
   if (millis() - lastSlow > 2000) {
     lastSlow = millis();
     gClients.saveLearned();
+    gProfiles->learn(gClients);
     gHistory->tick();
     if (!gWifiSupervisorStarted) {
       superviseNetwork(false);  // no concurrent owner until task creation succeeds

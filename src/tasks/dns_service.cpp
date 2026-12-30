@@ -261,15 +261,17 @@ size_t DnsService::logged(const dns::Query& q, const ClientRef& client, diag::Qu
   if (sent != dns::Rcode::kNoError) rcode = static_cast<uint8_t>(sent);
   const uint32_t us = nowUs() - client.arrivalUs;
   const uint32_t ip = client.addr.sin_addr.s_addr;
-  if (cfg_.queryLog) cfg_.queryLog->record(ip, q.qname, q.qnameLen, q.qtype, outcome, rcode, us / 1000);
-  if (cfg_.history) cfg_.history->record(ip, q.qname, q.qnameLen, outcome, us);
+  if (cfg_.queryLog)
+    cfg_.queryLog->record(ip, q.qname, q.qnameLen, q.qtype, outcome, rcode, us / 1000, client.reason);
+  if (cfg_.history) cfg_.history->record(ip, q.qname, q.qnameLen, outcome, us, client.reason);
   return len;
 }
 
-size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef& client, Work& work,
+size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef& from, Work& work,
                                 uint8_t* out, size_t outCap, bool* forwarded) {
   if (forwarded) *forwarded = false;
   work.uncounted = false;
+  ClientRef client = from;
   dns::Query q;
   const bool lan = isPrivateSource(client.addr);
   const dns::ParseStatus st = lan ? dns::parseQuery(pkt, len, q) : dns::ParseStatus::kDrop;
@@ -321,14 +323,19 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
   }
 
   const dns::PolicyAction action = plan.action;
+  client.maxTtl = plan.maxTtl;
+  if (plan.byProfile)
+    client.reason =
+        action == dns::PolicyAction::kPause ? diag::QueryReason::kClosed : diag::QueryReason::kProfile;
   if (action == dns::PolicyAction::kRewrite) return processRewrite(q, client, work, out, outCap, forwarded);
   if (action != dns::PolicyAction::kForward) {
     const bool ban = action == dns::PolicyAction::kBan;
     dns::BlockedReplyOptions opt;
-    opt.ttl = cfg_.blockedTtl;
+    opt.ttl = dns::blockedReplyTtl(plan, cfg_.blockedTtl);
     opt.ede = ban ? dns::kEdeFiltered : dns::kEdeBlocked;
     stats_.blocked++;
     if (ban) stats_.rateLimited++;
+    if (plan.byProfile) stats_.limited++;
     return logged(q, client, ban ? diag::QueryOutcome::kBanned : diag::QueryOutcome::kBlocked, out,
                   dns::buildBlockedReply(q, opt, out, outCap));
   }
@@ -343,6 +350,7 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
   if (n) {
     dns::ClientReplyOptions co;
     co.authenticatedUpstream = cfg_.passAd;  // only authenticated answers are cached
+    co.maxTtl = client.maxTtl;
     co.sizeLimit = sizeLimit(q, client, outCap);
     stats_.cacheHits++;
     return logged(q, client, diag::QueryOutcome::kCached, out,
@@ -676,6 +684,7 @@ void DnsService::onAnswer(uint32_t token, const dns::Query& q, const uint8_t* an
   } else {
     dns::ClientReplyOptions co;
     co.authenticatedUpstream = authenticated && cfg_.passAd;
+    co.maxTtl = p.client.maxTtl;
     co.sizeLimit = limit;
     p.replyLen = static_cast<uint16_t>(dns::finalizeForClient(answer, len, q, co, p.reply, cfg_.replyCap));
   }
@@ -776,6 +785,7 @@ DnsStats DnsService::stats() const {
   s.errors = stats_.errors.load();
   s.dropped = stats_.dropped.load();
   s.rewritten = stats_.rewritten.load();
+  s.limited = stats_.limited.load();
   s.rateLimited = stats_.rateLimited.load();
   return s;
 }

@@ -22,16 +22,17 @@ class ClientTable {
         log_(log) {}
 
   // Boot, after the counters that follow address changes were loaded.
-  bool begin(clients::IAddressChanges* changes) {
+  bool begin(clients::IAddressChanges* changes, const clients::IDeviceProfiles* profiles) {
     platform::LongLockGuard file(fileLock_);
     if (!arp_.begin())
       log_.log(hal::LogLevel::kError, "clients",
                "no memory to look up MAC addresses: bans may go by address");
-    return store_.begin(changes);
+    return store_.begin(changes, profiles);
   }
 
   // DNS path ------------------------------------------------------------------
-  bool checkBanned(uint32_t ip) { return store_.checkBanned(ip); }  // adds it on first sight
+  // Adds it on first sight. `profile`: 0 = none.
+  bool checkBanned(uint32_t ip, uint8_t& profile) { return store_.checkBanned(ip, &profile); }
   void record(uint32_t ip, bool blocked) { store_.record(ip, blocked); }
   bool blockingOn() {
     platform::LockGuard g(pauseLock_);

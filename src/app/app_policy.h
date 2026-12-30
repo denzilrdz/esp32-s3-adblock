@@ -1,12 +1,13 @@
 #pragma once
-// The DNS policy (order in dns::decidePolicy, tested natively): banned clients, then
-// DNS rewrites (they also apply while blocking is paused and beat the allow/block
-// lists), then the blocking pause and the blocklist matcher (custom allow > custom
-// block > main list, parent domains). The device's own lookups skip all of it. Called
+// The DNS policy (order in dns::decidePolicy, tested natively): banned clients, then the
+// profile of the device (it also holds while blocking is paused), then DNS rewrites (they also apply while
+// blocking is paused and beat the allow/block lists), then the blocking pause and the blocklist matcher
+// (custom allow > custom block > main list, parent domains). The device's own lookups skip all of it. Called
 // from the DNS tasks for every valid query, so it only takes short locks.
 
 #include "app/blocklist_manager.h"
 #include "app/clients.h"
+#include "app/profiles.h"
 #include "app/rewrites.h"
 #include "diag/why.h"
 #include "dns/query_policy.h"
@@ -15,15 +16,20 @@ namespace app {
 
 class AppPolicy final : public dns::IQueryPolicy, private dns::IPolicySources {
  public:
-  AppPolicy(ClientTable& clients, BlocklistManager& blocklist, RewriteManager& rewrites)
-      : clients_(clients), blocklist_(blocklist), rewrites_(rewrites) {}
+  AppPolicy(ClientTable& clients, const family::ProfileStore& profiles, BlocklistManager& blocklist,
+            RewriteManager& rewrites)
+      : clients_(clients), profiles_(profiles), blocklist_(blocklist), rewrites_(rewrites) {}
 
-  dns::PolicyAction decide(const dns::Query& q, uint32_t clientIpv4, dns::RewriteAnswer& rewrite) override {
+  dns::Decision decide(const dns::Query& q, uint32_t clientIpv4, dns::RewriteAnswer& rewrite) override {
     return dns::decidePolicy(*this, q, clientIpv4, rewrite);
   }
 
  private:
-  bool banned(uint32_t ip) override { return clients_.checkBanned(ip); }
+  bool banned(uint32_t ip, uint8_t& profile) override { return clients_.checkBanned(ip, profile); }
+  dns::FamilyStep family(const dns::Query& q, uint8_t profile, dns::RewriteAnswer& out,
+                         bool& limited) override {
+    return profiles_.decide(profile, q, out, limited);
+  }
   bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override { return rewrites_.resolve(q, out); }
   bool blockingOn() override { return clients_.blockingOn(); }
   bool listed(const dns::Query& q) override {
@@ -32,18 +38,25 @@ class AppPolicy final : public dns::IQueryPolicy, private dns::IPolicySources {
   void record(uint32_t ip, bool blocked) override { clients_.record(ip, blocked); }
 
   ClientTable& clients_;
+  const family::ProfileStore& profiles_;
   BlocklistManager& blocklist_;
   RewriteManager& rewrites_;
 };
 
-// What AppPolicy reads, for GET /api/why (web task): the same matcher, rewrites, bans and
-// pause, but nothing is counted and no client gets an entry.
+// What AppPolicy reads, for GET /api/why (web task): the same matcher, rewrites, bans, profiles
+// and pause, but nothing is counted and no client gets an entry.
 class WhySources final : public diag::IWhySources {
  public:
-  WhySources(ClientTable& clients, BlocklistManager& blocklist, RewriteManager& rewrites)
-      : clients_(clients), blocklist_(blocklist), rewrites_(rewrites) {}
+  WhySources(ClientTable& clients, const family::ProfileStore& profiles, BlocklistManager& blocklist,
+             RewriteManager& rewrites)
+      : clients_(clients), profiles_(profiles), blocklist_(blocklist), rewrites_(rewrites) {}
 
   bool whyBanned(uint32_t ip) override { return clients_.isBanned(ip); }
+  dns::FamilyStep whyFamily(const dns::Query& q, uint32_t ip, dns::RewriteAnswer& out,
+                            family::Explained& why) override {
+    const uint8_t profile = clients_.devices().profileOf(ip);
+    return profile ? profiles_.explain(profile, q, out, why) : dns::FamilyStep::kNone;
+  }
   bool whyRewrite(const dns::Query& q, dns::RewriteAnswer& out, char (&rule)[diag::kWhyRuleText]) override {
     return rewrites_.explain(q, out, rule, sizeof(rule));
   }
@@ -55,6 +68,7 @@ class WhySources final : public diag::IWhySources {
 
  private:
   ClientTable& clients_;
+  const family::ProfileStore& profiles_;
   BlocklistManager& blocklist_;
   RewriteManager& rewrites_;
 };

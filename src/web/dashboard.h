@@ -17,6 +17,7 @@
 
 #include "app/blocklist_manager.h"
 #include "app/clients.h"
+#include "app/profiles.h"
 #include "app/rewrites.h"
 #include "auth/auth.h"
 #include "config/backup.h"
@@ -67,6 +68,7 @@ struct DashboardContext {
   app::ClientTable* clients = nullptr;
   app::BlocklistManager* blocklist = nullptr;
   app::RewriteManager* rewrites = nullptr;
+  app::ProfileManager* profiles = nullptr;
   app::DnsService* dns = nullptr;
   diag::QueryLog* queryLog = nullptr;  // never null once set up; may be unavailable
   diag::History* history = nullptr;    // the same

@@ -82,6 +82,7 @@ struct DnsStats {
   uint32_t errors = 0;       // FORMERR/NOTIMP/REFUSED replies
   uint32_t dropped = 0;      // non-private source, responses, malformed TCP framing
   uint32_t rewritten = 0;    // answered by a DNS rewrite (also counted as local/cache/forwarded)
+  uint32_t limited = 0;      // blocked by the profile of the device (also counted as blocked)
   uint32_t rateLimited = 0;  // refused for the per-client in-flight share, or a banned client
 };
 
@@ -129,6 +130,9 @@ class DnsService : private upstream::IForwarderSink {
     uint8_t conn = 0;        // TCP connection index
     uint32_t connGen = 0;    // detects a reply for a connection that was since reused
     uint32_t arrivalUs = 0;  // esp_timer, low 32 bits: when the query arrived (latency)
+    // From the profile of the device (dns::Decision):
+    uint32_t maxTtl = dns::kAnyTtl;
+    diag::QueryReason reason = diag::QueryReason::kNone;
   };
 
   struct Pending {
@@ -172,7 +176,7 @@ class DnsService : private upstream::IForwarderSink {
 
   // Shared pipeline. Returns the length of an immediate reply written to `out`, or
   // 0 if the query was dropped or handed to the upstream task.
-  size_t processQuery(const uint8_t* pkt, size_t len, const ClientRef& client, Work& work, uint8_t* out,
+  size_t processQuery(const uint8_t* pkt, size_t len, const ClientRef& from, Work& work, uint8_t* out,
                       size_t outCap, bool* forwarded = nullptr);
   size_t processRewrite(const dns::Query& q, const ClientRef& client, Work& work, uint8_t* out, size_t outCap,
                         bool* forwarded);
@@ -241,7 +245,7 @@ class DnsService : private upstream::IForwarderSink {
 
   struct AtomicStats {
     std::atomic<uint32_t> queries{0}, tcpQueries{0}, blocked{0}, local{0}, cacheHits{0}, forwarded{0},
-        servfail{0}, errors{0}, dropped{0}, rewritten{0}, rateLimited{0};
+        servfail{0}, errors{0}, dropped{0}, rewritten{0}, limited{0}, rateLimited{0};
   } stats_;
 
   // Written lock-free from dns_io/dns_tcp (answers) and dns_up (upstream).
