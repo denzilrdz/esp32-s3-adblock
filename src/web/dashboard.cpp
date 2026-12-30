@@ -896,6 +896,7 @@ void Dashboard::handleRewrite(bool add) {
                    : st == rules::RewriteStatus::kConflict || st == rules::RewriteStatus::kFull ? 409
                                                                                                 : 400;
   String msg = rules::rewriteStatusMessage(st);
+  if (st == rules::RewriteStatus::kNotLoaded && !storageOk()) msg = kNoStorage;
   // It works until a restart, and the device keeps trying to save it: not an error.
   if (writeFailed) msg += "; not saved yet: storage is full or failing (trying again every minute)";
   sendText(code, msg);
@@ -906,6 +907,10 @@ void Dashboard::handleRewritesReset() {
   if (!guard(Access::kAuth)) return;
   if (!ctx_.rewrites) {
     sendText(503, "rewrites unavailable");
+    return;
+  }
+  if (!storageOk()) {
+    sendText(507, kNoStorage);
     return;
   }
   using Result = rules::RewriteStore::StartAgain;

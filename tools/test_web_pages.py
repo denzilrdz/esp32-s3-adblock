@@ -832,6 +832,22 @@ class DashboardServerTest(unittest.TestCase):
         self.assertRegex(part, r"esp_partition_read\([^;]*\) != ESP_OK\) return false;")
         self.assertRegex(part, r"if \(!p\) return false;")
 
+    def test_without_storage_refused_redirects_say_so(self):
+        def body(sig):
+            b = self.src[self.src.index(sig) :]
+            return b[: b.index("\n}\n")]
+
+        rewrite = body("void Dashboard::handleRewrite(bool add)")
+        self.assertRegex(
+            rewrite,
+            r"if \(st == rules::RewriteStatus::kNotLoaded && !storageOk\(\)\) msg = kNoStorage;",
+        )
+        reset = body("void Dashboard::handleRewritesReset()")
+        self.assertRegex(
+            reset[: reset.index("startAgain()")],
+            r"if \(!storageOk\(\)\) \{\s+sendText\(507, kNoStorage\);\s+return;",
+        )
+
     def test_starting_with_empty_storage_needs_a_login(self):
         body = self.src[self.src.index("void Dashboard::handleStorageReset()") :]
         body = body[: body.index("\n}\n")]
