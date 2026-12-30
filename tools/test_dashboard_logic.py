@@ -839,11 +839,12 @@ class DashboardLogicTest(unittest.TestCase):
           assert.equal(/This replaces your own file\. To go back to it, upload it again/.test(t), o === OWN); assert.equal(text(document.activeElement), 'Cancel');
           await press(dialog(), verb); await flush(); assert.deepEqual(SENT, sent);
         }
+        await back({url: X}, bl(OLDLIST)); assert.ok(text(dialog()).includes('comes from ' + L)); assert.deepEqual(SENT, []);
         // A backup without an address in it stands for the usual list.
         await back({url: X}, {blocklist: {time: '02:00'}}); assert.deepEqual(SENT, []); assert.ok(text(dialog()).includes(L));
         await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Choose a backup file/);
         // The same address loads nothing, so an uploaded file stays. The same without the blocklist.
-        for (const [o, f] of [[{}, bl(L)], [{}, bl('')], [OWN, bl(L)], [OWN, {rules: {}}]]) { await back(o, f); assert.deepEqual(SENT, sent) }
+        for (const [o, f] of [[{}, bl(L)], [{}, bl('')], [OWN, bl(L)], [OWN, bl(OLDLIST)], [OWN, {rules: {}}]]) { await back(o, f); assert.deepEqual(SENT, sent) }
         // Uploaded in another browser since; and if that can't be read, nothing is sent.
         await pick({}); dialog().close(); GET['/api/stats'] = () => aStats({blocklist: list(OWN)}); at('settings'); S = aStats({blocklist: list({})}); assert.match(text((await checkBackup(new File([JSON.stringify(bl(X))], 'b'))).ask), /replaces your own file/);
         GET['/api/stats'] = () => 503; at('settings'); assert.equal(await checkBackup(new File([JSON.stringify(bl(X))], 'b')), 'Nothing changed.');

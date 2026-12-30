@@ -778,7 +778,7 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 
 With `storage_unreadable`, `storage` in `/api/stats` says more. `unreadable`: nothing on it was erased.
 `broken`: erasing it, at the first start or because you asked for it, failed too; the flash is
-probably defective. In both cases a different blocklist address is refused, so that a list you
+probably defective. In both cases a different blocklist address is refused. With `unreadable`, a list you
 uploaded is still in use if the storage can be read again after a restart.
 
 The response never includes client addresses, names, settings, URLs or crash

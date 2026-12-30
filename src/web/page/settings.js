@@ -618,6 +618,8 @@ const backup = work("Saving", async () => {
     toast(plain(""), null, 1);
   }
 });
+// Backups of old versions have this address. It stands for the usual list, like none (backup.h).
+const OLDLIST = "https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin";
 // A backup has the address of the blocklist too, and another address is loaded at once.
 async function checkBackup(file) {
   if (file.size > 1e6) return "This file is too big for a backup.";
@@ -629,7 +631,7 @@ async function checkBackup(file) {
   }
   if (!b) return "";
   if (!(await sure("full"))) return "Nothing changed.";
-  const u = b.url || urlOf(LISTS[0]);
+  const u = b.url && b.url !== OLDLIST ? b.url : urlOf(LISTS[0]);
   return u === S.blocklist.url
     ? ""
     : {

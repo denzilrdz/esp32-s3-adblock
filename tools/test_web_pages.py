@@ -542,6 +542,22 @@ class DashboardServerTest(unittest.TestCase):
             r"SetUrl::kNoStorage\) \{\s+sendText\(507, kNoStorage\);\s+return;",
         )
 
+    def test_without_storage_update_now_is_refused(self):
+        at = self.src.index('route("/api/blocklist/update", HTTP_POST,')
+        body = self.src[at : self.src.index("requestUpdate();", at)]
+        self.assertRegex(
+            body,
+            r"if \(!storageOk\(\)\) \{\s+sendText\(507, kNoStorage\);\s+return;\s+\}\s+ctx_",
+        )
+
+    def test_the_page_knows_the_old_default_list(self):
+        old = re.search(
+            r'kLegacyBlocklistUrl\[\] =\s+"([^"]+)";',
+            (ROOT / "lib/core/config/backup.h").read_text(encoding="utf-8"),
+        )
+        page = (ROOT / "src/web/page/settings.js").read_text(encoding="utf-8")
+        self.assertRegex(page, r"const OLDLIST =\s+" + re.escape(f'"{old.group(1)}";'))
+
     def test_without_storage_refused_changes_say_so(self):
         def body(sig):
             b = self.src[self.src.index(sig) :]

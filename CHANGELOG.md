@@ -80,8 +80,8 @@ update,** or a daily update replaces it.
 ### Added
 
 - **A new dashboard.** _Home_ shows how much was blocked today and this week, with charts. _Activity_
-  shows every lookup and why it was blocked, and allows a site for an hour or for good. Dark, light or
-  like your device, in six colours.
+shows every lookup and why it was blocked, and allows a site for an hour or for good. Dark, light or
+like your device, in six colours.
 <!-- after merge of feat/family and its page (the page doesn't exist yet):
 - **Profiles for some devices:** bedtimes, blocked services, safe search, rules of their own and a pause
   for the devices you choose. They go by the device, not its address, are part of the settings file, and
