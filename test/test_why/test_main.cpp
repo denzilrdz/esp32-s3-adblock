@@ -137,6 +137,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
     switch (p.action) {
       case dns::PolicyAction::kBan: return QueryOutcome::kBanned;
       case dns::PolicyAction::kPause:
+      case dns::PolicyAction::kRefuse:
       case dns::PolicyAction::kBlock: return QueryOutcome::kBlocked;
       case dns::PolicyAction::kRewrite: return QueryOutcome::kRewritten;
       case dns::PolicyAction::kForward: break;
@@ -367,6 +368,14 @@ static void test_the_profile_of_a_device() {
   b.bans.insert(kPhone);
   expect(b.why("a.example.com", kPhone).now, QueryOutcome::kBanned, WhyLayer::kBan, "");
   b.bans.erase(kPhone);
+  r = b.why("mask-h2.icloud.com", kPhone);
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kPrivateRelay, "");
+  TEST_ASSERT_FALSE(r.hasNext);  // it comes with the limits
+  TEST_ASSERT_NOT_NULL(strstr(json(r).c_str(), "\"by\":\"private_relay\",\"profileId\":3"));
+  TEST_ASSERT_EQUAL_STRING(
+      "rule set, but mask-h2.icloud.com stays off for Kids: iCloud Private Relay would get around its "
+      "limits",
+      afterAllow(r).c_str());
   b.profile.services = bit(family::Service::kFacebook) | bit(family::Service::kInstagram);
   TEST_ASSERT_EQUAL_STRING("Instagram, Facebook and Messenger", b.why("x.fbcdn.net", kPhone).now.service);
 }

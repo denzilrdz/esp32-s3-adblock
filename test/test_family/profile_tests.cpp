@@ -186,6 +186,34 @@ void test_order_inside_a_profile() {
   }
 }
 
+void test_private_relay_is_off_for_a_profile_with_limits() {
+  const auto relay = [](const Profile& p, Closed::By closed = Closed::By::kNothing) {
+    const FamilyStep step = ask(p, "mask.icloud.com", nullptr, closed);
+    ASSERT_SAME(step, ask(p, "mask-h2.icloud.com", nullptr, closed));
+    return step;
+  };
+  Profile p = profile("Kids");
+  ASSERT_SAME(FamilyStep::kNone, relay(p));
+  ASSERT_SAME(FamilyStep::kRefused, relay(p, Closed::By::kPause));
+  rule(p, true, "icloud.com");
+  ASSERT_SAME(FamilyStep::kAllowed, relay(p));  // allow rules alone limit nothing
+  Profile q = p;
+  rule(q, false, "example.com");
+  ASSERT_SAME(FamilyStep::kRefused, relay(q));  // the allow rule was not meant for this
+  q = p;
+  q.addBedtime({1, 0, 60});
+  ASSERT_SAME(FamilyStep::kRefused, relay(q));
+  q = p;
+  q.safeSearch = true;
+  ASSERT_SAME(FamilyStep::kRefused, relay(q));
+  q = p;
+  q.youtube = YoutubeMode::kModerate;
+  ASSERT_SAME(FamilyStep::kRefused, relay(q));
+  q = p;
+  q.services = bit(Service::kTiktok);
+  ASSERT_SAME(FamilyStep::kRefused, relay(q));
+}
+
 void test_leaving_out_what_decided() {
   Profile p = profile("Kids");
   p.services = bit(Service::kReddit);
@@ -401,6 +429,7 @@ void runProfileTests() {
   RUN_TEST(test_safe_search_targets);
   RUN_TEST(test_safe_search_answers_with_an_alias);
   RUN_TEST(test_order_inside_a_profile);
+  RUN_TEST(test_private_relay_is_off_for_a_profile_with_limits);
   RUN_TEST(test_leaving_out_what_decided);
   RUN_TEST(test_limits_of_a_profile);
   RUN_TEST(test_devices_in_both_forms);

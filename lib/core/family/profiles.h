@@ -88,6 +88,10 @@ struct Profile {
     }
   }
   bool limits() const { return safeSearch || youtube != YoutubeMode::kAny || services || ruleCount_; }
+  // Anything to get around: more than allow rules, or a bedtime at another time.
+  bool restricts() const {
+    return safeSearch || youtube != YoutubeMode::kAny || services || blockCount() || bedtimes;
+  }
   bool allows(uint64_t hash) const { return has(allow_, allowCount_, hash); }
   bool blocks(uint64_t hash) const { return has(block_, blockCount(), hash); }
 
@@ -188,7 +192,7 @@ Closed closedNow(const Profile& p, const hal::IClock& clock);
 // Wi-Fi for mobile data, where nothing here applies), and to set its clock.
 bool essentialName(const char* name, size_t len);
 
-enum class Layer : uint8_t { kNone, kPause, kBedtime, kAllow, kBlock, kService, kSafeSearch };
+enum class Layer : uint8_t { kNone, kPause, kBedtime, kAllow, kBlock, kService, kSafeSearch, kRelay };
 
 // For GET /api/why: what decided, and what to leave out. Real queries pass none.
 struct Trace {
@@ -204,6 +208,7 @@ struct Trace {
 
 // What the profile says. The hot path: no allocation, and each parent of the name is hashed
 // once, then looked up in two lists of at most 64 rules and in the services (binary searches).
+// iCloud Private Relay, which resolves names elsewhere, is off for a profile that restricts anything.
 dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, size_t len,
                       dns::RewriteAnswer& rewrite, Trace* trace = nullptr);
 

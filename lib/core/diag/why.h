@@ -40,8 +40,9 @@ enum class WhyLayer : uint8_t {
   kProfileBlock,
   kService,  // a blocked service
   kSafeSearch,
+  kPrivateRelay,  // iCloud Private Relay is off for a profile with limits
 };
-constexpr int kWhyLayers = 17;
+constexpr int kWhyLayers = 18;
 const char* whyLayerName(WhyLayer l);  // as in the answer: "none", "own", "local", ...
 
 constexpr size_t kWhyNameMax = rules::kMaxRuleDomain;

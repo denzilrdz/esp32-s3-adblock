@@ -118,6 +118,7 @@ static void test_the_profile_comes_after_a_ban_and_before_the_rest() {
   src.paused = true;  // the pause of ad blocking doesn't open a bedtime
   expect(dns::FamilyStep::kPaused, PolicyAction::kPause, true);
   expect(dns::FamilyStep::kBlocked, PolicyAction::kBlock, true);
+  expect(dns::FamilyStep::kRefused, PolicyAction::kRefuse, true);
   for (const auto step : {dns::FamilyStep::kRewrite, dns::FamilyStep::kRewriteAllowed}) {
     expect(step, PolicyAction::kRewrite, false);
     for (const std::string& c : src.calls) TEST_ASSERT_TRUE(c != "rewrite");  // not those for everyone

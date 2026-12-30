@@ -36,6 +36,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
     switch (plan.action) {
       case dns::PolicyAction::kBan: verdict_.outcome = QueryOutcome::kBanned; break;
       case dns::PolicyAction::kPause:
+      case dns::PolicyAction::kRefuse:
       case dns::PolicyAction::kBlock: verdict_.outcome = QueryOutcome::kBlocked; break;
       case dns::PolicyAction::kRewrite:  // a loop is SERVFAIL (DnsService::processRewrite)
         verdict_.outcome =
@@ -113,6 +114,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
         break;
       }
       case family::Layer::kSafeSearch: verdict_.layer = WhyLayer::kSafeSearch; break;
+      case family::Layer::kRelay: verdict_.layer = WhyLayer::kPrivateRelay; break;
     }
     return step;
   }
@@ -196,6 +198,7 @@ const char* whyLayerName(WhyLayer l) {
     case WhyLayer::kProfileBlock: return "profile_block";
     case WhyLayer::kService: return "service";
     case WhyLayer::kSafeSearch: return "safe_search";
+    case WhyLayer::kPrivateRelay: return "private_relay";
   }
   return "?";
 }
@@ -298,6 +301,11 @@ void describeAfterAllow(const WhyReport& r, char* out, size_t cap) {
       break;
     case WhyLayer::kSafeSearch:
       snprintf(out, cap, "%s is not blocked; %s gets it with safe search", name, v.profile);
+      break;
+    case WhyLayer::kPrivateRelay:
+      snprintf(out, cap,
+               "rule set, but %s stays off for %s: iCloud Private Relay would get around its limits", name,
+               v.profile);
       break;
     case WhyLayer::kProfileAllow: snprintf(out, cap, "%s is allowed for %s", name, v.profile); break;
     case WhyLayer::kNone:

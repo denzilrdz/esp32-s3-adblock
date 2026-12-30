@@ -21,6 +21,9 @@ struct LocalZoneOptions {
   bool privateReverse = true;
 };
 
+// What iCloud Private Relay needs: with NXDOMAIN for these, Apple devices do without it.
+bool isPrivateRelay(const char* qname, size_t len);
+
 // Names the device always answers itself, before the policy: they can't be rewritten.
 // `qname` is lowercase dotted text without a trailing dot (dns::Query::qname).
 LocalAnswer classifyLocal(const char* qname, size_t len, const LocalZoneOptions& opt);

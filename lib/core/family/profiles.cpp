@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "clients/device_ties.h"
+#include "dns/local_zones.h"
 #include "dns/name.h"
 #include "family/services.h"
 #include "rules/rule_domain.h"
@@ -438,6 +439,10 @@ dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, siz
   using dns::FamilyStep;
   Trace none;
   Trace& t = trace ? *trace : none;
+  if ((closed != Closed::By::kNothing || p.restricts()) && dns::isPrivateRelay(name, len)) {
+    t.layer = Layer::kRelay;
+    return FamilyStep::kRefused;
+  }
   if (closed != Closed::By::kNothing && !essentialName(name, len)) {
     t.layer = closed == Closed::By::kPause ? Layer::kPause : Layer::kBedtime;
     return FamilyStep::kPaused;

@@ -15,6 +15,7 @@ enum class PolicyAction : uint8_t {
   kBlock,    // sinkhole (EDE 15 "Blocked")
   kBan,      // client is banned: sinkhole everything (EDE 17 "Filtered")
   kPause,    // the profile of the device has no internet now: as kBlock, with kPauseTtl
+  kRefuse,   // the profile of the device: the name doesn't exist
   kRewrite,  // a DNS rewrite applies: answer from the RewriteAnswer (rewrite_reply.h)
 };
 
@@ -32,6 +33,7 @@ enum class FamilyStep : uint8_t {
   kPaused,   // no internet now
   kAllowed,  // a rule of the profile: the lists don't count
   kBlocked,
+  kRefused,  // as kBlocked, but only "no such name" does (iCloud Private Relay)
   // Safe search, the RewriteAnswer is filled. It is a limit: a name that the lists block for everyone
   // stays blocked, but for a profile that allows it.
   kRewrite,
@@ -40,7 +42,7 @@ enum class FamilyStep : uint8_t {
 
 struct Decision {
   PolicyAction action = PolicyAction::kForward;
-  bool byProfile = false;     // the profile of the device decided on kBlock, kPause or kRewrite
+  bool byProfile = false;     // the profile of the device decided on kBlock, kPause, kRefuse or kRewrite
   uint32_t maxTtl = kAnyTtl;  // for the answer, whoever gives it
 };
 
@@ -102,6 +104,8 @@ inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clien
     d.action = PolicyAction::kPause;
   } else if (family == FamilyStep::kBlocked) {
     d.action = PolicyAction::kBlock;
+  } else if (family == FamilyStep::kRefused) {
+    d.action = PolicyAction::kRefuse;
   } else if (family == FamilyStep::kRewrite && src.blockingOn() && src.listed(q)) {
     d.action = PolicyAction::kBlock;
     d.byProfile = false;
@@ -110,7 +114,7 @@ inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clien
   } else if (family != FamilyStep::kAllowed && src.blockingOn() && src.listed(q)) {
     d.action = PolicyAction::kBlock;
   }
-  src.record(clientIpv4, d.action == PolicyAction::kPause || d.action == PolicyAction::kBlock);
+  src.record(clientIpv4, d.action != PolicyAction::kForward && d.action != PolicyAction::kRewrite);
   return d;
 }
 

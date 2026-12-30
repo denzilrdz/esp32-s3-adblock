@@ -41,14 +41,16 @@ const char* const kPrivateNameZones[] = {"lan", "internal", "home.arpa"};
 
 }  // namespace
 
+bool isPrivateRelay(const char* qname, size_t len) {
+  return equals(qname, len, "mask.icloud.com") || equals(qname, len, "mask-h2.icloud.com");
+}
+
 LocalAnswer classifyLocal(const char* qname, size_t len, const LocalZoneOptions& opt) {
   if (inZone(qname, len, "localhost")) return LocalAnswer::kLocalhost;
   // Discovery of Designated Resolvers: about this resolver, never forwarded (RFC 9462 §6.1).
   if (inZone(qname, len, "resolver.arpa")) return LocalAnswer::kNoData;
   if (opt.firefoxCanary && equals(qname, len, "use-application-dns.net")) return LocalAnswer::kNxDomain;
-  if (opt.icloudPrivateRelay &&
-      (equals(qname, len, "mask.icloud.com") || equals(qname, len, "mask-h2.icloud.com")))
-    return LocalAnswer::kNxDomain;
+  if (opt.icloudPrivateRelay && isPrivateRelay(qname, len)) return LocalAnswer::kNxDomain;
   if (opt.privateReverse)
     for (const char* zone : kPrivateZones)
       if (inZone(qname, len, zone)) return LocalAnswer::kNxDomain;

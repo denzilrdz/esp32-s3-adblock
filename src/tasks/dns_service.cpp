@@ -336,8 +336,10 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
     stats_.blocked++;
     if (ban) stats_.rateLimited++;
     if (plan.byProfile) stats_.limited++;
-    return logged(q, client, ban ? diag::QueryOutcome::kBanned : diag::QueryOutcome::kBlocked, out,
-                  dns::buildBlockedReply(q, opt, out, outCap));
+    const size_t n = action == dns::PolicyAction::kRefuse
+                         ? dns::buildNegativeReply(q, dns::Rcode::kNxDomain, opt.ttl, out, outCap)
+                         : dns::buildBlockedReply(q, opt, out, outCap);
+    return logged(q, client, ban ? diag::QueryOutcome::kBanned : diag::QueryOutcome::kBlocked, out, n);
   }
 
   // Cache hit: only answers from authenticated upstreams are cached, so AD may pass.
