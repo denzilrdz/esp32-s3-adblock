@@ -930,6 +930,16 @@ class DashboardServerTest(unittest.TestCase):
         self.assertRegex(
             start, r"if \(!firmware_\.startFile\(\)\) \{\s+Update\.abort\(\);"
         )
+        # Without this every upload is refused with "no file received" ...
+        end_part = up[
+            up.index("== UPLOAD_FILE_END") : up.index("== UPLOAD_FILE_ABORTED")
+        ]
+        self.assertIn("firmware_.endFile();", end_part)
+        # ... and without this every upload after a failed one: its fault would stay.
+        self.assertRegex(
+            after[: after.index("return;")],
+            r"if \(!firmware_\.ready\(\)\) \{[^}]*dropFirmware\(\);\s+sendText\(",
+        )
         # Also when the login check refused a later part of the same request.
         self.assertIn("!uploadAuthorized_ && u.status != UPLOAD_FILE_ABORTED", up)
         gone = up[up.index("== UPLOAD_FILE_ABORTED") :]
