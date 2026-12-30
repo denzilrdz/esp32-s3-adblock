@@ -1095,6 +1095,47 @@ static void test_damaged_lines_are_skipped() {
       "\n- - - - - nobody\nzz 192.168.1.1 - - - x\n- 192.168.1.2 - - - a\x01\n"
       "- 192.168.1.3 - - toaster New\n- 192.168.1.3 - - - again\n- 192.168.1.4 -\n");
   TEST_ASSERT_EQUAL_STRING("5!? 6!? -!?m 7!? 3=New?", n.all().c_str());
+  // A lost ban puts a device online again, a lost name does nothing.
+  TEST_ASSERT_TRUE(n.store->bansIncomplete());
+  TEST_ASSERT_FALSE(n.store->namesIncomplete());
+  TEST_ASSERT_TRUE(n.log.count(hal::LogLevel::kWarn, "lines of /devices.txt left out") == 1);
+}
+
+static void test_which_lines_make_the_bans_incomplete() {
+  const std::string good = "192.168.1.20\n#02:00:00:00:00:01 192.168.1.20 192.168.1.20 -\n";
+  const auto lines = [](int from, int to) {
+    std::string s;
+    for (int i = from; i < to; i++) s += "192.168.1." + std::to_string(i) + "\n";
+    return s;
+  };
+  for (const std::string& fine : {good, good + good, good + "\n  \n\r\n", good + "0.0.0.0\n127.0.0.1\n",
+                                  good + "#02:00:00:00:00:02 192.168.1.21 192.168.1.21 - of newer firmware\n",
+                                  lines(1, 33), lines(1, 33) + lines(1, 33)}) {
+    Net n(fine);
+    TEST_ASSERT_FALSE_MESSAGE(n.store->bansIncomplete(), fine.c_str());
+  }
+  for (const char* bad : {"192.168.1.2x\n", "192.168.1.\n", "x\n", "#\n", "#- - - -\n",
+                          "#02:00:00:00:00:0x 192.168.1.21 192.168.1.21 -\n",
+                          "#02:00:00:00:00:02 192.168.1.21 192.168.1.2/ -\n",
+                          "#02:00:00:00:00:02 192.168.1.21 192.168.1.21\n"}) {
+    const std::string file = bad + good;
+    Net n(file);
+    TEST_ASSERT_TRUE_MESSAGE(n.store->bansIncomplete(), bad);
+    TEST_ASSERT_TRUE(n.ask(ip(20), 1));  // the others hold
+    TEST_ASSERT_TRUE(n.toggle(at(ip(30)), true) == DeviceStatus::kNotLoaded);
+    TEST_ASSERT_EQUAL_STRING(file.c_str(), n.file(kBans).c_str());
+    bool readable = true;
+    TEST_ASSERT_TRUE(n.store->startAgain(true, readable) == DeviceStatus::kOk);
+    TEST_ASSERT_FALSE(readable || n.store->bansIncomplete());
+    TEST_ASSERT_EQUAL_STRING(good.c_str(), n.file(kBans).c_str());
+  }
+  // Too many, or more text than any firmware writes.
+  for (const std::string& much :
+       {lines(1, 34), lines(1, 80), lines(1, 33) + std::string(DeviceList::kMaxBansText, '\n') + "x"}) {
+    Net n(much);
+    TEST_ASSERT_TRUE(n.store->bansIncomplete());
+    TEST_ASSERT_TRUE(n.ask(ip(1), 1) && n.ask(ip(32), 2));
+  }
 }
 
 // What v0.10.0 does with /banned.txt: reads 576 bytes, takes lines that are an address and
@@ -1618,6 +1659,7 @@ int main() {
   RUN_TEST(test_the_longest_lists_fit_their_files);
   RUN_TEST(test_no_name_can_break_the_file);
   RUN_TEST(test_damaged_lines_are_skipped);
+  RUN_TEST(test_which_lines_make_the_bans_incomplete);
   RUN_TEST(test_a_rollback_to_v0_10_0_and_back);
   RUN_TEST(test_a_ban_leaves_an_address_that_went_to_somebody_else);
   RUN_TEST(test_a_swap_is_in_the_file_before_it_is_settled);

@@ -54,14 +54,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       static char out[clients::DeviceList::kMaxNamesText], twice[sizeof(out)];
       const bool bans = mode & 4;
       const auto parse = [bans](clients::DeviceList& l, const char* p, size_t n) {
-        bans ? l.parseBans(p, n) : l.parseNames(p, n);
+        return bans ? l.parseBans(p, n) : l.parseNames(p, n);
       };
       const auto write = [bans](const clients::DeviceList& l, char* p) {
         return bans ? l.serializeBans(p, sizeof(out)) : l.serializeNames(p, sizeof(out));
       };
       parse(list, text.data(), text.size());
       const size_t n = write(list, out);
-      parse(again, out, n);
+      if (!parse(again, out, n)) abort();  // what is written is never taken for damage
       // The same lines: a known MAC may move up to where the line with its address was.
       const auto lines = [](const char* p, size_t len) {
         std::multiset<std::string> all;

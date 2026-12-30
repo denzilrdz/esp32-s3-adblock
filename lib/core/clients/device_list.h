@@ -113,9 +113,11 @@ class DeviceList {
   static constexpr size_t kBanLine = 1 + 17 + 1 + 15 + 1 + 15 + 1 + 6 + 1;
   static constexpr size_t kMaxBansText = kMaxBans * (16 + kBanLine);
   static constexpr size_t kMaxNamesText = kMaxNamed * (kBanLine + 7 + 1 + kMaxNameBytes + 1);
-  // Malformed, duplicate and excess lines are skipped.
-  void parseBans(const char* text, size_t len);
-  void parseNames(const char* text, size_t len);
+  // Malformed, duplicate and excess lines are skipped. False: some were malformed or too many, so
+  // an entry may be missing. Later formats only append fields to the lines of parseTie(): older
+  // firmware ignores them after "#", while any other line counts as malformed there.
+  bool parseBans(const char* text, size_t len);
+  bool parseNames(const char* text, size_t len);
   size_t serializeBans(char* out, size_t cap) const;  // whole lines; returns the length
   size_t serializeNames(char* out, size_t cap) const;
   // A ban by address at an address that a ban by MAC has too: the plain address isn't enough.

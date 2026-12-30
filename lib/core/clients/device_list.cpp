@@ -222,8 +222,9 @@ DeviceList::Changed DeviceList::endSharing(const uint8_t* mac) {
 
 // ---- files --------------------------------------------------------------------------------
 
-void DeviceList::parseBans(const char* text, size_t len) {
+bool DeviceList::parseBans(const char* text, size_t len) {
   banCount_ = 0;
+  bool all = true;
   size_t at = 0;
   Field line;
   while (nextLine(text, len, at, line)) {
@@ -233,13 +234,13 @@ void DeviceList::parseBans(const char* text, size_t len) {
     if (!line.len) continue;
     DeviceTie t;
     if (line.text[0] != '#') {
-      if (parseIp(line.text, line.len, t.madeFor)) readBan(t, true);
+      all &= parseIp(line.text, line.len, t.madeFor) && readBan(t, true);
       continue;
     }
     line = {line.text + 1, line.len - 1};
-    if (parseTie(line, t)) readBan(t, false);
+    all &= parseTie(line, t) && readBan(t, false);
   }
-  finishBans();
+  return finishBans() && all;
 }
 
 bool DeviceList::needsOwnLine(const BanEntry& b) const {
@@ -265,20 +266,29 @@ size_t DeviceList::serializeBans(char* out, size_t cap) const {
   return lines.used;
 }
 
-void DeviceList::parseNames(const char* text, size_t len) {
+bool DeviceList::parseNames(const char* text, size_t len) {
   nameCount_ = 0;
+  bool all = true;
   size_t at = 0;
   Field line, type;
   while (nextLine(text, len, at, line)) {
     NameEntry e;
     size_t n = 0;
-    if (!parseTie(line, e) || !nextField(line, type)) continue;
+    if (!line.len) continue;
+    if (!parseTie(line, e) || !nextField(line, type)) {
+      all = false;
+      continue;
+    }
     // A type of newer firmware: the name counts.
     if (!type.is("-") && !parseDeviceType(type.text, type.len, e.type)) e.type = DeviceType::kOther;
-    if (!parseSavedDeviceName(line.text, line.len, e.name, n)) continue;
+    if (!parseSavedDeviceName(line.text, line.len, e.name, n)) {
+      all = false;
+      continue;
+    }
     e.nameLen = static_cast<uint8_t>(n);
-    readName(e);
+    all &= readName(e);
   }
+  return all;
 }
 
 size_t DeviceList::serializeNames(char* out, size_t cap) const {

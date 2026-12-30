@@ -48,15 +48,18 @@ DeviceStatus DeviceStore::load(bool bans, bool boot) {
   util::SafeFile& f = file(bans);
   const size_t cap = bans ? DeviceList::kMaxBansText : DeviceList::kMaxNamesText;
   util::TextBlock text(memory_);
-  bool noMemory = false;
+  bool noMemory = false, cut = false;
   const util::LoadResult r = f.load([&](const char* p, size_t n) {
-    if (n > cap - text.size()) n = cap - text.size();  // no firmware writes more
+    if (n > cap - text.size()) {  // no firmware writes more
+      n = cap - text.size();
+      cut = true;
+    }
     noMemory = !text.reserve(cap) || !text.append(p, n);
     return !noMemory;
   });
   if (r == util::LoadResult::kMissing) return DeviceStatus::kOk;  // boot: the list is empty
   bool ok = r != util::LoadResult::kFailed;
-  const size_t len = !text.size() ? 0 : ok ? text.size() : util::wholeLines(text.data(), text.size());
+  const size_t len = !text.size() ? 0 : ok && !cut ? text.size() : util::wholeLines(text.data(), text.size());
   DeviceListPtr read, next;
   if (ok || boot || len > readBytes_[bans]) {
     read = makeDeviceList(memory_);
@@ -64,6 +67,13 @@ DeviceStatus DeviceStore::load(bool bans, bool boot) {
     if (!read || !next) {
       ok = false;
       noMemory = true;
+    } else {
+      const char* data = len ? text.data() : "";
+      const bool clean = (bans ? read->parseBans(data, len) : read->parseNames(data, len)) && !cut;
+      if (bans)
+        ok &= clean;  // a device may be online that the owner banned
+      else if (!clean)
+        log_.log(LogLevel::kWarn, kTag, "damaged or excess lines of %s left out", what(bans));
     }
   }
   if (!ok) {
@@ -75,14 +85,10 @@ DeviceStatus DeviceStore::load(bool bans, bool boot) {
   incomplete_[bans] = !ok;
   if (read && next) {
     readBytes_[bans] = len;
-    const char* data = len ? text.data() : "";
-    if (bans) {
-      read->parseBans(data, len);
+    if (bans)
       next->takeBans(*read);
-    } else {
-      read->parseNames(data, len);
+    else
       next->takeNames(*read);
-    }
     apply(*next);
   }
   return ok ? DeviceStatus::kOk : noMemory ? DeviceStatus::kNoMemory : DeviceStatus::kNotLoaded;
