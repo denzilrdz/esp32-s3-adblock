@@ -47,7 +47,7 @@ network as hostile.
       `'self'` plus the update origin only; a new external fetch needs its origin
       added there deliberately, never `*`.
 - [ ] All values rendered into HTML are escaped (setup pages: `portal::Html::text()`); JSON strings are
-      escaped (`jsonEscape`); no `innerHTML` with server data in `page.h`, use
+      escaped (`q()` in `dashboard.cpp`, `util::JsonWriter` for the settings file); no `innerHTML` with server data in `page.h`, use
       `textContent`. `tools/test_web_pages.py` checks the pages (skill `web-ui`).
 - [ ] Inputs are validated (domain syntax, IPs, numeric ranges), with the **same**
       function on every path that sets the value (dashboard and settings import:
@@ -78,7 +78,7 @@ network as hostile.
 - [ ] Rollback decisions (`diag::otaVerdict()`) never depend on something an
       unauthenticated LAN host can block (e.g. the single web task): that would
       let anyone force a downgrade. Only missing Wi-Fi/DNS rolls back.
-- [ ] Firmware images are not signed yet (ARCHITECTURE.md §15 W11): anything that
+- [ ] Firmware images are not signed yet (W11 in ARCHITECTURE.md §9): anything that
       widens who can upload (new route, new auth path) needs that weighed.
 - [ ] With a signing key configured, the image hash is verified **before**
       `Update.end(true)`; on failure, `Update.abort()`.
@@ -162,8 +162,16 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
       clean (also run by pre-commit and CI).
 - [ ] New actions are pinned to a full commit SHA from the action's own repo, with a
       `# vX.Y.Z` comment (Dependabot updates both, after a 7-day cooldown).
-- [ ] Job `permissions` are minimal and commented; workflow default is `{}`.
-- [ ] No `pull_request_target`/`workflow_run` triggers; no untrusted `${{ }}` in `run:`.
+- [ ] Job `permissions` are minimal, with a comment per scope; workflow default is `{}`. Every job
+      with steps has `timeout-minutes`, every checkout `persist-credentials: false`.
+- [ ] No `pull_request_target`/`workflow_run` triggers; no `${{ }}` in `run:` (pass it via `env:`).
+      No caches in `release.yml`.
+- [ ] `deploy-pages` looks its artifact up only once, and a run's artifact list can lag the upload
+      (a failure in Dec 2026): keep the step "Wait until the Pages artifact is listed" before it in `pages.yml` and
+      `release.yml`, and `actions: read` on those jobs and in `blocklist.yml` (a called workflow gets
+      no more than its caller grants). The artifact name carries `github.run_attempt`, as
+      `deploy-pages` refuses two artifacts of one name and a re-run would always fail.
+- [ ] A new workflow that deploys Pages carries the published lists over (skill `blocklist`).
 - [ ] A deploy job `needs:` every job whose failure should stop it (Pages after the
       release exists); attestation checks pin `--signer-workflow` and `--source-ref`.
 - [ ] Keep the OpenSSF Scorecard (`scorecard.yml`) checks green: pinned actions, minimal
@@ -198,7 +206,7 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
 ## Quick scans
 
 ```bash
-git grep -nE 'setInsecure|strcpy|sprintf\(|VERIFY_NONE|skip_common_name'
+git grep -nE 'setInsecure|strcpy|\bsprintf\(|VERIFY_NONE|skip_common_name' -- src lib  # nothing
 git grep -nE 'innerHTML *=' src/web  # must print nothing
 git grep -nE '\bs\.on\(|onNotFound\(' src/web/dashboard.cpp  # must print nothing (BoundedRoute)
 tools/lint.sh

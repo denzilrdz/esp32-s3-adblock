@@ -104,7 +104,8 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
    dig @<ip> doubleclick.net A        # 0.0.0.0, status NOERROR
    dig @<ip> doubleclick.net AAAA     # ::
    dig @<ip> doubleclick.net HTTPS    # NOERROR, ANSWER 0, AUTHORITY 1 (SOA), EDE 15
-   # with rewrites nas.home -> 192.168.1.20 and yt.home -> restrict.youtube.com:
+   # with rewrites nas.home -> 192.168.1.20 and yt.home -> restrict.youtube.com (from a LAN host:
+   # the device's own lookups, 127.0.0.1, skip rewrites):
    dig @<ip> nas.home A               # 192.168.1.20, TTL <= 30, no ad flag
    dig @<ip> nas.home AAAA            # NOERROR, ANSWER 0, AUTHORITY 1 (SOA)
    dig @<ip> yt.home A                # CNAME restrict.youtube.com + its A records

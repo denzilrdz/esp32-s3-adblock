@@ -11,9 +11,10 @@ description: Diagnose problems on the device. Use when reading serial logs, deco
 pio device monitor -e esp32s3        # 115200 baud, filters: esp32_exception_decoder, time
 ```
 
-- **Reading the log without restarting the board** (e.g. a stability check): open
+- **Reading the log without restarting the board** (macOS has no `timeout` either): open
   the port with pyserial (`~/.platformio/penv/bin/python`) and leave DTR and RTS at
-  their default (both asserted). On the DevKitC-1 auto-reset circuit only RTS
+  their default (both asserted). Setting both to False before `open()` restarts it: DTR drops
+  first, which leaves RTS alone for a moment. On the DevKitC-1 auto-reset circuit only RTS
   asserted alone pulls EN low; pulsing RTS on purpose is how to _get_ a boot log.
   Opening `pio device monitor` may reset the board.
 - Logs can contain binary bytes (ROM boot noise): use `grep -a`, otherwise grep
@@ -23,12 +24,11 @@ pio device monitor -e esp32s3        # 115200 baud, filters: esp32_exception_dec
   (resets the board). Two 32-byte records (`seq`, label, `state` at +24, crc): the
   higher valid `seq` wins, `(seq-1) % 2` is the slot; state 1 = pending verify,
   2 = valid, 3 = invalid (rolled back).
-
 - Lines look like `[I][up] cloudflare-dot: unknown -> up (180 ms)`. Tags: `dns`, `up`
   (upstream), `bl` (blocklist), `time`, `wifi`, `web`, `ota`, `boot`.
 - Log level: dashboard _Settings → Log level_ (error/warn/info/debug), stored in NVS and
   applied live. Use debug only temporarily.
-- Boot banner: `[adblock] v<version> booting (<hostname>, PSRAM <n> KB)`, then the
+- Boot banner: `[adblock] v<version> booting (PSRAM <n> KB)`, then `[boot] hostname:`, the
   setup code (if no password is set), list size and `ready`.
 
 ## Crash / backtrace
@@ -91,47 +91,9 @@ pio device monitor -e esp32s3        # 115200 baud, filters: esp32_exception_dec
 - Reset reason on boot: `TG1WDT_SYS_RESET` / `TASK_WDT` = watchdog;
   `BROWNOUT_RST` = power. Weak USB ports (routers, hubs) may sag; use a 5 V/1 A supply.
 
-## Stress tests against the board
-
-```bash
-python3 tools/dns_load.py <ip> 60000 70      # mixed DNS load, flags silences (restarts)
-python3 tools/http_stall.py <ip> 40 trickle  # slow HTTP client; expect "no restart"
-python3 tools/http_stall.py <ip> 40 stall    # client that stops reading the page
-python3 tools/http_stall.py <ip> 45 slowread # trickle reader; dashboard freed <= ~20 s
-python3 tools/audit_board_check.py <ip>      # 2026-11 audit fixes: TCP/53 trickle cut off,
-                                             # 413 bodies, upload auth, DNS 0x20 echo, CD
-                                             # answers not cached, no restart (no login needed)
-
-# every hang ends in a restart with its reason (needs a netrc with the dashboard login,
-# see the script; flashes the self-test build, then the release build back)
-pio run -e esp32s3 && pio run -e esp32s3_selftest
-python3 tools/selftest_board.py s3adblock.local ~/.s3adblock.netrc
-```
-
-The `esp32s3_selftest` build restarts after 20 s without a sign of life from the web task
-(release build: 10 min), so don't upload very large blocklists to it.
-
-Household DNS goes through the board, so run them when a short outage is acceptable.
-The Mac itself resolves through the board (Deco DHCP hands it out): a misbehaving board
-shows up in your own tools at once.
-
-Checks that need a login use the session cookie from the browser (`-b ab_session=...`,
-plus `X-Requested-With: adblock` and a `Referer`/`Origin` of the board for POSTs).
-Sessions live in RAM: every restart (firmware update, DNS-settings change, scheduled
-reboot) ends them. Settings that change DNS (upstreams, DoH, plain fallback, padding,
-AD, blocked TTL, canaries, private reverse) **restart the board** when saved; the time
-zone, log level, reboot schedule and blocklist time apply live. Save the settings
-(_Export_) before testing and import them afterwards.
-
-To see the daily blocklist update fire without waiting for 03:00: it runs once per
-local day, so move the time zone to one where today has no recorded run yet (a
-negative offset, e.g. `<-10>10`, gives yesterday's date before ~10:00 UTC), set the
-time two minutes ahead and allow up to 10 min of random delay; then restore the time
-zone and time. The board does one extra "not modified" check afterwards, nothing is
-skipped. A positive offset that crosses into tomorrow would skip tomorrow's run.
-A crash overwrites the stored crash record. Restart reasons from the software watchdog
-(ARCHITECTURE.md §4.3): "web task stuck", "blocklist download stuck", "upstream task
-stuck", "software watchdog stopped".
+Restart reasons from the software watchdog (ARCHITECTURE.md §4.3): "web task stuck", "blocklist
+download stuck", "upstream task stuck", "software watchdog stopped". A crash overwrites the stored
+crash record. Provoking all this on purpose, under load: skill `board-test`.
 
 ## Firmware update rollback
 
@@ -140,15 +102,16 @@ finished booting` (10-min `esp_timer` from the start of `setup()`, e.g. a Wi-Fi
   regression) → the previous image runs again; the reason is under _Device →
   Health_.
 - An image stays **pending** (no "marked valid" line) while the dashboard doesn't
-  answer its local self-check (`GET /` with the board's IP as Host). That never rolls
+  answer its local self-check (`GET /api/stats` over 127.0.0.1 with the board's IP as Host, 401
+  expected). That never rolls
   back by itself (a LAN host could hold the web task to force a downgrade); the
   bootloader rolls back at the next restart if it never answers.
 
 ## Blocklist download failures
 
 The dashboard's _Blocklist_ result carries the details (v0.2.8+): `hop N <stage>:
-<esp_err>, errno E, tls -0xXXXX cert 0xF, T s`. Hop 1 is the list URL (github.com),
-hop 2 the redirect target (release-assets.githubusercontent.com). `tls` is the mbedTLS
+<esp_err>, errno E, tls -0xXXXX cert 0xF, T s`. Hop 1 is the list URL, every
+further hop a redirect (the published lists have none). `tls` is the mbedTLS
 error (e.g. `-0x2700` = certificate verify failed; then `cert` holds the
 `MBEDTLS_X509_BADCERT_*` flags), `errno 113` = host unreachable, a time near 20 s = a
 read or connect timeout. One failure on a slow connection is normal: the scheduler
@@ -163,15 +126,13 @@ reason ...): retry N` (our own retries: 10 s, 20 s, then every 30 s; a due retry
   reboots. Set _Settings → Log level_ to **debug** for every driver event: each
   disconnect with its reason and RSSI, and which BSSID (mesh node) and channel it joins.
 - Common reasons: `201 NO_AP_FOUND` (router off), `210` (network seen, security doesn't
-  match: a Deco reboots in stages), `6 NOT_AUTHED`, `200 BEACON_TIMEOUT`, `15`
+  match: a mesh router that reboots in stages), `6 NOT_AUTHED`, `200 BEACON_TIMEOUT`, `15`
   (handshake timeout: wrong password or weak signal). `8 ASSOC_LEAVE` and
   `36 STA_LEAVING` are our own or the core's disconnects before a retry.
 - **Arduino's auto-reconnect gives up for good** on reasons outside its list in
   `WiFi/src/STA.cpp` (`_is_staReconnectableReason`, e.g. 202, 210-212): that's why
   `superviseWifi()` (`util::WifiSupervisor`) retries on its own. Test reconnects by
-  rebooting the router while recording the UART log (`/dev/cu.usbmodem…` = "USB Single
-  Serial", the CH343; "USB JTAG_serial debug unit" is the native port, which only shows
-  ROM boot lines).
+  rebooting the router while recording the UART log (which port: skill `build-flash`).
 - RSSI below about −75 dBm causes instability: move the board, or keep the antenna
   end clear of metal.
 - `WiFi.setSleep(false)` is set; power save adds DNS latency.
@@ -206,7 +167,7 @@ for i in $(seq 50); do dig @<ip> +short r$i.example.com & done; wait   # burst
   update changed the bundle layout (`util::filterCaBundle`): distrusted roots are
   trusted again until the filter is fixed.
 - `[up] <name>: TLS connect failed (error -0x2700)` after the clock synced, with the
-  CA bundle unchanged → a certificate in the upstream's chain is outside its validity
+  CA bundle unchanged → the upstream's own certificate is outside its validity
   dates by more than an hour (or the board's clock is wrong: check _time_ on the
   dashboard).
 - Encrypted upstreams no longer go down because one website's own DNS servers are

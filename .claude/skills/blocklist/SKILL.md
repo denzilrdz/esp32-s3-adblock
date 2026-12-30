@@ -94,7 +94,7 @@ python3 -m unittest discover -s tools -p 'test_*.py'
   `rebuild-blocklist: true`, whose unprivileged `blocklist` job runs
   `tools/site_lists.py lists --rebuild`. A list whose payload matches the published one
   keeps its bytes (the compare skips the build-time header bytes 16–23). If that is true
-  of all three, nothing is deployed, so the ETags stay and boards skip the download.
+  of all three and of `lists.json`, nothing is deployed, so the ETags stay and boards skip the download.
 - **Every Pages deploy replaces the whole site**, so release.yml and a manual
   pages.yml run carry the published lists over (`tools/site_lists.py` without
   `--rebuild`), read inside the job that holds `pages-deploy` (a list read before

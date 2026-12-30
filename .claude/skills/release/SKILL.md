@@ -1,97 +1,98 @@
 ---
 name: release
-description: Cut a release. Use when bumping the firmware version, updating CHANGELOG.md, creating a signed version tag, or checking what the release GitHub Actions workflow builds and publishes (binaries, SHA256SUMS, web installer).
+description: Cut a release, from the last checks to the live update offer. Use when bumping the firmware version, writing its CHANGELOG section, tagging, or checking what the release workflow builds and publishes.
 disable-model-invocation: true
 ---
 
 # Release
 
-Semantic versioning: MAJOR (breaking: partition table, blocklist format, settings
-schema), MINOR (features), PATCH (fixes).
+Semantic versioning: MAJOR (breaking: partition table, blocklist format, settings schema), MINOR
+(features), PATCH (fixes). 1.0.0 is the exception: the first stable release, from 0.10.0, with
+nothing that breaks an update.
+
+## Can every board install it?
+
+Dashboard updates skip versions: a board jumps from whatever it runs to the latest. So:
+
+- Settings and stored data must stay readable from _any_ older release, and every migration must run
+  from any older version, never relying on a release in between.
+- A release that older versions can't install over the air (new partition table, a migration
+  older data can't take) raises `installer/min-update-from` to the oldest version that _can_, often
+  the release itself, and says so under **Changed** ("requires USB flash"). Dashboards from v0.1.3 on
+  then say "needs a USB install". v0.1.2 predates the field and would still offer it.
+- A change to `update.json` that old dashboards can't read safely bumps `SCHEMA` in
+  `tools/make_update_json.py`; dashboards refuse a schema they don't know.
+- Check instead of assuming: `git diff vLAST -- partitions_16MB.csv`, `kSchemaVersion` in
+  `lib/core/config/config.cpp`, `kFormatVersion` in `lib/core/blocklist/format.h`, new NVS keys and files.
 
 ## Steps
 
-1. `main` is green locally: `pio test -e native`, `tools/lint.sh`,
-   `tools/format.sh --check`, and `pio run -e esp32s3`.
-2. Bump `FW_VERSION` in `platformio.ini` (`[esp32_base]` build_flags,
-   `-DFW_VERSION=\"X.Y.Z\"`). It shows in the boot log, `/api/stats` and the dashboard.
-   The release workflow fails if the tag and `FW_VERSION` differ.
-3. `CHANGELOG.md` (Keep a Changelog): move `[Unreleased]` items under
-   `## [X.Y.Z] - YYYY-MM-DD`, leave an empty `[Unreleased]`, update the compare links
-   at the bottom. The workflow uses this section as the release notes (it fails if
-   the section is missing).
-4. Partition table / blocklist format / settings schema changed? Say so under
-   **Changed** ("requires USB flash", "requires a new blocklist") and bump MAJOR.
-   **Dashboard updates skip versions** (a board jumps straight to the latest), so:
-   - Settings and stored data must stay readable from _any_ older release, and every
-     migration must run from any older version, never relying on an in-between
-     release having run first.
-   - A release that can't be installed over the air from older versions (new
-     partition table, a migration older data can't take) raises
-     `installer/min-update-from` to the oldest version that _can_ (often the release
-     itself). Dashboards from v0.1.3 on then say "needs a USB install" instead of
-     offering it. **v0.1.2 dashboards predate this field and would still offer it**:
-     if that ever matters, also stop publishing `update.json` for one release or
-     warn in the release notes.
-   - A future change to `update.json` that old dashboards can't read safely bumps
-     `SCHEMA` in `tools/make_update_json.py`; dashboards refuse unknown schemas.
-5. On a branch `release/vX.Y.Z`, commit `chore(release): vX.Y.Z` (signed). **Ask the
-   user before pushing**, then push and open a PR titled `chore(release): vX.Y.Z`
-   (`main` takes no direct pushes). After CI passes, the user (or Claude, if asked)
-   squash-merges it.
-6. `git switch main && git pull --ff-only`; check `git log -1` is the release merge
-   and `FW_VERSION` matches. Tag that commit (signed, annotated):
-   `git tag -s vX.Y.Z -m "vX.Y.Z"`; check with `git tag -v vX.Y.Z`.
-7. **Ask the user before pushing the tag**: `git push origin vX.Y.Z` (tags are not
-   covered by the branch ruleset; the tag push starts `release.yml`).
+1. **Checks** on `main`: `pio test -e native`, `tools/lint.sh`, `tools/format.sh --check`, the tool
+   tests, `pio run -e esp32s3`.
+2. **Update test** from the last release on a board (skill `board-test`): flash the last release's
+   `firmware-esp32s3-vX.Y.Z.bin`, set rules, a ban, a rewrite and settings, then upload the candidate
+   (`tools/board_update.py`, the same upload the dashboard does). Everything must still be there, without
+   a new login password or Wi-Fi setup. Then back to the last release and forward again.
+3. On a branch `release/vX.Y.Z`: `FW_VERSION` in `platformio.ini` (`[esp32_base]`; the workflow fails if
+   tag and version differ), and `CHANGELOG.md`: the `[Unreleased]` items under
+   `## [X.Y.Z] - YYYY-MM-DD`, an empty `[Unreleased]`, the compare links at the bottom. The
+   section becomes the release notes (the workflow fails without it): start it with what users have to do, as the ones before.
+4. Commit `chore(release): vX.Y.Z` (signed). **Ask the user before pushing**, open a PR with that title.
+   After CI the user (or Claude, if asked) squash-merges it.
+5. **New files on the Pages site** (a new list in `LISTS`, `tools/site_lists.py`)? The tag's deploy only
+   carries over what Pages already has. Run `gh workflow run blocklist.yml` on the merged `main` first and check
+   `lists.json` on the site; else the new addresses give 404 until the next daily run.
+6. `git switch main && git pull --ff-only`; check that `git log -1` is the release merge. Tag it (signed,
+   annotated): `git tag -s vX.Y.Z -m "vX.Y.Z"`, check with `git tag -v vX.Y.Z`.
+7. **Ask the user before pushing the tag**: `git push origin vX.Y.Z` starts `release.yml` and can't be
+   taken back: published releases are immutable, and boards offer the update within minutes.
 
-## What `.github/workflows/release.yml` does on a `v*` tag
+Every Pages deploy, the daily one included, takes `installer/` and the dashboard demo from `main`, not from the
+last release. So text about features that aren't released goes live with the first deploy after
+the merge: tag soon after merging.
 
-- Builds `esp32s3` (tools from `uv.lock`, placeholder `secrets.h`).
-- Attaches `firmware-esp32s3-vX.Y.Z.bin`, `factory-esp32s3-vX.Y.Z.bin` (flash at 0x0),
-  `firmware-esp32s3-vX.Y.Z.elf` (for crash decoding) and `SHA256SUMS` to the release.
-- Creates Sigstore build-provenance attestations for every `.bin`. Users verify a
-  download with `gh attestation verify factory-esp32s3-vX.Y.Z.bin -R denzilrdz/esp32-s3-adblock`.
-  The signed bundle is attached as `firmware-esp32s3-vX.Y.Z.intoto.jsonl` (OpenSSF
-  Scorecard "Signed-Releases" looks for it).
-- Creates the release as a draft with every file, then publishes it: immutable
-  releases are on, so a published release's files can't be changed or added later.
-- Uses no caches (a poisoned cache can't reach release artifacts) and never cancels
-  an in-progress release.
-- Publishes the dashboard update files to Pages: `firmware-esp32s3.bin` and
-  `update.json` (`tools/make_update_json.py`: version, size, SHA-256, release link).
-  Every board with the update check sees the new release as soon as Pages deploys.
-- The `installer` job (Pages) `needs: [firmware, release]`: if the release job fails
-  (no CHANGELOG section, attestation error), nothing reaches Pages and no dashboard
-  is offered a build without a release behind it.
-- Deploys the browser installer to GitHub Pages: `installer/index.html` +
-  `manifest.json` (ESP32-S3) + esp-web-tools vendored from the npm tarball
-  pinned in `installer/esp-web-tools.lock` (SHA-512 checked). Needs Pages set to
-  "GitHub Actions" in the repo settings, and the `github-pages` environment must
-  allow tags `v*` (Settings → Environments → github-pages → deployment branches and
-  tags). GitHub creates it allowing only `main`, and then the `installer` job fails
-  with "Tag ... is not allowed to deploy to github-pages". Fixed for this repo on
-  2026-10-15; after changing it, re-run only the failed job (`gh run rerun <id> --failed`).
-- `installer` job failed with the release already published (GitHub Pages error, "try
-  again later")? Re-run the failed job. If that fails too, or the tag is v0.10.0 or older
-  (its workflow can't deploy on a re-run), run `gh workflow run pages.yml`: it publishes
-  the latest release. Until then dashboards are still offered the previous version.
+## 1.0.0 from 0.10.0
 
-- Page-only changes (installer/ text, preview image) don't need a release: run
-  `gh workflow run pages.yml` (Actions -> pages). It rebuilds the site with
-  `tools/build_site.sh` (same script as the release) from `installer/` on main plus the
-  latest release's binaries, after checking their SHA256SUMS and attestations (signer
-  `release.yml`, source ref the release tag), that release's
-  `installer/min-update-from`, and that release's `tools/make_update_json.py`. Both deploys share the `pages-deploy`
-  concurrency group.
+- `installer/min-update-from` stays `0.0.0`: partition table, settings schema (1) and blocklist format (2)
+  are those of v0.10.0. Check again before tagging.
+- Under **Security**, the setup fix, with the repair, as **updating doesn't repair an affected board**:
+  - v0.2.2 to v0.10.0 dropped a Wi-Fi password typed under _Other network_ if the strongest network of
+    that name was open when the board searched. The board then saved the network as open and joins any
+    open network of that name.
+  - Repair: _Forget Wi-Fi_ on the dashboard (keeps the dashboard password), or hold BOOT for 10 s
+    (removes it too), then set up Wi-Fi again **with the new version**.
+- Under **Changed**: BOOT for 10 s now removes the dashboard password as well, and that setup ends with
+  a press of BOOT (v0.10.0 cleared only Wi-Fi and static IP).
+- What going back to v0.10.0 costs is in the README: names, permanent rewrites, bans by last address.
+- Balanced and Strong lists are new on the site: step 5.
+
+## What `release.yml` does on a `v*` tag
+
+- `firmware`: builds `esp32s3` with the tools of `uv.lock`, a placeholder `secrets.h` and no caches.
+- `release`: attaches `firmware-esp32s3-vX.Y.Z.bin`, `factory-…bin` (flash at 0x0), `firmware-…elf` (crash
+  decoding), `SHA256SUMS` and the signed provenance bundle `…intoto.jsonl` to a draft, then publishes it.
+- `installer`, only if both worked: assembles the Pages site with `tools/build_site.sh` (web installer,
+  demo, `update.json`, `firmware-esp32s3.bin`), adds the published blocklists
+  (`tools/site_lists.py`) and deploys. From then on dashboards offer the version. It needs the
+  `github-pages` environment to allow tags `v*` (repo settings; set since 2026-10-15).
+
+## When something fails
+
+- `release` failed: nothing is on Pages, no board is offered anything.
+- `installer` failed with the release already published: `gh run rerun <id> --failed`. If that fails too,
+  or the tag is v0.10.0 or older (its workflow can't deploy on a re-run), `gh workflow run pages.yml`
+  publishes the latest release. Until then dashboards offer the version before.
+- It also fails if Pages doesn't hand out the lists (skill `blocklist`): wait and re-run.
+- Page-only changes need no release: `gh workflow run pages.yml` deploys `installer/` from `main` with the
+  latest release's verified binaries, its `installer/min-update-from` and its
+  `tools/make_update_json.py`.
 
 ## After the release
 
-- Check the live installer: `https://denzilrdz.github.io/esp32-s3-adblock/` and its
-  `manifest.json` (version must match the tag), and `update.json` (same version; its
-  `size` matches `firmware-esp32s3.bin`). Then open the dashboard on a board: the update
-  check runs on load and should offer the new version.
-- Check downloads: `gh release download vX.Y.Z`, `shasum -a 256 -c SHA256SUMS`,
+- `https://denzilrdz.github.io/esp32-s3-adblock/`: `manifest.json` and `update.json` have the version,
+  `size` matches `firmware-esp32s3.bin`, `lists.json` names every list.
+- Open the dashboard on a board with the version before: it offers the new one. Install it from there.
+- `gh release download vX.Y.Z`, `shasum -a 256 -c SHA256SUMS`,
   `gh attestation verify factory-esp32s3-vX.Y.Z.bin -R denzilrdz/esp32-s3-adblock`.
 
 Firmware images are not signed yet (ARCHITECTURE.md §15).

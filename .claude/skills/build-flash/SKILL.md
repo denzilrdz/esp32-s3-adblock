@@ -1,6 +1,6 @@
 ---
 name: build-flash
-description: Build, flash and monitor the firmware. Use when compiling the esp32s3 env, uploading firmware over USB or OTA, building a factory image, finding the board's serial port on macOS, first-boot setup (setup code), or fixing upload/boot errors.
+description: Build, flash and monitor the firmware. Use when compiling the esp32s3 env, uploading over USB or OTA, building a factory image, finding the board's serial port on macOS, looking up the first-boot setup, or fixing upload and boot errors.
 ---
 
 # Build and flash
@@ -17,7 +17,8 @@ cp src/secrets.example.h src/secrets.h      # gitignored; first-boot defaults on
 ```
 
 `secrets.h`: optional Wi-Fi; `WEB_PASS` only works if it is a real 10+ char password
-(otherwise it is chosen on the setup page, or set with the serial setup code); `OTA_PASS` enables ArduinoOTA.
+(otherwise it is chosen on the setup page, or set with the serial setup code); `OTA_PASS`
+(also 10+ characters) enables ArduinoOTA.
 
 ## Build
 
@@ -34,7 +35,7 @@ The size report's `Flash:` is the percentage of one 4 MB OTA slot. The version i
 
 ```bash
 pio device list                              # find the port
-pio run -e esp32s3 -t upload                 # firmware
+pio run -e esp32s3 -t upload                 # firmware; settings and list stay
 pio run -e esp32s3 -t erase                  # full erase: wipes NVS (settings, password) + list
 pio device monitor -e esp32s3                # 115200 baud, esp32_exception_decoder
 ```
@@ -43,8 +44,7 @@ The DevKitC-1 has **two USB-C ports**:
 
 - `UART` (CP210x/CH343 bridge): **the firmware log (setup code, PSRAM, Wi-Fi, DNS)
   only appears here.** With macOS's built-in driver a CH343 shows up as
-  `/dev/cu.usbmodem<serial>` (e.g. `usbmodem5CE60447761`, or `usbmodem1234561` when
-  the chip reports its default serial); with the WCH driver as
+  `/dev/cu.usbmodem<serial>`; with the WCH driver as
   `/dev/cu.wchusbserial-*`; a CP210x as `/dev/cu.usbserial-*`.
 - `USB` (native USB-Serial-JTAG): `/dev/cu.usbmodem101`-style names, chip reports
   `USB mode: USB-Serial/JTAG`. Flashing works; it only carries ROM boot messages and
@@ -54,13 +54,9 @@ The DevKitC-1 has **two USB-C ports**:
 with the plug one way round (missing CC resistor): flip the plug. A charge-only
 cable also shows nothing in `system_profiler SPUSBDataType`.
 
-**Capture the log for a fixed time** (no `timeout` on macOS): `pio device monitor`
-runs until stopped; for scripted checks use pyserial from
-`~/.platformio/penv/bin/python`, pulse RTS to reset, read for N seconds. **Opening the
-port resets the board** unless DTR and RTS are set low _before_ `open()`
-(`s = serial.Serial(); s.port = ...; s.dtr = s.rts = False; s.open()`); a logger
-started the naive way logs a spurious `POWERON` boot. Stop any logger before
-`-t upload` (the port is busy otherwise).
+`-t upload` also writes `boot_app0.bin` over otadata: slot `app0` runs next, without a trial or
+rollback. Stop any logger first, or the port is busy. Logging without restarting the board: skill
+`debugging`.
 
 Fix the port with `upload_port = /dev/cu.usbserial-XXXX` in a gitignored
 `platformio_override.ini` (`[env:esp32s3]` section), or pass `--upload-port`.
@@ -80,7 +76,8 @@ downloads it itself).
 ## OTA
 
 - Dashboard: _Device → Install a firmware file manually → Flash firmware_ with `.pio/build/esp32s3/firmware.bin`.
-- API (session cookie from the browser, or `-u admin:<password>`):
+- Script: `tools/board_update.py` uploads and waits until the image is kept (skill `board-test`).
+- API (session cookie from the browser, or a netrc file):
   `curl -b 'ab_session=<token>' -H 'X-Requested-With: adblock' -H 'Origin: http://s3adblock.local' -F 'f=@.pio/build/esp32s3/firmware.bin' http://s3adblock.local/api/firmware`.
   Sessions live in RAM: the reboot after the upload logs every browser out.
 - Network: `pio run -e esp32s3 -t upload --upload-port s3adblock.local --upload-protocol espota --upload-flags="--auth=<OTA_PASS>"`.

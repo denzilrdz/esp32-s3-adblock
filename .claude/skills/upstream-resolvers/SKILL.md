@@ -40,8 +40,8 @@ created at boot in `startDnsService()`).
 
 - **TLS:** `platform::TlsStream` drives mbedTLS directly on an lwIP socket:
   `mbedtls_ssl_set_hostname(<verify name>)` while connecting to the IP literal
-  (we verify the name, never the IP), CA bundle via `esp_crt_bundle_attach` from
-  `<esp_crt_bundle.h>`, `mbedtls_ssl_conf_min_tls_version(TLS1_2)`, hardware RNG.
+  (we verify the name, never the IP), CA bundle via `platform::attachTrustedBundle`
+  (never `esp_crt_bundle_attach`, CLAUDE.md), `mbedtls_ssl_conf_min_tls_version(TLS1_2)`, hardware RNG.
   TLS 1.3 is off in the prebuilt libs, so resumption uses TLS 1.2 tickets.
 - **Session resumption:** `esp_tls` has no client-session API in this SDK, which is
   why `TlsStream` exists; it keeps the ticket with `mbedtls_ssl_get_session` /
@@ -55,14 +55,14 @@ created at boot in `startDnsService()`).
   `ticketRefreshMarginMs` (60 s) is left, only while nothing is in flight, a TLS slot
   is free and the LAN sent a query upstream in the last 30 min. `TlsStream` tells
   resumed from full handshakes by the session's `start` time (kept on resumption).
-- **Memory:** mbedTLS buffers are internal RAM only, about 45 KB per session. At
-  most 2 sessions (one DNS + one transient for failover or the blocklist download).
+- **Memory:** mbedTLS buffers are internal RAM only, about 45 KB per session. The forwarder
+  has at most 2 (`maxTlsConnections`); the daily blocklist download adds a third (ARCHITECTURE.md §11).
 - **Trusted roots:** ESP-IDF's full bundle (150 roots), minus
   `util::kDistrustedRoots` removed at boot (`platform::installTrustedCaBundle`, log
   `[tls] CA bundle: 149 roots, 1 distrusted removed`).
 - **Certificate dates:** mbedTLS doesn't check them (`MBEDTLS_HAVE_TIME_DATE` off),
   so DoT works before NTP sync. After sync, `TlsStream::peerDatesValid()` checks the
-  peer chain (`util::certValidity`, ±1 h); a bad date fails the connect with
+  server's own certificate, not the rest of the chain (`util::certValidity`, ±1 h); a bad date fails the connect with
   `-0x2700`. Never make a date check apply before the clock is synced.
 - **Idle close:** Cloudflare and Quad9 close idle DoT connections after about 10 s.
   Reconnect lazily with resumption; don't send keep-warm queries (the ticket renewal
@@ -137,18 +137,18 @@ created at boot in `startDnsService()`).
 ## Plain fallback
 
 Used only when every encrypted upstream is Down. Log once per transition at WARN:
-`upstream: ALL encrypted upstreams down — using PLAIN DNS (visible to ISP)`. The
-dashboard shows a red banner. Clear AD on these answers. Strict mode
-(`allow_plain_fallback=false`) → SERVFAIL instead.
+`ALL encrypted upstreams down - using PLAIN DNS via <name> (visible to ISP)`. The
+dashboard shows a red banner. Clear AD on these answers. With the setting off (`up_plain`,
+`ForwarderConfig::allowPlainFallback`) → SERVFAIL instead.
 
 ## Cache
 
 - Key: lowercase wire qname + qtype + qclass + DO bit.
 - Store with OPT stripped. Rewrite TTLs to `ttl - age` on serve.
 - Negative TTL = min(SOA TTL, SOA MINIMUM), ≤ 3 h, or 30 s if there's no SOA.
-- Never cache SERVFAIL/REFUSED/TC.
+- Never cache SERVFAIL/REFUSED/TC, TTL 0, answers to CD=1 queries or from plain DNS.
 - Fixed pool and slab arena in PSRAM: **no malloc after boot**.
-- Flush on upstream config change.
+- An upstream change restarts the board (`config::requiresRestart()`), so the cache starts empty.
 
 ## Adding a provider
 
@@ -165,6 +165,7 @@ dashboard shows a red banner. Clear AD on these answers. Strict mode
    (IP, second IP, TLS name, optional DoH). To make it a built-in choice: add a
    `Provider` value + `ProviderInfo` in `lib/core/config/config.{h,cpp}`
    (`providerName`, `parseProvider`, `info`), and an `<option>` in the dashboard
-   settings form (`src/web/page.h`).
+   settings form (`src/web/page.h`). Add its hosts to `PROTECTED` in `tools/build_blocklist.py`,
+   so that no published list can block them.
 4. Native tests in `test/test_config`: chain order and names for the new provider.
 5. Document it in the README configuration table.

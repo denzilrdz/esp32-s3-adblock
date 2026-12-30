@@ -9,11 +9,12 @@ before changing core logic or tasks.** User docs: README.md, docs/ROUTER_SETUP.m
 
 ## Hardware and environments
 
-| Env        | Board                     | Notes                                                         |
-| ---------- | ------------------------- | ------------------------------------------------------------- |
-| `esp32s3`  | esp32-s3-devkitc-1, N16R8 | **the only firmware target**; `qio_opi`, 16 MB, PSRAM         |
-| `native`   | host (macOS/Linux)        | Unity tests for `lib/core`, ASan + UBSan                      |
-| `coverage` | host                      | like `native` with `--coverage` (used by `tools/coverage.sh`) |
+| Env                | Board                     | Notes                                                                |
+| ------------------ | ------------------------- | -------------------------------------------------------------------- |
+| `esp32s3`          | esp32-s3-devkitc-1, N16R8 | **the only firmware target**; `qio_opi`, 16 MB, PSRAM                |
+| `esp32s3_selftest` | the same                  | adds hang hooks for `tools/selftest_board.py`; never released        |
+| `native`           | host (macOS/Linux)        | Unity tests for `lib/core`, ASan + UBSan                             |
+| `coverage`         | host                      | tests with `--coverage`, no sanitizers (used by `tools/coverage.sh`) |
 
 Framework: Arduino-ESP32 **3.3.12** on **ESP-IDF 5.5.5** with mbedTLS 3.6, from the
 community [pioarduino](https://github.com/pioarduino/platform-espressif32) platform
@@ -26,7 +27,6 @@ versions, not Arduino 2.x / IDF 4.4 docs.
 tools/setup-dev.sh                       # once: uv sync (.venv from uv.lock) + git hooks
 cp src/secrets.example.h src/secrets.h   # once: first-boot defaults (gitignored)
 pio run -e esp32s3                       # build firmware
-pio run -e esp32s3_selftest              # never released: hang hooks for tools/selftest_board.py
 pio run -e esp32s3 -t upload             # flash over USB
 pio device monitor -e esp32s3            # serial monitor (115200, exception decoder)
 pio test -e native                       # all native unit tests
@@ -47,10 +47,8 @@ gh workflow run pages.yml                # redeploy the Pages site (installer/ o
 python3 -m unittest discover -s tools -p 'test_*.py'   # tool + web page tests
 ```
 
-`pio` may be the Homebrew one or `.venv/bin/pio` (same pinned 6.2.0). Prefer
-`.venv/bin/pio`: the Homebrew one stops with "Python version must be 3.10–3.14" once
-Homebrew's Python moves to 3.15. Details, OTA and
-port troubleshooting: skill `build-flash`.
+`pio` is `.venv/bin/pio` (pinned 6.2.0); a Homebrew one breaks when Homebrew's Python moves
+on. Flashing and ports: skill `build-flash`; tests on a real board: skill `board-test`.
 
 ## Layout
 
@@ -60,18 +58,18 @@ lib/core/      portable C++17 logic, NO Arduino/IDF headers (tested natively)
   hal/ util/     (portal/ = the Wi-Fi setup pages, ARCHITECTURE.md §9.1)
 src/           ESP32-only: main.cpp (composition root), platform/ (HAL impls: TLS,
                transports, LittleFS, NVS, HTTP), tasks/ (DNS service tasks),
-               app/ (blocklist manager, client table, DNS rewrites, DNS policy),
+               app/ (blocklist manager, clients, DNS rewrites, chart history, DNS policy),
                web/ (dashboard REST API, page.h (served gzipped), Wi-Fi setup portal; skill web-ui)
 test/          Unity tests: test/test_<area>/test_main.cpp, fakes in test/fakes/
 fuzz/          libFuzzer targets for lib/core parsers (fuzz.yml; seeds from make_seeds.py)
-tools/         blocklist builder, factory image, setup/format/lint/coverage scripts
+tools/         blocklist, site and factory image builders, checks, board tests, test_*.py
 installer/     browser installer + 404 (esp-web-tools pinned by SHA-512), deployed by CI;
                demo/api.js = simulated device for the dashboard demo (site/demo/)
 docs/          ARCHITECTURE.md, ROUTER_SETUP.md
 .github/       CI (build.yml), release.yml (v* tags), pages.yml (manual Pages redeploy),
-               daily blocklist.yml, fuzz.yml (weekly + PRs on lib/core), scorecard.yml,
+               blocklist.yml (daily), fuzz.yml (weekly + PRs on lib/core), scorecard.yml,
                codeql.yml (SAST; replaces CodeQL default setup, which must stay off)
-.claude/skills/ task playbooks (see list below)
+.claude/skills/ task playbooks (list at the end)
 ```
 
 ## Coding rules
@@ -118,8 +116,9 @@ docs/          ARCHITECTURE.md, ROUTER_SETUP.md
 
 Every feature or bug fix comes with native tests in `test/` (use fakes behind the HAL
 interfaces; skill `native-tests`). `pio test -e native` must pass before every
-commit. Hooks from `tools/setup-dev.sh`: pre-commit = secrets guard, format check,
-native tests; pre-push = clang-tidy + esp32s3 firmware build.
+commit. Hooks (`.pre-commit-config.yaml`), each only when files it covers changed: pre-commit =
+secrets guard, format check, native tests, tool tests, workflow lint; pre-push = clang-tidy +
+esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 
 ## Git rules
 
@@ -127,14 +126,16 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   it merges by squash once `quality`, `firmware (esp32s3)` and CodeQL pass, with
   signed commits and linear history. Small, focused commits; Conventional Commits
   (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `ci:`, `refactor:`, `build:`).
-- All commits and tags are GPG-signed (configured in the local repo config).
+- All commits and tags are GPG-signed. Never skip signing or hooks.
 - Never change global git config. Never force-push without asking. Ask before pushing.
 - Never commit `src/secrets.h` or any real password, key, or token.
-- Remotes: `origin` = git@github-denzil:denzilrdz/esp32-s3-adblock.git, `upstream` =
-  M-Abozaid/esp32-c3-adblock (unrelated history: cherry-pick, don't merge; no tags).
+- The code comes from M-Abozaid/esp32-c3-adblock (unrelated history: cherry-pick, don't merge).
 - Add user-visible changes to `CHANGELOG.md` under `[Unreleased]`.
 - When you learn a new command, gotcha, or convention, update this file or the
   relevant skill in the same commit.
+- **This file and the skills are reviewed like code**, by someone other than their author: each
+  statement against the code it describes, not only the wording. Say things in one place.
+  `tools/test_docs_paths.py` checks that the files and skills they name exist.
 
 ## Gotchas
 
@@ -154,12 +155,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
 - **mbedTLS buffers are internal RAM only** (prebuilt libs): about 45 KB per TLS
   session. The forwarder keeps at most 2 (`maxTlsConnections`); the 02:00 blocklist
   download briefly adds a third: watch `heapBlock` in `/api/stats` before adding any.
-- **TLS tickets expire from the full handshake:** Cloudflare's after 300 s, and
-  resuming doesn't extend them. `Forwarder::refreshTicket()` renews the preferred
-  upstream with a full handshake shortly before (skill `upstream-resolvers`); without
-  it every reconnect after a quiet 5 min cost ~1.5 s inside a client's query.
 - **Build id:** `tools/fw_build_info.py` (pre-script) writes `fw_build.h` (`FW_BUILD`,
   short git commit, `+dirty`) into the build dir; only `main.cpp` includes it.
+- **Upstream TLS** (tickets, health, timing): read the skill `upstream-resolvers` first.
 - **mbedTLS doesn't check certificate dates** (`MBEDTLS_HAVE_TIME_DATE` off; it lets
   DoT work before NTP). `TlsStream` checks them after the handshake once the clock is
   synced; any new date check must also wait for sync.
@@ -183,8 +181,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   until the task watchdog restarts the board (happened with a 3.8 MB upload). Long reads
   need a callback that blocks (`listProgress()`), and a lock held across either is a
   `platform::LongLock`: a held `Mutex` keeps an inherited priority until it is released.
-- **ARP/lwIP core calls** (e.g. `etharp_find_addr`) only via `tcpip_callback`. In a DNS
-  task: `platform::ArpTable` (message allocated at boot, `tcpip_callbackmsg_trycallback`, short spin).
+- **Raw lwIP core calls** (e.g. `etharp_find_addr`) only via `tcpip_callback`; socket calls are
+  fine from any task (core locking is on). In a DNS task: `platform::ArpTable` (message
+  allocated at boot, `tcpip_callbackmsg_trycallback`, short spin).
 - **C hooks from Arduino** (`verifyRollbackLater`, …) need `extern "C"` to override.
 - **CA bundle:** `#include <esp_crt_bundle.h>` (ESP-IDF's; core 3 has no Arduino copy).
   Roots are distrusted by exact common name in `util::kDistrustedRoots`, filtered out
@@ -194,19 +193,14 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   `esp_http_client` connection closes) clears the global and the next plain attach
   reloads the built-in bundle, distrusted roots included. Use
   `platform::attachTrustedBundle` (also as `crt_bundle_attach`); a tools test checks.
-- **lwIP core locking is on** (`CONFIG_LWIP_TCPIP_CORE_LOCKING`): socket calls are fine
-  from any task, raw lwIP core calls still go through `tcpip_callback`.
 - **Platform tools:** pioarduino keeps esptool 5 (`esptool`, dashed subcommands like
   `read-flash`) in `~/.platformio/penv/bin`, and writes `firmware.factory.bin` after
   each build (`tools/make_factory.sh` checks and copies it). First build downloads
   ~4 GB of packages.
-- **Dashboard update check:** the browser fetches `update.json` + firmware from
-  `UPDATE_BASE_URL` (GitHub Pages; release downloads have no CORS). The page CSP only
-  allows that origin. To test without a release, build with a local
-  `-DUPDATE_BASE_URL=\"http://<mac-ip>:8765/\"` and serve the files with
-  `Access-Control-Allow-Origin: *`. Boards jump straight to the latest release, so a
-  release that can't be installed over the air from older versions must raise
-  `installer/min-update-from` (skill `release`, step 4).
+- **Dashboard update check:** the browser fetches `update.json` + firmware from `UPDATE_BASE_URL`
+  (GitHub Pages), the only other origin in the page's CSP. Boards jump straight to the latest
+  release, so one that older versions can't install over the air must raise
+  `installer/min-update-from`. Trying it without a release: skill `board-test`.
 - **A web install always clears NVS:** the factory image starts at 0x0 and fills the gap at
   0x9000 (NVS) with 0xFF, so Wi-Fi, password and settings go even without _Erase device_.
   LittleFS (rules, bans, rewrites, list) lies beyond the image and stays unless erased.
@@ -222,13 +216,14 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
 - **`loop()` stands still for minutes during a blocklist download.** What must happen within
   seconds (Wi-Fi recovery, the end of a timed allow rule) belongs in `superviseNetwork()`:
   4 KB stack, no flash writes, no `LongLock`.
-- mDNS name: `s3adblock.local`; setup AP `S3-AdBlock-XXXX`.
+- mDNS name: `s3adblock.local` (hostname setting); setup AP `S3-AdBlock-XXXX`.
 - **First boot:** a placeholder/weak `WEB_PASS` never works. The Wi-Fi setup page asks for
   the dashboard password; with Wi-Fi from `secrets.h` there is no setup page, and the
   serial console prints a one-time setup code (log in as `admin` with it). ArduinoOTA stays off until
   `OTA_PASS` is real (10+ chars).
-- **Dashboard login:** every `/api` route needs the session cookie from `POST /api/login`
-  or Basic Auth (`curl -u admin:<password>`); only `/` is public. Never send
+- **Dashboard login:** every `/api` route needs the session cookie from `POST /api/login`,
+  or Basic Auth, except `GET /api/health` (fixed fields, `diag::writeHealthJson()`), login and
+  logout. `/` (the page shell) is public too. Never send
   `WWW-Authenticate` (the browser pop-up would cover the page's login form).
 - **No namespace `setup`:** Arduino.h declares `void setup()`, so code that includes it can't use
   one (the setup pages are `portal::`).
@@ -242,48 +237,28 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   `setup()` and is stopped when `setup()` ends.
 - **Randomness before Wi-Fi:** `esp_random()` is only pseudo-random until the radio
   runs; wrap early secrets in `bootloader_random_enable()/disable()` (setup code).
-- **IPv6 / browser secure DNS bypass** the blocker: docs/ROUTER_SETUP.md.
 - **DNS replies echo the question exactly** (case too, DNS 0x20):
   `dns::writeQuestionName()`; matching, cache keys and upstream queries stay
   lowercase. Answers to CD=1 queries are never cached. An answer over 4 KB is
   `IoStatus::kTooBig`: SERVFAIL for that query, nobody blamed.
-- **Blocklist limit 900k names** (`blocklist::kMaxListEntries` = `MAX_ENTRIES` in
-  `tools/build_blocklist.py`): live + download copies must fit LittleFS. The builder's
-  `PROTECTED` set must cover every host the firmware needs (upstreams, NTP,
-  `UPDATE_BASE_URL`): extend it when one changes (`test_build_blocklist.py` checks).
+- **Blocklist limit 900k names** (`blocklist::kMaxListEntries`): live + download copies must fit
+  LittleFS. A host the firmware newly depends on goes into the builder's `PROTECTED` set (skill
+  `blocklist`).
 - **"Is it working?" names** (ARCHITECTURE.md §5.10) are below `check.<host of UPDATE_BASE_URL>` and
   must resolve publicly: never move them to a reserved zone (.test, .internal), or Firefox with
   secure DNS shows "works" wrongly.
 - **DNS rewrites** (ARCHITECTURE.md §5.7) run before the blocklist and skip the
-  device's own lookups (127.0.0.1): test them from another LAN host
-  (`dig @<board-ip> nas.home`), never from the board. Replies they build must keep AD
-  clear and answer the client's question, not the alias target's.
-- **Docs images:** regenerate screenshots from a mock `/api/stats` (skill `web-ui`)
-  with headless Chrome at 1280 px, then palette-compress with Pillow's FASTOCTREE
-  quantizer (MEDIANCUT shifts the chart colours).
-- **GitHub Actions:** pin every action to a full commit SHA with a `# vX.Y.Z` comment,
-  `persist-credentials: false` on checkout, per-job `permissions` with a comment per
-  scope, `timeout-minutes`, no `${{ }}` inside `run:` (pass via `env:`), no caches in
-  release.yml. zizmor (auditor) + actionlint must be clean (CI and pre-commit).
-- **Pages deploys:** `deploy-pages` looks its artifact up only once, and a run's artifact
-  list can lag the upload (Dec 2026 failure). Keep the "wait until the Pages artifact is
-  listed" step before it in pages.yml/release.yml, and `actions: read` on those jobs and
-  on blocklist.yml (a called workflow gets no more than its caller grants). The artifact
-  name carries `github.run_attempt`: with one fixed name a re-run always failed, as
-  `deploy-pages` refuses two artifacts of the same name.
-- **SSH alias:** the `origin` remote uses the `github-denzil` host alias from
-  `~/.ssh/config`; don't rewrite it to `github.com`.
-- **macOS:** `pio` is at `/opt/homebrew/bin/pio` (or `.venv/bin/pio`). Don't name test
-  globals `clock`/`time` (libc clash), nor any identifier `unix` (a predefined macro on
-  host compilers).
-- **Fuzzing:** Apple clang has no libFuzzer: `brew install llvm` (tools/fuzz.sh finds
-  it) or Docker `ubuntu:24.04` + `clang`. Harnesses must not feed a null pointer even
-  with length 0 (UBSan flags `memcpy(dst, nullptr, 0)`); the transports never do.
+  device's own lookups (127.0.0.1): test them from another LAN host. Replies they build must
+  keep AD clear and answer the client's question, not the alias target's.
+- **Workflows and Pages deploys:** rules in the skill `security-checklist` §8; zizmor (auditor) +
+  actionlint must be clean (CI and pre-commit).
+- **Names:** no test globals called `clock`/`time` (libc clash on macOS), nor any identifier `unix`
+  (a predefined macro on host compilers).
 - **New files:** `tools/format.sh` only formats files git tracks: `git add` new ones
   first, or the pre-commit format check fails on them.
 
 ## Skills (.claude/skills/)
 
-`build-flash`, `native-tests`, `dns-protocol`, `upstream-resolvers`, `blocklist`,
-`debugging`, `release`, `security-checklist`, `web-ui` (design system for the
-dashboard, setup portal and installer pages).
+`build-flash`, `board-test`, `native-tests`, `dns-protocol`, `upstream-resolvers`, `blocklist`,
+`debugging`, `release` (only when the user starts it), `security-checklist`, `web-ui` (design
+system for the dashboard, setup portal and installer pages).

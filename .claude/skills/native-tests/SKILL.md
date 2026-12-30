@@ -18,7 +18,8 @@ description: Write and run host-side unit tests. Use when adding or fixing any f
 ```
 test/
   fakes/                 header-only fakes (FakeClock, FakeRandom, FakeTransport,
-                         FakeHttpClient, MemFileSystem, MemKvStore, CapturingLogger)
+                         FakeHttpClient, MemFileSystem, MemKvStore, CapturingLogger,
+                         HeapMemory)
                          and builders (dns_builder.h packets, blocklist_builder.h v2 files)
   test_dns/test_main.cpp         parser/builder, EDNS0, malformed, blocked replies,
                                  question case echoed exactly (DNS 0x20)
@@ -38,6 +39,9 @@ test/
   test_diag/test_main.cpp        restart cause names, crash summary, backtrace text,
                                  software watchdog (LivenessMonitor), OTA rollback verdict,
                                  a start that hangs before Wi-Fi
+  test_health/test_main.cpp      GET /api/health: every issue and its boundary, exactly the
+                                 allowed JSON fields, boot counters
+  test_reset/test_main.cpp       the 10 s BOOT reset: a power cut or failed write at every step
   test_query_log/test_main.cpp   query log: ring vs a model, wrap, privacy levels, paging,
                                  filters, writers and a reader in threads
   test_history/test_main.cpp     chart counters: hours against unset, stepped and changing
@@ -52,6 +56,7 @@ test/
                                  random rule sets
   test_dns_check/test_main.cpp   "Is it working?": names, addresses, expiry, floods, JSON; whole
                                  devices with two servers, a router, secure DNS, losses
+  test_rules/test_main.cpp       DNS rewrites: table, wildcards, loops, expiry, their replies
   test_rewrite_store/test_main.cpp DNS rewrites with their file: no clock, damaged, no memory
   test_safe_file/test_main.cpp   rules/bans/rewrites on flash: failed writes, a power cut at
                                  every step, failed loads never saved over
@@ -77,7 +82,7 @@ test/
 ```
 
 Each `test_<area>` folder is a separate binary. Only folders starting `test_` are run.
-`test_build_src = no`, so `src/` is never compiled for native.
+PlatformIO doesn't compile `src/` for tests unless told to, so it needs no fakes.
 
 ## Run
 
@@ -96,23 +101,36 @@ run `tools/setup-dev.sh` once). Only `lib/core` is measured: `src/` needs hardwa
 
 ```cpp
 #include <unity.h>
-#include "sched/daily_scheduler.h"
 #include "fakes/fake_clock.h"  // test/ is on the include path (-Itest)
+#include "fakes/fake_random.h"
+#include "fakes/mem_kv_store.h"
+#include "sched/daily_scheduler.h"
+
+using sched::DailyScheduler;
 
 static FakeClock fakeClock;
+static FakeRandom fakeRandom;
+static MemKvStore kv;
 
-void setUp() { fakeClock = FakeClock{}; }
+void setUp() {
+  fakeClock = FakeClock{};
+  fakeRandom = FakeRandom{};
+  kv = MemKvStore{};
+  fakeClock.setSynced(true);
+}
 void tearDown() {}
 
 static void test_runs_once_at_2am_local() {
-  fakeClock.setSynced(true);
-  fakeClock.setLocal(2026, 10, 15, 1, 59, 0);          // 01:59 local (FakeClock: UTC+05:30)
-  DailyScheduler s(fakeClock, /*hour=*/2, /*minute=*/0);
+  kv.setU32(DailyScheduler::kLastSuccessKey, 20261014);  // ran yesterday
+  sched::ScheduleConfig config;                          // 02:00
+  config.maxJitterMinutes = 0;
+  DailyScheduler s(config, fakeClock, kv, fakeRandom);
+  fakeClock.setLocal(2026, 10, 15, 1, 59, 0);  // FakeClock: UTC+05:30
   TEST_ASSERT_FALSE(s.due());
-  fakeClock.advanceSeconds(60);                         // 02:00
+  fakeClock.advanceSeconds(60);
   TEST_ASSERT_TRUE(s.due());
   s.markSuccess();
-  TEST_ASSERT_FALSE(s.due());                       // no double run
+  TEST_ASSERT_FALSE(s.due());  // no double run
 }
 
 int main(int, char**) {
@@ -123,9 +141,18 @@ int main(int, char**) {
 ```
 
 Python tests in `tools/` (`python3 -m unittest discover -s tools -p 'test_*.py'`) guard
-the web pages and the dashboard's server rules (`test_web_pages.py`) and the blocklist
-builder, including its limits against `format.h` and `partitions_16MB.csv`
-(`test_build_blocklist.py`).
+the web pages and rules for `src/` that no native test can see (`test_web_pages.py`), the
+blocklist builder with its limits against `format.h` and `partitions_16MB.csv`
+(`test_build_blocklist.py`), the published lists (`test_site_lists.py`), the update manifest
+(`test_make_update_json.py`), the board test tools (`test_board_tools.py`), and that the paths named in CLAUDE.md
+and the skills exist (`test_docs_paths.py`).
+
+## Fuzzing
+
+`tools/fuzz.sh <target> <seconds>` runs a libFuzzer target from `fuzz/`. Apple clang has no libFuzzer:
+`brew install llvm` (the script finds it), or Docker `ubuntu:24.04` with `clang`. A harness must not
+pass a null pointer, not even with length 0 (UBSan flags `memcpy(dst, nullptr, 0)`); the transports
+never do.
 
 ## Testing code in src/
 
