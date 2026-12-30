@@ -650,9 +650,15 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
   the LAN fell back to plain DNS for minutes. Silence now counts against non-DoH
   upstreams at most once per `hedgeAfterMs`, never if there is evidence of life since
   the query was sent (at the hedge _and_ at the deadline). Abandoned DoH exchanges
-  are closed, so silence alone marks them Degraded, not Down; only independent
-  transport failures count towards Down. Received valid late replies over authenticated
-  DoT/DoH count, but plain UDP requires matching ID and question. A failure while already Down
+  are closed, so ordinary silence initially marks them Degraded. After three consecutive
+  silences without evidence of life, an independent encrypted `example.com` A health
+  check gets its own 5 s reply window after sending. A failed check or silence while
+  Probing marks DoH Down; genuine transport failures also count towards Down.
+  Plain fallback remains conditional on all encrypted upstreams being unavailable and
+  fallback being enabled. Unsent queries can wait behind a check or try another encrypted
+  upstream; hedges do not abandon a pending response to wait behind a check.
+  Received valid late replies over authenticated DoT/DoH count, but plain UDP requires
+  matching ID and question. A failure while already Down
   (a leftover in-flight query) doesn't extend the backoff: only a failed probe does.
 - **Unreachable upstreams** (all found while testing on hardware):
   - The TCP stage of a connect is capped at 1 s (`TlsStream`); the full connect

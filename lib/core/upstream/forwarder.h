@@ -171,7 +171,8 @@ class Forwarder {
     bool healthProbe = false;  // automatic DoH silence check, not a dashboard test
   };
 
-  int selectUpstream(const Slot& s, uint64_t now);
+  // A new/unsent query may wait behind a DoH health check; a hedge must not.
+  int selectUpstream(const Slot& s, uint64_t now, bool waitForCheck = true);
   bool allEncryptedDown(uint64_t now) const;
   bool allDown() const;  // every upstream Down or Probing
   bool busy(int u) const;

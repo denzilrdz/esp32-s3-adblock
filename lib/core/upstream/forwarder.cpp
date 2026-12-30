@@ -187,7 +187,7 @@ bool Forwarder::roomToConnect(int u, bool makeRoom) {
   return true;
 }
 
-int Forwarder::selectUpstream(const Slot& s, uint64_t now) {
+int Forwarder::selectUpstream(const Slot& s, uint64_t now, bool waitForCheck) {
   int checking = -1;
   const Slot& check = slots_[kMaxInFlight];
   for (size_t i = 0; i < count_; i++) {
@@ -199,7 +199,7 @@ int Forwarder::selectUpstream(const Slot& s, uint64_t now) {
     }
     return static_cast<int>(i);
   }
-  if (checking >= 0) return checking;  // no other encrypted resolver: wait, do not leak the query
+  if (checking >= 0) return waitForCheck ? checking : -1;  // do not leak or hedge to a busy check
   if (!cfg_.allowPlainFallback || !allEncryptedDown(now)) return -1;
   for (size_t i = 0; i < count_; i++) {
     if ((s.tried >> i) & 1u) continue;
@@ -304,10 +304,10 @@ void Forwarder::trySend(Slot& s) {
     if (!s.probe && check.used && check.healthProbe && check.upstream == u) {
       // Avoid delaying traffic behind the diagnostic when another encrypted
       // resolver is available. If there isn't one, wait rather than leak it.
-      Slot alternative = s;
-      alternative.tried |= 1u << u;
-      if (selectUpstream(alternative, now) >= 0) {
-        reroute(s);
+      if (selectUpstream(s, now, false) >= 0) {
+        // Nothing was sent here. Leave DoH untried so a failed alternative
+        // can return to it; selection prefers alternatives while the check runs.
+        s.upstream = -1;
         continue;
       }
       return;
@@ -608,7 +608,7 @@ void Forwarder::poll(uint32_t waitMs) {
     if (!s.needsSend && now >= s.hedgeAtMs && s.attempts == 1) {
       Slot probe = s;
       probe.tried |= 1u << s.upstream;
-      const int next = selectUpstream(probe, now);
+      const int next = selectUpstream(probe, now, false);
       if (next < 0 || !roomToConnect(next, false)) continue;  // nowhere better: keep waiting
       // Only blame an upstream that has gone silent. One that answered anything since
       // this query was sent is alive, just slow (e.g. a congested link right after the

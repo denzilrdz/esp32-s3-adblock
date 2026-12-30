@@ -60,8 +60,11 @@ board stays on DHCP until you change it.
   only abandoned DoH exchanges, keep healthy DoH connections after oversized or
   malformed replies, and avoid reconnecting or sending after a query expires. Late authenticated
   replies count as evidence of life; unmatched plain UDP replies do not. Abandoned
-  DoH exchanges can mark an upstream Degraded but cannot trigger plain fallback
-  without independent transport failures.
+  DoH exchanges initially mark an upstream Degraded. After three consecutive silences,
+  an independent encrypted `example.com` A check has its own 5 s reply window.
+  A failed check, silence while Probing, or repeated transport failures can mark DoH
+  Down and allow configured plain fallback. Keep unsent queries eligible for DoH after
+  an alternative fails, and avoid hedging to DoH while its check is running.
 - Bound DNS queue draining so upstream replies and timeouts cannot be starved, poll
   without sleeping while submissions are queued, and avoid stale-descriptor and
   full-buffer reads in the TCP listener.

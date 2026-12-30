@@ -726,6 +726,66 @@ static void test_doh_health_check_does_not_delay_other_encrypted_resolver() {
   TEST_ASSERT_EQUAL(0, plain->sent.size());
 }
 
+static void test_queued_doh_query_can_return_after_alternative_fails() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), dot1.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 3, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  // Build two silence strikes, with DoT successfully answering the hedges.
+  for (uint32_t i = 0; i + 1 < cfg.health.failuresToDown; ++i) {
+    fwd->submit(i, query("hedged.example"));
+    fakeClock.advanceMs(cfg.hedgeAfterMs);
+    fwd->poll(0);
+    fwd->poll(0);
+  }
+  dot1->close();
+  dot1->mode = FakeTransport::Mode::kRefuseConnect;
+  fwd->submit(10, query("third-silence.example"));
+  fakeClock.advanceMs(cfg.hedgeAfterMs - 100);
+  fwd->submit(11, query("queued.example"));  // hasn't been sent to DoH
+  fakeClock.advanceMs(100);
+  fwd->poll(0);  // third strike starts the check; both DoT connect attempts fail
+  TEST_ASSERT_EQUAL(cfg.health.failuresToDown + 1, doh->sent.size());
+  TEST_ASSERT_EQUAL(2, fwd->inFlight());  // check and token 11 still waiting
+  for (const Result& r : sink.results) TEST_ASSERT_NOT_EQUAL_UINT32(11, r.token);
+  // The check answers; the unsent client query can now use DoH.
+  doh->mode = FakeTransport::Mode::kAnswer;
+  doh->inbox.push_back(FakeTransport::defaultAnswer(doh->sent.back()));
+  fwd->poll(0);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL_UINT32(11, sink.results.back().token);
+  TEST_ASSERT_TRUE(sink.results.back().ok && sink.results.back().authenticated);
+  TEST_ASSERT_EQUAL(0, fwd->inFlight());
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+}
+
+static void test_hedge_keeps_waiting_when_doh_health_check_is_running() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), dot1.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 3, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  for (uint32_t i = 0; i < cfg.health.failuresToDown; ++i) {
+    fwd->submit(i, query("hedged.example"));
+    fakeClock.advanceMs(cfg.hedgeAfterMs);
+    fwd->poll(0);
+    fwd->poll(0);
+  }
+  TEST_ASSERT_EQUAL(cfg.health.failuresToDown + 1, doh->sent.size());
+  // DoT's reply arrives just after the hedge delay, but within the deadline.
+  dot1->holdReplies = true;
+  fwd->submit(10, query("slow-dot.example"));
+  fakeClock.advanceMs(cfg.hedgeAfterMs);
+  fwd->poll(0);
+  fakeClock.advanceMs(100);
+  dot1->release();
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL_UINT32(10, sink.results.back().token);
+  TEST_ASSERT_TRUE(sink.results.back().ok && sink.results.back().authenticated);
+  TEST_ASSERT_EQUAL(cfg.health.failuresToDown + 1, doh->sent.size());
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+  TEST_ASSERT_EQUAL(1, fwd->inFlight());  // only the independent check remains
+}
+
 static void test_doh_hard_failures_still_enable_plain_fallback_after_slow_reply() {
   const upstream::ForwarderConfig cfg;
   upstream::ITransport* chain[] = {doh.get(), plain.get()};
@@ -1658,6 +1718,8 @@ int main(int, char**) {
   RUN_TEST(test_silent_doh_recovery_probe_backs_off);
   RUN_TEST(test_silent_doh_check_respects_strict_mode);
   RUN_TEST(test_doh_health_check_does_not_delay_other_encrypted_resolver);
+  RUN_TEST(test_queued_doh_query_can_return_after_alternative_fails);
+  RUN_TEST(test_hedge_keeps_waiting_when_doh_health_check_is_running);
   RUN_TEST(test_doh_hard_failures_still_enable_plain_fallback_after_slow_reply);
   RUN_TEST(test_doh_hedges_stay_degraded_without_marking_down);
   RUN_TEST(test_unmatched_udp_reply_is_not_health_evidence);
