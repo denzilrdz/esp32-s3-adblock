@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Dedicated `esp32s3_usb_a` firmware target for the Pocket Dongle S3 (N16R8), with
+  native USB CDC serial logging, a factory image and manual dashboard firmware updates.
+- Switch off the Pocket Dongle S3 LCD backlight (GPIO 38) at startup.
+
 ### Fixed
 
 - Synchronise blocklist publication and scheduling across tasks, preserve update requests

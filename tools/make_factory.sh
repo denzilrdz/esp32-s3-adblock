@@ -3,13 +3,18 @@
 # 0xe000 + app 0x10000) that can be flashed at offset 0 (first install, web installer).
 # The pioarduino platform writes it as firmware.factory.bin after every build, but a
 # failed merge only prints a message, so check that it is there and up to date.
-#   tools/make_factory.sh [out.bin]     (run after `pio run -e esp32s3`)
+#   tools/make_factory.sh [out.bin] [env]  (run after `pio run -e <env>`)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-OUT="${1:-.pio/build/esp32s3/factory.bin}"
-B=".pio/build/esp32s3"
+ENV="${2:-esp32s3}"
+case "$ENV" in
+  esp32s3 | esp32s3_usb_a) ;;
+  *) echo "unsupported firmware environment: $ENV" >&2; exit 1 ;;
+esac
+B=".pio/build/$ENV"
+OUT="${1:-$B/factory.bin}"
 [ -f "$B/firmware.bin" ] || {
-  echo "missing $B/firmware.bin (run: pio run -e esp32s3)" >&2
+  echo "missing $B/firmware.bin (run: pio run -e $ENV)" >&2
   exit 1
 }
 [ -f "$B/firmware.factory.bin" ] || {

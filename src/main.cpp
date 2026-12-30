@@ -623,6 +623,10 @@ void sampleHealthMinutely() {
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 void setup() {
+#ifdef ADBLOCK_LCD_BACKLIGHT_PIN
+  pinMode(ADBLOCK_LCD_BACKLIGHT_PIN, OUTPUT);
+  digitalWrite(ADBLOCK_LCD_BACKLIGHT_PIN, LOW);
+#endif
   Serial.begin(115200);
   delay(300);
   Serial.printf("\n[adblock] v%s booting (PSRAM %u KB)\n", FW_VERSION,

@@ -551,6 +551,7 @@ function updState(icon,title,detail,link){const box=$('upd'),txt=el('div');txt.a
  box.replaceChildren(el('span',icon,'ic'),txt);box.firstChild.setAttribute('aria-hidden','true')}
 function updNotice(text){$('pUpd').hidden=!text;$('updBanner').hidden=!text;if(text){$('pUpd').textContent=text;$('updBannerText').textContent='Firmware '+text.replace('update ','')+'. Settings are kept.'}}
 async function checkUpdate(){upd=null;$('upFlash').hidden=true;$('upCheck').hidden=true;updState('↻','Checking for updates…');
+ if(!last.updateUrl){updNotice('');updState('✓','Manual firmware updates','Install a firmware file for your device below.');return}
  try{const s=last;const r=await fetch(s.updateUrl+'update.json',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();
  if(!j.version||!j.firmware||!(j.size>0))throw Error('bad update.json');
  if(verCmp(j.version,s.version)<=0){updState('✓','Up to date','v'+s.version+' is the latest release.',j.release);updNotice('');$('upCheck').hidden=false;return}
