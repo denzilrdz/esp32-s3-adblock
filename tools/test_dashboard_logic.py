@@ -543,6 +543,40 @@ class DashboardLogicTest(unittest.TestCase):
         await run({answer: t => t < 6000 ? {seen: 4} : new TypeError('x')}); assert.equal(TR.t, 'Couldn’t check');
         """)
 
+    def test_a_check_gives_way_to_whatever_else_is_done(self):
+        self.run_page(self.CHECK + r"""
+        const ip = '192.168.1.20', A = 'aa:bb:cc:dd:ee:0a', c = {ip, mac: A, blocked: 0, allowed: 9, banned: true, seen: true, key: 'ip', name: 'Anna', type: ''};
+        // Runs a check and does `act` after its second question. What was asked for by then is given up.
+        const during = async act => { let done = 0, got; const x = await run({answer: t => { if (t >= 2000 && !done) { done = 1; const e = TR.end; got = act(); assert.ok(e.signal.aborted); assert.equal(TR, null); assert.equal(hold, 0) } return {seen: 0} }}); await got; await flush(); assert.ok(done); assert.ok(x.opts.every(o => o[1].signal.aborted)); assert.ok(x.polls.length <= 2, x.polls + ''); assert.equal(TR, null); assert.equal(hold, 0) };
+        // A pause ends it, and is decided by what the blocker says now: the address is somebody else's.
+        at('activity'); S.clients = [c]; const w = WY = {id: 'a', r: {n: 'x.example', ip, o: 'b', t: NOW}, data: {outcome: 'banned', by: 'ban'}}, p = whyActs(w);
+        GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [{...c, mac: 'aa:bb:cc:dd:ee:0b', name: 'Ben'}]}); GET['/api/why'] = () => ({name: 'x.example', outcome: 'banned', by: 'ban'});
+        await during(() => press(p, 'Resume Anna')); assert.deepEqual(SENT.map(x => x[0]), ['/api/check/start']); assert.match(said(), /Another device may have this address now/);
+        // Closing the dialog and leaving the first steps end it too, and the page goes on at once.
+        at('home'); draw(); press(document.body, 'Check this device'); await during(() => { GOT.length = 0; LAST.log = 0; dialog().close(); return refresh() }); assert.ok(GOT.some(p => p.startsWith('/api/log')));
+        at('home'); openSetup(); await during(() => press(document.body, 'Skip for now')); assert.equal(st.ph, 'in');
+        // Starting it again ends the one before, which must not let others in.
+        at('home'); let second; await run({answer: t => { if (t === 2000) { second = checkMe(); assert.equal(hold, 2) } return {seen: 0} }}); assert.equal(hold, 2); endCheck();
+        // It waits for a request that is under way: one at a time.
+        at('home'); let go; GET['/api/stats'] = () => new Promise(r => go = () => r(aStats())); LAST.full = 0; refresh(); await flush(); const q = checkMe(); await flush(); assert.deepEqual(SENT, []); go(); await flush(); assert.deepEqual(SENT.map(x => x[0]), ['/api/check/start']); endCheck();
+        // Closed before that: it never starts.
+        at('home'); GET['/api/stats'] = () => new Promise(r => go = () => r(aStats())); LAST.full = 0; refresh(); await flush(); const q2 = checkMe(); await flush(); endCheck(); go(); await q2; assert.deepEqual(SENT, []); delete GET['/api/stats'];
+        """)
+
+    def test_nothing_is_sent_by_an_old_list_of_devices(self):
+        self.run_page(r"""
+        const ip = '192.168.1.20', c = {ip, mac: 'aa:bb:cc:dd:ee:0a', blocked: 0, allowed: 9, banned: true, seen: true, key: 'ip', name: 'Anna', type: ''};
+        const resume = async live => { at('activity'); quiet(); S.clients = [c]; const w = WY = {id: 'a', r: {n: 'x.example', ip, o: 'b', t: NOW}, data: {outcome: 'banned', by: 'ban'}}; GET['/api/stats'] = GET['/api/stats?view=live'] = live; GET['/api/why'] = () => ({by: 'ban', outcome: 'banned'}); await press(whyActs(w), 'Resume Anna') };
+        const fine = () => aStats({clients: [c]});
+        await resume(fine); assert.equal(SENT[0][0], '/api/clients/ban');
+        // No answer, or an upload has the line.
+        await resume(() => new TypeError('x')); assert.deepEqual(SENT, []); assert.match(said(), /didn’t answer/);
+        hold = 1; await resume(fine); assert.deepEqual(SENT, []); assert.match(said(), /Wait until the file is sent/); hold = 0;
+        // The same after the blocker said that several devices share the hardware address, and for the list.
+        at('devices'); S.clients = [{...c, key: 'mac', banned: false}]; GET['/api/stats?view=live'] = GET['/api/stats'] = () => new TypeError('x'); reply = () => [400, 'several devices share this hardware address (a repeater?): use the IP address'];
+        quiet(); await pauseDevice({ip, mac: c.mac}, true); assert.equal(SENT.length, 1); assert.match(said(), /didn’t answer/); assert.doesNotMatch(said(), /Several/); at('blocking'); await updateList(); assert.deepEqual(SENT, []);
+        """)
+
     def test_where_the_check_is(self):
         self.run_page(self.CHECK + r"""
         at('home'); draw(); await press(document.body, 'Check this device'); const d = dialog();
@@ -587,6 +621,10 @@ class DashboardLogicTest(unittest.TestCase):
         // Only this browser uses it (its own DNS setting): the router is still to be told, until another device asks.
         open(); CK.a = 0; await go({}); assert.match(page(), /This device uses the blocker/); assert.match(page(), /One step is left: tell your router/); assert.doesNotMatch(page(), /All set/); await press(document.body, 'Skip for now'); assert.equal(keep('setup'), 'later');
         GET['/api/history'] = today(['192.168.1.20']); open(); CK.a = 0; await go({}); assert.match(page(), /All set/); await press(document.body, 'Open the dashboard'); assert.equal(keep('setup'), 'done');
+        // Through another address: that one asks for this browser, so it doesn't count as another device.
+        const via = {answer: () => ({seen: 6, same: 0, via: ['192.168.1.1']})}; GET['/api/history'] = today(['192.168.1.1']); open(); CK.a = 0; await go(via);
+        assert.match(page(), /This device uses the blocker/); assert.match(page(), /came through 192\.168\.1\.1\. If that is your router, the first step is done/); assert.match(page(), /No other device has asked/); assert.doesNotMatch(page(), /All set|One step is left/);
+        GET['/api/history'] = today(['192.168.1.1', '192.168.1.20']); await go(via, 'Check again'); assert.match(page(), /All set/);
         // Paused is not "all set".
         open(); await go({answer: () => ({blocking: false})}); assert.doesNotMatch(page(), /All set/);
         """)

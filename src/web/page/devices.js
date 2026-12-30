@@ -32,7 +32,7 @@ async function tell(path, d, x) {
   const send = () => post(path, { ...target(d), ...x });
   const r = await send();
   if (r.status !== 400 || !/^several devices/.test(r.text)) return r;
-  await fresh("live");
+  if (!(await sure("live"))) return { moved: 1 };
   if (target(d).mac) return r;
   return (await moved(d)) ? { moved: 1 } : send();
 }

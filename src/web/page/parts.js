@@ -308,7 +308,7 @@ function toast(t, undo, err) {
   wait();
 }
 // ---- dialogs. body(close) gives what is in it. With `live` it is made again with every new answer.
-function sheet(title, text, body, back, live) {
+function sheet(title, text, body, back, live, closed) {
   const box = h("div", {}),
     shut = () => d.close(),
     fillIt = () => [text ? say(text) : null, body(shut)].flat(9).filter(Boolean),
@@ -319,6 +319,7 @@ function sheet(title, text, body, back, live) {
         onclose: () => {
           $("#toast").append(...$(".toast", d).childNodes);
           setTimeout(() => d.open || d.remove(), 260);
+          if (closed) closed();
           fo(back);
         },
         onclick: (e) => {
@@ -627,13 +628,13 @@ function drop(o) {
 async function upload(path, file, progress, stop) {
   const d = new FormData();
   d.append("f", file, file.name);
-  hold++;
+  hold |= 1;
   clearTimeout(timer);
   if (running) await running;
   try {
     return await post(path, d, progress, stop);
   } finally {
-    hold--;
+    hold &= ~1;
     schedule();
   }
 }

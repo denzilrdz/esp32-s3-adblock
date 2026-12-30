@@ -195,7 +195,17 @@ const changed = (a, b) =>
 
 let timer,
   running = null,
-  hold = 0; // +1 for an upload, +2 for a check: the blocker serves one request at a time, so nothing else may wait in line
+  hold = 0; // 1: an upload, 2: a check, 3: both. The blocker serves one request at a time, so nothing else may wait in line
+// check.js: the last or running check: null, or {on: running, end: stops it, v: there is a verdict, ok, bad, t: title, x: text}
+let TR = null;
+// Ends a running check at once, without a result: nobody waits for it any more, or something else has to be
+// asked. Others get their turn right away.
+function endCheck() {
+  if (!TR || !TR.on) return;
+  TR.end.abort();
+  TR = null;
+  hold &= ~2;
+}
 function refresh() {
   clearTimeout(timer);
   if (hold || st.ph !== "in") return Promise.resolve();
@@ -265,11 +275,21 @@ function schedule() {
   );
 }
 // Reads these kinds as soon as the line is free.
+// True: all of it was. A running check gives way, as somebody is doing something else now.
 async function fresh(...what) {
+  endCheck();
   for (const k of what) LAST[k] = 0;
   rest = 0;
   if (running) await running;
-  return refresh();
+  await refresh();
+  return st.ph === "in" && what.every((k) => LAST[k]);
+}
+// The same before something is sent that depends on it: which device has an address, which list is there.
+// False: that isn't known, and it was said.
+async function sure(...what) {
+  if (await fresh(...what)) return true;
+  if (st.ph === "in") toast(hold ? "Wait until the file is sent, then try again." : plain(""), null, 1);
+  return false;
 }
 document.addEventListener("visibilitychange", () => {
   if (st.ph !== "in") return;

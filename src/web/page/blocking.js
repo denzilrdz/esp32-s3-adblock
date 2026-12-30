@@ -460,8 +460,7 @@ const ownFile = () => S.blocklist.source === "uploaded";
 // Runs `job`, which loads a list from the web. Asks first if that replaces an uploaded file, also one that
 // was uploaded in another browser a moment ago.
 async function overOwn(job, back) {
-  await fresh("live");
-  if (st.ph !== "in") return;
+  if (!(await sure("full"))) return;
   if (!ownFile()) return job();
   ask(
     "Replace your own file?",
@@ -478,9 +477,7 @@ const loadList = () => post("/api/blocklist/update");
 async function setList(u, n, more) {
   let r = await post("/api/blocklist/settings", { u: u === urlOf(LISTS[0]) ? "" : u, ...more });
   if (!isBad(r)) {
-    await fresh("live");
-    if (st.ph !== "in") return r;
-    if (!S.blocklist.downloading) r = await loadList();
+    if ((await fresh("live")) && !S.blocklist.downloading) r = await loadList();
     if (!isBad(r)) LW = { at: Date.now(), u: u || urlOf(LISTS[0]), n };
   }
   return r;
@@ -553,9 +550,8 @@ function pickList(k) {
               disabled: used,
               "data-k": "plu",
               onclick: work("Starting", async () => {
-                await fresh("live");
                 // Uploaded meanwhile: the dialog says so now, and its button too.
-                if (st.ph !== "in" || (ownFile() && !own)) return;
+                if (!(await sure("live")) || (ownFile() && !own)) return;
                 const r = await useList(u, l[1]);
                 if (r.ok && !r.bad) x();
               }),

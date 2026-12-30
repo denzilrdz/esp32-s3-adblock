@@ -174,7 +174,7 @@ function whyActs(w) {
         // Both answers may be old, and another device may have the address meanwhile: pauseDevice() compares
         // the one named with a new list.
         then("Resuming", async () => {
-          await fresh("live");
+          if (!(await sure("live"))) return;
           await askWhy(w);
           if (w.data && w.data.by === "ban") await pauseDevice(d, false);
         }),

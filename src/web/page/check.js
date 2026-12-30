@@ -1,21 +1,22 @@
 // "Is it working?": do this browser's lookups reach the blocker? It asks for six names that are used
 // once, and the blocker says which of these lookups arrived. That is a hint, never a proof
 // (ARCHITECTURE.md §5.10), so the words say what arrived, not how the network is set up.
-let TR = null; // the last or running check: null, or {on: running, v: there is a verdict, ok, bad, t: title, x: text}
 const TRY = "Try again.";
 async function checkMe() {
-  const me = (TR = { on: 1, t: "Checking…", x: "This takes a few seconds." });
+  endCheck();
+  const me = (TR = { on: 1, t: "Checking…", x: "This takes a few seconds.", end: new AbortController() });
   let r = null;
   // Nothing else is asked meanwhile: the blocker serves one request at a time.
-  hold += 2;
+  hold |= 2;
   try {
     if (running) await running;
-    r = await askCheck(me);
+    if (TR === me) r = await askCheck(me);
   } finally {
-    hold -= 2;
+    if (TR === me) {
+      endCheck();
+      TR = r;
+    }
   }
-  // Logged out or started again meanwhile: nobody waits for this one.
-  if (TR === me) TR = r;
   draw();
   refresh();
 }
@@ -35,9 +36,9 @@ async function askCheck(me) {
     c = JSON.parse(p.text);
   } catch {}
   if (!p.ok || !c) return silent;
+  if (TR !== me) return null;
   const at0 = Date.now(),
-    all = c.names.length,
-    stop = new AbortController();
+    all = c.names.length;
   let elsewhere = 0, // answers: the blocker never gives a real address, so another DNS server did
     open = all,
     six = 0,
@@ -49,7 +50,7 @@ async function askCheck(me) {
       credentials: "omit",
       referrerPolicy: "no-referrer",
       cache: "no-store",
-      signal: stop.signal,
+      signal: me.end.signal,
     })
       .then(
         () => elsewhere++,
@@ -78,8 +79,9 @@ async function askCheck(me) {
     }
     was = [elsewhere, open];
   } finally {
-    stop.abort();
+    me.end.abort();
   }
+  if (TR !== me) return null;
   if (!r) return silent;
   // Is there a list, and who is paused: from now, not from half a minute ago.
   if (r.seen)
@@ -134,6 +136,7 @@ function verdict(r, all, elsewhere, open) {
     };
   return {
     ok: 1,
+    via: r.same ? [] : r.via,
     t: "Lookups reach the blocker",
     x: r.same
       ? `All ${all} test lookups from this browser arrived.`
@@ -165,6 +168,7 @@ const checkBox = (job = checkMe) =>
         }),
       ];
 const checkSheet = (k) => {
+  endCheck();
   TR = null;
-  sheet("Is it working?", ABOUT, () => [checkBox()], k, 1);
+  sheet("Is it working?", ABOUT, () => [checkBox()], k, 1, endCheck);
 };

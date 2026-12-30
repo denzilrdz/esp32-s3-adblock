@@ -359,6 +359,7 @@ async function begin() {
 }
 // Whoever sits here next must not find names and devices in this page.
 function forget() {
+  endCheck();
   S = HI = HL = CF = JB = WY = TR = null;
   Object.assign(st, { open: "", dopen: "", q: "", dq: "", rq: "", dev: "", busy: 0, lost: 0 });
   Object.assign(LG, { rows: [], reset: null });
@@ -780,6 +781,7 @@ const setupNote = () =>
     : null;
 function openSetup() {
   CK = { open: 0 };
+  endCheck();
   TR = null;
   st.ph = "check";
   scrollTo(0, 0);
@@ -792,6 +794,7 @@ function checklist() {
       draw();
     },
     leave = () => {
+      endCheck();
       keep("setup", all ? "done" : "later");
       st.ph = "in";
       page("home");
@@ -800,11 +803,13 @@ function checklist() {
     // This browser first; the others show whether the router tells everyone.
     test = async () => {
       await checkMe();
-      if (!S) return;
+      if (st.ph !== "check") return;
       try {
         await ASK.full();
         await ASK.hist();
-        CK.n = others().length;
+        // What this browser's lookups come through asks for it, not for itself.
+        CK.via = (TR && TR.via) || [];
+        CK.n = others().filter((d) => !CK.via.includes(d.ip)).length;
         // Nobody else asks unless the router tells them to.
         if (CK.n) CK.a = 1;
       } catch {}
@@ -840,7 +845,10 @@ function checklist() {
     all
       ? "Ads are being turned away for every device that uses the blocker."
       : CK.b
-        ? "One step is left: tell your router, so that the other devices use it too. You can do that later. Find it again under Settings, “Finish setup”."
+        ? (CK.via && CK.via.length
+            ? `Its lookups came through ${CK.via.map(label).join(" and ")}. If that is your router, the first step is done. If not, tell your router, so that the other devices use the blocker too.`
+            : "One step is left: tell your router, so that the other devices use it too.") +
+          " You can do that later. Find it again under Settings, “Finish setup”."
         : "You can do them later. Find them again under Settings, “Finish setup”.",
     part(
       0,
