@@ -29,4 +29,23 @@ class FirmwareHead {
 // What to tell the owner about a file that is not an update.
 const char* notFirmwareText(FileKind kind);
 
+// One request to /api/firmware: may its file be made the one that starts next? The web server hands
+// over every file in a request, and the request can still fail after a file is complete.
+class FirmwareUpload {
+ public:
+  bool startFile();  // false: a second file. The whole request is refused then.
+  void endFile();
+  void refuse(int status, const char* text);  // static text; the first reason stays
+  const char* fault() const { return fault_; }
+  int status() const { return status_; }
+  bool ready() const { return complete_ && !fault_; }  // exactly one file, complete, an update
+
+  FirmwareHead head;
+
+ private:
+  const char* fault_ = nullptr;
+  int status_ = 200;
+  bool started_ = false, complete_ = false;
+};
+
 }  // namespace update

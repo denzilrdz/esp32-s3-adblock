@@ -1790,7 +1790,9 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     before switching slots. Trust is the same as the web installer: GitHub + TLS.
   - **What an upload is checked for:** before the first byte is written, the image magic, the chip and the
     app descriptor (`update::FirmwareHead`): a factory image starts with the bootloader, which has the
-    same magic, and Arduino's `Update` checks nothing else. At the end the image hash. The answer says which
+    same magic, and Arduino's `Update` checks nothing else. The image hash is checked, and the slot switched, only when
+    the whole request is there (`update::FirmwareUpload`): a second file in it, a lost connection or an ended
+    session leaves the running version in place. The answer says which
     it was: 400 for the wrong or a damaged file, 507 if flash couldn't be written.
   - **Skipping versions:** the check always offers the latest release, so releases
     must be installable from any older version over the air. `update.json` carries

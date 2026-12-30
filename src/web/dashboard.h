@@ -123,6 +123,7 @@ class Dashboard {
   // In an upload callback, once nothing of the upload is left. True: too late, 408 was sent.
   bool uploadTimedOut();
   void wrongFirmwareFile();
+  void dropFirmware();    // the request is over: nothing of it is left
   void firmwareFailed();  // notes the reason Update has for handleFirmwareUploadDone()
   // Registers a route that refuses oversized bodies (web/bounded_route.h).
   void route(const char* uri, HTTPMethod method, std::function<void()> fn,
@@ -177,10 +178,8 @@ class Dashboard {
   DashboardContext ctx_;
   bool uploadAuthorized_ = false;
   String uploadResult_;
-  const char* firmwareFault_ = nullptr;  // why the last firmware upload failed, for the owner
-  int firmwareStatus_ = 200;
-  update::FirmwareHead firmwareHead_;
-  bool uploadSaved_ = true;  // false: list installed, but NVS couldn't record the upload
+  update::FirmwareUpload firmware_;  // the request being received
+  bool uploadSaved_ = true;          // false: list installed, but NVS couldn't record the upload
   platform::HalLock uploadLock_;
   // For every upload. The largest, a list of 900k names, is 3.9 MB: 13 KB/s are enough for it, 6 KB/s
   // for the firmware. The same list took under 2 minutes on the board.

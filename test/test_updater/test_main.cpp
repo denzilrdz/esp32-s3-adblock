@@ -830,9 +830,61 @@ static void test_a_file_that_is_too_short_or_no_image_is_no_firmware() {
   memcpy(f, kAppHead, sizeof(f));
   f[12] = 5;  // ESP32-C3
   TEST_ASSERT_EQUAL(kOther, kindOf(f, 40, 40));
+  f[12] = 9;
+  f[13] = 1;  // the chip id has 16 bits
+  TEST_ASSERT_EQUAL(kOther, kindOf(f, 40, 40));
   memcpy(f, kAppHead, sizeof(f));
   f[0] = 'B';
   TEST_ASSERT_EQUAL(kOther, kindOf(f, 40, 40));
+}
+
+static void test_a_firmware_upload_is_activated_only_when_all_of_it_is_there() {
+  update::FirmwareUpload u;
+  TEST_ASSERT_FALSE(u.ready());  // a request without a file
+  TEST_ASSERT_TRUE(u.startFile());
+  TEST_ASSERT_FALSE(u.ready());
+  u.head.feed(kAppHead, 40);
+  TEST_ASSERT_FALSE(u.ready());  // still arriving
+  u.endFile();
+  TEST_ASSERT_TRUE(u.ready());
+  u = update::FirmwareUpload{};  // the client went away: the next request starts anew
+  TEST_ASSERT_FALSE(u.ready());
+  TEST_ASSERT_TRUE(u.startFile());
+}
+
+static void test_a_second_file_spoils_a_firmware_upload() {
+  for (const bool firstComplete : {true, false}) {
+    update::FirmwareUpload u;
+    TEST_ASSERT_TRUE(u.startFile());
+    u.head.feed(kAppHead, 40);
+    if (firstComplete) u.endFile();
+    TEST_ASSERT_FALSE(u.startFile());
+    TEST_ASSERT_FALSE(u.ready());
+    TEST_ASSERT_EQUAL(400, u.status());
+    TEST_ASSERT_EQUAL_STRING("Send one file at a time. Nothing changed.", u.fault());
+    u.endFile();  // of the second one
+    TEST_ASSERT_FALSE(u.ready());
+    TEST_ASSERT_FALSE(u.startFile());  // nor does a third one help
+    TEST_ASSERT_FALSE(u.ready());
+  }
+}
+
+static void test_a_refused_firmware_file_stays_refused() {
+  update::FirmwareUpload u;
+  TEST_ASSERT_TRUE(u.startFile());
+  u.refuse(400, "first reason");
+  u.refuse(507, "a later one");
+  u.endFile();
+  TEST_ASSERT_FALSE(u.ready());
+  TEST_ASSERT_EQUAL_STRING("first reason", u.fault());
+  TEST_ASSERT_EQUAL(400, u.status());
+  // A file that was too short to judge.
+  update::FirmwareUpload s;
+  TEST_ASSERT_TRUE(s.startFile());
+  s.head.feed(kAppHead, 35);
+  s.endFile();
+  TEST_ASSERT_FALSE(s.ready());
+  TEST_ASSERT_EQUAL_STRING(update::notFirmwareText(update::FileKind::kUnknown), s.fault());
 }
 
 static void test_the_owner_is_told_which_file_to_choose() {
@@ -846,6 +898,9 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_firmware_and_factory_files_are_told_apart);
   RUN_TEST(test_a_file_that_is_too_short_or_no_image_is_no_firmware);
+  RUN_TEST(test_a_firmware_upload_is_activated_only_when_all_of_it_is_there);
+  RUN_TEST(test_a_second_file_spoils_a_firmware_upload);
+  RUN_TEST(test_a_refused_firmware_file_stays_refused);
   RUN_TEST(test_the_owner_is_told_which_file_to_choose);
   RUN_TEST(test_successful_update_swaps_file_installs_and_stores_etag);
   RUN_TEST(test_download_rests_between_flash_writes);

@@ -861,16 +861,42 @@ class DashboardServerTest(unittest.TestCase):
         body = self.src[self.src.index("void Dashboard::handleFirmwareUpload()") :]
         body = body[: body.index("\n}\n")]
         write = body[body.index("UPLOAD_FILE_WRITE") :]
-        self.assertLess(
-            write.index("firmwareHead_.feed("), write.index("Update.write(")
-        )
-        end = write[write.index("UPLOAD_FILE_END") :]
-        for refused in ("if (firmwareFault_) return;", "wrongFirmwareFile();"):
-            self.assertLess(write.index(refused), write.index("Update.write("))
-            self.assertLess(end.index(refused), end.index("Update.end("))
+        for before in ("if (firmware_.fault()) return;", "firmware_.head.feed("):
+            self.assertLess(write.index(before), write.index("Update.write("))
+        wrong = self.src[self.src.index("void Dashboard::wrongFirmwareFile()") :]
+        self.assertIn("Update.abort();", wrong[: wrong.index("\n}\n")])
+
+    def test_firmware_is_activated_only_after_the_whole_request(self):
+        # Update.end(true) makes the image the one that starts next. During the upload a second
+        # file, a lost connection or an ended session could still follow.
+        code = re.sub(r"//.*", "", self.src)
+        self.assertEqual(code.count("Update.end("), 1)
         done = self.src[self.src.index("void Dashboard::handleFirmwareUploadDone()") :]
         done = done[: done.index("\n}\n")]
-        self.assertLess(done.index("firmwareFault_"), done.index("saveAndRestart("))
+        end = done.index("Update.end(true)")
+        self.assertRegex(
+            done[:end],
+            r"if \(!uploadDoneAllowed\(\)\) \{\s+dropFirmware\(\);\s+return;\s+\}",
+        )
+        self.assertIn("firmware_.ready()", done[:end])
+        after = done[end:]
+        # Then it restarts: no way out in between but a failed end().
+        self.assertEqual(after.count("return;"), 1)
+        self.assertLess(after.index("return;"), after.index("saveAndRestart("))
+        up = self.src[self.src.index("void Dashboard::handleFirmwareUpload()") :]
+        up = up[: up.index("\n}\n")]
+        start = up[: up.index("UPLOAD_FILE_WRITE")]
+        self.assertRegex(
+            start, r"if \(!firmware_\.startFile\(\)\) \{\s+Update\.abort\(\);"
+        )
+        # Also when the login check refused a later part of the same request.
+        self.assertIn("!uploadAuthorized_ && u.status != UPLOAD_FILE_ABORTED", up)
+        gone = up[up.index("== UPLOAD_FILE_ABORTED") :]
+        self.assertIn("dropFirmware();", gone)
+        drop = self.src[self.src.index("void Dashboard::dropFirmware()") :]
+        drop = drop[: drop.index("\n}\n")]
+        self.assertIn("Update.abort();", drop)
+        self.assertIn("firmware_ = update::FirmwareUpload{};", drop)
 
     def test_every_upload_has_a_total_time_limit(self):
         # WebServer only limits the gap between bytes, and calls the upload function every
@@ -898,6 +924,8 @@ class DashboardServerTest(unittest.TestCase):
                 fn,
             )
             aborted = write[write.index("UPLOAD_FILE_ABORTED") :]
+            if fn == "handleFirmwareUpload":
+                clean = "dropFirmware();"  # which calls Update.abort()
             self.assertLess(aborted.index(clean), aborted.index("uploadTimedOut()"), fn)
             self.assertLess(
                 aborted.index("uploadTimedOut()"), aborted.index("uploadLimit_.stop();")

@@ -29,4 +29,22 @@ const char* notFirmwareText(FileKind kind) {
              : "This file isn't an update for this board. Choose firmware-esp32s3-….bin. Nothing changed.";
 }
 
+bool FirmwareUpload::startFile() {
+  if (started_) refuse(400, "Send one file at a time. Nothing changed.");
+  const bool first = !started_;
+  started_ = true;
+  return first;
+}
+
+void FirmwareUpload::endFile() {
+  if (head.kind() != FileKind::kFirmware) refuse(400, notFirmwareText(head.kind()));
+  complete_ = true;
+}
+
+void FirmwareUpload::refuse(int status, const char* text) {
+  if (fault_) return;
+  fault_ = text;
+  status_ = status;
+}
+
 }  // namespace update
