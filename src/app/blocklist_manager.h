@@ -18,10 +18,12 @@
 #include "hal/logger.h"
 #include "hal/random.h"
 #include "platform/rtos.h"
+#include "rules/rule_list.h"
 #include "sched/daily_scheduler.h"
 #include "update/list_source.h"
 #include "update/updater.h"
 #include "util/held_lock.h"
+#include "util/safe_file.h"
 
 namespace app {
 
@@ -95,12 +97,13 @@ class BlocklistManager final : public update::IListInstaller {
   static const char* defaultUrl();
   void setTime(uint8_t hour, uint8_t minute);
 
-  // Custom rules (`allow` selects the allowlist). Domains are normalised/validated.
-  bool addRule(bool allow, const String& domain);
-  bool removeRule(bool allow, const String& domain);
+  // Custom rules (`allow` selects the allowlist). Domains are normalised/validated. A
+  // change applies only once it is on flash: kNotSaved leaves both lists as they were.
+  rules::RuleStatus addRule(bool allow, const String& domain);
+  rules::RuleStatus removeRule(bool allow, const String& domain);
   std::vector<String> rules(bool allow);
   // Replaces a whole list (settings import): `lines` holds one domain per line. False
-  // if the rule file could not be written (the list in memory is replaced anyway).
+  // if it could not be saved (the previous list stays, in memory and on flash).
   bool replaceRules(bool allow, const std::string& lines);
 
   BlocklistStatus status(bool includeSettings = true);
@@ -110,7 +113,8 @@ class BlocklistManager final : public update::IListInstaller {
   uint32_t runDueUpdate();  // UpdateReport::checkMs, 0 if there was nothing to check
   void logCheckTime(uint32_t ms);
   void loadRules();
-  bool saveRules(bool allow);
+  // Caller holds rulesMutex_, not stateMutex_ (a full list takes seconds to write).
+  bool saveRules(bool allow, const std::vector<String>& list, const rules::RuleEdit<String>& edit);
   void rebuildSets();
   void record(const update::UpdateReport& r);  // caller holds stateMutex_
   void publish(std::unique_ptr<blocklist::IIndex> index, bool inMemory, int64_t buildTime, uint32_t crc);
@@ -139,6 +143,10 @@ class BlocklistManager final : public update::IListInstaller {
   util::HeldLock<platform::LongLock> uploadLock_{updateLock_};  // web task: a whole upload
   uint32_t uploadCheckMs_ = 0;                                  // web task: logged by endUpload()
   platform::Mutex stateMutex_;                                  // rules + status + scheduler
+  // Held across a rule change and its save; always taken before stateMutex_. The lists
+  // change only under both, so either is enough to read them.
+  platform::Mutex rulesMutex_;
+  util::SafeFile blockFile_{fs_, "/custom.txt"}, allowFile_{fs_, "/allow.txt"};  // rulesMutex_
   std::vector<String> block_, allow_;
   String url_;
   uint8_t hour_ = 2, minute_ = 0;

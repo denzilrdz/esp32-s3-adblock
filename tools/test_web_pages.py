@@ -719,6 +719,25 @@ class DashboardServerTest(unittest.TestCase):
         done = self.src[self.src.index("void Dashboard::handleListUploadDone()") :]
         self.assertIn("uploadDeadline_.stop();", done[: done.index("\n}\n")])
 
+    def test_rule_and_ban_changes_that_are_not_saved_are_errors(self):
+        # The page said "ok" for a rule that was gone after a restart.
+        self.assertIn('"not saved: storage is full or failing"', self.src)
+        for fn in ("handleRule(bool add)", "handleBan()"):
+            body = self.src[self.src.index(f"void Dashboard::{fn}") :]
+            body = body[: body.index("\n}\n")]
+            self.assertIn("sendText(507, kNotSaved)", body, fn)
+
+    def test_bans_are_written_without_the_dns_lock_and_applied_after(self):
+        src = (ROOT / "src/app/clients.cpp").read_text(encoding="utf-8")
+        body = src[src.index("bool ClientTable::saveBans(") :]
+        body = body[: body.index("\n}\n")]
+        self.assertNotIn("LockGuard", body)
+        self.assertLess(body.index("banFile_.save("), body.index("applyBans("))
+        toggle = src[src.index("ClientTable::toggleBan(") :]
+        toggle = toggle[: toggle.index("\n}\n")]
+        self.assertIn("LockGuard f(fileMutex_)", toggle)
+        self.assertNotIn("(mutex_)", toggle)
+
     def test_page_csp(self):
         for d in (
             "frame-ancestors 'none'",

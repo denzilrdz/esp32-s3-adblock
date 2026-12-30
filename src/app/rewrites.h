@@ -17,31 +17,34 @@
 #include "hal/logger.h"
 #include "platform/rtos.h"
 #include "rules/rewrites.h"
+#include "util/safe_file.h"
 
 namespace app {
 
 class RewriteManager {
  public:
   RewriteManager(hal::IFileSystem& fs, const hal::IClock& clock, hal::ILogger& log)
-      : fs_(fs), clock_(clock), log_(log) {}
+      : fs_(fs), clock_(clock), log_(log), file_(fs, "/rewrites.txt") {}
 
   bool begin();  // boot: allocate the table and load the file
 
   // DNS tasks. False if no rewrite applies to q.
   bool resolve(const dns::Query& q, dns::RewriteAnswer& out);
 
-  // Web task.
-  rules::RewriteStatus add(const String& domain, const String& target, uint32_t minutes);
-  rules::RewriteStatus remove(const String& domain, const String& target);
+  // Web task. A change applies at once. `writeFailed`: it isn't on flash yet, because
+  // writing failed; tick() keeps trying, but a restart before that would undo it.
+  rules::RewriteStatus add(const String& domain, const String& target, uint32_t minutes, bool& writeFailed);
+  rules::RewriteStatus remove(const String& domain, const String& target, bool& writeFailed);
   std::vector<rules::RewriteView> list();
 
   void tick();  // maintenance task, every few seconds
 
  private:
   // Writes the table if it changed since the last save. Serializes under mutex_ (short)
-  // and writes the file outside it, so DNS lookups never wait for flash. False while
-  // the clock is unknown (tick() retries) or on a write error (retried after a minute).
-  bool save();
+  // and writes the file outside it, so DNS lookups never wait for flash. Waiting: the
+  // clock is unknown (tick() retries). Failed: a write error (retried after a minute).
+  enum class SaveResult { kSaved, kWaiting, kFailed };
+  SaveResult save();
 
   hal::IFileSystem& fs_;
   const hal::IClock& clock_;
@@ -49,6 +52,7 @@ class RewriteManager {
   rules::RewriteTable* table_ = nullptr;  // PSRAM, lives for the whole uptime
   platform::Mutex mutex_;
   platform::Mutex fileMutex_;     // one save at a time (web and maintenance tasks)
+  util::SafeFile file_;           // fileMutex_
   uint32_t changes_ = 0;          // bumped on every change (mutex_)
   uint32_t saved_ = 0;            // changes_ at the last successful save (mutex_)
   uint64_t retryAtMs_ = 0;        // after a failed write

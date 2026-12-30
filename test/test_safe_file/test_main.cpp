@@ -1,0 +1,272 @@
+// Tests for lib/core/util/safe_file (rules, bans and rewrites on flash: failed writes and
+// power cuts) and lib/core/rules/rule_list (edits that are saved before they are applied).
+
+#include <unity.h>
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fakes/mem_file_system.h"
+#include "rules/rule_list.h"
+#include "util/safe_file.h"
+
+using rules::RuleStatus;
+using util::SafeFile;
+
+static constexpr const char* kPath = "/custom.txt";
+static constexpr const char* kNew = "/custom.txt.new";
+static constexpr const char* kOld = "/custom.txt.old";
+static const std::string kBefore = "ads.example.com\ntracker.example.net\n";
+static const std::string kAfter = "ads.example.com\ntracker.example.net\nnew.example.org\n";
+static const std::string kNothing = "<no file>";
+
+static std::unique_ptr<MemFileSystem> fs;
+
+void setUp() {
+  fs = std::make_unique<MemFileSystem>();
+}
+void tearDown() {
+  fs.reset();
+}
+
+static MemFileSystem::Bytes bytes(const std::string& s) {
+  return MemFileSystem::Bytes(s.begin(), s.end());
+}
+
+static std::string load(MemFileSystem& from) {
+  auto f = SafeFile(from, kPath).open();
+  if (!f) return kNothing;
+  std::string s(f->size(), '\0');
+  s.resize(f->read(reinterpret_cast<uint8_t*>(&s[0]), s.size()));
+  return s;
+}
+
+static bool save(const std::string& s) {
+  return SafeFile(*fs, kPath).save(s.data(), s.size());
+}
+
+static void expectText(const std::string& want, const std::string& got) {
+  TEST_ASSERT_EQUAL_STRING(want.c_str(), got.c_str());
+}
+
+// Older firmware knows only the live name: it must be there, with nothing left beside it.
+static void expectOnlyLive(const std::string& want, const MemFileSystem& in) {
+  TEST_ASSERT_EQUAL(1, in.files().size());
+  TEST_ASSERT_NOT_NULL(in.get(kPath));
+  TEST_ASSERT_TRUE(*in.get(kPath) == bytes(want));
+}
+
+static void test_save_then_load() {
+  expectText(kNothing, load(*fs));
+  TEST_ASSERT_TRUE(save(kBefore));
+  expectOnlyLive(kBefore, *fs);
+  TEST_ASSERT_TRUE(save(kAfter));
+  expectOnlyLive(kAfter, *fs);
+  expectText(kAfter, load(*fs));
+}
+
+static void test_an_empty_list_is_saved_as_an_empty_file() {
+  TEST_ASSERT_TRUE(save(kBefore));
+  TEST_ASSERT_TRUE(SafeFile(*fs, kPath).save(nullptr, 0));
+  expectOnlyLive("", *fs);
+}
+
+static void test_reads_a_file_written_by_older_firmware() {
+  fs->put(kPath, bytes(kBefore));
+  expectText(kBefore, load(*fs));
+}
+
+// Each fault: save() says so, and the previous content is what a load finds.
+static void expectRefused(const std::string& before) {
+  TEST_ASSERT_FALSE(save(kAfter));
+  expectText(before, load(*fs));
+}
+
+static void test_failed_saves_keep_the_previous_content() {
+  for (const bool had : {true, false}) {
+    const std::string before = had ? kBefore : kNothing;
+    const auto fresh = [&](size_t capacity = 4096) {
+      fs = std::make_unique<MemFileSystem>(capacity);
+      if (had) fs->put(kPath, bytes(kBefore));
+    };
+    fresh();
+    fs->failOpenWrite = true;
+    expectRefused(before);
+
+    fresh((had ? kBefore.size() : 0) + kAfter.size() - 1);  // short write
+    expectRefused(before);
+    TEST_ASSERT_EQUAL(had ? 1 : 0, fs->files().size());  // no leftover on a full disk
+
+    fresh();
+    fs->corruptWritePath = kNew;
+    expectRefused(before);
+
+    fresh();
+    fs->failReadPath = kNew;  // written, but can't be opened to check it
+    expectRefused(before);
+
+    fresh();
+    fs->shortReadPath = kNew;
+    fs->shortReadAt = 5;
+    expectRefused(before);
+
+    fresh();
+    fs->failRename = true;
+    expectRefused(before);
+
+    fresh();
+    fs->failRenameFrom = {kNew};  // the old file has already moved away
+    TEST_ASSERT_FALSE(save(kAfter));
+    if (had) expectOnlyLive(kBefore, *fs);  // back at once, not only at the next load
+    expectRefused(before);
+  }
+}
+
+static void test_a_failed_way_back_still_loads_the_old_content() {
+  TEST_ASSERT_TRUE(save(kBefore));
+  fs->failRenameFrom = {kNew, kOld};
+  expectRefused(kBefore);       // read from .old, which can't be renamed
+  expectRefused(kBefore);       // a second save must not give that copy up
+  fs->failRenameFrom = {kOld};  // the new file can take the free place anyway
+  TEST_ASSERT_TRUE(save(kAfter));
+  expectText(kAfter, load(*fs));
+  expectOnlyLive(kAfter, *fs);
+}
+
+static void test_a_backup_that_cannot_be_deleted_does_not_win() {
+  TEST_ASSERT_TRUE(save(kBefore));
+  fs->failRemovePath = kOld;
+  TEST_ASSERT_TRUE(save(kAfter));  // the new content is live: that is a success
+  expectText(kAfter, load(*fs));
+  TEST_ASSERT_FALSE(save(kBefore));  // no room for the swap until .old goes
+  expectText(kAfter, load(*fs));
+  fs->failRemovePath.clear();
+  TEST_ASSERT_TRUE(save(kBefore));
+  expectOnlyLive(kBefore, *fs);
+}
+
+static void test_an_unverified_copy_is_never_loaded() {
+  fs->put(kNew, bytes("ads.exam"));
+  expectText(kNothing, load(*fs));
+  TEST_ASSERT_EQUAL(0, fs->files().size());
+  fs->put(kNew, bytes("ads.exam"));
+  fs->put(kOld, bytes(kBefore));
+  expectText(kBefore, load(*fs));
+  expectOnlyLive(kBefore, *fs);
+}
+
+// Cuts the power at every step of `run` and at every step of the load that follows: the
+// load finds `before` or `after`, leaves one clean file, and the next save works.
+static int assertSurvivesPowerCuts(const std::string& before, const std::string& after,
+                                   const std::function<void()>& run) {
+  int cuts = 0;
+  const auto assertLoads = [&](const MemFileSystem::Files& files) {
+    MemFileSystem boot;
+    boot.restore(files);
+    const std::string got = load(boot);
+    TEST_ASSERT_TRUE_MESSAGE(got == before || got == after, got.c_str());
+    if (got == kNothing)
+      TEST_ASSERT_EQUAL(0, boot.files().size());
+    else
+      expectOnlyLive(got, boot);
+    TEST_ASSERT_TRUE(SafeFile(boot, kPath).save(kAfter.data(), kAfter.size()));
+    expectOnlyLive(kAfter, boot);
+  };
+  const auto cut = [&] {
+    cuts++;
+    assertLoads(fs->files());
+    MemFileSystem boot;
+    boot.restore(fs->files());
+    boot.onChange = [&] { assertLoads(boot.files()); };
+    load(boot);
+  };
+  fs->onChange = cut;
+  fs->onWriteStep = cut;
+  run();
+  fs->onChange = nullptr;
+  fs->onWriteStep = nullptr;
+  return cuts;
+}
+
+static void test_every_power_cut_leaves_the_old_or_the_new_content() {
+  fs->put(kPath, bytes(kBefore));
+  // create, half written, written, live -> old, new -> live, old deleted
+  TEST_ASSERT_EQUAL(6, assertSurvivesPowerCuts(kBefore, kAfter, [] { TEST_ASSERT_TRUE(save(kAfter)); }));
+  setUp();  // the first save ever
+  TEST_ASSERT_EQUAL(4, assertSurvivesPowerCuts(kNothing, kAfter, [] { TEST_ASSERT_TRUE(save(kAfter)); }));
+}
+
+static void test_a_power_cut_while_undoing_a_failed_save_leaves_the_old_content() {
+  fs->put(kPath, bytes(kBefore));
+  fs->failRenameFrom = {kNew};
+  assertSurvivesPowerCuts(kBefore, kBefore, [] { TEST_ASSERT_FALSE(save(kAfter)); });
+  setUp();
+  fs->put(kPath, bytes(kBefore));
+  fs->corruptWritePath = kNew;
+  assertSurvivesPowerCuts(kBefore, kBefore, [] { TEST_ASSERT_FALSE(save(kAfter)); });
+}
+
+// ---- rule edits ----
+
+using List = std::vector<std::string>;
+
+static std::string textOf(const List& list, const rules::RuleEdit<std::string>& e) {
+  std::string s(rules::ruleTextSize(list, e), '?');
+  rules::writeRuleText(list, e, &s[0]);
+  return s;
+}
+
+static void expectStatus(RuleStatus want, RuleStatus got) {
+  TEST_ASSERT_EQUAL(static_cast<int>(want), static_cast<int>(got));
+}
+
+static void test_rule_edits_are_written_before_they_are_applied() {
+  List list = {"a.com", "b.com"};
+  const std::string c = "c.com", a = "a.com";
+  auto e = rules::planAdd(list, c, 3);
+  expectStatus(RuleStatus::kOk, e.status);
+  TEST_ASSERT_TRUE(e.changes());
+  expectText("a.com\nb.com\nc.com\n", textOf(list, e));
+  TEST_ASSERT_EQUAL(2, list.size());  // a failed save has nothing to undo
+  rules::applyEdit(list, e);
+  TEST_ASSERT_TRUE((list == List{"a.com", "b.com", "c.com"}));
+
+  e = rules::planRemove(list, a);
+  expectStatus(RuleStatus::kOk, e.status);
+  expectText("b.com\nc.com\n", textOf(list, e));
+  rules::applyEdit(list, e);
+  TEST_ASSERT_TRUE((list == List{"b.com", "c.com"}));
+  expectText("b.com\nc.com\n", textOf(list, {}));  // as it is (settings import)
+}
+
+static void test_rule_edits_that_change_nothing() {
+  const List list = {"a.com", "b.com"};
+  const std::string a = "a.com", c = "c.com";
+  auto e = rules::planAdd(list, a, 2);  // already there, even with the list full
+  expectStatus(RuleStatus::kOk, e.status);
+  TEST_ASSERT_FALSE(e.changes());
+  e = rules::planAdd(list, c, 2);
+  expectStatus(RuleStatus::kListFull, e.status);
+  TEST_ASSERT_FALSE(e.changes());
+  e = rules::planRemove(list, c);
+  expectStatus(RuleStatus::kNotFound, e.status);
+  TEST_ASSERT_FALSE(e.changes());
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_save_then_load);
+  RUN_TEST(test_an_empty_list_is_saved_as_an_empty_file);
+  RUN_TEST(test_reads_a_file_written_by_older_firmware);
+  RUN_TEST(test_failed_saves_keep_the_previous_content);
+  RUN_TEST(test_a_failed_way_back_still_loads_the_old_content);
+  RUN_TEST(test_a_backup_that_cannot_be_deleted_does_not_win);
+  RUN_TEST(test_an_unverified_copy_is_never_loaded);
+  RUN_TEST(test_every_power_cut_leaves_the_old_or_the_new_content);
+  RUN_TEST(test_a_power_cut_while_undoing_a_failed_save_leaves_the_old_content);
+  RUN_TEST(test_rule_edits_are_written_before_they_are_applied);
+  RUN_TEST(test_rule_edits_that_change_nothing);
+  return UNITY_END();
+}

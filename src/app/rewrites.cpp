@@ -12,8 +12,8 @@ using hal::LogLevel;
 namespace {
 
 constexpr const char* kTag = "rw";
-constexpr const char* kPath = "/rewrites.txt";
-constexpr const char* kTmpPath = "/rewrites.tmp";
+constexpr const char* kLivePath = "/rewrites.txt";
+constexpr const char* kLegacyTmp = "/rewrites.tmp";  // up to v0.10.0
 
 }  // namespace
 
@@ -25,19 +25,19 @@ bool RewriteManager::begin() {
   }
   table_ = new (mem) rules::RewriteTable();
 
-  // save() writes the temp file, deletes the live one, then renames: a temp file alone
-  // is complete (the live one is only deleted after it was closed); both = interrupted
-  // write, keep the old live file.
-  if (fs_.exists(kPath)) {
-    fs_.remove(kTmpPath);
-  } else if (fs_.exists(kTmpPath)) {
-    fs_.rename(kTmpPath, kPath);
+  auto f = file_.open();
+  // Older firmware deleted the live file before renaming its temp file: a temp file alone
+  // is complete, next to a live file it is an interrupted write.
+  if (f) {
+    fs_.remove(kLegacyTmp);
+  } else if (fs_.exists(kLegacyTmp) && fs_.rename(kLegacyTmp, kLivePath)) {
+    f = file_.open();
   }
-  auto f = fs_.open(kPath, hal::FileMode::kRead);
   if (!f) return true;
   const size_t size = f->size();
   if (size > rules::RewriteTable::kMaxTextBytes) {
-    log_.log(LogLevel::kWarn, kTag, "%s too large (%u bytes): ignored", kPath, static_cast<unsigned>(size));
+    log_.log(LogLevel::kWarn, kTag, "%s too large (%u bytes): ignored", kLivePath,
+             static_cast<unsigned>(size));
     return true;
   }
   std::unique_ptr<char[]> buf(new (std::nothrow) char[size + 1]);
@@ -59,7 +59,9 @@ bool RewriteManager::resolve(const dns::Query& q, dns::RewriteAnswer& out) {
   return table_->resolve(q.qname, q.qnameLen, clock_.monotonicMs(), out);
 }
 
-rules::RewriteStatus RewriteManager::add(const String& domain, const String& target, uint32_t minutes) {
+rules::RewriteStatus RewriteManager::add(const String& domain, const String& target, uint32_t minutes,
+                                         bool& writeFailed) {
+  writeFailed = false;
   if (!table_) return rules::RewriteStatus::kFull;
   rules::RewriteStatus st;
   {
@@ -74,11 +76,12 @@ rules::RewriteStatus RewriteManager::add(const String& domain, const String& tar
   if (rules::rewriteOk(st))
     log_.log(LogLevel::kInfo, kTag, "%s -> %s for %u min", domain.c_str(), target.c_str(),
              static_cast<unsigned>(minutes));
-  save();
+  writeFailed = save() == SaveResult::kFailed && rules::rewriteOk(st);
   return st;
 }
 
-rules::RewriteStatus RewriteManager::remove(const String& domain, const String& target) {
+rules::RewriteStatus RewriteManager::remove(const String& domain, const String& target, bool& writeFailed) {
+  writeFailed = false;
   if (!table_) return rules::RewriteStatus::kNotFound;
   rules::RewriteStatus st;
   {
@@ -88,7 +91,7 @@ rules::RewriteStatus RewriteManager::remove(const String& domain, const String& 
     if (st == rules::RewriteStatus::kRemoved) changes_++;
     retryAtMs_ = 0;
   }
-  save();
+  writeFailed = save() == SaveResult::kFailed && rules::rewriteOk(st);
   return st;
 }
 
@@ -123,38 +126,28 @@ void RewriteManager::tick() {
   save();
 }
 
-bool RewriteManager::save() {
+RewriteManager::SaveResult RewriteManager::save() {
   platform::LockGuard file(fileMutex_);
   std::unique_ptr<char[]> buf;
   size_t n = 0;
   uint32_t gen;
   {
     platform::LockGuard g(mutex_);
-    if (changes_ == saved_) return true;
-    if (retryAtMs_ && clock_.monotonicMs() < retryAtMs_) return false;
+    if (changes_ == saved_) return SaveResult::kSaved;
+    if (retryAtMs_ && clock_.monotonicMs() < retryAtMs_) return SaveResult::kFailed;
   }
   buf.reset(new (std::nothrow) char[rules::RewriteTable::kMaxTextBytes]);  // not under mutex_
-  if (!buf) return false;
+  if (!buf) return SaveResult::kFailed;
   {
     platform::LockGuard g(mutex_);
     const uint64_t now = clock_.monotonicMs();
     const bool synced = clock_.wallClockSynced();
     if (!table_->serialize(buf.get(), rules::RewriteTable::kMaxTextBytes, n, now, synced,
                            synced ? clock_.unixTime() : 0))
-      return false;  // expiry times unknown until the clock syncs: tick() retries
+      return SaveResult::kWaiting;  // expiry times unknown until the clock syncs: tick() retries
     gen = changes_;
   }
-  bool ok;
-  {
-    auto f = fs_.open(kTmpPath, hal::FileMode::kWrite);
-    ok = f && f->write(reinterpret_cast<const uint8_t*>(buf.get()), n) == n && f->flush();
-  }
-  if (ok) {
-    fs_.remove(kPath);
-    ok = fs_.rename(kTmpPath, kPath);
-  } else {
-    fs_.remove(kTmpPath);
-  }
+  const bool ok = file_.save(buf.get(), n);
   {
     platform::LockGuard g(mutex_);
     if (ok) {
@@ -164,8 +157,8 @@ bool RewriteManager::save() {
       retryAtMs_ = clock_.monotonicMs() + 60000;
     }
   }
-  if (!ok) log_.log(LogLevel::kError, kTag, "cannot save %s (retrying in a minute)", kPath);
-  return ok;
+  if (!ok) log_.log(LogLevel::kError, kTag, "cannot save %s (retrying in a minute)", kLivePath);
+  return ok ? SaveResult::kSaved : SaveResult::kFailed;
 }
 
 }  // namespace app

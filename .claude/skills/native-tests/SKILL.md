@@ -41,6 +41,8 @@ test/
                                  filters, writers and a reader in threads
   test_clients/test_main.cpp     ban list, pause timer, client directory (stalest
                                  replaced, wrap-safe), per-client in-flight limiter
+  test_safe_file/test_main.cpp   rules/bans/rewrites on flash: failed writes, a power cut at
+                                 every step; rule edits saved before they apply
   test_soak/test_main.cpp        DNS pipeline soak under ASan (-DSOAK_SCALE=10 for long)
   test_netsim/test_main.cpp      90 days of bad internet: scheduler + updater + watchdog
   test_local_zones/test_main.cpp localhost, canaries, private zones, resolver.arpa

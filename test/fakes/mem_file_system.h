@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,13 +25,13 @@ class MemFileSystem final : public hal::IFileSystem {
       auto it = files_.find(path);
       if (it == files_.end()) return nullptr;
       const size_t readable = shortReadPath == path ? shortReadAt : SIZE_MAX;
-      return std::make_unique<File>(*this, it->second, false, readable);
+      return std::make_unique<File>(*this, it->second, false, readable, false);
     }
     if (failOpenWrite) return nullptr;
     Bytes& b = files_[path];
     b.clear();
     changed();
-    return std::make_unique<File>(*this, b, true, SIZE_MAX);
+    return std::make_unique<File>(*this, b, true, SIZE_MAX, corruptWritePath == path);
   }
   bool exists(const char* path) const override { return files_.count(path) > 0; }
   bool remove(const char* path) override {
@@ -39,7 +40,7 @@ class MemFileSystem final : public hal::IFileSystem {
     return true;
   }
   bool rename(const char* from, const char* to) override {
-    if (failRename) return false;
+    if (failRename || failRenameFrom.count(from)) return false;
     auto it = files_.find(from);
     if (it == files_.end() || files_.count(to)) return false;
     files_[to] = std::move(it->second);
@@ -67,16 +68,19 @@ class MemFileSystem final : public hal::IFileSystem {
   std::string failRemovePath;  // remove fails
   std::string shortReadPath;   // opens, but reads stop at byte shortReadAt (a flash read error)
   size_t shortReadAt = 0;
-  std::function<void()> onChange;  // after each create, remove and rename: a crash point
-  std::function<void()> onWrite;   // before each write: e.g. let flash time pass on a clock
+  std::string corruptWritePath;          // writes succeed, but one stored bit is wrong
+  std::set<std::string> failRenameFrom;  // renaming one of these fails
+  std::function<void()> onChange;        // after each create, remove and rename: a crash point
+  std::function<void()> onWrite;         // before each write: e.g. let flash time pass on a clock
+  std::function<void()> onWriteStep;     // halfway through and after each write: a crash point
   bool failOpenWrite = false;
   bool failRename = false;
 
  private:
   class File final : public hal::IFile {
    public:
-    File(MemFileSystem& fs, Bytes& data, bool writable, size_t readable)
-        : fs_(fs), data_(data), writable_(writable), readable_(readable) {}
+    File(MemFileSystem& fs, Bytes& data, bool writable, size_t readable, bool corrupt)
+        : fs_(fs), data_(data), writable_(writable), readable_(readable), corrupt_(corrupt) {}
     size_t read(uint8_t* buf, size_t len) override {
       const size_t end = std::min(readable_, data_.size());
       size_t n = std::min(len, end - std::min(pos_, end));
@@ -88,7 +92,12 @@ class MemFileSystem final : public hal::IFileSystem {
       if (!writable_) return 0;
       if (fs_.onWrite) fs_.onWrite();
       size_t n = std::min(len, fs_.freeBytes());
-      data_.insert(data_.end(), buf, buf + n);
+      const size_t half = n / 2;
+      data_.insert(data_.end(), buf, buf + half);
+      if (fs_.onWriteStep) fs_.onWriteStep();
+      data_.insert(data_.end(), buf + half, buf + n);
+      if (corrupt_ && n) data_.back() ^= 1;
+      if (fs_.onWriteStep) fs_.onWriteStep();
       pos_ = data_.size();
       return n;
     }
@@ -105,6 +114,7 @@ class MemFileSystem final : public hal::IFileSystem {
     Bytes& data_;
     bool writable_;
     size_t readable_;
+    bool corrupt_;
     size_t pos_ = 0;
   };
 

@@ -76,7 +76,7 @@ WebServer gServer(80);
 
 // ---- application objects (created in setup(), never destroyed) ----
 config::AppConfig gConfig;
-app::ClientTable gClients;
+app::ClientTable gClients(gFs);
 app::BlocklistManager* gBlocklist = nullptr;
 app::RewriteManager* gRewrites = nullptr;
 app::AppPolicy* gPolicy = nullptr;

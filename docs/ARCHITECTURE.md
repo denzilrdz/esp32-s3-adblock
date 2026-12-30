@@ -101,6 +101,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
   rules/      rewrites.{h,cpp}    timed DNS rewrites: input validation, exact/wildcard
                                   matching, alias chains, loop checks, /rewrites.txt
               rule_domain.{h,cpp} normal form of custom block/allow rule domains
+              rule_list.h         rule list edits, written out before they apply
   cache/      response_cache.{h,cpp}  fixed-pool LRU + TTL, slab payloads
   upstream/   transport.h         ITransport (strategy interface)
               framing.{h,cpp}     DoT 2-byte length framing, DoH HTTP/1.1 codec
@@ -123,7 +124,8 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
               lock.h, logger.h    hardware-abstraction interfaces
   util/       crc32, sha256 (+HMAC, PBKDF2), civil_time (+weekday, HH:MM), bytes,
-              json (settings-file reader/writer), write_pacer (rests between flash writes)
+              json (settings-file reader/writer), write_pacer (rests between flash writes),
+              safe_file (rules, bans, rewrites on flash, §8)
 
 src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
   main.cpp                    composition root: builds objects, injects
@@ -506,14 +508,14 @@ Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (repli
   expiry; a copied TTL above 2³¹−1 counts as 0 (RFC 2181 §8).
 - **Time and persistence:** expiry is kept in monotonic milliseconds, so NTP steps
   never shorten or extend a rewrite. `/rewrites.txt` stores one
-  `<domain> <answer> <unix expiry>` line per entry, written atomically (temp file,
-  delete, rename; boot recovers from a crash between the steps). Entries read at boot
+  `<domain> <answer> <unix expiry>` line per entry, written with `util::SafeFile` (§8;
+  `/rewrites.tmp` left by firmware up to v0.10.0 is still recovered). Entries read at boot
   stay inactive until the clock is synced, then get their remaining time back; those
   already expired, or ending more than 24 h + 60 s in the future (a clock that was
   wrong when they were saved), are dropped. Changes made before the clock is synced
   are saved once it is (until then their absolute end time is unknown). The file is
-  written outside the table's mutex, so lookups never wait for flash; a failed write
-  is retried after a minute.
+  written outside the table's mutex, so lookups never wait for flash; after a failed
+  write the dashboard says "not saved yet" and it is retried every minute.
 - **Hot path:** `resolve()` is a linear scan of at most 64 entries (skipped without a
   lock when the table is empty), allocation-free; the alias chain is built in a
   per-task `RewriteAnswer` (not on the 6 KB task stacks).
@@ -927,6 +929,15 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **`secrets.h`** (gitignored; `secrets.example.h` is committed) only provides
   first-boot defaults: optional Wi-Fi credentials, the initial dashboard password and
   the OTA password. Values set on the dashboard override them.
+- **Rules, bans and rewrites** (`/custom.txt`, `/allow.txt`, `/banned.txt`,
+  `/rewrites.txt`) are written by `util::SafeFile`: write `<file>.new`, close it, read it
+  back and compare, rename `<file>` to `<file>.old`, rename `.new` to `<file>`, delete
+  `.old`. A load uses `<file>`, else `.old`, never `.new`, so a power cut at any step
+  leaves the old or the new content, never a truncated file. (Older firmware only knows
+  `<file>`, which is missing just between the two renames.) A rule or ban change is saved
+  first and applied second, so a failed save has nothing to undo. Changes and their saves
+  are serialised by `BlocklistManager::rulesMutex_` and `ClientTable::fileMutex_`; the
+  mutexes the DNS tasks take are never held during a write.
 
 ### 8.1 Settings file (export / import)
 
@@ -968,7 +979,9 @@ metadata only and never imported):
   unsigned integers only, strings longer than their field are errors (never
   truncated), `\u0000` and lone surrogates rejected, values decoded before validation.
 - **Apply order:** settings are saved to NVS first; if that fails nothing else changes.
-  Then blocklist URL/time, rules, bans. An upstream change restarts the device.
+  Then blocklist URL/time, rules, bans. A rule list or the bans that can't be saved stay
+  as they were and the reply names them (`not saved: … (3 allow rules); imported …`; 507 if
+  nothing at all was imported, else 200). An upstream change restarts the device.
 
 ### 8.2 Scheduled reboot
 
@@ -1237,6 +1250,7 @@ other settings are kept.
 | **All upstreams fail** (internet down)                           | Cache hits still served; misses get SERVFAIL after 2.5 s so clients fail fast instead of hanging. Blocked names are still blocked.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **Blocklist download corrupt / truncated / wrong format**        | Validation fails, temp file deleted, old list stays live, result shown on the dashboard, retry hourly (max 6), then next day.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **Power loss during swap**                                       | Boot-time recovery: valid live file → use it; else valid `.old` → restore it; else start with an empty list (fail open) and schedule an immediate download.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| **Flash full or failing** (rules, bans)                          | The change is refused (507 "not saved: storage is full or failing"); the previous list stays in memory and on flash (§8). A rewrite still applies, says it is not saved yet, and is retried every minute.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | **PSRAM missing / wrong memory_type**                            | The boot log prints an error (check `qio_opi`); the DNS service can't allocate its cache and does not start. The firmware requires the N16R8's PSRAM.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **Clock not synced**                                             | DoT still works (validity dates are only checked once synced; see §7.1); the scheduler does nothing until sync; the dashboard shows "time not synced". NTP uses `pool.ntp.org` plus hard-coded `time.cloudflare.com` IPs (162.159.200.1, 162.159.200.123), so it works even if the device's own DNS is not ready.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **Task hangs**                                                   | TWDT panic → core dump to flash (`coredump` partition) → reboot. The dump is decoded on the Mac (see the `debugging` skill).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |

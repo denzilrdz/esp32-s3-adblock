@@ -34,6 +34,7 @@ constexpr const char* kUploadTmp = update::Paths{}.upload;
 constexpr const char* kSessionCookie = "ab_session";
 constexpr size_t kPageSendPiece = 1436;  // one TCP segment
 constexpr uint32_t kPageSendBudgetMs = 20000;
+constexpr const char* kNotSaved = "not saved: storage is full or failing";  // with 507
 
 // Where the dashboard's "Check for updates" looks for update.json and the firmware
 // (published to GitHub Pages by release.yml: Pages sends CORS headers, release
@@ -726,8 +727,15 @@ void Dashboard::handleRule(bool add) {
   if (!guard(Access::kAuth)) return;
   const bool allow = ctx_.server->arg("list") == "allow";
   const String d = ctx_.server->arg("d");
-  const bool ok = add ? ctx_.blocklist->addRule(allow, d) : ctx_.blocklist->removeRule(allow, d);
-  sendText(ok ? 200 : 400, ok ? "ok" : (add ? "invalid domain or list full" : "not found"));
+  switch (add ? ctx_.blocklist->addRule(allow, d) : ctx_.blocklist->removeRule(allow, d)) {
+    case rules::RuleStatus::kOk: sendText(200, "ok"); break;
+    case rules::RuleStatus::kInvalidDomain: sendText(400, "invalid domain"); break;
+    case rules::RuleStatus::kNotFound: sendText(400, "not found"); break;
+    case rules::RuleStatus::kListFull:
+      sendText(409, "list full (" + String(app::BlocklistManager::kMaxRules) + " rules): remove one first");
+      break;
+    case rules::RuleStatus::kNotSaved: sendText(507, kNotSaved); break;
+  }
 }
 
 void Dashboard::handleRewrite(bool add) {
@@ -743,21 +751,25 @@ void Dashboard::handleRewrite(bool add) {
     return;
   }
   rules::RewriteStatus st;
+  bool writeFailed = false;
   if (add) {
     // Whole minutes, 1..1440. toInt() reads "15abc" as 15: insist on digits only.
     const String m = s.arg("m");
     bool digits = m.length() > 0 && m.length() <= 5;
     for (size_t i = 0; digits && i < m.length(); i++) digits = m[i] >= '0' && m[i] <= '9';
-    st = digits ? ctx_.rewrites->add(d, t, static_cast<uint32_t>(m.toInt()))
+    st = digits ? ctx_.rewrites->add(d, t, static_cast<uint32_t>(m.toInt()), writeFailed)
                 : rules::RewriteStatus::kBadDuration;
   } else {
-    st = ctx_.rewrites->remove(d, t);
+    st = ctx_.rewrites->remove(d, t, writeFailed);
   }
   const int code = rules::rewriteOk(st)                                                         ? 200
                    : st == rules::RewriteStatus::kNotFound                                      ? 404
                    : st == rules::RewriteStatus::kConflict || st == rules::RewriteStatus::kFull ? 409
                                                                                                 : 400;
-  sendText(code, rules::rewriteStatusMessage(st));
+  String msg = rules::rewriteStatusMessage(st);
+  // It works until a restart, and the device keeps trying to save it: not an error.
+  if (writeFailed) msg += "; not saved yet: storage is full or failing (trying again every minute)";
+  sendText(code, msg);
 }
 
 void Dashboard::handleBan() {
@@ -772,6 +784,10 @@ void Dashboard::handleBan() {
     case app::ClientTable::BanResult::kUnbanned: sendText(200, "unbanned"); break;
     case app::ClientTable::BanResult::kListFull:
       sendText(409, "ban list full (" + String(app::ClientTable::kMaxBans) + "): unban a client first");
+      break;
+    case app::ClientTable::BanResult::kNotSaved:
+      ctx_.log->log(LogLevel::kError, kTag, "cannot save the ban list");
+      sendText(507, kNotSaved);
       break;
   }
 }
@@ -1084,35 +1100,43 @@ void Dashboard::handleImportDone() {
     sendText(500, "could not save settings; nothing changed");
     return;
   }
-  String done;
-  auto part = [&](const String& what) { done += (done.length() ? ", " : "") + what; };
-  bool writeFailed = false, urlFailed = false;
+  String done, failed;  // what was imported, what could not be saved (and stays as it was)
+  auto part = [&](const String& what, bool saved = true) {
+    String& to = saved ? done : failed;
+    to += (to.length() ? ", " : "") + what;
+  };
   if (b.hasSettings) part("settings");
   if (b.hasBlocklist) {
-    urlFailed = ctx_.blocklist->setUrl(String(b.blocklistUrl.c_str())) !=  // validated: "" or https://
-                app::BlocklistManager::SetUrl::kSaved;
+    const bool urlSaved = ctx_.blocklist->setUrl(String(b.blocklistUrl.c_str())) ==  // validated
+                          app::BlocklistManager::SetUrl::kSaved;
     ctx_.blocklist->setTime(b.blocklistHour, b.blocklistMinute);
-    part(urlFailed ? "blocklist time" : "blocklist URL and time");
+    if (!urlSaved) part("blocklist URL", false);
+    part(urlSaved ? "blocklist URL and time" : "blocklist time");
   }
   if (b.hasBlockRules) {
-    writeFailed |= !ctx_.blocklist->replaceRules(false, b.blockRules);
-    part(String(b.blockCount) + " block rule" + (b.blockCount == 1 ? "" : "s"));
+    const bool saved = ctx_.blocklist->replaceRules(false, b.blockRules);
+    part(String(b.blockCount) + " block rule" + (b.blockCount == 1 ? "" : "s"), saved);
   }
   if (b.hasAllowRules) {
-    writeFailed |= !ctx_.blocklist->replaceRules(true, b.allowRules);
-    part(String(b.allowCount) + " allow rule" + (b.allowCount == 1 ? "" : "s"));
+    const bool saved = ctx_.blocklist->replaceRules(true, b.allowRules);
+    part(String(b.allowCount) + " allow rule" + (b.allowCount == 1 ? "" : "s"), saved);
   }
   if (b.hasBans) {
-    ctx_.clients->replaceBans(b.bans);
-    part(String(b.bans.size()) + " banned client" + (b.bans.size() == 1 ? "" : "s"));
+    const bool saved = ctx_.clients->replaceBans(b.bans);
+    part(String(b.bans.size()) + " banned client" + (b.bans.size() == 1 ? "" : "s"), saved);
   }
-  String msg = done.length() ? "imported " + done : String("the file has nothing to import");
+  // Each part that could not be saved stays as it was, and is named first.
+  String msg = failed.length() ? kNotSaved + (" (" + failed + ")") : String();
+  if (done.length())
+    msg += (msg.length() ? "; imported " : "imported ") + done;
+  else
+    msg += failed.length() ? "; nothing changed" : "the file has nothing to import";
   if (b.ignoredKeys) msg += " (" + String(b.ignoredKeys) + " unknown entries skipped)";
-  if (urlFailed) msg += "; warning: the blocklist URL could not be saved, the old one is kept";
-  if (writeFailed) msg += "; warning: a rule file could not be saved to flash";
-  ctx_.log->log(LogLevel::kInfo, kTag, "settings import: %s", msg.c_str());
+  ctx_.log->log(failed.length() ? LogLevel::kError : LogLevel::kInfo, kTag, "settings import: %s",
+                msg.c_str());
   if (!b.hasSettings) {
-    sendText(200, msg);
+    // 200 when a part was imported: the page then reloads what changed.
+    sendText(failed.length() && !done.length() ? 507 : 200, msg);
     return;
   }
   *ctx_.config = b.settings;

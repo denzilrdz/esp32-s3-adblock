@@ -17,8 +17,6 @@ namespace {
 
 constexpr const char* kTag = "bl";
 constexpr const char* kLivePath = "/blocklist.bin";
-constexpr const char* kBlockRules = "/custom.txt";
-constexpr const char* kAllowRules = "/allow.txt";
 constexpr const char* kKeyUrl = "bl_url";
 constexpr const char* kKeyHour = "bl_hour";
 constexpr const char* kKeyMinute = "bl_min";
@@ -326,11 +324,12 @@ bool BlocklistManager::normalise(const String& in, String& out) {
 }
 
 void BlocklistManager::loadRules() {
+  platform::LockGuard r(rulesMutex_);
   platform::LockGuard g(stateMutex_);
   for (int pass = 0; pass < 2; pass++) {
     std::vector<String>& list = pass ? allow_ : block_;
     list.clear();
-    auto f = fs_.open(pass ? kAllowRules : kBlockRules, hal::FileMode::kRead);
+    auto f = (pass ? allowFile_ : blockFile_).open();
     if (!f) continue;
     String line, norm;
     uint8_t c;
@@ -347,15 +346,17 @@ void BlocklistManager::loadRules() {
   rebuildSets();
 }
 
-bool BlocklistManager::saveRules(bool allow) {
-  const std::vector<String>& list = allow ? allow_ : block_;
-  auto f = fs_.open(allow ? kAllowRules : kBlockRules, hal::FileMode::kWrite);
-  if (!f) return false;
-  for (const String& d : list) {
-    f->write(reinterpret_cast<const uint8_t*>(d.c_str()), d.length());
-    f->write(reinterpret_cast<const uint8_t*>("\n"), 1);
+bool BlocklistManager::saveRules(bool allow, const std::vector<String>& list,
+                                 const rules::RuleEdit<String>& edit) {
+  const size_t size = rules::ruleTextSize(list, edit);
+  platform::LargeBuffer text;
+  if (size) {
+    text = platform::makeLargeBuffer(size);
+    if (text) rules::writeRuleText(list, edit, reinterpret_cast<char*>(text.get()));
   }
-  return true;
+  const bool ok = (text || !size) && (allow ? allowFile_ : blockFile_).save(text.get(), size);
+  if (!ok) log_.log(LogLevel::kError, kTag, "cannot save the %s rules", allow ? "allow" : "block");
+  return ok;
 }
 
 void BlocklistManager::rebuildSets() {
@@ -367,34 +368,32 @@ void BlocklistManager::rebuildSets() {
   matcher_.setCustom(std::move(block), std::move(allow));
 }
 
-bool BlocklistManager::addRule(bool allow, const String& domain) {
+rules::RuleStatus BlocklistManager::addRule(bool allow, const String& domain) {
   String d;
-  if (!normalise(domain, d)) return false;
-  platform::LockGuard g(stateMutex_);
+  if (!normalise(domain, d)) return rules::RuleStatus::kInvalidDomain;
+  platform::LockGuard r(rulesMutex_);
   std::vector<String>& list = allow ? allow_ : block_;
-  for (const String& x : list)
-    if (x == d) return true;
-  if (list.size() >= kMaxRules) return false;
-  list.push_back(d);
-  saveRules(allow);
+  const rules::RuleEdit<String> edit = rules::planAdd(list, d, kMaxRules);
+  if (!edit.changes()) return edit.status;
+  if (!saveRules(allow, list, edit)) return rules::RuleStatus::kNotSaved;
+  platform::LockGuard g(stateMutex_);
+  rules::applyEdit(list, edit);
   rebuildSets();
-  return true;
+  return edit.status;
 }
 
-bool BlocklistManager::removeRule(bool allow, const String& domain) {
+rules::RuleStatus BlocklistManager::removeRule(bool allow, const String& domain) {
   String d;
-  if (!normalise(domain, d)) return false;
-  platform::LockGuard g(stateMutex_);
+  if (!normalise(domain, d)) return rules::RuleStatus::kNotFound;
+  platform::LockGuard r(rulesMutex_);
   std::vector<String>& list = allow ? allow_ : block_;
-  for (size_t i = 0; i < list.size(); i++) {
-    if (list[i] == d) {
-      list.erase(list.begin() + static_cast<long>(i));
-      saveRules(allow);
-      rebuildSets();
-      return true;
-    }
-  }
-  return false;
+  const rules::RuleEdit<String> edit = rules::planRemove(list, d);
+  if (!edit.changes()) return edit.status;
+  if (!saveRules(allow, list, edit)) return rules::RuleStatus::kNotSaved;
+  platform::LockGuard g(stateMutex_);
+  rules::applyEdit(list, edit);
+  rebuildSets();
+  return edit.status;
 }
 
 bool BlocklistManager::replaceRules(bool allow, const std::string& lines) {
@@ -408,11 +407,12 @@ bool BlocklistManager::replaceRules(bool allow, const std::string& lines) {
       next.push_back(d);
     start = nl + 1;
   }
+  platform::LockGuard r(rulesMutex_);
+  if (!saveRules(allow, next, {})) return false;
   platform::LockGuard g(stateMutex_);
   (allow ? allow_ : block_).swap(next);
-  const bool saved = saveRules(allow);
   rebuildSets();
-  return saved;
+  return true;
 }
 
 std::vector<String> BlocklistManager::rules(bool allow) {

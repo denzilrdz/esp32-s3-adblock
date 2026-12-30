@@ -12,7 +12,9 @@
 #include "clients/ban_list.h"
 #include "clients/client_directory.h"
 #include "clients/pause_timer.h"
+#include "hal/file_system.h"
 #include "platform/rtos.h"
+#include "util/safe_file.h"
 
 namespace app {
 
@@ -23,7 +25,9 @@ class ClientTable {
   static constexpr int kMaxClients = clients::ClientDirectory::kMax;
   static constexpr int kMaxBans = clients::BanList::kMax;
 
-  enum class BanResult { kBanned, kUnbanned, kListFull };
+  enum class BanResult { kBanned, kUnbanned, kListFull, kNotSaved };
+
+  explicit ClientTable(hal::IFileSystem& fs) : banFile_(fs, "/banned.txt") {}
 
   void loadBans();  // from /banned.txt
 
@@ -34,9 +38,10 @@ class ClientTable {
   bool blockingOn();
 
   // Web / maintenance -------------------------------------------------------------
+  // Bans change only once they are on flash: kNotSaved / false changes nothing.
   BanResult toggleBan(uint32_t ip);
   clients::BanList bans();                         // copy (settings export)
-  void replaceBans(const clients::BanList& list);  // settings import
+  bool replaceBans(const clients::BanList& list);  // settings import
   void pause(uint32_t seconds);                    // 0 = until resumed
   void resume();
   uint32_t resumeInSeconds();
@@ -48,10 +53,12 @@ class ClientTable {
 
  private:
   clients::ClientEntry& obtain(uint32_t ip);  // caller holds mutex_
-  // Writes the current ban list to flash. Caller holds fileMutex_, not mutex_.
-  void saveBans();
+  // Writes `next` to flash, then makes it the ban list. Caller holds fileMutex_, not mutex_.
+  bool saveBans(const clients::BanList& next);
+  void applyBans(const clients::BanList& next);  // caller holds fileMutex_, not mutex_
 
-  platform::Mutex fileMutex_;
+  platform::Mutex fileMutex_;  // held across every ban change, so none gets lost
+  util::SafeFile banFile_;     // fileMutex_
   platform::Mutex mutex_;
   clients::ClientDirectory dir_;
   clients::BanList bans_;  // the only source of truth for bans (persisted)

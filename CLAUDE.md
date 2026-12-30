@@ -87,7 +87,9 @@ docs/          ARCHITECTURE.md, ROUTER_SETUP.md
   (`ClientTable::mutex_`, `RewriteManager::mutex_`, the cache mutex, the query log's
   lock, which is a leaf: take nothing inside it): never hold one
   across file I/O, logging (a UART line blocks ~9 ms) or allocation. Copy under the
-  lock, release, then write/log (`saveBans()`, `RewriteManager::save()`).
+  lock, release, then write/log (`RewriteManager::save()`), or save a copy
+  first and apply it after (`ClientTable::saveBans()`). Small files on flash go through
+  `util::SafeFile` (verified, survives a power cut).
 - **Anything one LAN host can drive needs a total bound**, not just a per-call
   timeout: a client trickling bytes resets per-call timeouts forever (TCP/53 replies:
   `util::sendAllWithDeadline`; pages: `util::sendWithDeadline`). Shared pools get a
