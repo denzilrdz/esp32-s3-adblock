@@ -99,6 +99,7 @@ platform::Mutex gRebootMutex;
 // upstream-task loop is bounded by ForwarderConfig::maxBlockingMs (4 s).
 diag::LivenessMonitor gLiveness(gClock);
 int gWebAlive = -1;
+TaskHandle_t gWebTaskHandle = nullptr;
 int gDownloadAlive = -1;
 int gUpstreamAlive = -1;
 // Web: 10 min. Every slow-client case is bounded well below that (2 s per header line,
@@ -150,6 +151,7 @@ void selftest(const String& what) {
 
 void feedWatchdog() {
   platform::feedWatchdog();  // also called from setup(), before loop() subscribes
+  if (gWebTaskHandle && xTaskGetCurrentTaskHandle() == gWebTaskHandle) gLiveness.beat(gWebAlive);
 }
 
 void applyLiveConfig(const config::AppConfig& c) {
@@ -289,7 +291,7 @@ void webTask(void*) {
   gLiveness.arm(gWebAlive);
   while (true) {
     gLiveness.beat(gWebAlive);
-    gServer.handleClient();
+    gDashboard->handleClient();
     ArduinoOTA.handle();
     vTaskDelay(pdMS_TO_TICKS(2));
   }
@@ -729,7 +731,7 @@ void setup() {
   if (!platform::setListenBacklog(80, 2))
     gLog.log(hal::LogLevel::kWarn, "web", "could not shrink the HTTP accept queue");
   startOta();
-  xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, tskIDLE_PRIORITY, nullptr, 0);
+  xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, tskIDLE_PRIORITY, &gWebTaskHandle, 0);
   startLivenessChecks();
   startWifiSupervisor();
   disarmBootRollbackGuard();

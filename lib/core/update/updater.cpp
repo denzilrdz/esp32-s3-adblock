@@ -151,26 +151,48 @@ void BlocklistUpdater::saveEtag(const char* url, const char* etag) {
   if (etag[0] && kv_.setString(kEtagUrlKey, url)) kv_.setString(kEtagKey, etag);
 }
 
+bool BlocklistUpdater::reclaimTransferSpace() {
+  if (!fs_.exists(paths_.old) || !fs_.exists(paths_.live)) return true;
+
+  const FormatError live = blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_);
+  if (live == FormatError::kNone) {
+    fs_.remove(paths_.old);
+    return true;
+  }
+  // An I/O error is not proof of corruption. Only reclaim a definitely invalid
+  // live file when a complete backup has been verified.
+  blocklist::Header backup;
+  if (live == FormatError::kIoError ||
+      blocklist::validateFile(fs_, paths_.old, limits_.stored(), &backup, tick_) != FormatError::kNone)
+    return false;
+
+  kv_.erase(kEtagKey);
+  installer_.prepareSwap();
+  // Restore the backup before transferring data so even a failed transfer leaves
+  // a usable list. If the rename fails, keep and serve the backup in place.
+  const bool restored = fs_.remove(paths_.live) && fs_.rename(paths_.old, paths_.live);
+  if (!installer_.matchesActiveList(backup.crc) &&
+      !installer_.install(restored ? paths_.live : paths_.old, backup))
+    log_.log(LogLevel::kError, kTag, "could not reload the backup before transfer");
+  return false;  // force a fresh download, even if the old index is still active
+}
+
 UpdateReport BlocklistUpdater::update(const char* url) {
   if (!url || !*url) return fail(UpdateStatus::kNoUrl, "no list URL configured");
   if (strncmp(url, "https://", 8) != 0) return fail(UpdateStatus::kNoUrl, "URL must be https://");
 
+  fs_.remove(paths_.tmp);
+  const bool trustedLive = reclaimTransferSpace();
   char etag[96] = {0};
   size_t etagLen = 0;
   const bool haveLive = fs_.exists(paths_.live);
   uint32_t current = 0;
-  const bool active = haveLive && liveCrc(current) && installer_.matchesActiveList(current);
+  const bool active = trustedLive && haveLive && liveCrc(current) && installer_.matchesActiveList(current);
   char etagUrl[200] = {0};
   if (haveLive && active && kv_.getString(kEtagUrlKey, etagUrl, sizeof(etagUrl)) && !strcmp(etagUrl, url))
     kv_.getString(kEtagKey, etag, sizeof(etag));
   etagLen = strlen(etag);
 
-  fs_.remove(paths_.tmp);
-  // A failed install can leave both copies on disk. Reclaim space for the
-  // next download only after verifying that live is a complete stored list.
-  if (haveLive && fs_.exists(paths_.old) &&
-      blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_) == FormatError::kNone)
-    fs_.remove(paths_.old);
   DownloadSink sink(fs_, paths_.tmp, limits_);
   hal::HttpGetRequest req;
   req.url = url;
@@ -258,7 +280,7 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
     const FormatError old = live == FormatError::kNone
                                 ? FormatError::kNone
                                 : blocklist::validateFile(fs_, paths_.old, limits_.stored(), nullptr, tick_);
-    if (live != FormatError::kNone && old == FormatError::kNone) {
+    if (live != FormatError::kNone && live != FormatError::kIoError && old == FormatError::kNone) {
       if (!fs_.remove(paths_.live)) {
         reinstallLive();
         return fail(UpdateStatus::kFsError, "cannot clear invalid live file");
@@ -311,6 +333,7 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
       reinstallLive();
       snprintf(r.detail, sizeof(r.detail), "could not load new list; restored previous file");
     } else {
+      reinstallLive();
       snprintf(r.detail, sizeof(r.detail), "could not load new list; check filesystem");
     }
     log_.log(LogLevel::kError, kTag, "%s", r.detail);
@@ -327,6 +350,9 @@ void BlocklistUpdater::reinstallLive() {
   blocklist::Header h;
   if (blocklist::validateFile(fs_, paths_.live, limits_.stored(), &h, tick_) == FormatError::kNone &&
       installer_.install(paths_.live, h))
+    return;
+  if (blocklist::validateFile(fs_, paths_.old, limits_.stored(), &h, tick_) == FormatError::kNone &&
+      installer_.install(paths_.old, h))
     return;
   log_.log(LogLevel::kError, kTag, "could not reload the previous list after a failed swap");
 }

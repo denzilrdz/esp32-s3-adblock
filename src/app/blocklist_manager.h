@@ -71,7 +71,10 @@ class BlocklistManager final : public update::IListInstaller {
   bool install(const char* path, const blocklist::Header& header) override;
   bool matchesActiveList(uint32_t crc) override;
 
-  update::UpdateReport installUpload(const char* path);
+  // Web task: hold the update lock from before the first write until cleanup.
+  bool beginUpload();
+  update::UpdateReport installUpload(const char* path);  // lock held by beginUpload()
+  void endUpload();
   void requestUpdate() { updateRequested_.store(true); }
   bool setUrl(const String& url);  // "" = the built-in default list
   static const char* defaultUrl();

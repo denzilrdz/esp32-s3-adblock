@@ -199,8 +199,17 @@ void BlocklistManager::loop() {
   }
 }
 
+bool BlocklistManager::beginUpload() {
+  if (!updateMutex_.tryLock()) return false;
+  updater_.reclaimTransferSpace();
+  return true;
+}
+
+void BlocklistManager::endUpload() {
+  updateMutex_.unlock();
+}
+
 update::UpdateReport BlocklistManager::installUpload(const char* path) {
-  platform::LockGuard updateLock(updateMutex_);
   const update::UpdateReport r = updater_.installFile(path);
   platform::LockGuard g(stateMutex_);
   record(r);

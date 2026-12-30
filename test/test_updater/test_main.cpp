@@ -328,6 +328,98 @@ static void test_retry_reclaims_backup_space_without_reboot() {
   TEST_ASSERT_EQUAL(2, installer.calls);
 }
 
+// Two lists fit, three do not. Use actual writes, not put(), for the upload.
+static void test_upload_reclaims_backup_space_before_writing() {
+  delete fs;
+  fs = new MemFileSystem(2 * newList.size() + 4096);
+  fs->put("/blocklist.bin", oldList);
+  fs->put("/blocklist.old", oldList);
+  TEST_ASSERT_TRUE(fs->freeBytes() < newList.size());
+  BlocklistUpdater u(limits(), *fs, http, kv, installer, logger);
+  TEST_ASSERT_TRUE(u.reclaimTransferSpace());
+  TEST_ASSERT_EQUAL(0, installer.prepared);
+  auto file = fs->open("/upload.tmp", hal::FileMode::kWrite);
+  TEST_ASSERT_EQUAL(newList.size(), file->write(newList.data(), newList.size()));
+  file.reset();
+  TEST_ASSERT_TRUE(u.installFile("/upload.tmp").success());
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+}
+
+static void setupCorruptLiveWithBackup() {
+  delete fs;
+  fs = new MemFileSystem(2 * newList.size() + 4096);
+  Bytes corrupt = oldList;
+  corrupt[corrupt.size() / 2] ^= 0x55;
+  fs->put("/blocklist.bin", corrupt);
+  fs->put("/blocklist.old", oldList);
+  TEST_ASSERT_TRUE(fs->freeBytes() < newList.size());
+  kv.setString(BlocklistUpdater::kEtagKey, "stale");
+  kv.setString(BlocklistUpdater::kEtagUrlKey, kUrl);
+}
+
+static void test_download_reclaims_corrupt_live_with_valid_backup() {
+  setupCorruptLiveWithBackup();
+  http.next.body = newList;
+  TEST_ASSERT_TRUE(run().success());
+  TEST_ASSERT_EQUAL_STRING("", http.requests[0].ifNoneMatch.c_str());
+  TEST_ASSERT_EQUAL(2, installer.prepared);
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+}
+
+static void test_failed_download_after_reclaim_keeps_restored_list() {
+  setupCorruptLiveWithBackup();
+  installer.active = false;
+  http.next.error = hal::HttpError::kConnect;
+  TEST_ASSERT_EQUAL_STRING("network error", update::updateStatusName(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+  TEST_ASSERT_EQUAL(1, installer.prepared);
+  TEST_ASSERT_EQUAL(1, installer.calls);
+  char etag[16];
+  TEST_ASSERT_FALSE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));
+}
+
+static void test_reclaim_keeps_backup_on_remove_or_rename_failure() {
+  for (bool removeFails : {true, false}) {
+    setupCorruptLiveWithBackup();
+    installer.active = false;
+    fs->failRemovePath = removeFails ? "/blocklist.bin" : "";
+    fs->failRename = !removeFails;
+    http.next.error = hal::HttpError::kConnect;
+    TEST_ASSERT_EQUAL_STRING("network error", update::updateStatusName(run().status));
+    TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+    TEST_ASSERT_EQUAL_STRING("/blocklist.old", installer.lastPath.c_str());
+    TEST_ASSERT_EQUAL(removeFails, fs->exists("/blocklist.bin"));
+  }
+}
+
+static void test_reclaim_preserves_both_files_on_live_read_error() {
+  for (size_t readAfter : {size_t{0}, size_t{1000}}) {
+    setupCorruptLiveWithBackup();
+    fs->put("/blocklist.bin", oldList);
+    fs->shortReadPath = "/blocklist.bin";
+    fs->shortReadAfter = readAfter;
+    http.next.status = 304;
+    TEST_ASSERT_EQUAL_STRING("http error", update::updateStatusName(run().status));
+    TEST_ASSERT_EQUAL_STRING("", http.requests.back().ifNoneMatch.c_str());
+    TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);
+    TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+    TEST_ASSERT_EQUAL(0, installer.prepared);
+  }
+}
+
+static void test_swap_preserves_both_files_on_live_read_error() {
+  fs->put("/blocklist.old", oldList);
+  fs->failReadPath = "/blocklist.bin";
+  http.next.body = newList;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kFsError), static_cast<int>(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+  TEST_ASSERT_EQUAL_STRING("/blocklist.old", installer.lastPath.c_str());
+}
+
 static void test_successful_retry_replaces_only_backup() {
   fs->rename("/blocklist.bin", "/blocklist.old");
   http.next.body = newList;
@@ -489,6 +581,12 @@ int main(int, char**) {
   RUN_TEST(test_retry_preserves_backup_when_validation_has_io_error);
   RUN_TEST(test_failed_install_keeps_new_file_when_backup_cannot_be_read);
   RUN_TEST(test_retry_reclaims_backup_space_without_reboot);
+  RUN_TEST(test_upload_reclaims_backup_space_before_writing);
+  RUN_TEST(test_download_reclaims_corrupt_live_with_valid_backup);
+  RUN_TEST(test_failed_download_after_reclaim_keeps_restored_list);
+  RUN_TEST(test_reclaim_keeps_backup_on_remove_or_rename_failure);
+  RUN_TEST(test_reclaim_preserves_both_files_on_live_read_error);
+  RUN_TEST(test_swap_preserves_both_files_on_live_read_error);
   RUN_TEST(test_successful_retry_replaces_only_backup);
   RUN_TEST(test_unconditional_304_is_not_success);
   RUN_TEST(test_new_content_without_etag_clears_previous_validator);

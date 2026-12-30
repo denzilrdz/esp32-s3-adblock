@@ -10,6 +10,7 @@
 //    Origin/Referer (CSRF). While the setup code is required, the data reads and
 //    /api/password work, nothing else.
 
+#include <FS.h>
 #include <WebServer.h>
 
 #include <atomic>
@@ -80,6 +81,7 @@ class Dashboard {
  public:
   explicit Dashboard(const DashboardContext& ctx) : ctx_(ctx) {}
   void begin();
+  void handleClient();  // ensures upload cleanup even if multipart parsing aborts
 
  private:
   // kRead: logged in, any method, also during setup (GET /api/stats, /api/config).
@@ -125,6 +127,7 @@ class Dashboard {
   void handleBlocklistSettings();
   void handleListUpload();
   void handleListUploadDone();
+  void finishListUpload();
   void handleFirmwareUpload();
   void handleFirmwareUploadDone();
   void handleExport();
@@ -133,6 +136,8 @@ class Dashboard {
 
   DashboardContext ctx_;
   bool uploadAuthorized_ = false;
+  bool listUploadLocked_ = false;
+  File listUploadFile_;
   String uploadResult_;
   platform::LargeBuffer importBuf_;  // settings file being uploaded (PSRAM)
   size_t importCap_ = 0, importLen_ = 0;

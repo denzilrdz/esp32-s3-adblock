@@ -112,25 +112,30 @@ FormatError validateFile(hal::IFileSystem& fs, const char* path, const Limits& l
   auto f = fs.open(path, hal::FileMode::kRead);
   if (!f) return FormatError::kIoError;
   uint8_t head[kHeaderSize];
-  if (f->read(head, kHeaderSize) != kHeaderSize) return FormatError::kTooShort;
+  const size_t size = f->size();
+  if (size < kHeaderSize) return FormatError::kTooShort;
+  if (f->read(head, kHeaderSize) != kHeaderSize) return FormatError::kIoError;
   Header h;
   FormatError e = parseHeader(head, kHeaderSize, h);
   if (e != FormatError::kNone) return e;
   if ((e = checkLimits(h, limits)) != FormatError::kNone) return e;
-  if (f->size() != fileSizeFor(h.count)) return FormatError::kSizeMismatch;
+  if (size != fileSizeFor(h.count)) return FormatError::kSizeMismatch;
 
   // Pass 1: CRC over the payload.
   uint32_t crc = 0;
   uint8_t chunk[512];
   size_t n;
   size_t sinceTick = 0;
+  size_t received = kHeaderSize;
   while ((n = f->read(chunk, sizeof(chunk))) > 0) {
+    received += n;
     crc = util::crc32Update(crc, chunk, n);
     if (tick && (sinceTick += n) >= 65536) {
       tick();
       sinceTick = 0;
     }
   }
+  if (received != size) return FormatError::kIoError;
   if (crc != h.crc) return FormatError::kBadCrc;
 
   // Pass 2: walk the bucket table and the suffixes side by side.
@@ -141,11 +146,13 @@ FormatError validateFile(hal::IFileSystem& fs, const char* path, const Limits& l
     return FormatError::kIoError;
   U32Reader br(*buckets), sr(*suffixes);
   uint32_t start = 0;
-  if (!br.next(start) || start != 0) return FormatError::kBadBuckets;
+  if (!br.next(start)) return FormatError::kIoError;
+  if (start != 0) return FormatError::kBadBuckets;
   for (uint32_t b = 0; b < kBucketCount; b++) {
     if (tick && (b & 0x0FFF) == 0) tick();
     uint32_t end;
-    if (!br.next(end) || end < start || end > h.count) return FormatError::kBadBuckets;
+    if (!br.next(end)) return FormatError::kIoError;
+    if (end < start || end > h.count) return FormatError::kBadBuckets;
     bool first = true;
     uint32_t prev = 0;
     for (uint32_t i = start; i < end; i++) {

@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Reclaim stale blocklist swap files before downloads and manual uploads, recovering a
+  valid backup without rebooting and keeping uploads and downloads mutually exclusive (#34).
 - Synchronise blocklist publication and scheduling across tasks, preserve update requests
   made during a download, and avoid blocking maintenance behind an upload.
 - Keep the previous blocklist file until installation succeeds, scope HTTP validators

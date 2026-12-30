@@ -793,40 +793,64 @@ void Dashboard::handleBlocklistSettings() {
   sendText(200, "saved");
 }
 
+void Dashboard::handleClient() {
+  ctx_.server->handleClient();
+  // The entire multipart upload runs inside handleClient(). Also release the lock
+  // if parsing terminates without an END or ABORTED callback.
+  finishListUpload();
+  uploadAuthorized_ = false;
+}
+
+void Dashboard::finishListUpload() {
+  if (!listUploadLocked_) return;
+  if (listUploadFile_) listUploadFile_.close();
+  LittleFS.remove(kUploadTmp);
+  ctx_.blocklist->endUpload();
+  listUploadLocked_ = false;
+}
+
 // Uploads: the auth check runs once at UPLOAD_FILE_START (before any data is written).
 void Dashboard::handleListUpload() {
   HTTPUpload& u = ctx_.server->upload();
-  static File file;
   switch (u.status) {
     case UPLOAD_FILE_START: {
+      finishListUpload();
       const Check c = check(Access::kAuth);
       uploadAuthorized_ = c.ok;
       uploadResult_ = c.ok ? "upload incomplete" : c.message;
-      if (c.ok)
-        file = LittleFS.open(kUploadTmp, "w");
-      else
+      if (!c.ok) {
         rejectUpload(c);
+        break;
+      }
+      if (!ctx_.blocklist->beginUpload()) {
+        uploadAuthorized_ = false;
+        rejectUpload({false, 409, "blocklist update in progress; try again"});
+        break;
+      }
+      listUploadLocked_ = true;
+      listUploadFile_ = LittleFS.open(kUploadTmp, "w");
+      if (!listUploadFile_) uploadResult_ = "cannot write temp file";
       break;
     }
     case UPLOAD_FILE_WRITE:
-      if (uploadAuthorized_) uploadProgress();  // the whole upload runs inside one handleClient() call
-      if (uploadAuthorized_ && file && file.write(u.buf, u.currentSize) != u.currentSize) {
-        file.close();
+      if (!uploadAuthorized_ || !listUploadLocked_) break;
+      uploadProgress();
+      if (listUploadFile_ && listUploadFile_.write(u.buf, u.currentSize) != u.currentSize) {
+        listUploadFile_.close();
         uploadResult_ = "not enough flash";
       }
       break;
     case UPLOAD_FILE_END:
-      if (!uploadAuthorized_) break;
-      if (file) {
-        file.close();
+      if (!uploadAuthorized_ || !listUploadLocked_) break;
+      if (listUploadFile_) {
+        listUploadFile_.close();
         const update::UpdateReport r = ctx_.blocklist->installUpload(kUploadTmp);
         uploadResult_ = String(update::updateStatusName(r.status)) + ": " + r.detail;
       }
-      LittleFS.remove(kUploadTmp);
+      finishListUpload();
       break;
     case UPLOAD_FILE_ABORTED:
-      if (file) file.close();
-      LittleFS.remove(kUploadTmp);
+      finishListUpload();
       uploadResult_ = "upload aborted";
       break;
   }
@@ -843,6 +867,7 @@ void Dashboard::rejectUpload(const Check& c) {
       c.code,
       c.code == 429   ? "Too Many Requests"
       : c.code == 401 ? "Unauthorized"
+      : c.code == 409 ? "Conflict"
                       : "Forbidden",
       static_cast<unsigned>(strlen(c.message)), c.message);
   client.stop();  // the library's next read returns 0: the upload is aborted

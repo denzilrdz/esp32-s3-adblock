@@ -21,15 +21,16 @@ class MemFileSystem final : public hal::IFileSystem {
       if (failReadPath == path) return nullptr;
       auto it = files_.find(path);
       if (it == files_.end()) return nullptr;
-      return std::make_unique<File>(*this, it->second, false);
+      return std::make_unique<File>(*this, it->second, false,
+                                    shortReadPath == path ? shortReadAfter : it->second.size());
     }
     if (failOpenWrite) return nullptr;
     Bytes& b = files_[path];
     b.clear();
-    return std::make_unique<File>(*this, b, true);
+    return std::make_unique<File>(*this, b, true, 0);
   }
   bool exists(const char* path) const override { return files_.count(path) > 0; }
-  bool remove(const char* path) override { return files_.erase(path) > 0; }
+  bool remove(const char* path) override { return failRemovePath != path && files_.erase(path) > 0; }
   bool rename(const char* from, const char* to) override {
     if (failRename) return false;
     auto it = files_.find(from);
@@ -51,16 +52,19 @@ class MemFileSystem final : public hal::IFileSystem {
     return it == files_.end() ? nullptr : &it->second;
   }
 
-  std::string failReadPath;
+  std::string failReadPath, shortReadPath, failRemovePath;
+  size_t shortReadAfter = 0;
   bool failOpenWrite = false;
   bool failRename = false;
 
  private:
   class File final : public hal::IFile {
    public:
-    File(MemFileSystem& fs, Bytes& data, bool writable) : fs_(fs), data_(data), writable_(writable) {}
+    File(MemFileSystem& fs, Bytes& data, bool writable, size_t readLimit)
+        : fs_(fs), data_(data), writable_(writable), readLimit_(readLimit) {}
     size_t read(uint8_t* buf, size_t len) override {
       size_t n = std::min(len, data_.size() - std::min(pos_, data_.size()));
+      n = std::min(n, readLimit_ - std::min(pos_, readLimit_));
       if (n) memcpy(buf, data_.data() + pos_, n);
       pos_ += n;
       return n;
@@ -84,6 +88,7 @@ class MemFileSystem final : public hal::IFileSystem {
     MemFileSystem& fs_;
     Bytes& data_;
     bool writable_;
+    size_t readLimit_;
     size_t pos_ = 0;
   };
 

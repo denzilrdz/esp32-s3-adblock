@@ -93,6 +93,9 @@ class BlocklistUpdater {
 
   // Scheduled/remote update from `url` (HTTPS).
   UpdateReport update(const char* url);
+  // Reclaim stale swap files before writing a download or upload. Caller holds the
+  // update lock. False means live cannot be trusted for unchanged-response shortcuts.
+  bool reclaimTransferSpace();
   // Validates and installs a file already on flash (dashboard upload).
   UpdateReport installFile(const char* path);
 

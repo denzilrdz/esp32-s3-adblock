@@ -534,7 +534,10 @@ stateDiagram-v2
   not swapped.
 - **Flash space:** the temp file and the live file coexist. With about 7.9 MB of
   LittleFS, each may be up to about 3.9 MB (≈ 900k names). The updater checks free
-  space before downloading.
+  space before downloading. Downloads and dashboard uploads share the update lock
+  for the whole transfer. Before writing, a valid live file permits removal of a
+  stale backup; an invalid live file with a valid backup is replaced by the backup.
+  Read errors do not establish corruption, and failed recovery preserves the backup.
 - **The swap (double buffering + atomic pointer):**
   1. Validate `/blocklist.tmp`.
   2. Rename the live file to `/blocklist.old`, then `/blocklist.tmp` → live.
