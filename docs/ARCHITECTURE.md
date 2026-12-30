@@ -460,10 +460,12 @@ the wall clock: `tick()` (maintenance task, every 2 s) works out beforehand when
 and whether the day ends with it, so an hour changes on time while that task is busy.
 
 Most other holders take the lock for one entry at a time (the hours and devices of the answer,
-the file, overwriting erased names). Two do more in one go: `snapshot()` copies the ten names
+the file, overwriting erased names). Three do more in one go: `snapshot()` copies the ten names
 shown (up to 2.5 KB, usually a few hundred bytes), or one that rises meanwhile would be there
 twice, and `restartLists()` clears the lists' indexes (2.2 KB) at midnight, inside a query, or
-when they are cleared or the level changes. A DNS task waits for that.
+when they are cleared or the level changes. `addressChanged()`, in a DNS task when a device has
+another address (§5.9), looks through up to 96 addresses and the 4 askers of each of the 256 names.
+A DNS task waits for that.
 
 Cost of `record()`, measured on the board on 31 Dec 2026 with the CPU's cycle counter (240 MHz,
 two windows of 30 s, 6,900 lookups, none lost). From the call to the return: with the uptime,
@@ -783,10 +785,13 @@ one. Nothing a device does removes an entry.
   Then a name or ban is for the address it was made for, as in v0.10.0, whatever device is there: a
   stranger who gets that address is blocked as long as the ban stands. A device that only changes its
   address, also a few times and back, stays one device. `mac=` is refused for a shared MAC (400), and
-  `key` is `ip` in `/api/stats`. Sharing is never noticed, and the ban goes to whoever asks, if
-  no device behind the MAC comes back within 10 minutes (ten that each ask every 15 to 45 minutes). A
+  `key` is `ip` in `/api/stats`. Sharing isn't noticed, and the ban goes to whoever asks, while
+  no device behind the MAC comes back within 10 minutes: for days, or for good, with ten that each
+  ask every 15 to 45 minutes. A
   device that asks less than about twice a day stays blocked while the banned one is active: its
-  round trips are more than 24 h apart.
+  round trips are more than 24 h apart. The way out, both devices used in turn within 10 minutes,
+  lasts until `shared` ends: after a day in which only the banned one asked, the other can be blocked
+  again.
 
 - **`shared` ends** after 24 h in which only one address was used, if every ban on that MAC was made
   for that address (every name, if there is no ban). Else the device still there would inherit the
@@ -1414,7 +1419,7 @@ metadata only and never imported):
   unsigned integers only, strings longer than their field are errors (never
   truncated), `\u0000` and lone surrogates rejected, values decoded before validation.
 - **Apply order:** settings are saved to NVS first; if that fails nothing else changes.
-  Then blocklist URL/time, rules, bans, device names, rewrites. A rule list, the bans or the rewrites that can't be saved stay
+  Then blocklist URL/time, rules, bans, device names, rewrites. A rule list, the bans, the device names or the rewrites that can't be saved stay
   as they were and the reply names them (`not saved: … (3 allow rules); imported …`; 507 if
   nothing at all was imported, else 200). An upstream change restarts the device.
 
@@ -1491,8 +1496,8 @@ drops it as well.
 `portal::needsPress()`). The board still holds the owner's rules and names, and whoever finishes
 the setup is its admin; somebody nearby can fill in the pages, but not press the button. Not at a
 first start, when there is nothing to protect, and not after "Forget Wi-Fi", which keeps the password.
-Installing over USB without "Erase device" also removes the password but keeps rules, bans and
-rewrites, and that setup needs no press: it takes a cable, and the installer offers to erase.
+Installing over USB without "Erase device" also removes the password but keeps rules, bans, device
+names and rewrites, and that setup needs no press: it takes a cable, and the installer offers to erase.
 
 - The checked details wait in RAM, for 2 minutes. Nothing is written before the press. The page
   shows the Wi-Fi name and asks the board again every 3 s (`/wait`, a refresh without a script).
