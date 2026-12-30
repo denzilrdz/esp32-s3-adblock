@@ -46,7 +46,7 @@ network as hostile.
 - [ ] The page's CSP (`pageCsp()` in `dashboard.cpp`) keeps `connect-src` to
       `'self'` plus the update origin only; a new external fetch needs its origin
       added there deliberately, never `*`.
-- [ ] All values rendered into HTML are escaped (`htmlEscape`); JSON strings are
+- [ ] All values rendered into HTML are escaped (setup pages: `portal::Html::text()`); JSON strings are
       escaped (`jsonEscape`); no `innerHTML` with server data in `page.h`, use
       `textContent`. `tools/test_web_pages.py` checks the pages (skill `web-ui`).
 - [ ] Inputs are validated (domain syntax, IPs, numeric ranges), with the **same**

@@ -1,6 +1,6 @@
 ---
 name: web-ui
-description: Design system and rules for every web page of the project - the dashboard (src/web/page.h), the Wi-Fi setup portal (src/web/portal.cpp) and the GitHub Pages installer (installer/). Use before changing any of their HTML/CSS/JS, adding a chart, card, banner or setting, or styling a new page.
+description: Design system and rules for every web page of the project - the dashboard (src/web/page.h), the Wi-Fi setup portal (lib/core/portal/pages.cpp) and the GitHub Pages installer (installer/). Use before changing any of their HTML/CSS/JS, adding a chart, card, banner or setting, or styling a new page.
 ---
 
 # Web UI
@@ -12,7 +12,7 @@ the CSPs forbid them, the setup portal has no internet, and the dashboard lives 
 | Page         | File                    | Constraints                                                                                                                                                                                                                                                                               |
 | ------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Dashboard    | `src/web/page.h`        | CSP `default-src 'self'` + update-site origin, inline script/style allowed. Served gzipped: ≤ 40 KB compressed, ≤ 160 KB raw (tests). Login screen until `/api/stats` answers (session cookie); polls every 10 s while visible, 60 s while hidden (live stats).                           |
-| Setup portal | `src/web/portal.cpp`    | Opened by phones' captive mini-browsers (iOS CNA: little JS): **must work without JS**. Built with `String` (not the DNS hot path).                                                                                                                                                       |
+| Setup portal | `lib/core/portal/`      | Opened by phones' captive mini-browsers (iOS CNA: little JS): **must work without JS**. Written in pieces through `portal::Html`; every name through `text()`.                                                                                                                            |
 | Installer    | `installer/index.html`  | CSP `script-src 'self'`: **no inline script**. `__VERSION__` is stamped by release.yml. esp-web-tools vendored and hash-checked. `404.html`.                                                                                                                                              |
 | Demo         | `installer/demo/api.js` | The dashboard on Pages at `/demo/`, built by `tools/build_demo.py` from page.h (script moved to `app.js`, CSP `script-src 'self'`). `api.js` loads first and answers `/api/*` in the browser with simulated traffic: **a new dashboard endpoint or field needs a matching answer there**. |
 
@@ -42,6 +42,23 @@ script on Pages, and that the dashboard script parses (`node --check`).
   on technical inputs.
 - **No new board features for UI.** Derive from existing endpoints. History for charts
   is kept in the browser (`sessionStorage`), never on the device.
+
+## Setup portal
+
+Built from the approved dark design, ahead of the dashboard: Ocean colours only, dark first,
+light with the phone, system font, its own style sheet in `pages.cpp`. The tokens below are
+the older dashboard's and don't apply to it.
+
+- Blue panel (`panel()`: three arcs, 0 to 3 full = progress, 0 = something is wrong), then
+  cards `.c`, notes `.nt` (red outline + icon; `.i` for information), rows `.nw`, buttons
+  `.bt` / `.b2`, fields `.t` with a label above and a line `.h` below.
+- Name: "S3 AdBlock"; in sentences "the blocker". A "device" is a phone or TV.
+- CSS that phones from about 2017 understand: no `:has()`, `color-mix()`, nesting, `gap`.
+- A control that needs a script starts `hidden` and the script shows it.
+- Never claim more than the board knows ("probably the wrong password", ARCHITECTURE.md §9.1).
+- About 10 KB with 10 networks. `test_portal` checks size, words and hostile names. To look at
+  it: a small host program that calls `portal::Flow` and `render()`, in Chrome at 390 and
+  320 px, dark and light, and with scripts off.
 
 ## Tokens
 
@@ -120,7 +137,7 @@ verify new strings against nayarsystems/posix_tz_db `zones.csv`.
 ## Security (also security-checklist)
 
 - Server data → `textContent`/`value`/attributes only. In C++ (portal) every scanned
-  SSID goes through `htmlEscape`. Quote attribute values that may end in `/`:
+  SSID goes through `portal::Html::text()`. Quote attribute values that may end in `/`:
   `fill=currentColor/>` parses as the colour `currentColor/` (use ` />`).
 - Every change is a POST through `api()` (adds `X-Requested-With: adblock`). `api()`
   treats **any 401 as "session ended"** and logs the page out: a route that rejects a

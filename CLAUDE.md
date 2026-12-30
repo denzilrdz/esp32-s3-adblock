@@ -55,7 +55,8 @@ port troubleshooting: skill `build-flash`.
 
 ```
 lib/core/      portable C++17 logic, NO Arduino/IDF headers (tested natively)
-  dns/ blocklist/ rules/ cache/ upstream/ sched/ update/ config/ auth/ clients/ diag/ hal/ util/
+  dns/ blocklist/ rules/ cache/ upstream/ sched/ update/ config/ auth/ clients/ diag/ portal/
+  hal/ util/     (portal/ = the Wi-Fi setup pages, ARCHITECTURE.md §9.1)
 src/           ESP32-only: main.cpp (composition root), platform/ (HAL impls: TLS,
                transports, LittleFS, NVS, HTTP), tasks/ (DNS service tasks),
                app/ (blocklist manager, client table, DNS rewrites, DNS policy),
@@ -223,6 +224,8 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
 - **Dashboard login:** every `/api` route needs the session cookie from `POST /api/login`
   or Basic Auth (`curl -u admin:<password>`); only `/` is public. Never send
   `WWW-Authenticate` (the browser pop-up would cover the page's login form).
+- **No namespace `setup`:** Arduino.h declares `void setup()`, so code that includes it can't use
+  one (the setup pages are `portal::`).
 - **Restarts:** call `platform::restart("why")` (`src/platform/restart_info.h`), never
   `ESP.restart()`: the reason is kept in RTC memory and shown under _Device → Health_.
   Planned ones go through `saveAndRestart()` (dashboard.cpp, main.cpp), which first saves the

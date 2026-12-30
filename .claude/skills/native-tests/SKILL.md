@@ -60,6 +60,8 @@ test/
   test_soak/test_main.cpp        DNS pipeline soak under ASan (-DSOAK_SCALE=10 for long)
   test_netsim/test_main.cpp      90 days of bad internet: scheduler + updater + watchdog
   test_local_zones/test_main.cpp localhost, canaries, private zones, resolver.arpa
+  test_portal/test_main.cpp      Wi-Fi setup pages: hostile names, form checks, token, reasons,
+                                 "Search again" limits, page sizes
   test_util/test_main.cpp        CRC-32, civil time, SHA-256/HMAC/PBKDF2 vectors, paced
                                  send (pieces and partial sends under one deadline),
                                  rests between flash writes,

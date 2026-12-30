@@ -139,13 +139,15 @@ Needs [PlatformIO](https://platformio.org/) (CLI or the VS Code extension) and P
 2. A setup page opens. **No page after a few seconds?** Stay on this Wi-Fi, even if your
    phone says it has no internet, and open **`http://192.168.4.1`** in the browser.
 3. Tap your home network and enter its password. Only 2.4 GHz networks work; for a hidden
-   one, choose _Other network_. Then **choose a dashboard password** (10 or more
-   characters). The blocker restarts and joins your Wi-Fi.
+   one, choose _Other network_, and if yours is missing, _Search again_.
+4. **Choose a password for the blocker** (10 or more characters, not your Wi-Fi password). The
+   blocker restarts and joins your Wi-Fi.
 
 The setup network has no password, so somebody nearby could listen in while you type. Do
 the setup at home. The network closes when the blocker restarts to join your Wi-Fi. If it
 couldn't join, for example because of a typing mistake, the setup network comes back after
-about 30 seconds and you can try again.
+about a minute. Join it again: the page says what went wrong, as far as the blocker can tell,
+and you can try again.
 
 ### 3. Log in to the dashboard
 
