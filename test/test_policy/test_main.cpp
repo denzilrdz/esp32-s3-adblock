@@ -20,6 +20,10 @@ class FakeSources final : public dns::IPolicySources {
     calls.push_back("banned");
     return isBanned;
   }
+  dns::FamilyStep family(const dns::Query&, uint32_t, dns::RewriteAnswer&) override {
+    calls.push_back("family");
+    return step;
+  }
   bool rewrite(const dns::Query&, dns::RewriteAnswer&) override {
     calls.push_back("rewrite");
     return hasRewrite;
@@ -35,6 +39,7 @@ class FakeSources final : public dns::IPolicySources {
   void record(uint32_t, bool blocked) override { recorded.push_back(blocked); }
 
   bool isBanned = false, hasRewrite = false, paused = false, isListed = false;
+  dns::FamilyStep step = dns::FamilyStep::kNone;
   std::vector<std::string> calls;
   std::vector<bool> recorded;
 };
@@ -88,6 +93,31 @@ static void test_rewrite_beats_the_lists_and_applies_while_paused() {
   src.paused = true;
   TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kRewrite), static_cast<int>(decide(kLan)));
   for (const std::string& c : src.calls) TEST_ASSERT_TRUE(c != "listed");
+}
+
+static void test_the_profile_comes_after_a_ban_and_before_the_rest() {
+  const auto expect = [](dns::FamilyStep step, PolicyAction action, bool blocked) {
+    src.step = step;
+    src.recorded.clear();
+    src.calls.clear();
+    TEST_ASSERT_EQUAL(static_cast<int>(action), static_cast<int>(decide(kLan)));
+    TEST_ASSERT_EQUAL(1, src.recorded.size());
+    TEST_ASSERT_EQUAL(blocked, src.recorded[0]);
+  };
+  src.hasRewrite = true;
+  src.paused = true;  // the pause of ad blocking doesn't open a bedtime
+  expect(dns::FamilyStep::kPaused, PolicyAction::kPause, true);
+  expect(dns::FamilyStep::kBlocked, PolicyAction::kBlock, true);
+  expect(dns::FamilyStep::kRewrite, PolicyAction::kRewrite, false);
+  TEST_ASSERT_EQUAL(2, src.calls.size());  // not the rewrites for everyone
+  expect(dns::FamilyStep::kAllowed, PolicyAction::kRewrite, false);
+  src.hasRewrite = src.paused = false;
+  src.isListed = true;
+  expect(dns::FamilyStep::kAllowed, PolicyAction::kForward, false);
+  expect(dns::FamilyStep::kNone, PolicyAction::kBlock, true);
+  src.isBanned = true;
+  src.step = dns::FamilyStep::kAllowed;
+  TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kBan), static_cast<int>(decide(kLan)));
 }
 
 static void test_pause_lets_listed_names_through() {
@@ -191,6 +221,7 @@ int main(int, char**) {
   RUN_TEST(test_unlisted_name_is_forwarded);
   RUN_TEST(test_ban_beats_everything);
   RUN_TEST(test_rewrite_beats_the_lists_and_applies_while_paused);
+  RUN_TEST(test_the_profile_comes_after_a_ban_and_before_the_rest);
   RUN_TEST(test_pause_lets_listed_names_through);
   RUN_TEST(test_the_devices_own_lookups_skip_everything);
   RUN_TEST(test_private_names_are_answered_locally);

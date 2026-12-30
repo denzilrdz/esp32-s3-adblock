@@ -1,0 +1,366 @@
+// Services, safe search, and what a profile says about a name.
+
+#include <unity.h>
+
+#include <cstring>
+#include <set>
+#include <string>
+
+#include "fakes/heap_memory.h"
+#include "family/services.h"
+#include "family_tests.h"
+
+using dns::FamilyStep;
+using family::Closed;
+using family::Layer;
+using family::Profile;
+using family::ProfileTable;
+using family::Service;
+using family::Status;
+using family::YoutubeMode;
+
+namespace {
+
+FamilyStep ask(const Profile& p, const char* name, family::Trace* t = nullptr,
+               Closed::By closed = Closed::By::kNothing, dns::RewriteAnswer* out = nullptr) {
+  dns::RewriteAnswer rw;
+  return family::judge(p, closed, name, strlen(name), out ? *out : rw, t);
+}
+bool blocked(const Profile& p, const char* name) {
+  return ask(p, name) == FamilyStep::kBlocked;
+}
+Status rule(Profile& p, bool allow, const std::string& name) {
+  return p.addRule(allow, name.data(), name.size());
+}
+
+void test_services_have_ids_and_names() {
+  std::set<std::string> ids;
+  for (size_t i = 0; i < family::kServiceCount; i++) {
+    const std::string id = family::serviceId(i);
+    TEST_ASSERT_TRUE(!id.empty() && id.size() <= family::kMaxServiceId && *family::serviceName(i));
+    TEST_ASSERT_EQUAL(i, family::serviceById(id.data(), id.size()));
+    ids.insert(id);
+  }
+  TEST_ASSERT_EQUAL(family::kServiceCount, ids.size());
+  TEST_ASSERT_EQUAL(-1, family::serviceById("youtub", 6));
+  TEST_ASSERT_GREATER_THAN(150, family::serviceNames());
+}
+
+void test_youtube_leaves_the_rest_of_google_alone() {
+  Profile p = profile("Kids");
+  p.services = bit(Service::kYoutube);
+  for (const char* n :
+       {"youtube.com", "www.youtube.com", "youtu.be", "i.ytimg.com", "youtubei.googleapis.com",
+        "rr1---sn-4g5e6nsz.googlevideo.com", "yt3.ggpht.com", "music.youtube.com"})
+    TEST_ASSERT_TRUE_MESSAGE(blocked(p, n), n);
+  for (const char* n :
+       {"accounts.youtube.com", "accounts.google.com", "mail.google.com", "maps.googleapis.com",
+        "play.googleapis.com", "lh3.ggpht.com", "lh3.googleusercontent.com", "www.google.com",
+        "googleapis.com", "notyoutube.com", "youtube.com.example.org"})
+    TEST_ASSERT_FALSE_MESSAGE(blocked(p, n), n);
+}
+
+void test_names_of_two_services_need_both() {
+  Profile p = profile("Kids");
+  p.services = bit(Service::kInstagram);
+  TEST_ASSERT_TRUE(blocked(p, "www.instagram.com"));
+  TEST_ASSERT_FALSE(blocked(p, "scontent.xx.fbcdn.net"));
+  TEST_ASSERT_FALSE(blocked(p, "www.facebook.com"));
+  p.services |= bit(Service::kFacebook);
+  family::Trace t;
+  const char* name = "scontent.xx.fbcdn.net";
+  ASSERT_SAME(FamilyStep::kBlocked, ask(p, name, &t));
+  ASSERT_SAME(Layer::kService, t.layer);
+  TEST_ASSERT_EQUAL_STRING("fbcdn.net", name + t.offset);
+  TEST_ASSERT_EQUAL_HEX32(bit(Service::kFacebook) | bit(Service::kInstagram), t.services);
+}
+
+void test_every_service_blocks_itself_only() {
+  const struct {
+    Service s;
+    const char* name;
+  } sites[] = {{Service::kTiktok, "www.tiktok.com"},
+               {Service::kWhatsapp, "g.whatsapp.net"},
+               {Service::kSnapchat, "app.snapchat.com"},
+               {Service::kX, "x.com"},
+               {Service::kReddit, "www.reddit.com"},
+               {Service::kDiscord, "gateway.discord.gg"},
+               {Service::kTwitch, "gql.twitch.tv"},
+               {Service::kNetflix, "www.netflix.com"},
+               {Service::kDisney, "www.disneyplus.com"},
+               {Service::kPrimeVideo, "www.primevideo.com"},
+               {Service::kSpotify, "open.spotify.com"},
+               {Service::kRoblox, "www.roblox.com"},
+               {Service::kMinecraft, "www.minecraft.net"},
+               {Service::kEpic, "www.fortnite.com"},
+               {Service::kSteam, "store.steampowered.com"},
+               {Service::kPlaystation, "store.playstation.com"},
+               {Service::kXbox, "title.mgt.xboxlive.com"},
+               {Service::kTelegram, "web.telegram.org"},
+               {Service::kAi, "chatgpt.com"},
+               {Service::kYoutube, "m.youtube.com"},
+               {Service::kFacebook, "m.facebook.com"},
+               {Service::kInstagram, "i.instagram.com"}};
+  TEST_ASSERT_EQUAL(family::kServiceCount, sizeof(sites) / sizeof(sites[0]));
+  for (const auto& s : sites) {
+    Profile p = profile("Kids");
+    p.services = bit(s.s);
+    TEST_ASSERT_TRUE_MESSAGE(blocked(p, s.name), s.name);
+    p.services = family::kAllServices & ~bit(s.s);
+    TEST_ASSERT_FALSE_MESSAGE(blocked(p, s.name), s.name);
+  }
+}
+
+std::string target(const char* name, bool search, YoutubeMode y) {
+  const char* t = family::safeSearchTarget(name, strlen(name), search, y);
+  return t ? t : "";
+}
+
+void test_safe_search_targets() {
+  const auto search = [](const char* n) { return target(n, true, YoutubeMode::kAny); };
+  for (const char* n : {"www.google.com", "www.google.de", "www.google.co.uk", "www.google.com.au",
+                        "www.google.ad", "www.google.ws"})
+    TEST_ASSERT_EQUAL_STRING("forcesafesearch.google.com", search(n).c_str());
+  TEST_ASSERT_EQUAL_STRING("strict.bing.com", search("www.bing.com").c_str());
+  TEST_ASSERT_EQUAL_STRING("safe.duckduckgo.com", search("duckduckgo.com").c_str());
+  TEST_ASSERT_EQUAL_STRING("safesearch.pixabay.com", search("pixabay.com").c_str());
+  for (const char* n :
+       {"mail.google.com", "www.google.com.evil.org", "www.google.", "www.google.xx",
+        "forcesafesearch.google.com", "strict.bing.com", "safe.duckduckgo.com", "www.youtube.com"})
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("", search(n).c_str(), n);
+  for (const char* n : {"www.youtube.com", "m.youtube.com", "youtubei.googleapis.com",
+                        "youtube.googleapis.com", "www.youtube-nocookie.com"}) {
+    TEST_ASSERT_EQUAL_STRING("restrict.youtube.com", target(n, false, YoutubeMode::kStrict).c_str());
+    TEST_ASSERT_EQUAL_STRING("restrictmoderate.youtube.com", target(n, true, YoutubeMode::kModerate).c_str());
+  }
+  TEST_ASSERT_EQUAL_STRING("", target("www.google.com", false, YoutubeMode::kStrict).c_str());
+}
+
+void test_safe_search_answers_with_an_alias() {
+  Profile p = profile("Kids");
+  p.safeSearch = true;
+  for (const uint16_t type : {uint16_t{1}, uint16_t{28}, uint16_t{65}}) {  // A, AAAA, HTTPS
+    dns::RewriteAnswer rw;
+    rw.hasV4 = true;  // left from the query before
+    ASSERT_SAME(FamilyStep::kRewrite, ask(p, "www.google.de", nullptr, Closed::By::kNothing, &rw));
+    TEST_ASSERT_TRUE(rw.forwards());
+    TEST_ASSERT_FALSE(rw.hasV4);
+    dns::Query q, out;
+    TEST_ASSERT_TRUE(dns::makeSelfQuery("www.google.de", type, q));
+    TEST_ASSERT_TRUE(dns::rewriteTargetQuery(q, rw, out));
+    TEST_ASSERT_EQUAL_STRING("forcesafesearch.google.com", out.qname);
+    TEST_ASSERT_EQUAL(type, out.qtype);
+  }
+}
+
+void test_order_inside_a_profile() {
+  Profile p = profile("Kids");
+  p.services = bit(Service::kYoutube);
+  p.youtube = YoutubeMode::kStrict;
+  ASSERT_SAME(Status::kOk, rule(p, false, "*.Example.com."));
+  ASSERT_SAME(Status::kOk, rule(p, true, "school.example.com"));
+  family::Trace t;
+  ASSERT_SAME(FamilyStep::kBlocked, ask(p, "a.example.com", &t));
+  ASSERT_SAME(Layer::kBlock, t.layer);
+  ASSERT_SAME(FamilyStep::kAllowed, ask(p, "x.school.example.com", &t));
+  ASSERT_SAME(Layer::kAllow, t.layer);
+  TEST_ASSERT_EQUAL(2, t.offset);
+  ASSERT_SAME(FamilyStep::kNone, ask(p, "example.org"));
+  // An allowed service still has its restricted mode.
+  ASSERT_SAME(Status::kOk, rule(p, true, "youtube.com"));
+  ASSERT_SAME(FamilyStep::kRewrite, ask(p, "www.youtube.com"));
+  ASSERT_SAME(FamilyStep::kAllowed, ask(p, "music.youtube.com"));
+  ASSERT_SAME(FamilyStep::kBlocked, ask(p, "i.ytimg.com"));
+  // Nothing opens a bedtime or a pause, but the names a device needs to see the network.
+  for (const Closed::By by : {Closed::By::kBedtime, Closed::By::kPause}) {
+    for (const char* n : {"school.example.com", "www.google.com", "x.captive.apple.com", "evilpool.ntp.org"})
+      ASSERT_SAME(FamilyStep::kPaused, ask(p, n, nullptr, by));
+    ASSERT_SAME(FamilyStep::kNone, ask(p, "captive.apple.com", nullptr, by));
+    ASSERT_SAME(FamilyStep::kNone, ask(p, "2.pool.ntp.org", nullptr, by));
+  }
+}
+
+void test_leaving_out_what_decided() {
+  Profile p = profile("Kids");
+  p.services = bit(Service::kReddit);
+  rule(p, false, "reddit.com");
+  rule(p, true, "old.reddit.com");
+  family::Trace t;
+  ASSERT_SAME(FamilyStep::kAllowed, ask(p, "old.reddit.com", &t));
+  t.skipAllow = t.offset;
+  ASSERT_SAME(FamilyStep::kBlocked, ask(p, "old.reddit.com", &t));
+  ASSERT_SAME(Layer::kBlock, t.layer);
+  t.skipBlock = t.offset;
+  ASSERT_SAME(FamilyStep::kBlocked, ask(p, "old.reddit.com", &t));
+  ASSERT_SAME(Layer::kService, t.layer);
+  t.skipServices = true;
+  ASSERT_SAME(FamilyStep::kNone, ask(p, "old.reddit.com", &t));
+}
+
+void test_limits_of_a_profile() {
+  Profile p = profile("Kids");
+  ASSERT_SAME(Status::kBadRule, rule(p, true, "nodots"));
+  ASSERT_SAME(Status::kOk, rule(p, true, "a.com"));
+  ASSERT_SAME(Status::kOk, rule(p, true, "A.com"));
+  TEST_ASSERT_EQUAL(1, p.rules());
+  ASSERT_SAME(Status::kRuleInBothLists, rule(p, false, "a.com"));
+  const auto name = [](int i) { return "d" + std::to_string(i) + ".com"; };
+  for (int i = 1; i < 64; i++) ASSERT_SAME(Status::kOk, rule(p, i % 2, name(i)));
+  ASSERT_SAME(Status::kTooManyRules, rule(p, true, "one-more.com"));
+  for (int i = 1; i < 64; i++)
+    ASSERT_SAME(i % 2 ? FamilyStep::kAllowed : FamilyStep::kBlocked, ask(p, name(i).c_str()));
+  Profile longRules = profile("Long");
+  const std::string label = "." + std::string(60, 'x');
+  int added = 0;
+  while (added < 64 &&
+         rule(longRules, false, std::to_string(added) + label + label + label + ".com") == Status::kOk)
+    added++;
+  TEST_ASSERT_TRUE(added > 15 && added < 64);
+
+  for (int i = 0; i < 8; i++) ASSERT_SAME(Status::kOk, p.addBedtime({1, 0, 60}));
+  ASSERT_SAME(Status::kTooManyBedtimes, p.addBedtime({1, 0, 60}));
+  ASSERT_SAME(Status::kBadBedtime, longRules.addBedtime({0, 0, 60}));
+  ASSERT_SAME(Status::kNameTaken, p.setName("everyONE", 8));
+  ASSERT_SAME(Status::kBadName, p.setName("  ", 2));
+  ASSERT_SAME(Status::kBadName, p.setName("a\nb", 3));
+  TEST_ASSERT_EQUAL_STRING("Kids", p.name);
+}
+
+const uint8_t kMacA[6] = {0x02, 0, 0, 0, 0, 0x0A}, kMacB[6] = {0x02, 0, 0, 0, 0, 0x0B};
+
+void test_devices_in_both_forms() {
+  const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+  uint8_t kids, guests, none;
+  ASSERT_SAME(Status::kOk, t->put(profile("Kids"), kids));
+  ASSERT_SAME(Status::kOk, t->put(profile("Guests"), guests));
+  ASSERT_SAME(Status::kNameTaken, t->put(profile("KIDS"), none));
+  ASSERT_SAME(Status::kNotFound, t->assign(device("192.168.1.20", 7)));
+  ASSERT_SAME(Status::kBadDevice, t->assign(device("nonsense", kids)));
+  ASSERT_SAME(Status::kOk, t->assign(device("192.168.1.20", kids)));
+  TEST_ASSERT_EQUAL(kids, t->profileOf(nullptr, ipOf("192.168.1.20")));
+  TEST_ASSERT_EQUAL(kids, t->profileOf(kMacA, ipOf("192.168.1.20")));
+  // Its MAC is seen: from now on it is that device, at any address.
+  TEST_ASSERT_TRUE(t->learn(kMacA, ipOf("192.168.1.20")));
+  TEST_ASSERT_FALSE(t->learn(kMacA, ipOf("192.168.1.20")));
+  TEST_ASSERT_EQUAL(1, t->devices());
+  TEST_ASSERT_EQUAL(kids, t->profileOf(kMacA, ipOf("192.168.1.99")));
+  TEST_ASSERT_EQUAL(0, t->profileOf(kMacB, ipOf("192.168.1.20")));
+  TEST_ASSERT_EQUAL(kids, t->profileOf(nullptr, ipOf("192.168.1.20")));  // after a restart
+  // Another device gets the address, the first one moves.
+  TEST_ASSERT_TRUE(t->learn(kMacB, ipOf("192.168.1.20")));
+  TEST_ASSERT_EQUAL(0, t->profileOf(nullptr, ipOf("192.168.1.20")));
+  TEST_ASSERT_TRUE(t->learn(kMacA, ipOf("192.168.1.21")));
+  TEST_ASSERT_EQUAL(kids, t->profileOf(nullptr, ipOf("192.168.1.21")));
+  // Chosen in both forms: the MAC wins.
+  ASSERT_SAME(Status::kOk, t->assign(device("192.168.1.21", guests)));
+  TEST_ASSERT_EQUAL(guests, t->profileOf(nullptr, ipOf("192.168.1.21")));
+  TEST_ASSERT_EQUAL(kids, t->profileOf(kMacA, ipOf("192.168.1.21")));
+  TEST_ASSERT_TRUE(t->learn(kMacA, ipOf("192.168.1.21")));
+  TEST_ASSERT_EQUAL(1, t->devices());
+  // Removing the profile, or choosing "Everyone".
+  size_t back = 0;
+  ASSERT_SAME(Status::kOk, t->remove(kids, back));
+  TEST_ASSERT_EQUAL(1, back);
+  TEST_ASSERT_EQUAL(0, t->profileOf(kMacA, 0));
+  TEST_ASSERT_EQUAL_STRING("Guests", t->at(0).name);
+  t->assign(device("02:00:00:00:00:0b", guests));
+  t->assign(device("02:00:00:00:00:0b", 0));
+  TEST_ASSERT_EQUAL(0, t->devices());
+}
+
+std::string text(const ProfileTable& t) {
+  std::string out(ProfileTable::kMaxTextBytes, 0);
+  out.resize(t.serialize(&out[0], out.size()));
+  return out;
+}
+
+void test_the_file_round_trip() {
+  const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+  uint8_t id;
+  Profile p = profile("Kids");
+  p.safeSearch = true;
+  p.youtube = YoutubeMode::kModerate;
+  p.services = bit(Service::kTiktok) | bit(Service::kAi);
+  p.pausedUntil = family::kUntilEnded;
+  p.addBedtime({0x3E, 21 * 60, 7 * 60});
+  rule(p, true, "school.example.com");
+  rule(p, false, "games.example.com");
+  t->put(p, id);
+  t->put(profile("p 9 Dana’s"), id);
+  t->assign(device("02:00:00:00:00:0a", 1));
+  t->assign(device("192.168.1.20", 2));
+  const std::string saved = text(*t);
+  TEST_ASSERT_EQUAL_STRING(
+      "profiles 1\n"
+      "p 1 1 1 -1 Kids\n"
+      "s 1 tiktok\n"
+      "s 1 ai\n"
+      "b 1 62 1260 420\n"
+      "+ 1 school.example.com\n"
+      "- 1 games.example.com\n"
+      "p 2 0 0 0 p 9 Dana’s\n"
+      "d 1 02:00:00:00:00:0a -\n"
+      "d 2 - 192.168.1.20\n",
+      saved.c_str());
+  const family::ProfileTablePtr u = family::makeProfileTable(HeapMemory::get());
+  u->parse(saved.data(), saved.size());
+  TEST_ASSERT_TRUE(saved == text(*u));
+
+  const std::string odd =
+      "p 1 0 0 0 Kids\np 1 0 0 0 Twice\np 2 0 0 0 kids\np 3 0 0 0 Everyone\np 9 0 0 0 X\np 4 2 0 0 X\n"
+      "p 5 0 0 -2 X\nx\n\n+ 1 nodots\n+ 7 a.com\ns 1 nothing\nb 1 0 1 2\nb 1 1 1440 2\nd 1 - -\nd 1 zz -\n"
+      "d 0 - 10.0.0.1\n- 1 last.com";
+  const family::ProfileTablePtr v = family::makeProfileTable(HeapMemory::get());
+  v->parse(odd.data(), odd.size());
+  TEST_ASSERT_EQUAL_STRING("profiles 1\np 1 0 0 0 Kids\n- 1 last.com\n", text(*v).c_str());
+}
+
+void test_a_full_table_fits_its_file() {
+  const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+  const std::string label(57, 'x');
+  uint8_t id;
+  for (int i = 0; i < 8; i++) {
+    std::string name;
+    for (int c = 0; c < 32; c++)
+      name += "\xF0\x9F\x98" + std::string(1, static_cast<char>(c ? 0x80 : 0x80 + i));
+    Profile p = profile(name);
+    p.services = family::kAllServices;
+    p.pausedUntil = 999999999999;
+    for (int b = 0; b < 8; b++) p.addBedtime({0x7F, 1439, 1438});
+    for (int r = 0; r < 64; r++)
+      ASSERT_SAME(Status::kOk, rule(p, r % 2, std::to_string(100 + r) + label + ".x"));
+    ASSERT_SAME(Status::kOk, t->put(p, id));
+  }
+  ASSERT_SAME(Status::kTooManyProfiles, t->put(profile("Ninth"), id));
+  for (int i = 0; i < 96; i++) {
+    family::Device d = device("192.168.100.200", 1);
+    d.hasMac = true;
+    d.mac[0] = 2;
+    d.mac[5] = static_cast<uint8_t>(i);
+    ASSERT_SAME(Status::kOk, t->assign(d));
+  }
+  ASSERT_SAME(Status::kTooManyDevices, t->assign(device("10.0.0.1", 1)));
+  const family::ProfileTablePtr u = family::makeProfileTable(HeapMemory::get());
+  const std::string saved = text(*t);
+  u->parse(saved.data(), saved.size());
+  TEST_ASSERT_EQUAL(8, u->size());
+  TEST_ASSERT_EQUAL(96, u->devices());
+  TEST_ASSERT_TRUE(saved == text(*u));
+}
+
+}  // namespace
+
+void runProfileTests() {
+  RUN_TEST(test_services_have_ids_and_names);
+  RUN_TEST(test_youtube_leaves_the_rest_of_google_alone);
+  RUN_TEST(test_names_of_two_services_need_both);
+  RUN_TEST(test_every_service_blocks_itself_only);
+  RUN_TEST(test_safe_search_targets);
+  RUN_TEST(test_safe_search_answers_with_an_alias);
+  RUN_TEST(test_order_inside_a_profile);
+  RUN_TEST(test_leaving_out_what_decided);
+  RUN_TEST(test_limits_of_a_profile);
+  RUN_TEST(test_devices_in_both_forms);
+  RUN_TEST(test_the_file_round_trip);
+  RUN_TEST(test_a_full_table_fits_its_file);
+}

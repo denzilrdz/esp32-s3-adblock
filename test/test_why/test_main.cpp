@@ -16,6 +16,7 @@
 #include "clients/pause_timer.h"
 #include "diag/why.h"
 #include "fakes/heap_memory.h"
+#include "family/services.h"
 #include "rules/rewrites.h"
 #include "rules/timed_allow.h"
 
@@ -54,6 +55,8 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   dns::LocalZoneOptions zones;
   uint64_t now = kNow;
   int counted = 0;
+  family::Profile profile;  // of kPhone, once it has a name
+  family::Closed closed;
   bool rulesOff = false;  // the last start left the custom rules on flash
 
   void setList(const std::vector<std::string>& names) {
@@ -86,6 +89,10 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
     counted++;
     return bans.count(c) > 0;
   }
+  dns::FamilyStep family(const dns::Query& q, uint32_t c, dns::RewriteAnswer& rw) override {
+    return profile.id && c == kPhone ? family::judge(profile, closed.by, q.qname, q.qnameLen, rw)
+                                     : dns::FamilyStep::kNone;
+  }
   bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override {
     return rewrites->resolve(q.qname, q.qnameLen, now, out);
   }
@@ -97,6 +104,16 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
 
   // The report.
   bool whyBanned(uint32_t c) override { return bans.count(c) > 0; }
+  dns::FamilyStep whyFamily(const dns::Query& q, uint32_t c, dns::RewriteAnswer& rw,
+                            family::Explained& e) override {
+    return profile.id && c == kPhone ? family::explain(profile, closed, q.qname, q.qnameLen, rw, e)
+                                     : dns::FamilyStep::kNone;
+  }
+  void addProfile() {
+    profile.id = 3;
+    profile.setName("Kids", 4);
+  }
+  void familyRule(bool allowed, const std::string& n) { profile.addRule(allowed, n.data(), n.size()); }
   bool whyRewrite(const dns::Query& q, dns::RewriteAnswer& out, char (&rule)[diag::kWhyRuleText]) override {
     return rewrites->resolve(q.qname, q.qnameLen, now, out) &&
            rewrites->matchedBy(q.qname, q.qnameLen, now, rule, sizeof(rule));
@@ -119,6 +136,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
     if (p.local != dns::LocalAnswer::kNone) return QueryOutcome::kLocal;
     switch (p.action) {
       case dns::PolicyAction::kBan: return QueryOutcome::kBanned;
+      case dns::PolicyAction::kPause:
       case dns::PolicyAction::kBlock: return QueryOutcome::kBlocked;
       case dns::PolicyAction::kRewrite: return QueryOutcome::kRewritten;
       case dns::PolicyAction::kForward: break;
@@ -285,6 +303,74 @@ static void test_paused() {
   expect(b.why("nas.lan").now, QueryOutcome::kLocal, WhyLayer::kPrivateName, "");
 }
 
+family::Closure closure(family::Closure::By by, int64_t until, const char* text) {
+  family::Closure c;
+  c.by = by;
+  c.until = until;
+  strcpy(c.untilText, text);
+  return c;
+}
+
+static void test_the_profile_of_a_device() {
+  using By = family::Closure::By;
+  Board b;
+  b.setList({"tiktok.com"});
+  b.allow = {"tiktok.com"};
+  b.publish();
+  b.addProfile();
+  b.profile.services = bit(family::Service::kTiktok);
+  b.profile.safeSearch = true;
+  static_cast<family::Closure&>(b.closed) = closure(By::kPause, 0, "");
+  b.closed.other = closure(By::kBedtime, 1767333600, "07:00");
+  auto r = b.why("www.tiktok.com", kPhone);
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kProfilePause, "");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBedtime, "");
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"name\":\"www.tiktok.com\",\"client\":\"192.168.1.20\",\"outcome\":\"blocked\",\"by\":\"profile_"
+      "pause\","
+      "\"profileId\":3,\"profile\":\"Kids\",\"next\":{\"outcome\":\"blocked\",\"by\":\"bedtime\","
+      "\"profileId\":3,\"profile\":\"Kids\",\"until\":1767333600,\"untilText\":\"07:00\"}}",
+      json(r).c_str());
+  TEST_ASSERT_EQUAL_STRING("rule set, but Kids has no internet now (paused)", afterAllow(r).c_str());
+  b.closed = family::Closed{};
+  static_cast<family::Closure&>(b.closed) = closure(By::kBedtime, 1767333600, "07:00");
+  r = b.why("www.tiktok.com", kPhone);
+  TEST_ASSERT_EQUAL_STRING("rule set, but Kids has no internet now (bedtime until 07:00)",
+                           afterAllow(r).c_str());
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kService, "");
+  b.closed = family::Closed{};
+  r = b.why("www.tiktok.com", kPhone);
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kService, "");
+  expect(r.next, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "tiktok.com");
+  TEST_ASSERT_NOT_NULL(strstr(json(r).c_str(), "\"service\":\"TikTok\""));
+  TEST_ASSERT_EQUAL_STRING("rule set, but www.tiktok.com stays blocked for Kids: it belongs to TikTok",
+                           afterAllow(r).c_str());
+  // Another device, or none given: as for everyone.
+  expect(b.why("www.tiktok.com").now, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "tiktok.com");
+  b.familyRule(false, "example.com");
+  r = b.why("a.example.com", kPhone);
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kProfileBlock, "example.com");
+  TEST_ASSERT_EQUAL_STRING("rule set, but a.example.com stays blocked for Kids by its own rule example.com",
+                           afterAllow(r).c_str());
+  b.familyRule(true, "a.example.com");
+  r = b.why("a.example.com", kPhone);
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kProfileAllow, "a.example.com");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kProfileBlock, "example.com");
+  r = b.why("www.google.de", kPhone);
+  expect(r.now, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");
+  expect(r.next, QueryOutcome::kForwarded, WhyLayer::kNone, "");
+  // A rewrite for everyone also answers a name the profile allows; a ban comes first.
+  b.rewrites->add("a.example.com", "192.168.1.5", 60, b.now);
+  r = b.why("a.example.com", kPhone);
+  expect(r.now, QueryOutcome::kRewritten, WhyLayer::kRewrite, "a.example.com");
+  TEST_ASSERT_EQUAL(0, r.now.profileId);
+  b.bans.insert(kPhone);
+  expect(b.why("a.example.com", kPhone).now, QueryOutcome::kBanned, WhyLayer::kBan, "");
+  b.bans.erase(kPhone);
+  b.profile.services = bit(family::Service::kFacebook) | bit(family::Service::kInstagram);
+  TEST_ASSERT_EQUAL_STRING("Instagram, Facebook and Messenger", b.why("x.fbcdn.net", kPhone).now.service);
+}
+
 static void test_names_the_device_answers_itself() {
   Board b;
   b.setList({"use-application-dns.net", "printer.local", "nas.lan"});
@@ -408,12 +494,13 @@ static void test_text_after_allowing() {
 // The point of the report: whatever the rules, it says what a query gets.
 static void test_agrees_with_real_queries() {
   const std::vector<std::string> names = {
-      "example.com",     "ads.example.com", "x.ads.example.com", "a.x.ads.example.com", "example.org",
-      "cdn.example.org", "nas.lan",         "x.nas.lan",         "localhost",           "printer.local",
-      "mask.icloud.com", "www.example.com", "home.arpa",         "db.internal"};
+      "example.com",     "ads.example.com",  "x.ads.example.com", "a.x.ads.example.com", "example.org",
+      "cdn.example.org", "nas.lan",          "x.nas.lan",         "localhost",           "printer.local",
+      "mask.icloud.com", "www.example.com",  "home.arpa",         "db.internal",         "www.google.com",
+      "www.youtube.com", "captive.apple.com"};
   std::mt19937 rng(20261230);
   const auto chance = [&](unsigned pct) { return rng() % 100 < pct; };
-  int layers[16] = {0};
+  int layers[diag::kWhyLayers] = {0};
   for (int round = 0; round < 3000; round++) {
     Board b;
     std::vector<std::string> listed = {"never.example"};
@@ -429,6 +516,20 @@ static void test_agrees_with_real_queries() {
     for (const auto& n : names) {
       const std::string d = (chance(50) ? "*." : "") + n;
       if (chance(5)) b.rewrites->add(d.c_str(), chance(50) ? "192.168.1.9" : "target.example", 60, b.now);
+    }
+    if (chance(50)) {
+      b.addProfile();
+      for (const auto& n : names) {
+        if (chance(10)) b.familyRule(true, n);
+        if (chance(10)) b.familyRule(false, n);
+      }
+      b.profile.safeSearch = chance(50);
+      b.profile.youtube = static_cast<family::YoutubeMode>(rng() % 3);
+      if (chance(50)) b.profile.services = bit(family::Service::kYoutube);
+      const auto by = chance(50) ? family::Closure::By::kPause : family::Closure::By::kBedtime;
+      if (chance(30)) static_cast<family::Closure&>(b.closed) = closure(by, 0, "");
+      if (b.closed.by == family::Closure::By::kPause && chance(50))
+        b.closed.other = closure(family::Closure::By::kBedtime, 0, "");
     }
     if (chance(20)) b.pause.pause(b.now, 0);
     if (chance(30)) b.bans.insert(kPhone);
@@ -460,6 +561,33 @@ static void test_agrees_with_real_queries() {
         erase(b.allow);  // the test gives a name both kinds; on the device it has one
         b.timed.apply(b.timed.planRemove(r.now.rule, strlen(r.now.rule)), b.now);
         break;
+      case WhyLayer::kBedtime:
+      case WhyLayer::kProfilePause: {
+        const family::Closure other = b.closed.other;
+        b.closed = family::Closed{};
+        static_cast<family::Closure&>(b.closed) = other;
+        break;
+      }
+      case WhyLayer::kProfileAllow:
+      case WhyLayer::kProfileBlock: {
+        family::Profile p;
+        p.id = b.profile.id;
+        p.setName("Kids", 4);
+        p.safeSearch = b.profile.safeSearch;
+        p.youtube = b.profile.youtube;
+        p.services = b.profile.services;
+        b.profile.forEachRule([&](bool allowed, const char* d, size_t len) {
+          if (allowed != (r.now.layer == WhyLayer::kProfileAllow) || std::string(d, len) != r.now.rule)
+            p.addRule(allowed, d, len);
+        });
+        b.profile = p;
+        break;
+      }
+      case WhyLayer::kService: b.profile.services = 0; break;
+      case WhyLayer::kSafeSearch:
+        b.profile.safeSearch = false;
+        b.profile.youtube = family::YoutubeMode::kAny;
+        break;
       default: erase(b.block);
     }
     b.publish();
@@ -483,6 +611,7 @@ int main(int, char**) {
   RUN_TEST(test_banned_device);
   RUN_TEST(test_rewrite);
   RUN_TEST(test_paused);
+  RUN_TEST(test_the_profile_of_a_device);
   RUN_TEST(test_names_the_device_answers_itself);
   RUN_TEST(test_the_devices_own_lookups);
   RUN_TEST(test_input);

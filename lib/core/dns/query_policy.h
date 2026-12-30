@@ -14,7 +14,21 @@ enum class PolicyAction {
   kForward,  // cache / upstream
   kBlock,    // sinkhole (EDE 15 "Blocked")
   kBan,      // client is banned: sinkhole everything (EDE 17 "Filtered")
+  kPause,    // the profile of the device has no internet now: as kBlock, with kPauseTtl
   kRewrite,  // a DNS rewrite applies: answer from the RewriteAnswer (rewrite_reply.h)
+};
+
+// Seconds a device keeps the "blocked" of a bedtime: it works again this soon after the end.
+// Shorter would only bring more queries from devices that keep trying.
+constexpr uint32_t kPauseTtl = 10;
+
+// What the profile of a device says about a name (lib/core/family).
+enum class FamilyStep : uint8_t {
+  kNone,     // nothing: go on as for everyone
+  kPaused,   // no internet now
+  kAllowed,  // a rule of the profile: the lists don't count
+  kBlocked,
+  kRewrite,  // safe search: the RewriteAnswer is filled
 };
 
 class IQueryPolicy {
@@ -32,6 +46,9 @@ class IPolicySources {
  public:
   virtual ~IPolicySources() = default;
   virtual bool banned(uint32_t clientIpv4) = 0;  // also notes the client as seen
+  virtual FamilyStep family(const Query& /*q*/, uint32_t /*clientIpv4*/, RewriteAnswer& /*rewrite*/) {
+    return FamilyStep::kNone;
+  }
   virtual bool rewrite(const Query& q, RewriteAnswer& out) = 0;
   virtual bool blockingOn() = 0;            // false while blocking is paused
   virtual bool listed(const Query& q) = 0;  // custom allow > custom block > main list
@@ -41,20 +58,27 @@ class IPolicySources {
 // The policy order (ARCHITECTURE.md §5.6/§5.7), security-relevant and so tested here:
 //  1. the device's own lookups (127.0.0.0/8) skip everything;
 //  2. a banned client gets kBan, whatever else applies;
-//  3. DNS rewrites, also while blocking is paused, and before the lists;
-//  4. the blocking pause;
-//  5. the lists.
+//  3. the profile of the device: a pause or bedtime, its rules, blocked services, safe search.
+//     They hold while blocking is paused, which is meant for ads and not for a bedtime;
+//  4. DNS rewrites, also while blocking is paused, and before the lists;
+//  5. the blocking pause;
+//  6. the lists, unless the profile allows the name.
 // `clientIpv4` is in network byte order.
 inline PolicyAction decidePolicy(IPolicySources& src, const Query& q, uint32_t clientIpv4,
                                  RewriteAnswer& rewrite) {
   const uint8_t* ip = reinterpret_cast<const uint8_t*>(&clientIpv4);
   if (ip[0] == 127) return PolicyAction::kForward;
   if (src.banned(clientIpv4)) return PolicyAction::kBan;
-  if (src.rewrite(q, rewrite)) {
+  const FamilyStep family = src.family(q, clientIpv4, rewrite);
+  if (family == FamilyStep::kPaused || family == FamilyStep::kBlocked) {
+    src.record(clientIpv4, true);
+    return family == FamilyStep::kPaused ? PolicyAction::kPause : PolicyAction::kBlock;
+  }
+  if (family == FamilyStep::kRewrite || src.rewrite(q, rewrite)) {
     src.record(clientIpv4, false);
     return PolicyAction::kRewrite;
   }
-  const bool blocked = src.blockingOn() && src.listed(q);
+  const bool blocked = family != FamilyStep::kAllowed && src.blockingOn() && src.listed(q);
   src.record(clientIpv4, blocked);
   return blocked ? PolicyAction::kBlock : PolicyAction::kForward;
 }
@@ -67,7 +91,7 @@ struct QueryPlan {
 
 // The whole decision order (ARCHITECTURE.md §5.5/§5.7):
 //  1. names the device always answers itself (classifyLocal);
-//  2. the policy: ban, rewrite, pause, lists (decidePolicy);
+//  2. the policy: ban, profile, rewrite, pause, lists (decidePolicy);
 //  3. what the policy would forward, but is a private-use name: answered locally. After
 //     the policy, so a rewrite for nas.lan wins and a banned client stays banned.
 // `rewrite` is filled when the action is kRewrite.

@@ -15,6 +15,7 @@
 #include "diag/query_log_api.h"
 #include "dns/local_zones.h"
 #include "dns/query_policy.h"
+#include "family/profiles.h"
 #include "rules/rule_domain.h"
 #include "util/compact_json.h"
 
@@ -32,8 +33,15 @@ enum class WhyLayer : uint8_t {
   kBlockRule,    // custom block rule
   kBlocklist,    // the main list
   kPrivateName,  // nothing above applies to a .lan, .internal or home.arpa name
+  // The profile of the device that asks (lib/core/family):
+  kBedtime,
+  kProfilePause,
+  kProfileAllow,
+  kProfileBlock,
+  kService,  // a blocked service
+  kSafeSearch,
 };
-constexpr int kWhyLayers = 11;
+constexpr int kWhyLayers = 17;
 const char* whyLayerName(WhyLayer l);  // as in the answer: "none", "own", "local", ...
 
 constexpr size_t kWhyNameMax = rules::kMaxRuleDomain;
@@ -50,6 +58,11 @@ class IWhySources {
  public:
   virtual ~IWhySources() = default;
   virtual bool whyBanned(uint32_t clientIpv4) = 0;
+  // `out`: its skip fields are read. The board without profiles: nothing.
+  virtual dns::FamilyStep whyFamily(const dns::Query& /*q*/, uint32_t /*clientIpv4*/,
+                                    dns::RewriteAnswer& /*rewrite*/, family::Explained& /*out*/) {
+    return dns::FamilyStep::kNone;
+  }
   virtual bool whyRewrite(const dns::Query& q, dns::RewriteAnswer& out, char (&rule)[kWhyRuleText]) = 0;
   virtual bool whyBlockingOn() = 0;
   virtual bool whyRulesOff() = 0;  // rules::RuleProblems::skipped
@@ -61,6 +74,11 @@ struct WhyVerdict {
   WhyLayer layer = WhyLayer::kNone;
   char rule[kWhyRuleText] = {0};  // the name in the rule or list that matched, or ""
   uint32_t secondsLeft = 0;       // kTimedAllow
+  // The layers of a profile:
+  uint8_t profileId = 0;
+  char profile[clients::kMaxNameBytes + 1] = {0};
+  char service[48] = {0};   // kService: "YouTube", or all that share the name
+  family::Closure closure;  // kBedtime, kProfilePause
 };
 
 struct WhyReport {
@@ -68,7 +86,7 @@ struct WhyReport {
   uint32_t client = 0;    // network byte order, 0 = none given
   bool rulesOff = false;  // no custom rule applies, though there are some on flash
   WhyVerdict now;
-  // Without the deciding custom rule, ban, rewrite or pause. Not for what the user can't
+  // Without the deciding custom rule, ban, rewrite, pause or part of the profile. Not for what the user can't
   // take away.
   bool hasNext = false;
   WhyVerdict next;
@@ -84,7 +102,7 @@ bool explain(IWhySources& src, const char* name, uint32_t client, const dns::Loc
              WhyReport& out);
 
 // One line for the user who has just allowed the name, also when that doesn't help.
-constexpr size_t kWhyTextMax = 3 * kWhyRuleText + 160;
+constexpr size_t kWhyTextMax = 3 * kWhyRuleText + clients::kMaxNameBytes + 200;
 void describeAfterAllow(const WhyReport& r, char* out, size_t cap);
 
 template <typename Buffer>
@@ -92,6 +110,12 @@ void writeWhyVerdict(util::CompactJson<Buffer>& j, const WhyVerdict& v) {
   j << "\"outcome\":\"" << outcomeName(v.outcome) << "\",\"by\":\"" << whyLayerName(v.layer) << "\"";
   if (v.rule[0]) j << ",\"rule\":" << util::JsonQuoted{v.rule, strlen(v.rule)};
   if (v.layer == WhyLayer::kTimedAllow) j << ",\"secondsLeft\":" << v.secondsLeft;
+  if (!v.profileId) return;
+  j << ",\"profileId\":" << uint32_t{v.profileId}
+    << ",\"profile\":" << util::JsonQuoted{v.profile, strlen(v.profile)};
+  if (v.service[0]) j << ",\"service\":" << util::JsonQuoted{v.service, strlen(v.service)};
+  if (v.closure.until) j << ",\"until\":" << v.closure.until;
+  if (v.closure.untilText[0]) j << ",\"untilText\":\"" << v.closure.untilText << "\"";
 }
 
 // False if the buffer could not grow.
