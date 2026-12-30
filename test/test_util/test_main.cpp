@@ -1058,6 +1058,36 @@ static void test_upload_limit_does_not_count_our_own_work() {
   TEST_ASSERT_EQUAL(0, u.cuts.size());
 }
 
+static void test_upload_limit_starts_every_upload_from_zero() {
+  Upload u;
+  u.limit.start(7);
+  u.clock.advanceMs(299000);
+  u.limit.pause();
+  u.limit.stop();  // ended while paused, with nearly all of its time used
+  u.limit.start(8);
+  u.clock.advanceMs(300000);
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.clock.advanceMs(1);
+  TEST_ASSERT_TRUE(u.limit.over());
+}
+
+static void test_upload_limit_counts_every_stretch_once() {
+  Upload u;
+  u.limit.start(7);
+  for (int i = 0; i < 3; i++) {
+    u.clock.advanceMs(100000);
+    u.limit.pause();
+    u.clock.advanceMs(50000);
+    u.limit.pause();  // again: changes nothing
+    u.clock.advanceMs(50000);
+    u.limit.resume();
+    u.limit.resume();
+  }
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.clock.advanceMs(1);
+  TEST_ASSERT_TRUE(u.limit.over());
+}
+
 static void test_upload_limit_survives_a_clock_wrap() {
   Upload u;
   u.clock.advanceMs(UINT64_MAX - u.clock.monotonicMs() - 1000);  // wraps in one second
@@ -1080,6 +1110,8 @@ int main(int, char**) {
   RUN_TEST(test_send_with_deadline_sends_everything_in_pieces);
   RUN_TEST(test_send_with_deadline_gives_up_on_a_trickling_reader);
   RUN_TEST(test_send_with_deadline_stops_when_the_connection_goes);
+  RUN_TEST(test_upload_limit_starts_every_upload_from_zero);
+  RUN_TEST(test_upload_limit_counts_every_stretch_once);
   RUN_TEST(test_upload_limit_survives_a_clock_wrap);
   RUN_TEST(test_write_pacer_gives_the_cpus_half_the_time);
   RUN_TEST(test_write_pacer_ignores_fast_writes_but_adds_them_up);

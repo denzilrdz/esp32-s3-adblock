@@ -97,6 +97,15 @@ static void test_a_passing_fault_is_retried() {
   TEST_ASSERT_EQUAL((diag::kMountTries - 1) * diag::kMountRetryMs, slept);
 }
 
+static void test_three_tries_within_a_second() {
+  // In numbers: more would delay DNS at every start with damaged storage, one gives up on a hiccup.
+  Board b;
+  b.flash.content = Content::kDamaged;
+  expect(StorageState::kUnreadable, b.start());
+  TEST_ASSERT_EQUAL(3, b.flash.mounts);
+  TEST_ASSERT_EQUAL(600, slept);
+}
+
 static void test_a_failed_mount_erases_nothing() {
   Board b;
   b.flash.failMounts = 5 * diag::kMountTries;
@@ -200,6 +209,7 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_good_storage_is_only_mounted);
   RUN_TEST(test_a_passing_fault_is_retried);
+  RUN_TEST(test_three_tries_within_a_second);
   RUN_TEST(test_a_failed_mount_erases_nothing);
   RUN_TEST(test_the_first_start_formats);
   RUN_TEST(test_a_power_cut_in_the_first_format);

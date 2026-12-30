@@ -807,6 +807,31 @@ class DashboardServerTest(unittest.TestCase):
             body = manager[manager.index(f"BlocklistManager::{fn} {{") :]
             self.assertIn("!storage_", body[:80], fn)
 
+    def test_the_storage_state_reaches_everything_that_needs_it(self):
+        def clean(path):
+            return re.sub(r"//.*", "", (ROOT / path).read_text(encoding="utf-8"))
+
+        main = clean("src/main.cpp")
+        opening = main[main.index("void openStorage() {") :]
+        self.assertIn("gHealth.storage = s.state;", opening[: opening.index("\n}\n")])
+        self.assertRegex(
+            main,
+            r"gBlocklist->begin\([^;]*,\s*gHealth\.storage == diag::StorageState::kOk\);",
+        )
+        health = self.src[self.src.index("void Dashboard::handleHealth()") :]
+        health = health[: health.index("evaluateHealth(")]
+        self.assertIn("in.storageOk = h->storage == diag::StorageState::kOk;", health)
+        self.assertIn("in.dnsRunning = ctx_.dns->running();", health)
+        stats = self.src[self.src.index("void Dashboard::handleStats()") :]
+        stats = stats[: stats.index("\n}\n")]
+        for field in ("storage", "dnsRunning"):
+            # Outside "if (!live)": the page has to see a change.
+            self.assertRegex(stats, r'\n  (if \(ctx_\.health\) )?j << ",\\"' + field)
+        # Flash that can't be read is not blank: blank is formatted unasked.
+        part = clean("src/platform/littlefs_partition.h")
+        self.assertRegex(part, r"esp_partition_read\([^;]*\) != ESP_OK\) return false;")
+        self.assertRegex(part, r"if \(!p\) return false;")
+
     def test_starting_with_empty_storage_needs_a_login(self):
         body = self.src[self.src.index("void Dashboard::handleStorageReset()") :]
         body = body[: body.index("\n}\n")]
@@ -930,6 +955,15 @@ class DashboardServerTest(unittest.TestCase):
             self.assertLess(
                 aborted.index("uploadTimedOut()"), aborted.index("uploadLimit_.stop();")
             )
+        # Installing a list isn't the client's time, and the clock goes on afterwards.
+        self.assertRegex(
+            self.src,
+            r"uploadLimit_\.pause\(\);\s+const update::UpdateReport r = [^;]*installUpload\([^;]*;"
+            r"\s+uploadLimit_\.resume\(\);",
+        )
+        # Only the reading: the web task owns the socket and closes it.
+        cut = self.src[self.src.index("void Dashboard::endSlowUpload()") :]
+        self.assertIn("lwip_shutdown(fd, SHUT_RD);", cut[: cut.index("\n}\n")])
         # No descriptor is watched once its socket may be closed.
         for fn, before in (
             ("void Dashboard::rejectUpload(", "client.stop();"),

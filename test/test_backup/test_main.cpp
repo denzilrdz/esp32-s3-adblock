@@ -288,6 +288,10 @@ static void test_default_blocklist_urls() {
   TEST_ASSERT_TRUE(isDefault(""));
   TEST_ASSERT_TRUE(isDefault(def));
   TEST_ASSERT_TRUE(isDefault(config::kLegacyBlocklistUrl));  // the immutable release: stale forever
+  // Boards have exactly this in NVS.
+  TEST_ASSERT_EQUAL_STRING(
+      "https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin",
+      config::kLegacyBlocklistUrl);
   TEST_ASSERT_FALSE(config::isDefaultBlocklistUrl(def, strlen(def), nullptr));
   TEST_ASSERT_TRUE(config::isDefaultBlocklistUrl(config::kLegacyBlocklistUrl,
                                                  strlen(config::kLegacyBlocklistUrl), nullptr));
