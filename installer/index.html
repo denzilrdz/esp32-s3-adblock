@@ -351,11 +351,11 @@
             d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 13.6L7.4 12.2l1.4-1.4 2 2 4.4-4.4 1.4 1.4-5.8 5.8Z"
           />
         </svg>
-        AdBlock
+        S3 AdBlock
       </div>
       <h1>Block ads for every device on your network</h1>
       <p class="lead">
-        Flash the DNS ad blocker onto an ESP32-S3 straight from your browser. It blocks ads and trackers for
+        Install the blocker on an ESP32-S3 board straight from your browser. It blocks ads and trackers for
         every device and forwards everything else over encrypted DNS.
         <a href="demo/">Try the dashboard demo</a>: no board needed.
       </p>
@@ -368,8 +368,8 @@
 
       <section class="card install" aria-label="Install">
         <p>
-          <b>Connect the board, then click Install.</b> Pick the serial port; erasing the device is
-          recommended for a first install. Takes about a minute.
+          <b>Plug in the board, then click Install.</b> A list opens: pick the entry that appears when you
+          plug the board in. The installation takes about a minute.
         </p>
         <esp-web-install-button manifest="manifest.json">
           <button slot="activate" class="btn">
@@ -379,7 +379,7 @@
                 d="M11 3h2v10l3.5-3.5 1.4 1.4L12 16.8l-5.9-5.9 1.4-1.4L11 13V3ZM5 19h14v2H5z"
               />
             </svg>
-            Install AdBlock
+            Install S3 AdBlock
           </button>
           <span slot="unsupported" class="note"
             >This browser can't talk to USB serial devices. Open this page in <b>Chrome</b> or <b>Edge</b> on
@@ -395,18 +395,29 @@
         <h2>Steps</h2>
         <ol class="steps">
           <li>
-            <b>Plug in the board</b>
-            <span>Use a data USB cable and, on the DevKitC-1, the port marked <code>UART</code>.</span>
+            <b>Check and plug in the board</b>
+            <span
+              >The metal cover of the chip must say <code>N16R8</code>. N8R2, N8R8 and boards without an "R"
+              won't work. Use a USB cable that carries data and, on the DevKitC-1, the port marked
+              <code>UART</code>.</span
+            >
           </li>
           <li>
             <b>Install</b>
-            <span>Click <i>Install AdBlock</i>, pick the serial port and wait for it to finish.</span>
+            <span
+              >Click <i>Install S3 AdBlock</i> and pick your board in the list; its name often contains
+              <i>USB</i>, <i>UART</i> or <i>CP210x</i>. When asked, tick <i>Erase device</i> the first
+              time.</span
+            >
           </li>
           <li>
             <b>Join it to your Wi-Fi</b>
             <span
-              >From a phone, join the <code>S3-AdBlock-XXXX</code> network. A setup page opens; pick your
-              network, enter its password and choose a dashboard password.</span
+              >On your phone, join the <code>S3-AdBlock-XXXX</code> network. A setup page opens; pick your
+              network, enter its password and choose a dashboard password. No page after a few seconds? Stay
+              on this Wi-Fi even if your phone says it has no internet, and open
+              <code>http://192.168.4.1</code>. The setup network has no password, so do this at home; it
+              closes when the blocker restarts to join your Wi-Fi.</span
             >
           </li>
           <li>
@@ -419,12 +430,13 @@
             >
           </li>
           <li>
-            <b>Point your router's DNS at the board</b>
+            <b>Point your router's DNS at the blocker</b>
             <span
               >See the
               <a href="https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/ROUTER_SETUP.md"
                 >router setup guide</a
-              >, including the IPv6 caveat.</span
+              >. It also covers IPv6, and how to stop using the blocker later. Then turn Wi-Fi off and on on
+              each phone and computer: devices keep their old setting until they reconnect.</span
             >
           </li>
         </ol>
@@ -433,13 +445,19 @@
       <section class="card">
         <h2>Troubleshooting</h2>
         <details>
-          <summary>No serial port appears</summary>
+          <summary>Your board isn't in the list</summary>
           <ul>
-            <li>Use a data cable, not a charge-only one.</li>
+            <li>Use a USB cable that carries data, not a charge-only one.</li>
             <li>
               If the board's red LED stays off or blinks, turn the USB-C plug over: some boards only work one
               way round.
             </li>
+            <li>
+              <b>Windows:</b> if Device Manager shows a device with a yellow mark, install the driver for the
+              USB chip on your board (often CP2102 or CH343). Close the list without picking anything to see
+              the driver links.
+            </li>
+            <li><b>Linux:</b> add yourself to the <code>dialout</code> group, then log out and in again.</li>
           </ul>
         </details>
         <details>
@@ -450,11 +468,16 @@
           </ul>
         </details>
         <details>
-          <summary>Already running AdBlock?</summary>
+          <summary>Already using the blocker?</summary>
           <ul>
             <li>
-              No need to come back here: the dashboard checks for new versions when it opens and installs them
-              over the air, keeping your settings.
+              No need to come back here: the dashboard checks for new versions when it opens and installs
+              them, keeping your settings.
+            </li>
+            <li>
+              Installing from this page always removes the Wi-Fi details, the dashboard password and the
+              settings. With <i>Erase device</i> ticked, it also removes your rules, banned devices and DNS
+              rewrites.
             </li>
           </ul>
         </details>
@@ -465,7 +488,7 @@
         <ul class="about">
           <li>
             <b>Blocks ads, trackers and malware domains</b> for every phone, TV and laptop on your network,
-            with no apps to install. Up to a million domains, one entry covers all subdomains.
+            with no apps to install. Up to 900,000 domains; one entry covers all subdomains.
           </li>
           <li>
             <b>Encrypts your DNS.</b> Allowed lookups go to Cloudflare or Quad9 over DNS-over-TLS, with
@@ -482,6 +505,17 @@
           <li>
             <b>No Raspberry Pi needed.</b> A Pi-hole alternative on a USB-powered ESP32-S3 board: no SD card,
             no OS to patch.
+          </li>
+          <li>
+            <b>Built in public.</b> GitHub builds the file you install from the public source code. The
+            <a href="https://github.com/denzilrdz/esp32-s3-adblock/releases/tag/v__VERSION__">release page</a>
+            has its checksum (<code>SHA256SUMS</code>) and a signed record of the build.
+          </li>
+          <li>
+            <b>Open about your data.</b> Read
+            <a href="https://github.com/denzilrdz/esp32-s3-adblock#privacy"
+              >what the blocker stores and who can see it</a
+            >.
           </li>
         </ul>
       </section>
