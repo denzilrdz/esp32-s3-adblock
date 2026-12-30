@@ -887,6 +887,7 @@
 
   // Two devices behind a repeater have one hardware address: they go by IP address.
   const isShared = (c) => st.clients.some((x) => x !== c && x.mac === c.mac);
+  const entry = (c) => ({ mac: c.mac, ...(c.ip && { ip: c.ip }), ...(isShared(c) && { shared: true }) });
   const SHARED = "several devices share this hardware address (a repeater?): use the IP address";
   const TYPES = "phone tablet laptop tv speaker console camera printer watch other".split(" ");
   const device = (a) =>
@@ -1030,10 +1031,10 @@
           blocklist: { url: st.bl.url, time: st.bl.time },
           rules: st.rules,
           bans: st.clients.filter((c) => c.banned && c.ip).map((c) => c.ip),
-          bansByMac: st.clients.filter((c) => c.banned).map((c) => ({ mac: c.mac, ip: c.ip })),
+          bansByMac: st.clients.filter((c) => c.banned).map(entry),
           devices: st.clients
             .filter((c) => c.name || c.type)
-            .map((c) => ({ mac: c.mac, name: c.name || "", type: c.type || "" })),
+            .map((c) => ({ ...entry(c), name: c.name || "", type: c.type || "" })),
           rewrites: st.rewrites.filter((r) => !r.end).map((r) => ({ name: r.d, answer: r.t })),
           profiles: st.profiles.map(profileFile),
         };
@@ -1115,10 +1116,13 @@
           } else if (!list.includes(d)) list.push(d);
           msg = allow ? afterAllow(why(d, a.get("client") || "", now)) : "ok";
         } else {
-          const i = list.indexOf(d);
+          const i = list.indexOf(d),
+            had = st.allowUntil.length;
           if (i >= 0) list.splice(i, 1);
           if (allow) st.allowUntil = st.allowUntil.filter((r) => r.d !== d);
-          msg = "ok";
+          const gone = i >= 0 || st.allowUntil.length < had;
+          code = gone ? 200 : 400;
+          msg = gone ? "ok" : "not found";
         }
         break;
       }
@@ -1175,8 +1179,12 @@
         msg = "not needed: the saved rewrites were read completely";
         break;
       case "/api/rewrites/remove":
-        st.rewrites = st.rewrites.filter((r) => !(r.d === a.get("d") && r.t === a.get("t")));
-        msg = "rewrite removed";
+        {
+          const n = st.rewrites.length;
+          st.rewrites = st.rewrites.filter((r) => !(r.d === a.get("d") && r.t === a.get("t")));
+          code = st.rewrites.length < n ? 200 : 404;
+          msg = code === 200 ? "rewrite removed" : "no such rewrite";
+        }
         break;
       case "/api/clients/ban": {
         const c = device(a);
@@ -1371,6 +1379,17 @@
                     end: 0,
                   })),
                 );
+            // Each part replaces what is there, but only if the file has it. By MAC, or by
+            // address where several devices share it.
+            const inFile = (l, c) =>
+              l.find((x) => (x.mac && !x.shared ? x.mac === c.mac : c.ip && x.ip === c.ip));
+            if (Array.isArray(j.devices))
+              for (const c of st.clients) {
+                const x = inFile(j.devices, c) || {};
+                Object.assign(c, { name: x.name || "", type: x.type || "" });
+              }
+            if (Array.isArray(j.bansByMac) || Array.isArray(j.bans))
+              for (const c of st.clients) c.banned = !!inFile(j.bansByMac || j.bans.map((ip) => ({ ip })), c);
             if (Array.isArray(j.profiles)) {
               const old = st.profiles;
               st.profiles = [];

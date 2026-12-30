@@ -2037,6 +2037,16 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
     await set('192.168.1.23', 'a', 'toaster'), await set('192.168.1.99', 'a')];
   const named = (await get('/api/stats')).clients.find(c => c.ip === '192.168.1.23');
   out.named = [Object.keys(named).sort().join(), named.name, named.type, named.key, named.seen];
+  // Removing what isn't there is refused, like on the board.
+  out.gone = [(await post('/api/rules/remove', {list: 'block', d: 'nobody.example'}))[0],
+    (await post('/api/rewrites/remove', {d: 'nobody.home', t: '192.168.1.1'}))[0]];
+  // A backup brings back names and pauses, and leaves both alone if it has neither.
+  const people = async () => JSON.stringify((await get('/api/stats')).clients.map(c => [c.ip, c.mac, c.name, c.type, c.banned]).sort());
+  const bring = async o => { const fd = new FormData(); fd.append('f', new Blob([JSON.stringify(o)]), 's.json'); return (await fetch('/api/settings/import', {method: 'POST', body: fd})).status };
+  const before = await people(), kept = await get('/api/settings/export');
+  await set('192.168.1.23', 'Other', 'phone'); await post('/api/clients/ban', {ip: '192.168.1.23'});
+  const other = await people(); await bring({config: {}}); const same = await people() === other;
+  await bring(kept); out.restored = [before !== other, same, await people() === before];
   out.devicesReset = (await post('/api/devices/reset'))[0];
   // Profiles: Kids has 192.168.1.12 and .32.
   const p0 = await get('/api/profiles'), kids = p0.profiles[0];
@@ -2282,7 +2292,11 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(
             res["exportedDevices"][1], [{"mac": mac, "ip": "192.168.1.47"}]
         )
-        self.assertEqual(sorted(res["exportedDevices"][2]), ["mac", "name", "type"])
+        self.assertEqual(
+            sorted(res["exportedDevices"][2]), ["ip", "mac", "name", "type"]
+        )
+        self.assertEqual(res["gone"], [400, 404])
+        self.assertEqual(res["restored"], [True, True, True])
         self.assertEqual(res["set"], [200, 200, 400, 400, 400, 404])
         self.assertEqual(
             res["named"][0], "allowed,banned,blocked,ip,key,mac,name,seen,type"
