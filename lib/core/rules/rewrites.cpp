@@ -608,11 +608,11 @@ bool RewriteTable::serialize(char* out, size_t cap, size_t& written, uint64_t no
   return complete;
 }
 
-size_t RewriteTable::parse(const char* text, size_t len) {
+size_t RewriteTable::parse(const char* text, size_t len, bool* all) {
   count_ = 0;
-  size_t loaded = 0;
+  size_t loaded = 0, lost = 0;
   size_t start = 0;
-  while (start < len && count_ < kMax) {
+  while (start < len) {
     size_t end = start;
     while (end < len && text[end] != '\n') end++;
     // Split into three space-separated fields.
@@ -637,6 +637,8 @@ size_t RewriteTable::parse(const char* text, size_t len) {
       i = j;
     }
     start = end + 1;
+    if (!bad && nf == 0) continue;
+    lost++;  // until it is known to be fine
     if (bad || nf != 3) continue;
     char* stop = nullptr;
     const long long expiry = strtoll(fields[2], &stop, 10);
@@ -647,9 +649,12 @@ size_t RewriteTable::parse(const char* text, size_t len) {
     e.pending = !permanent;
     e.expiresUnix = expiry;
     if (permanent) e.expiresMs = kNever;
-    if (find(e.domain, e.domainLen, e.wildcard, e.kind) >= 0) continue;  // first line wins
-    if (insert(e) == RewriteStatus::kAdded) loaded++;
+    const bool again = find(e.domain, e.domainLen, e.wildcard, e.kind) >= 0;  // first line wins
+    const bool added = !again && insert(e) == RewriteStatus::kAdded;
+    loaded += added;
+    lost -= again || added;
   }
+  if (all) *all = lost == 0;
   return loaded;
 }
 

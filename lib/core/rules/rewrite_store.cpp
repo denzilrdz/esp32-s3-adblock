@@ -19,6 +19,7 @@ bool RewriteStore::begin() {
   table_ = makeRewriteTable(memory_);
   if (!table_) {
     log_.log(LogLevel::kError, kTag, "out of memory for DNS rewrites");
+    incomplete_ = true;
     return false;
   }
   load(true);
@@ -44,11 +45,13 @@ RewriteStore::Read RewriteStore::load(bool boot) {
 
   const bool ok = r != util::LoadResult::kFailed;
   const bool noMemory = !ok && len > 0 && len <= kMaxText && text.size() < len;
-  incomplete_ = !ok;
-  if (!ok)
+  if (!ok) {
+    incomplete_ = true;
     log_.log(LogLevel::kError, kTag, noMemory ? "out of memory reading %s" : "cannot read all of %s", kPath);
+  }
   const Read result = ok ? Read::kOk : noMemory ? Read::kNoMemory : Read::kDamaged;
   if (len > kMaxText) {  // not written by any firmware: nothing in it to keep
+    incomplete_ = !ok;
     log_.log(LogLevel::kWarn, kTag, "%s too large (%u bytes): ignored", kPath, static_cast<unsigned>(len));
     return result;
   }
@@ -56,16 +59,22 @@ RewriteStore::Read RewriteStore::load(bool boot) {
   if (!ok && !boot && use <= readBytes_) return result;
   readBytes_ = use;
   size_t n;
+  bool all;
   {
     Guard g(lock_);
-    n = table_->parse(use ? text.data() : "", use);
+    n = table_->parse(use ? text.data() : "", use, &all);
     // After boot the clock is usually known: don't leave a gap until the next tick.
     if (!boot && clock_.wallClockSynced() && table_->activate(clock_.monotonicMs(), clock_.unixTime()))
       changes_++;
     count_ = table_->size();
   }
   if (n) log_.log(LogLevel::kInfo, kTag, "%u saved rewrite(s) loaded", static_cast<unsigned>(n));
-  return result;
+  if (ok && all) incomplete_ = false;
+  if (!ok || all) return result;
+  file_.markIncomplete();
+  incomplete_ = true;
+  log_.log(LogLevel::kError, kTag, "damaged or excess lines in %s: some rewrites may be missing", kPath);
+  return Read::kDamaged;
 }
 
 bool RewriteStore::resolve(const dns::Query& q, dns::RewriteAnswer& out) const {

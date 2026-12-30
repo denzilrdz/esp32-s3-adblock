@@ -572,7 +572,9 @@ static void test_parse_skips_bad_lines() {
       " 10.0.0.1 1800000100\n"
       "last.home 10.0.0.2 1800000100";  // no newline at the end
   auto t = table();
-  TEST_ASSERT_EQUAL(3, t->parse(text.data(), text.size()));
+  bool all = true;
+  TEST_ASSERT_EQUAL(3, t->parse(text.data(), text.size(), &all));
+  TEST_ASSERT_FALSE(all);
   TEST_ASSERT_EQUAL(0, t->activate(kNow, 1800000000));
   rules::RewriteView v[8];
   TEST_ASSERT_EQUAL(3, t->list(v, 8, kNow));
@@ -585,12 +587,39 @@ static void test_parse_skips_bad_lines() {
   TEST_ASSERT_EQUAL(0, t->size());
 }
 
+static void test_parse_says_if_a_line_is_lost() {
+  const std::string good = "good.home 10.0.0.1 1800000100\n";
+  auto t = table();
+  bool all = false;
+  // An end that is over, a second line for the same name and empty lines are no damage.
+  for (const std::string& fine : {std::string(), good, good + good, good + "\r\n  \n\n",
+                                  good + "good.home 10.0.0.9 0\n", good + "over.home 10.0.0.2 1000\n"}) {
+    t->parse(fine.data(), fine.size(), &all);
+    TEST_ASSERT_TRUE_MESSAGE(all, fine.c_str());
+  }
+  for (const char* bad :
+       {"missing.expiry 10.0.0.1\n", "bad.expiry 10.0.0.1 12x\n", "neg.expiry 10.0.0.1 -5\n",
+        "extra.field 10.0.0.1 1800000100 more\n", "bad..domain 10.0.0.1 1800000100\n",
+        "badtarget.home 300.0.0.1 1800000100\n", "self.home self.home 0\n", "good.home alias.home 0\n"}) {
+    const std::string text = good + bad;
+    TEST_ASSERT_EQUAL(1, t->parse(text.data(), text.size(), &all));
+    TEST_ASSERT_FALSE_MESSAGE(all, bad);
+  }
+}
+
 static void test_parse_stops_at_capacity() {
   std::string text;
   for (size_t i = 0; i < RewriteTable::kMax + 10; i++)
     text += "h" + std::to_string(i) + ".home 10.0.0.1 1800000100\n";
   auto t = table();
-  TEST_ASSERT_EQUAL(RewriteTable::kMax, t->parse(text.data(), text.size()));
+  bool all = true;
+  TEST_ASSERT_EQUAL(RewriteTable::kMax, t->parse(text.data(), text.size(), &all));
+  TEST_ASSERT_FALSE(all);
+  // Full, with nothing but duplicates after it.
+  const size_t line = text.find('\n') + 1;
+  text = text.substr(0, text.find("h64.home")) + text.substr(0, line) + "\n";
+  TEST_ASSERT_EQUAL(RewriteTable::kMax, t->parse(text.data(), text.size(), &all));
+  TEST_ASSERT_TRUE(all);
 }
 
 static void test_serialize_needs_clock_for_active_entries() {
@@ -1296,6 +1325,7 @@ int main(int, char**) {
   RUN_TEST(test_serialize_parse_round_trip_and_activation);
   RUN_TEST(test_activation_drops_expired_and_future_entries);
   RUN_TEST(test_parse_skips_bad_lines);
+  RUN_TEST(test_parse_says_if_a_line_is_lost);
   RUN_TEST(test_parse_stops_at_capacity);
   RUN_TEST(test_serialize_needs_clock_for_active_entries);
   RUN_TEST(test_permanent_rewrite_never_ends);

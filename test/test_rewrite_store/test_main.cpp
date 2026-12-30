@@ -189,6 +189,33 @@ static void test_a_damaged_file_is_left_alone_until_the_owner_decides() {
   TEST_ASSERT_TRUE(r.store.startAgain() == StartAgain::kNotNeeded);
 }
 
+static void test_a_line_that_makes_no_sense_is_a_damaged_file() {
+  const std::string file = "nas.home 10.0.0.1 0\ntmp.home 10.0.0.2 1800003600\nlo=g.home 10.0.0.3 0\n";
+  Rig r(file);
+  r.store.begin();
+  r.store.tickTimes();
+  TEST_ASSERT_TRUE(r.store.incomplete());
+  TEST_ASSERT_EQUAL_STRING("nas.home tmp.home~", r.names().c_str());
+  TEST_ASSERT_TRUE(r.add("new.home", "10.0.0.4", 0) == RewriteStatus::kNotLoaded);
+  TEST_ASSERT_TRUE(r.resolves("tmp.home"));  // read again, and still there
+  r.clock.advanceSeconds(60);
+  TEST_ASSERT_TRUE(r.store.saveChanges() == Save::kWaiting);
+  bool noMemory = true;
+  TEST_ASSERT_NULL(r.store.permanent(noMemory).get());
+  TEST_ASSERT_FALSE(noMemory);
+  TEST_ASSERT_EQUAL_STRING(file.c_str(), r.file().c_str());
+  TEST_ASSERT_TRUE(r.store.startAgain() == StartAgain::kDone);
+  TEST_ASSERT_FALSE(r.store.incomplete());
+  TEST_ASSERT_EQUAL_STRING("nas.home 10.0.0.1 0\ntmp.home 10.0.0.2 1800003600\n", r.file().c_str());
+  TEST_ASSERT_TRUE(r.add("new.home", "10.0.0.4", 0) == RewriteStatus::kAdded);
+  // An end that has passed is no damage.
+  Rig over("nas.home 10.0.0.1 0\ntmp.home 10.0.0.2 1000\n");
+  over.store.begin();
+  over.store.tickTimes();
+  TEST_ASSERT_FALSE(over.store.incomplete());
+  TEST_ASSERT_EQUAL_STRING("nas.home", over.names().c_str());
+}
+
 static void test_starting_again_keeps_the_better_read_and_the_timed_ones() {
   Rig r("nas.home 10.0.0.1 0\ntmp.home 10.0.0.2 1800003600\nlost.home 10.0.0.3 0\n");
   r.damage(5);
@@ -259,6 +286,7 @@ static void test_no_memory_at_all() {
   Rig r(kTwo);
   HeapMemory::limit = 100;
   TEST_ASSERT_FALSE(r.store.begin());
+  TEST_ASSERT_TRUE(r.store.incomplete());
   HeapMemory::limit = SIZE_MAX;
   TEST_ASSERT_FALSE(r.resolves("nas.home"));
   TEST_ASSERT_EQUAL_STRING("", r.names().c_str());
@@ -358,6 +386,7 @@ int main() {
   RUN_TEST(test_a_failed_write_is_retried_every_minute);
   RUN_TEST(test_a_name_without_a_rewrite_leaves_the_answer_as_it_is);
   RUN_TEST(test_a_damaged_file_is_left_alone_until_the_owner_decides);
+  RUN_TEST(test_a_line_that_makes_no_sense_is_a_damaged_file);
   RUN_TEST(test_starting_again_keeps_the_better_read_and_the_timed_ones);
   RUN_TEST(test_a_worse_read_takes_nothing_away);
   RUN_TEST(test_a_file_that_can_be_read_again_is_not_given_up);
