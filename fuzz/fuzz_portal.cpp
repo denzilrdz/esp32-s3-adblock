@@ -1,0 +1,84 @@
+// libFuzzer target: the Wi-Fi setup pages. The first byte picks the form; the rest is its
+// fields and a network name, split at line ends. Anyone near the open setup network can
+// send the fields, and any router can send the name.
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <string_view>
+
+#include "fakes/fake_random.h"
+#include "fakes/mem_kv_store.h"
+#include "portal/flow.h"
+
+namespace {
+
+class Page final : public portal::Html {
+ public:
+  std::string out;
+
+ protected:
+  void write(const char* data, size_t len) override { out.append(data, len); }
+};
+
+class Store final : public portal::ICredentialStore {
+ public:
+  bool saveWifi(const char* ssid, const char* password) override {
+    const size_t n = strlen(ssid);
+    if (n == 0 || n > util::kMaxSsidLength || strlen(password) > util::kMaxPassphraseLength) abort();
+    return true;
+  }
+};
+
+}  // namespace
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+  if (size == 0) return 0;
+  std::string_view rest(reinterpret_cast<const char*>(data + 1), size - 1);
+  std::string_view fields[4];
+  for (std::string_view& f : fields) {
+    const size_t end = rest.find('\n');
+    f = rest.substr(0, end);
+    rest = end == std::string_view::npos ? std::string_view("") : rest.substr(end + 1);
+  }
+
+  Page text;
+  text.text(fields[3]);
+  if (text.out.find_first_of("<>\"'") != std::string::npos) abort();
+
+  util::ScanEntry near;
+  memcpy(near.ssid, fields[3].data(), fields[3].size() < 32 ? fields[3].size() : 32);
+  near.security = static_cast<util::WifiSecurity>(data[0] >> 4 & 3);
+  portal::Start start;
+  start.savedSsid = near.ssid;
+  start.savedHasPassword = (data[0] & 0x80) != 0;
+  start.problem = static_cast<util::JoinProblem>(data[0] >> 3 & 3);
+
+  MemKvStore kv;
+  FakeRandom random;
+  Store store;
+  auth::PasswordStore passwords(kv, random, "admin", "");
+  portal::Flow flow(start, passwords, random, store);
+  flow.addNetwork(near);
+  switch (data[0] & 7) {
+    case 0: flow.join(fields[0]); break;
+    case 1: flow.saveWifi(fields[0], fields[1], fields[2]); break;
+    case 2: {  // the second step, with the token its page carries
+      Page form;
+      flow.saveWifi("", "Home", fields[0]);
+      flow.render(form);
+      const size_t at = form.out.find("name=k value=");
+      const std::string token = at == std::string::npos ? "" : form.out.substr(at + 13, 32);
+      flow.choosePassword(token, fields[1], fields[2]);
+      break;
+    }
+    case 3: flow.searchAgain(0); break;
+    default: flow.home();
+  }
+  Page page;
+  flow.render(page);
+  if (page.out.size() > 16 * 1024 || page.out.find('\0') != std::string::npos) abort();
+  return 0;
+}

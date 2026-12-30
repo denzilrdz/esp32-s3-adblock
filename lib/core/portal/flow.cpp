@@ -1,0 +1,143 @@
+#include "portal/flow.h"
+
+#include <cstdio>
+#include <cstring>
+
+namespace portal {
+
+using util::CredentialCheck;
+using util::WifiSecurity;
+
+namespace {
+
+template <size_t N>
+bool copy(std::string_view from, char (&to)[N]) {
+  if (from.size() >= N || from.find('\0') != std::string_view::npos) return false;
+  memcpy(to, from.data(), from.size());
+  to[from.size()] = 0;
+  return true;
+}
+
+const char* explain(CredentialCheck check, size_t nameLength, size_t passwordLength) {
+  switch (check) {
+    case CredentialCheck::kOk: return nullptr;
+    case CredentialCheck::kBadName:
+      return nameLength == 0 ? "Enter the name of the network. Nothing was saved."
+                             : "That name is too long for a Wi-Fi network. Nothing was saved.";
+    case CredentialCheck::kNeedPassword: return "This network needs its password. Nothing was saved.";
+    case CredentialCheck::kBadPassword: break;
+  }
+  return passwordLength < 8 ? "Wi-Fi passwords have at least 8 characters. Nothing was saved."
+                            : "Wi-Fi passwords have 8 to 63 characters, or 64 digits 0-9 and a-f. Nothing "
+                              "was saved.";
+}
+
+}  // namespace
+
+const util::ScanEntry* Flow::find(const char* ssid) const {
+  for (size_t i = 0; i < count_; i++)
+    if (strcmp(networks_[i].ssid, ssid) == 0) return &networks_[i];
+  return nullptr;
+}
+
+int Flow::show(Page page, int status) {
+  page_ = page;
+  error_ = nullptr;
+  errorIsNote_ = false;
+  return status;
+}
+
+int Flow::refuse(Page page, const char* error) {
+  show(page);
+  error_ = error;
+  return 400;
+}
+
+int Flow::home() {
+  if (search_.busy()) return show(Page::kSearching);
+  show(hasSaved() ? Page::kFailed : Page::kNetworks);
+  if (searchFailed_) error_ = "The search didn’t work. This is the list from before.";
+  return 200;
+}
+
+int Flow::join(std::string_view id) {
+  typed_ = !parseHex(id, ssid_, sizeof(ssid_));
+  if (typed_) ssid_[0] = 0;
+  const util::ScanEntry* listed = typed_ ? nullptr : find(ssid_);
+  security_ = listed ? listed->security : WifiSecurity::kUnknown;
+  return show(Page::kJoin);
+}
+
+int Flow::saveWifi(std::string_view id, std::string_view name, std::string_view password) {
+  join(id);
+  bool plain = true;  // no zero byte, which would cut the name or password short
+  if (typed_) {
+    size_t shown = name.size() < util::kMaxSsidLength ? name.size() : util::kMaxSsidLength;
+    while (shown < name.size() && shown > 0 && (name[shown] & 0xC0) == 0x80) shown--;  // whole letters
+    plain = copy(name.substr(0, shown), ssid_);
+    if (const util::ScanEntry* listed = plain ? find(ssid_) : nullptr) security_ = listed->security;
+  }
+  const size_t nameLength = typed_ ? name.size() : strlen(ssid_);
+  CredentialCheck check = util::checkCredentials(nameLength, password.data(), password.size(), security_);
+  if (!plain)
+    check = CredentialCheck::kBadName;
+  else if (check == CredentialCheck::kOk && password.find('\0') != std::string_view::npos)
+    check = CredentialCheck::kBadPassword;
+  if (const char* error = explain(check, nameLength, password.size())) return refuse(Page::kJoin, error);
+
+  copy(ssid_, pendingSsid_);
+  copy(security_ == WifiSecurity::kOpen ? std::string_view() : password, pendingPassword_);
+  token_[0] = 0;
+  if (!passwords_.canSetInitial()) return finish();
+  for (size_t i = 0; i < 4; i++)
+    snprintf(token_ + 8 * i, sizeof(token_) - 8 * i, "%08lx", static_cast<unsigned long>(random_.next32()));
+  return show(Page::kPassword);
+}
+
+int Flow::choosePassword(std::string_view token, std::string_view first, std::string_view second) {
+  if (!token_[0] || token != token_) {  // for example a page from before a restart
+    show(hasSaved() ? Page::kFailed : Page::kNetworks);
+    error_ = "Setup started over. Choose your Wi-Fi again.";
+    return 200;
+  }
+  char next[auth::kMaxPasswordLength + 1];
+  if (first != second) return refuse(Page::kPassword, "The two passwords aren’t the same. Type both again.");
+  if (first.size() < auth::kMinPasswordLength)
+    return refuse(Page::kPassword, "The password needs at least 10 characters.");
+  if (first == pendingPassword_)
+    return refuse(Page::kPassword, "That is your Wi-Fi password. Choose a different one.");
+  if (!copy(first, next))
+    return refuse(Page::kPassword, "That password is too long. Use up to 64 letters and digits.");
+  if (!passwords_.setInitial(next, nullptr))
+    return refuse(Page::kPassword, "That password can’t be used, or it couldn’t be saved. Try another one.");
+  newPassword_ = true;
+  return finish();
+}
+
+int Flow::finish() {
+  if (!store_.saveWifi(pendingSsid_, pendingPassword_)) {
+    refuse(Page::kJoin, "The blocker couldn’t save this. Try again.");
+    return 500;
+  }
+  copy(pendingSsid_, ssid_);
+  return show(Page::kSaved);
+}
+
+int Flow::searchAgain(uint32_t nowMs) {
+  if (search_.request(nowMs)) {
+    searchFailed_ = false;
+    return show(Page::kSearching);
+  }
+  home();
+  error_ = "The blocker searched a moment ago. Wait a few seconds before you search again.";
+  errorIsNote_ = true;
+  return 200;
+}
+
+int Flow::tryAgain() {
+  if (!canTryAgain()) return home();
+  copy(start_.savedSsid, ssid_);
+  return show(Page::kSaved);
+}
+
+}  // namespace portal

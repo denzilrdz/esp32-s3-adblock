@@ -1,0 +1,569 @@
+// The Wi-Fi setup pages (lib/core/portal): what a phone on the open setup network can send,
+// names from hostile routers, and what each page says.
+
+#include <unity.h>
+
+#include <cstring>
+#include <string>
+
+#include "fakes/fake_clock.h"
+#include "fakes/fake_random.h"
+#include "fakes/mem_kv_store.h"
+#include "portal/flow.h"
+
+using portal::Flow;
+using portal::SearchGate;
+using util::JoinProblem;
+using util::WifiSecurity;
+
+namespace {
+
+class Text final : public portal::Html {
+ public:
+  std::string out;
+
+ protected:
+  void write(const char* d, size_t n) override { out.append(d, n); }
+};
+
+class Store final : public portal::ICredentialStore {
+ public:
+  bool saveWifi(const char* ssid, const char* password) override {
+    if (fail) return false;
+    saves++;
+    savedSsid = ssid;
+    savedPassword = password;
+    return true;
+  }
+  bool fail = false;
+  int saves = 0;
+  std::string savedSsid, savedPassword;
+};
+
+struct Board {
+  MemKvStore kv;
+  FakeRandom random;
+  Store store;
+  auth::PasswordStore passwords;
+  Flow flow;
+
+  explicit Board(const portal::Start& start = fresh(), const char* user = "admin",
+                 const char* password = auth::kPlaceholderPassword)
+      : passwords(kv, random, user, password), flow(start, passwords, random, store) {}
+
+  static portal::Start fresh() {
+    portal::Start s;
+    s.accessPoint = "S3-AdBlock-4F21";
+    s.hostname = "s3adblock";
+    return s;
+  }
+  static portal::Start failed(JoinProblem problem, const char* ssid = "Home", bool hasPassword = true) {
+    portal::Start s = fresh();
+    s.savedSsid = ssid;
+    s.savedHasPassword = hasPassword;
+    s.problem = problem;
+    return s;
+  }
+  std::string page() const {
+    Text t;
+    flow.render(t);
+    portal::HtmlCounter counter;
+    flow.render(counter);
+    TEST_ASSERT_EQUAL(t.out.size(), counter.size());  // the Content-Length
+    return t.out;
+  }
+  // The page without its style sheet, which has words of its own.
+  std::string body() const {
+    const std::string p = page();
+    return p.substr(p.find("</style>"));
+  }
+  std::string token() const {
+    const std::string p = page();
+    const size_t at = p.find("name=k value=");
+    return at == std::string::npos ? "" : p.substr(at + 13, 32);
+  }
+  void add(const char* ssid, int rssi, WifiSecurity security = WifiSecurity::kPsk) {
+    util::ScanEntry e;
+    strncpy(e.ssid, ssid, util::kMaxSsidLength);
+    e.rssi = rssi;
+    e.security = security;
+    flow.addNetwork(e);
+  }
+};
+
+std::string hexOf(const std::string& s) {
+  Text t;
+  t.hex(s);
+  return t.out;
+}
+
+std::string escaped(std::string_view s) {
+  Text t;
+  t.text(s);
+  return t.out;
+}
+
+bool has(const std::string& page, const char* words) {
+  return page.find(words) != std::string::npos;
+}
+
+int count(const std::string& page, const char* words) {
+  int n = 0;
+  for (size_t at = page.find(words); at != std::string::npos; at = page.find(words, at + 1)) n++;
+  return n;
+}
+
+#define ASSERT_HAS(page, words) TEST_ASSERT_TRUE_MESSAGE(has(page, words), words)
+#define ASSERT_NOT(page, words) TEST_ASSERT_FALSE_MESSAGE(has(page, words), words)
+
+}  // namespace
+
+void setUp() {}
+void tearDown() {}
+
+// ---- escaping
+
+static void test_text_escapes_markup_and_keeps_letters() {
+  TEST_ASSERT_EQUAL_STRING("&lt;script&gt;alert(1)&lt;/script&gt;",
+                           escaped("<script>alert(1)</script>").c_str());
+  TEST_ASSERT_EQUAL_STRING("&#34; onclick=&#39;x&#39; &amp;", escaped("\" onclick='x' &").c_str());
+  TEST_ASSERT_EQUAL_STRING("Café 📶 家", escaped("Café 📶 家").c_str());
+  TEST_ASSERT_EQUAL_STRING("", escaped("").c_str());
+}
+
+static void test_text_replaces_what_is_not_text() {
+#define BAD "\xEF\xBF\xBD"
+  TEST_ASSERT_EQUAL_STRING("a" BAD "b", escaped("a\xFF"
+                                                "b")
+                                            .c_str());
+  TEST_ASSERT_EQUAL_STRING(BAD BAD, escaped("\xC0\xBC").c_str());                  // overlong '<'
+  TEST_ASSERT_EQUAL_STRING(BAD BAD BAD, escaped("\xE0\x80\xBC").c_str());          // overlong
+  TEST_ASSERT_EQUAL_STRING(BAD BAD BAD, escaped("\xED\xA0\x80").c_str());          // surrogate
+  TEST_ASSERT_EQUAL_STRING(BAD BAD BAD BAD, escaped("\xF4\x90\x80\x80").c_str());  // > U+10FFFF
+  TEST_ASSERT_EQUAL_STRING(BAD "&lt;", escaped("\xE2<").c_str());                  // cut off, then markup
+  TEST_ASSERT_EQUAL_STRING(BAD, escaped("\xF0").c_str());                          // cut off at the end
+  TEST_ASSERT_EQUAL_STRING(BAD BAD BAD, escaped(std::string_view("\0\n\x7F", 3)).c_str());
+  TEST_ASSERT_EQUAL_STRING("a" BAD "b", escaped("a\xE2\x80\xAE"
+                                                "b")
+                                            .c_str());         // right-to-left override
+  TEST_ASSERT_EQUAL_STRING(BAD, escaped("\xC2\x85").c_str());  // C1 control
+}
+
+static void test_every_pair_of_bytes_stays_harmless() {
+  for (int a = 0; a < 256; a++) {
+    for (int b = 0; b < 256; b++) {
+      const char in[2] = {static_cast<char>(a), static_cast<char>(b)};
+      const std::string out = escaped({in, 2});
+      TEST_ASSERT_TRUE(out.find_first_of("<>\"'") == std::string::npos);
+      TEST_ASSERT_TRUE(out.size() <= 10);
+    }
+  }
+}
+
+static void test_hex_carries_every_byte_back() {
+  std::string all;
+  for (int i = 1; i < 33; i++) all += static_cast<char>(i * 7 + 24);
+  char back[util::kMaxSsidLength + 1];
+  TEST_ASSERT_TRUE(portal::parseHex(hexOf(all), back, sizeof(back)));
+  TEST_ASSERT_EQUAL_STRING(all.c_str(), back);
+  for (const char* bad : {"", "4", "4g", "00", "4100", "4A", "<>", " 41"})
+    TEST_ASSERT_FALSE_MESSAGE(portal::parseHex(bad, back, sizeof(back)), bad);
+  TEST_ASSERT_FALSE(portal::parseHex(hexOf(std::string(33, 'a')), back, sizeof(back)));
+}
+
+static void test_pieces_arrive_in_order_and_stop_when_the_client_is_gone() {
+  std::string got;
+  char buffer[7];
+  const auto keep = [&got](const char* d, size_t n) {
+    got.append(d, n);
+    return true;
+  };
+  portal::HtmlPieces<decltype(keep)> all(buffer, sizeof(buffer), keep);
+  all.raw("0123456789").raw("").raw("abcdefghijk");
+  TEST_ASSERT_TRUE(all.finish());
+  TEST_ASSERT_EQUAL_STRING("0123456789abcdefghijk", got.c_str());
+
+  int sends = 0;
+  const auto gone = [&sends](const char*, size_t) { return ++sends < 2; };
+  portal::HtmlPieces<decltype(gone)> cut(buffer, sizeof(buffer), gone);
+  for (int i = 0; i < 100; i++) cut.raw("0123456789");
+  TEST_ASSERT_FALSE(cut.finish());
+  TEST_ASSERT_EQUAL(2, sends);
+}
+
+// ---- pages
+
+static void test_network_list() {
+  Board b;
+  b.add("Weak", -90);
+  b.add("Home", -40);
+  b.add("Guest", -60, WifiSecurity::kOpen);
+  b.add("Home", -80);
+  b.add("", -30);  // hidden
+  TEST_ASSERT_EQUAL(200, b.flow.home());
+  const std::string p = b.body();
+  ASSERT_HAS(p, "Choose your <span class=nb>Wi-Fi</span>");
+  ASSERT_HAS(p, "Step 1 of 2");
+  TEST_ASSERT_EQUAL(3, count(p, "name=x"));
+  TEST_ASSERT_TRUE(p.find(">Home<") < p.find(">Guest<") && p.find(">Guest<") < p.find(">Weak<"));
+  TEST_ASSERT_EQUAL(1, count(p, "No password"));
+  TEST_ASSERT_EQUAL(2, count(p, "needs a password"));
+  ASSERT_HAS(p, "signal 4 of 4");
+  ASSERT_HAS(p, "signal 1 of 4");
+  ASSERT_HAS(p, "<form method=post action=/scan>");
+}
+
+static void test_no_networks() {
+  Board b;
+  b.flow.home();
+  const std::string p = b.body();
+  ASSERT_HAS(p, "No <span class=nb>Wi-Fi</span> found");
+  TEST_ASSERT_EQUAL(1, count(p, "action=/scan"));
+  ASSERT_HAS(p, "Other network");
+}
+
+static void test_a_configured_board_has_one_step() {
+  Board b(Board::fresh(), "admin", "a-strong-default");  // password from secrets.h
+  b.add("Home", -40);
+  b.flow.home();
+  ASSERT_NOT(b.body(), "Step 1");
+  b.flow.join(hexOf("Home"));
+  ASSERT_HAS(b.body(), "Save and join");
+  TEST_ASSERT_EQUAL(200, b.flow.saveWifi(hexOf("Home"), "", "12345678"));
+  TEST_ASSERT_TRUE(b.flow.finished());
+  ASSERT_HAS(b.body(), "log in with the blocker’s password");
+}
+
+static void test_the_whole_way() {
+  Board b;
+  b.add("Home", -40);
+  TEST_ASSERT_EQUAL(200, b.flow.join(hexOf("Home")));
+  std::string p = b.body();
+  ASSERT_HAS(p, "value=\"Home\" readonly");
+  ASSERT_HAS(p, "required minlength=8");
+  TEST_ASSERT_EQUAL(200, b.flow.saveWifi(hexOf("Home"), "", "wifi-secret"));
+  p = b.body();
+  ASSERT_HAS(p, "Step 2 of 2");
+  ASSERT_NOT(p, "wifi-secret");
+  TEST_ASSERT_EQUAL(0, b.store.saves);  // closing the page here saves nothing
+  TEST_ASSERT_FALSE(b.passwords.hasStoredPassword());
+  TEST_ASSERT_EQUAL(200, b.flow.choosePassword(b.token(), "blocker-password", "blocker-password"));
+  TEST_ASSERT_TRUE(b.flow.finished());
+  TEST_ASSERT_EQUAL_STRING("Home", b.store.savedSsid.c_str());
+  TEST_ASSERT_EQUAL_STRING("wifi-secret", b.store.savedPassword.c_str());
+  TEST_ASSERT_TRUE(b.passwords.verify("admin", "blocker-password"));
+  p = b.body();
+  ASSERT_HAS(p, "Saved. Now joining Home");
+  ASSERT_HAS(p, "http://s3adblock.local");
+  ASSERT_HAS(p, "log in with your new password");
+  ASSERT_HAS(p, "S3-AdBlock-4F21");
+  ASSERT_NOT(p, "wifi-secret");
+  ASSERT_NOT(p, "blocker-password");
+}
+
+static void test_own_user_name_is_shown() {
+  Board b(Board::fresh(), "b<oss");
+  b.flow.saveWifi("", "Home", "");
+  ASSERT_HAS(b.body(), "value=\"b&lt;oss\"");
+  b.flow.choosePassword(b.token(), "blocker-password", "blocker-password");
+  ASSERT_HAS(b.body(), "log in as <b>b&lt;oss</b> with");
+}
+
+static void test_wifi_form_checks() {
+  Board b;
+  b.add("Home", -40);
+  b.add("Guest", -50, WifiSecurity::kOpen);
+  const struct {
+    std::string id, name, password;
+    const char* words;
+  } refused[] = {
+      {hexOf("Home"), "", "", "This network needs its password. Nothing was saved."},
+      {hexOf("Home"), "", "short", "Wi-Fi passwords have at least 8 characters. Nothing was saved."},
+      {hexOf("Home"), "", std::string(64, 'z'), "8 to 63 characters"},
+      {hexOf("Home"), "", std::string("12345678\0x", 10), "8 to 63 characters"},
+      {"", "", "12345678", "Enter the name of the network."},
+      {"", std::string(33, 'n'), "12345678", "too long"},
+      {"", std::string("Ho\0me", 5), "12345678", "too long"},
+      {"", "Home", "", "This network needs its password."},  // typed, but listed as protected
+      {"zz", "", "12345678", "Enter the name of the network."},
+  };
+  for (const auto& r : refused) {
+    TEST_ASSERT_EQUAL_MESSAGE(400, b.flow.saveWifi(r.id, r.name, r.password), r.words);
+    const std::string p = b.body();
+    ASSERT_HAS(p, r.words);
+    ASSERT_HAS(p, "<div class=nt role=alert>");
+    ASSERT_HAS(p, "action=/wifisave");
+    TEST_ASSERT_TRUE(b.token().empty());
+  }
+  TEST_ASSERT_EQUAL(0, b.store.saves);
+  // A long typed name is cut between letters: 31 x 'n' and a two-byte letter.
+  b.flow.saveWifi("", std::string(31, 'n') + "éé", "12345678");
+  ASSERT_HAS(b.body(), ("value=\"" + std::string(31, 'n') + "\"").c_str());
+  // An open network ignores whatever was sent as its password.
+  b.flow.saveWifi(hexOf("Guest"), "", "ignored-password");
+  b.flow.choosePassword(b.token(), "blocker-password", "blocker-password");
+  TEST_ASSERT_EQUAL_STRING("Guest", b.store.savedSsid.c_str());
+  TEST_ASSERT_EQUAL_STRING("", b.store.savedPassword.c_str());
+}
+
+static void test_blocker_password_checks() {
+  Board b;
+  b.flow.saveWifi("", "Home", "wifi-password");
+  const std::string token = b.token();
+  TEST_ASSERT_EQUAL(32, token.size());
+  const struct {
+    std::string first, second;
+    const char* words;
+  } refused[] = {
+      {"blocker-password", "blocker-passwort", "aren’t the same"},
+      {"short", "short", "at least 10 characters"},
+      {"wifi-password", "wifi-password", "That is your Wi-Fi password"},
+      {std::string(65, 'x'), std::string(65, 'x'), "too long"},
+      {std::string("blocker\0password", 16), std::string("blocker\0password", 16), "too long"},
+      {auth::kPlaceholderPassword, auth::kPlaceholderPassword, "can’t be used"},
+  };
+  for (const auto& r : refused) {
+    TEST_ASSERT_EQUAL_MESSAGE(400, b.flow.choosePassword(token, r.first, r.second), r.words);
+    ASSERT_HAS(b.body(), r.words);
+    TEST_ASSERT_EQUAL_STRING(token.c_str(), b.token().c_str());  // the same phone can go on
+  }
+  TEST_ASSERT_EQUAL(0, b.store.saves);
+  TEST_ASSERT_FALSE(b.passwords.hasStoredPassword());
+  TEST_ASSERT_EQUAL(200, b.flow.choosePassword(token, "blocker-password", "blocker-password"));
+  TEST_ASSERT_EQUAL(1, b.store.saves);
+}
+
+static void test_only_the_phone_with_the_token_sets_the_password() {
+  Board b;
+  for (const char* token : {"", "0", "00000000000000000000000000000000"}) {
+    b.flow.choosePassword(token, "blocker-password", "blocker-password");
+    ASSERT_HAS(b.body(), "Setup started over. Choose your Wi-Fi again.");
+  }
+  b.flow.saveWifi("", "Home", "12345678");
+  const std::string old = b.token();
+  b.flow.saveWifi("", "Home", "12345678");  // a second phone, or a second try
+  b.flow.choosePassword(old, "blocker-password", "blocker-password");
+  TEST_ASSERT_FALSE(b.flow.finished());
+  TEST_ASSERT_FALSE(b.passwords.hasStoredPassword());
+  TEST_ASSERT_EQUAL(0, b.store.saves);
+}
+
+static void test_storage_that_fails_is_not_called_saved() {
+  Board b;
+  b.store.fail = true;
+  b.flow.saveWifi("", "Home", "12345678");
+  TEST_ASSERT_EQUAL(500, b.flow.choosePassword(b.token(), "blocker-password", "blocker-password"));
+  TEST_ASSERT_FALSE(b.flow.finished());
+  ASSERT_HAS(b.body(), "couldn’t save this");
+}
+
+static void test_failed_pages_claim_only_what_is_known() {
+  const struct {
+    JoinProblem problem;
+    const char* words;
+    int retry;
+  } cases[] = {
+      {JoinProblem::kPassword, "Probably the wrong password for Home.", 0},
+      {JoinProblem::kNotFound, "Couldn’t find Home.</b> It may be a 5 GHz network.", 1},
+      {JoinProblem::kNoAddress, "Joined Home, but the router gave no address.", 1},
+      {JoinProblem::kUnclear, "Couldn’t join Home.</b> The cause isn’t clear.", 1},
+  };
+  for (const auto& c : cases) {
+    Board b(Board::failed(c.problem), "admin", "a-strong-default");
+    b.add("Other", -50);
+    b.flow.home();
+    const std::string p = b.body();
+    ASSERT_HAS(p, "That didn’t work");
+    ASSERT_HAS(p, c.words);
+    ASSERT_HAS(p, "again by itself every 3 minutes");
+    TEST_ASSERT_EQUAL(c.retry, count(p, "action=/retry"));
+    TEST_ASSERT_EQUAL(
+        1, count(p, "probably") + count(p, "Probably") + count(p, "Couldn’t") + count(p, "gave no address"));
+  }
+}
+
+static void test_failed_page_details() {
+  Board b(Board::failed(JoinProblem::kNotFound), "admin", "a-strong-default");
+  b.add("Home", -50);
+  b.flow.home();
+  ASSERT_HAS(b.body(), "It shows up now, so try again.");  // not "5 GHz"
+  ASSERT_NOT(b.body(), "pick another network");            // there is no other one
+  b.add("Cafe", -60);
+  ASSERT_HAS(b.body(), "pick another network");
+  TEST_ASSERT_EQUAL(1, count(b.body(), "class=nw name=x"));
+
+  TEST_ASSERT_EQUAL(200, b.flow.tryAgain());
+  TEST_ASSERT_TRUE(b.flow.finished());
+  TEST_ASSERT_EQUAL(0, b.store.saves);  // the saved details stay as they are
+  ASSERT_HAS(b.body(), "Saved. Now joining Home");
+
+  // No password for the blocker yet: only the way through the forms.
+  Board fresh(Board::failed(JoinProblem::kNotFound));
+  fresh.flow.home();
+  ASSERT_NOT(fresh.body(), "action=/retry");
+  ASSERT_HAS(fresh.body(), "Enter the password again");
+  fresh.flow.tryAgain();
+  TEST_ASSERT_FALSE(fresh.flow.finished());
+
+  // Nothing saved: nothing to retry.
+  Board empty(Board::fresh(), "admin", "a-strong-default");
+  empty.flow.tryAgain();
+  TEST_ASSERT_FALSE(empty.flow.finished());
+
+  Board open(Board::failed(JoinProblem::kUnclear, "Guest", false), "admin", "a-strong-default");
+  open.flow.home();
+  ASSERT_NOT(open.body(), "password first");
+  ASSERT_NOT(open.body(), "Enter the password");
+}
+
+static void test_hostile_names_on_every_page() {
+  // Every page must have exactly the tags it has with a plain name.
+  const std::string names[] = {"Plain",
+                               "<script>alert(1)</script>",
+                               "\"><img src=x onerror=a>",
+                               "' onclick='a' x='",
+                               std::string(32, '"'),
+                               std::string(32, '\xFF'),
+                               "  ",
+                               "\x01\x02\n\r\t",
+                               "\xE2\x80\xAE"
+                               "emoH",
+                               "👩‍👩‍👧 Wi-Fi"};
+  std::string plainTags;
+  for (const std::string& n : names) {
+    Board b(Board::failed(JoinProblem::kUnclear, n.c_str()), "admin", "a-strong-default");
+    b.add(n.c_str(), -40);
+    b.add("Other", -50);
+    std::string tags;
+    const auto check = [&b, &tags]() {
+      const std::string p = b.body();
+      ASSERT_NOT(p, "\xFF");
+      ASSERT_NOT(p, "\xE2\x80\xAE");
+      for (size_t i = 0; i < p.size(); i++)
+        if (p[i] == '<' || p[i] == '>' || p[i] == '"' || p[i] == '\'') tags += p[i];
+      tags += '\n';
+    };
+    b.flow.home();
+    check();
+    TEST_ASSERT_EQUAL(200, b.flow.join(hexOf(n)));
+    check();
+    b.flow.saveWifi(hexOf(n), "", "x");
+    check();
+    b.flow.saveWifi("", n, "x");
+    check();
+    TEST_ASSERT_EQUAL(200, b.flow.saveWifi(hexOf(n), "", "12345678"));
+    check();
+    TEST_ASSERT_EQUAL_STRING(n.c_str(), b.store.savedSsid.c_str());  // byte for byte
+    if (plainTags.empty()) plainTags = tags;
+    TEST_ASSERT_EQUAL_STRING(plainTags.c_str(), tags.c_str());
+  }
+  Board blank;
+  blank.add("   ", -40);
+  blank.flow.home();
+  ASSERT_HAS(blank.body(), "(name without letters)");
+}
+
+static void test_pages_are_small_and_self_contained() {
+  Board b(Board::failed(JoinProblem::kUnclear), "admin", "a-strong-default");
+  for (int i = 0; i < 20; i++) b.add(("Neighbour " + std::to_string(i)).c_str(), -50 - i);
+  TEST_ASSERT_EQUAL(Flow::kMaxNetworks, b.flow.networkCount());
+  b.flow.home();
+  const std::string longest = b.page();
+  TEST_ASSERT_LESS_OR_EQUAL(11 * 1024 + 512, longest.size());
+  // The worst names there can be, on the longest page.
+  const std::string quotes(32, '"');
+  Board worst(Board::failed(JoinProblem::kUnclear, quotes.c_str()), "admin", "a-strong-default");
+  for (int i = 0; i < 20; i++) worst.add((std::string(31, '"') + static_cast<char>('a' + i)).c_str(), -50);
+  worst.flow.home();
+  TEST_ASSERT_LESS_OR_EQUAL(16 * 1024, worst.page().size());
+  Board typical;
+  for (int i = 0; i < 6; i++) typical.add(("Neighbour " + std::to_string(i)).c_str(), -50 - i);
+  typical.flow.home();
+  TEST_ASSERT_LESS_OR_EQUAL(10 * 1024, typical.page().size());
+  typical.flow.join("");
+  TEST_ASSERT_LESS_OR_EQUAL(10 * 1024, typical.page().size());
+  typical.flow.saveWifi("", "Home", "");
+  TEST_ASSERT_LESS_OR_EQUAL(10 * 1024, typical.page().size());
+  for (const std::string& p : {longest, typical.page()}) {
+    for (const char* outside : {"src=", "https:", "<link", "@import", "url(", "data-go"})
+      ASSERT_NOT(p, outside);
+    TEST_ASSERT_EQUAL(0, p.find("<!doctype html>"));
+  }
+}
+
+// ---- searching again
+
+static void test_search_again_is_bounded_and_paused() {
+  SearchGate g;
+  TEST_ASSERT_FALSE(g.busy());
+  TEST_ASSERT_TRUE(g.request(100));
+  TEST_ASSERT_TRUE(g.busy());
+  TEST_ASSERT_TRUE(g.poll(100 + SearchGate::kStartDelayMs - 1) == SearchGate::Step::kNone);  // answer first
+  TEST_ASSERT_TRUE(g.request(200));  // doesn't push the start back
+  const uint32_t started = 100 + SearchGate::kStartDelayMs;
+  TEST_ASSERT_TRUE(g.poll(started) == SearchGate::Step::kStart);
+  TEST_ASSERT_TRUE(g.poll(started + 1) == SearchGate::Step::kNone);  // once
+  TEST_ASSERT_TRUE(g.request(started + 2));                          // no second search
+  TEST_ASSERT_TRUE(g.poll(started + SearchGate::kLimitMs - 1) == SearchGate::Step::kNone);
+  TEST_ASSERT_TRUE(g.poll(started + SearchGate::kLimitMs) == SearchGate::Step::kGiveUp);
+  const uint32_t ended = UINT32_MAX - 100;  // millis() may wrap in the pause
+  g.finished(ended);
+  TEST_ASSERT_FALSE(g.busy());
+  TEST_ASSERT_FALSE(g.request(ended + SearchGate::kPauseMs - 1));
+  TEST_ASSERT_TRUE(g.poll(ended + 5000) == SearchGate::Step::kNone);
+  TEST_ASSERT_TRUE(g.request(ended + SearchGate::kPauseMs));
+}
+
+static void test_search_pages() {
+  Board b;
+  b.add("Old", -50);
+  b.flow.searchAgain(1000);
+  ASSERT_HAS(b.body(), "Searching again");
+  ASSERT_HAS(b.body(), "may disappear");
+  ASSERT_HAS(b.body(), "S3-AdBlock-4F21");
+  TEST_ASSERT_TRUE(b.flow.pollSearch(2000) == SearchGate::Step::kStart);
+  b.flow.home();  // a phone that asks while the search runs
+  ASSERT_HAS(b.body(), "Searching again");
+  b.flow.searchFinished(false, 10000);
+  b.flow.home();
+  ASSERT_HAS(b.body(), "The search didn’t work. This is the list from before.");
+  ASSERT_HAS(b.body(), ">Old<");
+  b.flow.searchAgain(11000);
+  ASSERT_HAS(b.body(), "searched a moment ago");
+  TEST_ASSERT_TRUE(b.flow.pollSearch(13000) == SearchGate::Step::kNone);
+
+  b.flow.searchAgain(10000 + SearchGate::kPauseMs);
+  b.flow.pollSearch(12000 + SearchGate::kPauseMs);
+  b.flow.clearNetworks();
+  b.add("New", -50);
+  b.flow.searchFinished(true, 14000 + SearchGate::kPauseMs);
+  b.flow.home();
+  ASSERT_HAS(b.body(), ">New<");
+  ASSERT_NOT(b.body(), ">Old<");
+  ASSERT_NOT(b.body(), "didn’t work");
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_text_escapes_markup_and_keeps_letters);
+  RUN_TEST(test_text_replaces_what_is_not_text);
+  RUN_TEST(test_every_pair_of_bytes_stays_harmless);
+  RUN_TEST(test_hex_carries_every_byte_back);
+  RUN_TEST(test_pieces_arrive_in_order_and_stop_when_the_client_is_gone);
+  RUN_TEST(test_network_list);
+  RUN_TEST(test_no_networks);
+  RUN_TEST(test_a_configured_board_has_one_step);
+  RUN_TEST(test_the_whole_way);
+  RUN_TEST(test_own_user_name_is_shown);
+  RUN_TEST(test_wifi_form_checks);
+  RUN_TEST(test_blocker_password_checks);
+  RUN_TEST(test_only_the_phone_with_the_token_sets_the_password);
+  RUN_TEST(test_storage_that_fails_is_not_called_saved);
+  RUN_TEST(test_failed_pages_claim_only_what_is_known);
+  RUN_TEST(test_failed_page_details);
+  RUN_TEST(test_hostile_names_on_every_page);
+  RUN_TEST(test_pages_are_small_and_self_contained);
+  RUN_TEST(test_search_again_is_bounded_and_paused);
+  RUN_TEST(test_search_pages);
+  return UNITY_END();
+}

@@ -95,6 +95,13 @@ def seeds():
             "domains": b"\x02*.Ads.Example.com.\n  tracker.example.net \n",
             "add": b"\x03nas.home 192.168.1.10",
         },
+        "portal": {
+            "join": b"\x90486f6d65\n\n\nHome",
+            "wifi": b"\x91486f6d65\n\n12345678\nHome",
+            "typed": b"\x01\nCaf\xc3\xa9\n12345678\n<b>\"'&\xff",
+            "password": b"\x0212345678\nblocker-password\nblocker-password\nHome",
+            "failed": b"\x8f\n\n\n\xe2\x80\xaeemoH",
+        },
     }
 
 
