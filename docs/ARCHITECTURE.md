@@ -1841,7 +1841,10 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   minute, the query log every 20 s on _Activity_ (not while a line is open or the page is
   scrolled down) and once a minute on _Home_, `/api/health` every 1 to 3 minutes. Opening a page, coming back to the tab and
   an action read what they need at once. A running provider test is followed every
-  second, a lost connection retried every 5 s. A hidden tab reads live statistics once a
+  second. No answer: again after 5, 10, then every 20 s. An error on the long answers
+  (mostly 503, no memory): only the short one goes on, and the long ones wait 5 s, twice as
+  long each time up to a minute. A version other than the one the page started with makes
+  the page load itself again (with unsaved settings it says so instead). A hidden tab reads live statistics once a
   minute (subject to browser throttling). Uploads stop all of it. Without
   `/api/history` (404, or 503: no memory for the counters) the page leaves the charts out.
 - **Dashboard page:** three files without data, so without a login: `/` (about 10 KB
@@ -1851,7 +1854,18 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   are loaded one after the other or over at most two connections (§11). The CSP allows
   the two inline scripts by hash and what they load (`'strict-dynamic'`); markup that got
   into the page could not run anything. If the script doesn't arrive (the board is
-  busy or has just been updated), the page tries again every 2 s and then reloads itself.
+  busy or has just been updated), the page tries three more times, reloads itself at most
+  twice and then waits for the user.
+- **A planted script:** a device that had the board's address or name before (or answers in
+  its place) could leave its own script under `/a-<hash>.js` in the browser's cache for a
+  year, and it would then run with the owner's session. So the page names the script's
+  SHA-256 (`integrity`) and asks past the cache (`?1`) when it doesn't match. Chrome checks
+  that on plain HTTP too (measured); the standard doesn't limit it to HTTPS. It doesn't help
+  while such a device is still answering: then the page itself is theirs.
+- **Update from the browser:** the page stops a download that gets longer than `update.json`
+  says and compares its SHA-256 before anything goes to the board.
+- **After a logout or an expired session** the page forgets statistics, log and devices; a
+  logout only counts with a 200 or 401 and then loads the page again.
 - **Query log** (§4.4) is browsing history: `GET /api/log` needs a login
   (`Access::kRead`), `POST /api/log/clear` also the CSRF checks. It lives only in RAM:
   never in flash, on the serial console, or in `/api/health`, `/api/stats` or a settings

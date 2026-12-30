@@ -3,6 +3,7 @@ asking and polling, texts, time and days, the rules' notices, changes that aren'
 How it is built, served and kept from running foreign code: test_web_pages.py.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -151,7 +152,11 @@ class DashboardScriptTest(unittest.TestCase):
           // No answer: the page says so, asks again every 5 s and goes on from there.
           fail = -1; await beat(60000);
           assert.ok(st.lost); assert.equal(delay, 5000); assert.equal(calls.length, 1);
-          fail = 0; await beat(5000);
+          // Rarer and rarer, but never so rare that a restart goes unnoticed for long.
+          const waits = [];
+          for (let i = 0; i < 4; i++) { await beat(delay); assert.equal(calls.length, 1); waits.push(delay) }
+          assert.deepEqual(waits, [10000, 20000, 20000, 20000]);
+          fail = 0; await beat(delay);
           assert.equal(st.lost, 0); assert.equal(shown.at(-1)[0], 'Connected again');
           // A part that this version doesn't have never looks like a lost connection.
           fail = 503; LAST.hist = 0; await ASK.hist(); assert.equal(HI.none, 503);
@@ -162,6 +167,205 @@ class DashboardScriptTest(unittest.TestCase):
           assert.equal(out, 'out'); assert.equal(tick, null);
           calls = []; await refresh(); assert.deepEqual(calls, []);
         })().catch(e => { console.error(e); process.exit(1) });
+        """,
+        )
+
+    def test_a_blocker_that_refuses_is_asked_less_and_less(self):
+        self.run_js(
+            UI,
+            self.POLL.replace(
+                "return {ok: !fail,",
+                "if (path === '/api/stats' && short) return {ok: false, status: 503, text: async () => 'no'};\n"
+                "      return {ok: !fail,",
+            ),
+            "let short = 0;",
+            DATA,
+            r"""
+        (async () => {
+          st.ph = 'in'; await refresh(); assert.ok(!st.busy);
+          // No memory for the long answer: the short one goes on, and it is not a lost connection.
+          short = 1; let full = [], live = 0; const t0 = now;
+          LAST.full = 0; calls = []; await refresh();
+          assert.deepEqual(calls, ['/api/stats', '/api/stats?view=live']);
+          assert.ok(st.busy); assert.ok(!st.lost);
+          for (let i = 0; i < 60; i++) {
+            await beat(delay);
+            assert.ok(calls.length <= 2, calls);
+            if (calls.includes('/api/stats')) full.push(now);
+            live += calls.filter(c => c === '/api/stats?view=live').length;
+          }
+          const gaps = full.slice(1).map((t, i) => t - full[i]);
+          assert.ok(gaps.every((g, i) => !i || g >= gaps[i - 1]), gaps); assert.equal(gaps.at(-1), 60000);
+          assert.ok(live > 15);
+          // It has room again.
+          short = 0; for (let i = 0; i < 7; i++) await beat(delay);
+          assert.equal(st.busy, 0); assert.equal(delay, 10000);
+          // Nothing but refusals: one request each time, up to a minute apart.
+          fail = 503; LAST.full = LAST.live = 0; await refresh();
+          const waits = [];
+          for (let i = 0; i < 6; i++) { await beat(delay); waits.push(delay) }
+          assert.ok(st.busy); assert.ok(!st.lost); assert.equal(waits.at(-1), 60000);
+          assert.ok(waits.every((w, i) => !i || w >= waits[i - 1]), waits);
+          // Whoever changes something doesn't wait for that.
+          fail = 0; await fresh('full'); assert.equal(st.busy, 0);
+        })().catch(e => { console.error(e); process.exit(1) });
+        """,
+        )
+
+    def test_a_page_of_another_version_is_fetched_again(self):
+        self.run_js(
+            UI,
+            self.POLL,
+            DATA,
+            r"""
+        let loads = 0, unsaved = false; location.reload = () => loads++;
+        const dirty = () => unsaved;
+        fits('1.0.0'); fits('1.0.0'); assert.equal(loads, 0);
+        // What is typed is not thrown away: the page says it and waits.
+        unsaved = true; fits('1.1.0'); assert.equal(loads, 0); assert.equal(st.old, 1);
+        unsaved = false; fits('1.1.0'); assert.equal(loads, 1);
+        """,
+        )
+        entry = source("entry.js")
+        back = entry[entry.index("async function waitBack()") :]
+        back = back[: back.index("\n}\n")]
+        self.assertIn("if (RB.ver != null && !dirty()) {", back)
+        self.assertIn("location.reload()", back)
+
+    def test_logging_out_is_only_said_when_it_happened(self):
+        self.run_js(
+            UI,
+            self.POLL,
+            DATA,
+            """let answer, ended = [], loads = 0, ED = {}; location.reload = () => loads++;
+               const kept = {}, tabKeep = (k, v) => { kept[k] = v };""",
+            part("settings.js", "async function logOut()", "const accessCard")
+            .replace("post(", "answer1(")
+            .replace("signedOut(", "ended.push("),
+            r"""
+        const answer1 = async p => { assert.equal(p, '/api/logout'); return answer };
+        (async () => {
+          for (const [status, words] of [[0, ''], [403, 'cross-site request refused'], [500, 'x'], [503, '']]) {
+            ED = {tz: 1}; shown.length = 0; answer = {status, ok: false, text: words};
+            await logOut();
+            assert.deepEqual([ended, loads], [[], 0]);
+            assert.ok(ED.tz);
+            assert.match(shown[0][0], /still logged in/); assert.equal(shown[0][1], true);  // stays
+          }
+          for (const status of [200, 401]) {
+            ended = []; loads = 0; shown.length = 0; answer = {status, ok: status === 200, text: ''};
+            await logOut();
+            assert.deepEqual([ended, loads, kept.why, ED, shown], [['left'], 1, 'left', {}, []]);
+          }
+        })();
+        """,
+        )
+
+    def test_nothing_of_the_session_stays_after_it(self):
+        self.run_js(
+            UI,
+            self.POLL,
+            DATA.replace("function signedOut", "function x"),
+            """let WY = {id: 1}, ED = {tz: 'x'}, TS; const known = () => {};
+               const box = {gone: 0, replaceChildren() { this.gone++ }};
+               document.querySelector = () => box; document.querySelectorAll = () => [];""",
+            part("entry.js", "function forget()", "function signedOut(")
+            + part("entry.js", "function signedOut(", "async function login(").replace(
+                "function signedOut(", "function leave("
+            ),
+            r"""
+        (async () => {
+          const full = () => { S = {rules: {}}; HI = HL = CF = JB = {}; WY = {}; LG.rows = [{name: 'secret.example'}];
+            Object.assign(st, {q: 'secret', dev: '192.168.1.2', dq: 'x', rq: 'y', dopen: 'z', open: 'o'}) };
+          const none = () => { assert.deepEqual([S, HI, HL, CF, JB, WY], [null, null, null, null, null, null]);
+            assert.deepEqual(LG.rows, []);
+            for (const k of ['q', 'dev', 'dq', 'rq', 'dopen', 'open']) assert.equal(st[k], '', k) };
+          full(); st.ph = 'in'; let done; running = new Promise(r => done = r);
+          leave(); none();
+          assert.equal(box.gone, 1); assert.equal(ED.tz, 'x');  // typed settings are kept
+          // An answer that was on its way comes in too late.
+          full(); done(); await flush(); none();
+        })().catch(e => { console.error(e); process.exit(1) });
+        """,
+        )
+
+    def test_update_file_is_checked(self):
+        blobs = [b"", b"abc", b"a" * 55, b"b" * 56, b"c" * 64, bytes(range(256)) * 41]
+        code = "const sums = %s;" % json.dumps(
+            [[list(b), hashlib.sha256(b).hexdigest()] for b in blobs]
+        )
+        self.run_js(
+            UI,
+            self.POLL,
+            DATA,
+            "let U, UP, why, sent; const sending = o => { U = o }, refused = t => { why = t };",
+            "const sendUpdate = async (f, v) => { sent = [f.size, v] };".replace(
+                "B = t => t", ""
+            ),
+            part("entry.js", "const sha256 =", "async function fetchUpdate("),
+            part("entry.js", "async function fetchUpdate(", "// The one line about"),
+            code,
+            r"""
+        for (const [bytes, sum] of sums) assert.equal(sha256(Uint8Array.from(bytes)), sum, bytes.length);
+        (async () => {
+          const file = Uint8Array.from(sums[5][0]);
+          const go = async (body, size = file.length) => {
+            let i = 0, stopped = 0;
+            why = sent = null; S = {updateUrl: 'https://u.example/'};
+            UP = {version: '1.2.3', firmware: 'f.bin', size, sha256: sums[5][1]};
+            globalThis.fetch = async () => ({ok: true, body: {getReader: () => ({
+              read: async () => i < body.length ? {value: body[i++]} : {done: true}, cancel: async () => { stopped = i }})}});
+            await fetchUpdate(); return stopped;
+          };
+          await go([file.slice(0, 5000), file.slice(5000)]);
+          assert.equal(why, null); assert.deepEqual(sent, [file.length, '1.2.3']);
+          const other = file.slice(); other[77] ^= 1;
+          await go([other]); assert.equal(sent, null); assert.match(why, /isn’t the published one/);
+          await go([file.slice(1)]); assert.equal(sent, null); assert.ok(why);
+          // More than announced: it isn't collected to the end.
+          assert.equal(await go([file, file, file, file]), 2); assert.equal(sent, null); assert.ok(why);
+        })().catch(e => { console.error(e); process.exit(1) });
+        """,
+        )
+        # Without a sum, or with a size no board has room for, there is nothing to install.
+        check = source("entry.js")
+        check = check[check.index("async function checkUpdate()") :]
+        self.assertIn("/^[0-9a-f]{64}$/.test(j.sha256)", check)
+        self.assertIn("j.size <= 0x400000", check)
+
+    def test_loader_gives_up_after_two_rounds(self):
+        load = source("load.js").replace("{{app}}", "/a-1.js").replace("{{sum}}", "x")
+        self.run_js(
+            r"""
+        const made = [], waits = [], tab = {}; let loads = 0, broken = false;
+        document.createElement = t => { const e = new El(t); e.remove = () => {}; made.push(e); return e };
+        document.body = {append() {}};
+        const holder = new El('p'); holder.replaceChildren = (...k) => { holder.kids = k };
+        document.querySelector = () => holder;
+        Object.defineProperty(globalThis, 'sessionStorage', {get() { if (broken) throw Error('off'); return tab }});
+        globalThis.setTimeout = (fn, ms, ...a) => { waits.push(ms); fn(...a) };
+        const location = {reload: () => loads++};
+        """,
+            "const visit = () => {" + load + "};",
+            r"""
+        // Every try fails.
+        const scripts = () => made.filter(e => e.tag === 'script');
+        const all1 = () => { made.length = waits.length = loads = 0; holder.kids = [];
+          visit(); for (let i = 0; i < scripts().length; i++) scripts()[i].onerror(); };
+        all1();
+        assert.deepEqual(scripts().map(e => e.src), ['/a-1.js', '/a-1.js?1', '/a-1.js?2', '/a-1.js?3']);
+        assert.ok(scripts().every(e => e.integrity === 'sha256-x'));
+        assert.ok(waits.every((w, i) => !i || w > waits[i - 1]), waits);
+        assert.equal(loads, 1);
+        all1(); assert.equal(loads, 1);
+        all1(); assert.equal(loads, 0);  // then it waits for the user
+        const b = made.find(e => e.tag === 'button'); assert.ok(b && holder.kids.includes(b));
+        b.onclick(); assert.equal(loads, 1);
+        all1(); assert.equal(loads, 1);  // a new start
+        // It worked: the next trouble has all its rounds again.
+        made.length = 0; visit(); scripts()[0].onload(); assert.equal(tab.ld, undefined);
+        // Without storage it can't count, so it doesn't reload at all.
+        broken = true; all1(); assert.equal(loads, 0); assert.ok(made.some(e => e.tag === 'button'));
         """,
         )
 
@@ -381,6 +585,7 @@ class DashboardScriptTest(unittest.TestCase):
         self.run_js(
             """let S; const st = {ph: 'conn'}, LAST = {};
                let answer = async () => ({}), broken = false;
+               let busy1; const pause = max => (busy1 = max, 5000), fits = () => {};
                const get = p => answer(p);
                async function begin() { st.ph = 'in'; if (broken) throw new TypeError('fault'); }
                globalThis.setTimeout = () => 1; globalThis.clearTimeout = () => {};""",
@@ -392,11 +597,15 @@ class DashboardScriptTest(unittest.TestCase):
         assert.equal(st.ph, 'in');
         answer = async () => { throw new TypeError('Failed to fetch'); };
         await start();
-        assert.equal(st.ph, 'unre');
+        assert.equal(st.ph, 'unre'); assert.ok(!st.busy);
+        // It answers, but not with what the page needs.
+        answer = async () => { throw Object.assign(new Error(), {status: 503}); };
+        await start();
+        assert.equal(st.ph, 'unre'); assert.ok(st.busy);
         answer = async () => { throw Object.assign(new Error(), {status: 401}); };
         await start();
         assert.equal(st.ph, 'login');
-        assert.equal(draws, 2);
+        assert.equal(draws, 3);
         })();
         """,
         )

@@ -44,23 +44,34 @@ const WHY = {
 const G = {
   conn: () => gate(1, "Connecting to your blocker", "", card("", h("p", {}, "This takes a moment."))),
   unre: () =>
-    gate(
-      0,
-      "Can’t reach the blocker",
-      "Trying again every few seconds.",
-      card(
-        "",
-        head("Check these two"),
-        steps("Is this device on your home Wi-Fi?", "Is the blocker plugged in? Its light should be on."),
-        btn("Try now", work("Trying", start), { cls: "main wd" }),
-      ),
-      tip(
-        "inf",
-        "info",
-        B("No internet at home either?"),
-        " Unplug the blocker, wait 10 seconds and plug it in again. Still nothing after 2 minutes: set your router’s DNS back to automatic.",
-      ),
-    ),
+    st.busy
+      ? gate(
+          0,
+          "The blocker is busy",
+          "It answers, but has no room for this page right now.",
+          card(
+            "",
+            h("p", {}, "Trying again by itself, a little later each time. Close other tabs that show it."),
+            btn("Try now", work("Trying", tryNow), { cls: "main wd" }),
+          ),
+        )
+      : gate(
+          0,
+          "Can’t reach the blocker",
+          "Trying again by itself.",
+          card(
+            "",
+            head("Check these two"),
+            steps("Is this device on your home Wi-Fi?", "Is the blocker plugged in? Its light should be on."),
+            btn("Try now", work("Trying", tryNow), { cls: "main wd" }),
+          ),
+          tip(
+            "inf",
+            "info",
+            B("No internet at home either?"),
+            " Unplug the blocker, wait 10 seconds and plug it in again. Still nothing after 2 minutes: set your router’s DNS back to automatic.",
+          ),
+        ),
   login() {
     const left = Math.ceil(((st.lock || 0) - Date.now()) / 1000),
       up = lastUpdate(),
@@ -177,7 +188,7 @@ const G = {
               " in your router’s device list.",
             ],
           ),
-          btn("Try now", work("Trying", start), { cls: "main wd" }),
+          btn("Try now", work("Trying", tryNow), { cls: "main wd" }),
         ),
       );
     if (RB.wifi)
@@ -290,19 +301,29 @@ async function start() {
     S = await get("/api/stats", 10000);
     S._at = Date.now();
     LAST.full = LAST.live = S._at;
+    st.busy = fails = 0;
+    fits(S.version);
   } catch (e) {
-    if (e.status === 401) st.ph = "login";
-    else {
-      if (st.ph !== "rst") {
-        st.ph = "unre";
-        retry = setTimeout(start, 5000);
-      }
+    if (e.status === 401) {
+      st.ph = "login";
+      known();
+    } else if (st.ph !== "rst") {
+      st.ph = "unre";
+      st.busy = e.status ? 1 : 0;
+      retry = setTimeout(start, pause(e.status ? 60 : 20));
     }
     return draw();
   }
   // Outside the try: a fault of this page must not look like a blocker that can't be reached.
   await begin();
 }
+// The login page has no version yet to compare with later. This answer needs no login.
+const known = () =>
+  get("/api/health").then(
+    (x) => st.ph === "login" && fits(x.version),
+    () => {},
+  );
+const tryNow = () => ((fails = 0), start());
 // Logged in: everything is read once before the first page is shown.
 async function begin() {
   st.err = st.why = st.code = "";
@@ -310,7 +331,7 @@ async function begin() {
     st.ph = "own";
     return draw();
   }
-  Object.assign(st, { ph: "in", first: 1, lost: 0 });
+  Object.assign(st, { ph: "in", first: 1, lost: 0, busy: 0 });
   for (const k in LAST) if (k !== "full" || !S) LAST[k] = 0;
   HI = HL = CF = JB = null;
   draw();
@@ -322,13 +343,24 @@ async function begin() {
     draw();
   }
 }
+// Whoever sits here next must not find names and devices in this page.
+function forget() {
+  S = HI = HL = CF = JB = WY = null;
+  Object.assign(st, { open: "", dopen: "", q: "", dq: "", rq: "", dev: "", busy: 0, lost: 0 });
+  Object.assign(LG, { rows: [], reset: null });
+}
 function signedOut(why) {
   if (st.ph === "login") return;
   for (const d of $$("dialog[open]")) d.close();
-  Object.assign(st, { ph: "login", why: why || "out", err: 0, open: "" });
-  Object.assign(LG, { rows: [], reset: null });
+  Object.assign(st, { ph: "login", why: why || "out", err: 0 });
+  forget();
+  // An answer that is still on its way.
+  if (running) running.finally(() => st.ph === "login" && forget());
   clearTimeout(timer);
+  clearTimeout(TS);
+  $("#toast").replaceChildren();
   draw();
+  known();
 }
 async function login(el, b) {
   const F = el.pass;
@@ -418,6 +450,11 @@ async function waitBack() {
     const x = await get("/api/health", 4000);
     // A small running time: this is the blocker after the restart, not one that is about to go.
     if (x.uptimeS * 1000 < Date.now() - RB.at + 3000) {
+      // With unsaved settings it goes on in the old page, which then says so.
+      if (RB.ver != null && !dirty()) {
+        tabKeep("why", "back");
+        return location.reload(); // with the page of the new version
+      }
       S = null;
       st.why = "back";
       await start();
@@ -526,7 +563,14 @@ async function checkUpdate() {
     });
     if (!r.ok) throw Error();
     const j = await r.json();
-    if (!/^\d+\.\d+\.\d+$/.test(j.version) || !j.firmware || !(j.size > 0)) throw Error();
+    if (!S) return (UP = null); // the session has ended meanwhile
+    if (
+      !/^\d+\.\d+\.\d+$/.test(j.version) ||
+      !j.firmware ||
+      !(j.size > 0 && j.size <= 0x400000) || // the room for a firmware
+      !/^[0-9a-f]{64}$/.test(j.sha256)
+    )
+      throw Error();
     UP = {
       ...j,
       at: Date.now(),
@@ -551,9 +595,48 @@ const getUpdate = (k) =>
     () => void fetchUpdate(),
     k,
   );
+// crypto.subtle only exists on https pages. m: Uint8Array.
+const sha256 = (m) => {
+  const K = [],
+    H = [],
+    frac = (x) => ((x % 1) * 2 ** 32) | 0,
+    len = m.length,
+    b = new Uint8Array(((len + 72) >> 6) << 6),
+    v = new DataView(b.buffer),
+    w = new Int32Array(64);
+  // The constants: roots of the first 64 primes.
+  for (let p = 2; K.length < 64; p++) {
+    let d = 2;
+    while (p % d) d++;
+    if (d < p) continue;
+    if (H.length < 8) H.push(frac(p ** 0.5));
+    K.push(frac(Math.cbrt(p)));
+  }
+  b.set(m);
+  b[len] = 128;
+  v.setUint32(b.length - 4, len * 8);
+  const r = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let o = 0; o < b.length; o += 64) {
+    let [A, B, C, D, E, F, G, I] = H;
+    for (let i = 0; i < 64; i++) {
+      const x = w[i - 15],
+        y = w[i - 2];
+      w[i] =
+        i < 16
+          ? v.getInt32(o + i * 4)
+          : w[i - 16] + w[i - 7] + (r(x, 7) ^ r(x, 18) ^ (x >>> 3)) + (r(y, 17) ^ r(y, 19) ^ (y >>> 10));
+      const t = (I + (r(E, 6) ^ r(E, 11) ^ r(E, 25)) + ((E & F) ^ (~E & G)) + K[i] + w[i]) | 0,
+        u = (r(A, 2) ^ r(A, 13) ^ r(A, 22)) + ((A & B) ^ (A & C) ^ (B & C));
+      [I, G, F, E, D, C, B, A] = [G, F, E, (D + t) | 0, C, B, A, (t + u) | 0];
+    }
+    [A, B, C, D, E, F, G, I].forEach((x, i) => (H[i] = (H[i] + x) | 0));
+  }
+  return H.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+};
 async function fetchUpdate() {
   const want = UP,
-    ctl = new AbortController();
+    ctl = new AbortController(),
+    WRONG = "What arrived isn’t the published one. Nothing was sent to the blocker. Try again later.";
   sending({ name: "Version " + want.version, load: 1, stop: { go: () => ctl.abort() } });
   let file;
   try {
@@ -563,13 +646,24 @@ async function fetchUpdate() {
       rd = r.body.getReader();
     let n = 0;
     for (let q; !(q = await rd.read()).done; ) {
-      parts.push(q.value);
       n += q.value.length;
+      if (n > want.size) {
+        rd.cancel().catch(() => {});
+        return refused(WRONG);
+      }
+      parts.push(q.value);
       U.pc = Math.min(99, Math.floor((100 * n) / want.size));
       draw();
     }
     if (n !== want.size) throw Error();
-    file = new File(parts, `firmware-esp32s3-v${want.version}.bin`);
+    const all = new Uint8Array(n);
+    n = 0;
+    for (const x of parts) {
+      all.set(x, n);
+      n += x.length;
+    }
+    if (sha256(all) !== want.sha256) return refused(WRONG);
+    file = new File([all], `firmware-esp32s3-v${want.version}.bin`);
   } catch {
     return refused(
       ctl.signal.aborted

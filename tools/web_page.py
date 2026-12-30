@@ -135,6 +135,11 @@ def _read(name: str) -> str:
     return (PAGE / name).read_text(encoding="utf-8")
 
 
+def _sha256(script: str) -> str:
+    """As CSP and the integrity of a script element want it."""
+    return base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode()
+
+
 def app_script() -> str:
     """The script of the page."""
     return small_script("\n".join(_read(name + ".js") for name in SCRIPT))
@@ -147,7 +152,9 @@ def dashboard() -> str:
     text = re.sub(r"\s+/>", ">", text)
     text = re.sub(r"\s*// (\w+\.js)\s*", lambda m: small_script(_read(m[1])), text)
     text = re.sub(r"\s*/\* page\.css \*/\s*", lambda _: small_style(css), text)
-    return text.replace("{{app}}", "/" + script_name(app_script())).strip()
+    script = app_script()
+    text = text.replace("{{app}}", "/" + script_name(script))
+    return text.replace("{{sum}}", _sha256(script)).strip()
 
 
 def compress(data: bytes) -> bytes:
@@ -192,11 +199,7 @@ def inline_scripts(page: str) -> list[str]:
 
 def script_sources(page: str) -> str:
     """The CSP sources that allow exactly the inline scripts of this page."""
-    return " ".join(
-        "'sha256-%s'"
-        % base64.b64encode(hashlib.sha256(s.encode("utf-8")).digest()).decode()
-        for s in inline_scripts(page)
-    )
+    return " ".join("'sha256-%s'" % _sha256(s) for s in inline_scripts(page))
 
 
 def _versioned(name: str, data: bytes) -> str:

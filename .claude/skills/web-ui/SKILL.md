@@ -100,6 +100,10 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 - Every change goes through `post()` (the only one that sends a POST, with
   `X-Requested-With: adblock`), mostly as `act()`. **Any 401 means "session ended"**: a route
   that turns down a value the user typed answers 400, not 401.
+- What a session has read is dropped in `forget()` (`entry.js`): a new variable that keeps
+  answers belongs there.
+- `load.js` carries the script's SHA-256 (`{{sum}}`, filled in by `web_page.py`). Keep it and the
+  `?n` of the retries: they stop a script that another device left in the browser's cache.
 - A 200 whose text says "not saved" or "not applied" is an error to the user (`isBad()`).
 
 # Setup portal

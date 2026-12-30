@@ -154,11 +154,16 @@ class GzippedPageTest(unittest.TestCase):
         self.assertEqual(dashboard().count(f'"{path}"'), 1)
         self.assertEqual(dashboard().count('createElement("script")'), 1)
         self.assertNotIn('createElement("script")', app_script())
+        # Another device can have used this address before and left a script of its own in the
+        # browser's cache for years: only the one that was built may run.
+        digest = hashlib.sha256(app_script().encode()).digest()
+        integrity = "sha256-" + base64.b64encode(digest).decode()
+        self.assertEqual(dashboard().count(f's.integrity="{integrity}"'), 1)
         cpp = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
         body = cpp[cpp.index("route(kScriptPath, HTTP_GET") :]
         body = body[: body.index("\n  });")]
         self.assertIn("if (!guard(Access::kPublic)) return;", body)  # the Host check
-        self.assertIn("max-age=31536000, immutable", body)
+        self.assertIn("sendVersionedHeaders();", body)  # kept for a year
         self.assertIn('sendHeader("Content-Encoding", "gzip")', body)
         self.assertIn(
             "sendBody(reinterpret_cast<const char*>(kScriptGz), sizeof(kScriptGz)", body
@@ -178,7 +183,7 @@ class GzippedPageTest(unittest.TestCase):
         body = cpp[cpp.index("route(kFontPath, HTTP_GET") :]
         body = body[: body.index("\n  });")]
         self.assertIn("if (!guard(Access::kPublic)) return;", body)  # the Host check
-        self.assertIn("max-age=31536000, immutable", body)
+        self.assertIn("sendVersionedHeaders();", body)  # kept for a year
         self.assertIn(
             "sendBody(reinterpret_cast<const char*>(kFont), sizeof(kFont)", body
         )
@@ -186,6 +191,21 @@ class GzippedPageTest(unittest.TestCase):
         licence = (FONT.parent / "OFL.txt").read_text(encoding="utf-8")
         self.assertIn("Copyright 2021 The Outfit Project Authors", licence)
         self.assertIn("SIL OPEN FONT LICENSE Version 1.1", licence)
+
+    def test_other_sites_cannot_load_script_or_font(self):
+        cpp = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        for path in ("kScriptPath", "kFontPath"):
+            body = cpp[cpp.index(f"route({path}, HTTP_GET") :]
+            body = body[: body.index("\n  });")]
+            self.assertIn("sendVersionedHeaders();", body)
+        body = cpp[cpp.index("void Dashboard::sendVersionedHeaders()") :]
+        body = body[: body.index("\n}\n")]
+        for name, value in (
+            ("Cache-Control", "public, max-age=31536000, immutable"),
+            ("Cross-Origin-Resource-Policy", "same-origin"),
+            ("X-Content-Type-Options", "nosniff"),
+        ):
+            self.assertIn(f'sendHeader("{name}", "{value}");', body)
 
     def test_firmware_serves_only_the_compressed_page(self):
         # Any spelling of the include, from any directory (page_gz.h is the allowed one).

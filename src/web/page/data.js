@@ -83,6 +83,11 @@ async function act(path, data, good) {
 
 // ---- reading, one request at a time. While the page is visible one goes out every 10 s, and which one
 // depends on what is oldest for the page that is open, so a page with more to show doesn't ask more often.
+let fails = 0, // refusals or silences in a row
+  rest = 0, // until then the long answers are not asked for again
+  VER; // the version this page came with
+// Every wait is twice as long as the one before.
+const pause = (max) => Math.min(max, 5 * 2 ** fails++) * 1000;
 const LAST = {}; // when each was answered last, 0 or nothing = needed now
 const BEAT = 10000;
 // Seconds between two answers of a kind.
@@ -101,6 +106,7 @@ function due(v, now, force) {
     most = 0.95;
   const w = wants(v);
   for (const k in w) {
+    if (now < rest && (k === "full" || k === "conf")) continue;
     const late = !w[k] ? 0 : LAST[k] ? (now - LAST[k]) / w[k] / 1000 : 1e9;
     if (late > most && (!force || late === 1e9)) {
       most = late;
@@ -133,12 +139,20 @@ const ASK = {
 async function stats(path) {
   const was = S,
     now = await get(path);
+  fits(now.version);
   S = merge(was, now);
   S._at = Date.now();
   LAST.live = S._at;
   if (was) watchList(was.blocklist);
   // Someone changed the rules, or it restarted: the parts that the short answer leaves out are old.
   if (path !== "/api/stats" && changed(was, now)) LAST.full = LAST.conf = LAST.hist = 0;
+}
+// After an update the open page is the one of the old version: it has to be fetched again. Not while
+// something typed would be lost; then it says so and looks again with the next answer.
+function fits(v) {
+  VER ||= v;
+  st.old = v === VER ? 0 : 1;
+  if (st.old && !hold && !dirty() && !document.querySelector("dialog[open]")) location.reload();
 }
 // The short answer has no rules, list settings, update address and restart details: keep the last ones.
 function merge(was, now) {
@@ -176,17 +190,31 @@ async function round() {
       await ASK[k]();
       if (LAST[k] === 1) LAST[k] = Date.now();
       if (st.lost) {
-        st.lost = 0;
+        st.lost = fails = rest = 0;
         toast("Connected again");
+      }
+      if (st.busy) {
+        st.busy = 1;
+        if (LAST.full && LAST.conf) st.busy = fails = rest = 0;
       }
     } catch (e) {
       if (LAST[k] === 1) LAST[k] = 0;
       if (e.status === 401) return signedOut();
-      if (e.status && k !== "live" && k !== "full")
+      const long = k === "full" || k === "conf";
+      if (e.status && k !== "live" && !long)
         LAST[k] = Date.now(); // it answers, just not this one
       else {
-        st.lost ||= (S && S._at) || Date.now();
-        return draw();
+        LAST[k] = 0;
+        rest = Date.now() + pause(e.status ? 60 : 20);
+        // It answers with an error, mostly for lack of memory. The short answer needs much less.
+        if (e.status) st.busy = long ? 1 : 2;
+        else st.lost ||= (S && S._at) || Date.now();
+        if (!e.status || !long || st.first) {
+          if (e.status) st.busy = 2;
+          return draw();
+        }
+        LAST.live = 0;
+        continue;
       }
     }
     // With the page of that moment complete: no half filled screens on the first view.
@@ -203,8 +231,8 @@ function schedule() {
     refresh,
     document.hidden
       ? 60000
-      : st.lost
-        ? 5000
+      : st.lost || st.busy === 2
+        ? Math.max(1000, rest - Date.now())
         : S && S.upstreamTest
           ? 1000
           : due(st.v, Date.now(), 1)
@@ -215,6 +243,7 @@ function schedule() {
 // Reads these kinds as soon as the line is free.
 async function fresh(...what) {
   for (const k of what) LAST[k] = 0;
+  rest = 0;
   if (running) await running;
   return refresh();
 }

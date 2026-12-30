@@ -400,6 +400,7 @@ const FIX = {
 };
 FIX.blocklist_stale = FIX.blocklist_empty;
 const fixBtn = (c, t) => t && sm(t, FIX[c], { k: "i" + c });
+const now1 = () => ((rest = 0), refresh());
 function notices() {
   if (st.lost)
     return note(
@@ -408,13 +409,31 @@ function notices() {
       "warn",
       [
         B(`No connection to the blocker since ${clk(st.lost)}.`),
-        " The numbers below are from then. Trying again every few seconds.",
+        " The numbers below are from then. Trying again by itself.",
       ],
-      sm(
-        "Try now",
-        work("Trying", () => refresh()),
-        { k: "try" },
-      ),
+      sm("Try now", work("Trying", now1), { k: "try" }),
+    );
+  if (st.old)
+    return note(
+      "v",
+      0,
+      "info",
+      [
+        B("The blocker has a new version."),
+        " This page is still the old one. Save or drop your changes, then load it again.",
+      ],
+      sm("Load again", () => ((ED = {}), location.reload()), { k: "ol" }),
+    );
+  if (st.busy)
+    return note(
+      "b",
+      0,
+      "warn",
+      [
+        B("The blocker is short of memory."),
+        " Lists and settings may be out of date. Trying again by itself.",
+      ],
+      sm("Try now", work("Trying", now1), { k: "try" }),
     );
   const home = st.v === "home",
     paused = !S.blocking && !home ? note("p", 0, "pause", offText(), resume("on")) : null,

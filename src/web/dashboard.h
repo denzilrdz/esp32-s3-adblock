@@ -133,6 +133,7 @@ class Dashboard {
   void route(const char* uri, HTTPMethod method, std::function<void()> fn,
              std::function<void()> upload = nullptr);
   void sendText(int code, const String& text);
+  void sendVersionedHeaders();
   void saveAndRestart(const char* why);  // after the answer was sent
   bool storageOk() const { return !ctx_.health || ctx_.health->storage == diag::StorageState::kOk; }
   void uploadProgress();  // feeds both watchdogs while one upload runs in handleClient()

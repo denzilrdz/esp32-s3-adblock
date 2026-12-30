@@ -236,6 +236,14 @@ size_t Dashboard::pacedWrite(Write write) {
   });
 }
 
+// For files whose name changes with their content. No other site may load them: that would tell it
+// which firmware runs here.
+void Dashboard::sendVersionedHeaders() {
+  ctx_.server->sendHeader("Cache-Control", "public, max-age=31536000, immutable");
+  ctx_.server->sendHeader("Cross-Origin-Resource-Policy", "same-origin");
+  ctx_.server->sendHeader("X-Content-Type-Options", "nosniff");
+}
+
 void Dashboard::sendText(int code, const String& text) {
   ctx_.server->send(code, "text/plain", text);
 }
@@ -332,13 +340,13 @@ void Dashboard::begin() {
   // These names change with the content: asked for once per browser, not with every page.
   route(kScriptPath, HTTP_GET, [this]() {
     if (!guard(Access::kPublic)) return;
-    ctx_.server->sendHeader("Cache-Control", "public, max-age=31536000, immutable");
+    sendVersionedHeaders();
     ctx_.server->sendHeader("Content-Encoding", "gzip");
     sendBody(reinterpret_cast<const char*>(kScriptGz), sizeof(kScriptGz), "text/javascript", true);
   });
   route(kFontPath, HTTP_GET, [this]() {
     if (!guard(Access::kPublic)) return;
-    ctx_.server->sendHeader("Cache-Control", "public, max-age=31536000, immutable");
+    sendVersionedHeaders();
     sendBody(reinterpret_cast<const char*>(kFont), sizeof(kFont), "font/woff2", true);
   });
   route("/api/stats", HTTP_GET, [this]() { handleStats(); });

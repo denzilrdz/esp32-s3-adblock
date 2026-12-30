@@ -98,6 +98,7 @@ function draw() {
         st.first
           ? [
               h("h1", { class: "sr" }, "Loading"),
+              st.lost || st.busy ? notices() : null,
               card("hero", grey(40, 70, 90)),
               card("x7", grey(40, 70, 90)),
               card("x7", grey(54, 88, 70)),
@@ -175,5 +176,8 @@ st.v = fromHash();
 draw();
 chrome1();
 sync();
+// Said before the page was loaded again.
+st.why = tabKeep("why");
+tabKeep("why", null);
 if (document.fonts) document.fonts.ready.then(refit);
 start();

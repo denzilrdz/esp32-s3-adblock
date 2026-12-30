@@ -656,6 +656,15 @@ const careCard = () =>
       ),
     ),
   );
+async function logOut() {
+  const r = await post("/api/logout");
+  if (r.status !== 200 && r.status !== 401)
+    return toast("You are still logged in: that didn’t reach the blocker. Try again.", null, 1);
+  ED = {};
+  tabKeep("why", "left");
+  signedOut("left");
+  location.reload(); // nothing of it stays in memory
+}
 const accessCard = () =>
   card(
     "x6",
@@ -673,19 +682,7 @@ const accessCard = () =>
         "Router and test, step by step",
         sm("Open", openSetup, { k: "fs", l: "Finish setup" }),
       ),
-      row(
-        "Log out",
-        "On this device",
-        sm(
-          "Log out",
-          work("Logging out", async () => {
-            await post("/api/logout");
-            ED = {};
-            signedOut("left");
-          }),
-          { k: "lo" },
-        ),
-      ),
+      row("Log out", "On this device", sm("Log out", work("Logging out", logOut), { k: "lo" })),
     ),
   );
 
