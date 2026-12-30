@@ -14,6 +14,13 @@
 
 namespace util {
 
+// What a writer needs to rest: both or neither. sleep(ms) must block the calling task, and
+// feed its watchdog.
+struct Pacing {
+  const hal::IClock* clock = nullptr;
+  void (*sleep)(uint32_t ms) = nullptr;
+};
+
 class WritePacer {
  public:
   static constexpr uint32_t kMinSleepMs = 5;   // less is owed until it adds up (most writes fill a buffer)
@@ -35,7 +42,7 @@ class WritePacer {
       const uint64_t slept = elapsed(clock);  // longer when busier tasks ran meanwhile
       rested(slept > ms ? slept : ms);
     }
-    const auto result = write();
+    auto result = write();  // not const: may be move-only
     const uint64_t owed = owedMs_ + elapsed(clock);
     owedMs_ = owed < kMaxOwedMs ? static_cast<uint32_t>(owed) : kMaxOwedMs;
     return result;

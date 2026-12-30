@@ -236,6 +236,32 @@ static void test_another_list_live_before_an_upload_ends_uploaded() {
   TEST_ASSERT_FALSE(s.uploaded());
 }
 
+// An upload that fails after the swap puts the backup back: that can be a list from before
+// the uploaded one. The check at the end of the upload notices.
+static void test_backup_live_after_a_failed_upload_ends_uploaded() {
+  ListSourceState s = rebooted();
+  upload(s);
+  TEST_ASSERT_TRUE(s.liveListChecked());  // beginUpload(): its own list is live
+  swapIn(s, kOtherList);                  // the new file, which then can't be loaded
+  swapIn(s, kUrlList);                    // the backup; uploadInstalled() is never called
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(s.liveListChecked());  // endUpload(): warns, and in effect anyway
+  TEST_ASSERT_FALSE(s.uploaded());
+  TEST_ASSERT_FALSE(s.requested());  // a list is live: the normal schedule
+  kv.failWrites = false;
+  TEST_ASSERT_FALSE(rebooted().uploaded());
+}
+
+// After a successful upload the same check changes and writes nothing.
+static void test_check_after_a_successful_upload_keeps_uploaded() {
+  ListSourceState s = rebooted();
+  TEST_ASSERT_TRUE(upload(s));
+  const size_t writes = kv.writes;
+  TEST_ASSERT_TRUE(s.liveListChecked());
+  TEST_ASSERT_TRUE(s.uploaded());
+  TEST_ASSERT_EQUAL(writes, kv.writes);
+}
+
 static void test_live_list_check_leaves_the_url_and_requests_alone() {
   ListSourceState s = rebooted();
   s.setLiveCrc(kOtherList);
@@ -374,6 +400,8 @@ int main(int, char**) {
   RUN_TEST(test_uploaded_only_while_that_file_is_live);
   RUN_TEST(test_another_list_live_before_an_upload_ends_uploaded);
   RUN_TEST(test_live_list_check_leaves_the_url_and_requests_alone);
+  RUN_TEST(test_backup_live_after_a_failed_upload_ends_uploaded);
+  RUN_TEST(test_check_after_a_successful_upload_keeps_uploaded);
   RUN_TEST(test_live_list_check_when_nvs_fails);
   RUN_TEST(test_failed_write_after_update_now_heals_at_the_next_boot);
   RUN_TEST(test_power_loss_while_replacing_an_uploaded_list);

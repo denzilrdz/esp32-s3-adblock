@@ -55,8 +55,8 @@ class ListSourceState {
   // `ticket` from when the file had arrived; setLiveCrc() has its CRC. Not called for a failed upload.
   bool uploadInstalled(uint32_t ticket);
   // After setLiveCrc(), once something else may have changed the live list for good (the
-  // repair before an upload): "uploaded" ends if its list isn't live any more. Not mid-swap,
-  // when no list is live for a moment.
+  // repair before an upload, the backup after a failed one): "uploaded" ends if its list
+  // isn't live any more. Not mid-swap, when no list is live for a moment.
   bool liveListChecked();
 
  private:

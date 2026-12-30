@@ -67,7 +67,7 @@ bool ClientTable::readBans(clients::BanList& out) {
 }
 
 bool ClientTable::loadBans() {
-  platform::LockGuard f(fileMutex_);
+  platform::LongLockGuard f(fileLock_);
   clients::BanList next;
   const bool ok = readBans(next);
   applyBans(next);
@@ -83,7 +83,7 @@ bool ClientTable::bansLoaded() {
 }
 
 bool ClientTable::completeBans(clients::BanList& out) {
-  platform::LockGuard f(fileMutex_);
+  platform::LongLockGuard f(fileLock_);
   if (!bansLoaded()) return false;
   out = bans();
   return true;
@@ -96,7 +96,7 @@ void ClientTable::applyBans(const clients::BanList& next) {
 }
 
 bool ClientTable::saveBans(const clients::BanList& next, util::SaveMode mode) {
-  // Written with only fileMutex_ held: a LittleFS write can take tens of ms (much longer
+  // Written with only fileLock_ held: a LittleFS write can take tens of ms (much longer
   // on a nearly full filesystem), and both DNS tasks take mutex_ for every query; holding
   // it here dropped queries (audit 2026-11). Saved first, applied second: a failed save
   // has nothing to undo, so it can't undo someone else's change.
@@ -137,7 +137,7 @@ bool ClientTable::blockingOn() {
 }
 
 ClientTable::BanResult ClientTable::toggleBan(uint32_t ip) {
-  platform::LockGuard f(fileMutex_);
+  platform::LongLockGuard f(fileLock_);
   clients::BanList next = bans();
   const bool ban = !next.contains(ip);  // what the user saw and asked for
   if (!bansLoaded()) return BanResult::kNotLoaded;
@@ -155,7 +155,7 @@ clients::BanList ClientTable::bans() {
 }
 
 bool ClientTable::replaceBans(const clients::BanList& list) {
-  platform::LockGuard f(fileMutex_);
+  platform::LongLockGuard f(fileLock_);
   return saveBans(list, util::SaveMode::kReplace);
 }
 

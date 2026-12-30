@@ -2,7 +2,7 @@
 // Per-client statistics, bans and the global blocking pause. Read from the DNS tasks
 // (through AppPolicy) and changed from the web task, so every method locks briefly.
 // mutex_ is on the DNS hot path: never hold it across file I/O or logging. The ban
-// file has its own lock (fileMutex_, always taken before mutex_).
+// file has its own lock (fileLock_, always taken before mutex_).
 
 #include <Arduino.h>
 
@@ -12,8 +12,10 @@
 #include "clients/ban_list.h"
 #include "clients/client_directory.h"
 #include "clients/pause_timer.h"
+#include "hal/clock.h"
 #include "hal/file_system.h"
 #include "platform/rtos.h"
+#include "platform/watchdog.h"
 #include "util/safe_file.h"
 
 namespace app {
@@ -27,7 +29,8 @@ class ClientTable {
 
   enum class BanResult { kBanned, kUnbanned, kListFull, kNotSaved, kNotLoaded };
 
-  explicit ClientTable(hal::IFileSystem& fs) : banFile_(fs, "/banned.txt") {}
+  ClientTable(hal::IFileSystem& fs, const hal::IClock& clock)
+      : banFile_(fs, "/banned.txt", platform::flashPacing(clock)) {}
 
   // Boot: from /banned.txt. False if it could not be read to its end: the bans that were
   // read apply, and toggleBan() reads it again before it changes anything.
@@ -56,16 +59,17 @@ class ClientTable {
 
  private:
   clients::ClientEntry& obtain(uint32_t ip);  // caller holds mutex_
-  // Writes `next` to flash, then makes it the ban list. Caller holds fileMutex_, not mutex_.
+  // Writes `next` to flash, then makes it the ban list. Caller holds fileLock_, not mutex_.
   bool saveBans(const clients::BanList& next, util::SaveMode mode);
   // Reads the file into `out` (what there is of it on failure). Same locks.
   bool readBans(clients::BanList& out);
   bool bansLoaded();  // tries again if that failed at boot. Same locks.
   clients::BanList bans();
-  void applyBans(const clients::BanList& next);  // caller holds fileMutex_, not mutex_
+  void applyBans(const clients::BanList& next);  // caller holds fileLock_, not mutex_
 
-  platform::Mutex fileMutex_;  // held across every ban change, so none gets lost
-  util::SafeFile banFile_;     // fileMutex_
+  // Held across every ban change, so none gets lost. Web task and boot only.
+  platform::LongLock fileLock_;
+  util::SafeFile banFile_;  // fileLock_
   platform::Mutex mutex_;
   clients::ClientDirectory dir_;
   clients::BanList bans_;  // the only source of truth for bans (persisted)

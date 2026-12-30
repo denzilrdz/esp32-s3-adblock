@@ -795,7 +795,7 @@ class DashboardServerTest(unittest.TestCase):
         self.assertLess(body.index("banFile_.save("), body.index("applyBans("))
         toggle = src[src.index("ClientTable::toggleBan(") :]
         toggle = toggle[: toggle.index("\n}\n")]
-        self.assertIn("LockGuard f(fileMutex_)", toggle)
+        self.assertIn("LongLockGuard f(fileLock_)", toggle)
         self.assertNotIn("(mutex_)", toggle)
 
     def test_export_is_refused_while_a_list_is_incomplete(self):
@@ -834,6 +834,13 @@ class DashboardServerTest(unittest.TestCase):
         self.assertGreater(body.index("sendText(507,"), scope_end)
         self.assertGreater(body.index("sendBody("), scope_end)
 
+    def test_import_names_a_url_that_was_not_saved(self):
+        body = self.src[self.src.index("void Dashboard::handleImportDone()") :]
+        body = body[: body.index("\n}\n")]
+        self.assertIn("app::BlocklistManager::SetUrl::kSaved", body)
+        self.assertIn('if (!urlSaved) part("blocklist URL", false);', body)
+        self.assertLess(body.index("applyLive("), body.index("platform::restart("))
+
     def test_rules_are_written_first_and_applied_after(self):
         src = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
         for fn, apply in (
@@ -844,7 +851,7 @@ class DashboardServerTest(unittest.TestCase):
             body = src[src.index(f"BlocklistManager::{fn}(") :]
             body = body[: body.index("\n}\n")]
             steps = [
-                "LockGuard r(rulesMutex_)",
+                "LongLockGuard r(rulesLock_)",
                 "if (!saveRules(",
                 "LockGuard g(stateMutex_)",
                 apply,
@@ -898,6 +905,10 @@ class BlocklistSourceTest(unittest.TestCase):
             "if (!uploadLock_.held()) return;",
             "holder_.count() == 0",
             "requestUpdate()",
+            "} else {",
+            "LockGuard g(stateMutex_)",
+            "source_.liveListChecked()",
+            "warnUnlessSaved(saved)",
             "uploadLock_.release()",
         )
         self.assert_order(
@@ -962,6 +973,57 @@ class SchedulingTest(unittest.TestCase):
         manager = (ROOT / "src/app/blocklist_manager.h").read_text(encoding="utf-8")
         self.assertIn("platform::LongLock updateLock_;", manager)
         self.assertIn("util::HeldLock<platform::LongLock> uploadLock_", manager)
+
+    def test_locks_held_across_file_writes_are_long_locks(self):
+        for name, lock in (
+            ("blocklist_manager", "rulesLock_"),
+            ("clients", "fileLock_"),
+            ("rewrites", "fileLock_"),
+        ):
+            header = (ROOT / f"src/app/{name}.h").read_text(encoding="utf-8")
+            code = (ROOT / f"src/app/{name}.cpp").read_text(encoding="utf-8")
+            self.assertIn(f"platform::LongLock {lock};", header)
+            self.assertIn(f"({lock})", code)
+            # LockGuard would not compile; no bare lock() that a return could leak.
+            self.assertNotIn(f"{lock}.", code)
+
+    def test_small_files_rest_between_writes(self):
+        for name, files in (("blocklist_manager", 2), ("clients", 1), ("rewrites", 1)):
+            src = "".join(
+                (ROOT / f"src/app/{name}.{ext}").read_text(encoding="utf-8")
+                for ext in ("h", "cpp")
+            )
+            made = re.findall(r'"/\w+\.txt", platform::flashPacing\(', src)
+            self.assertEqual(len(made), files, name)
+        hook = (ROOT / "src/platform/watchdog.h").read_text(encoding="utf-8")
+        hook = self.body(hook, "inline void sleepFed(uint32_t ms)")
+        self.assertIn("vTaskDelay(pdMS_TO_TICKS(ms));", hook)  # blocks
+        self.assertIn("feedWatchdog();", hook)  # rewrites: the maintenance task
+        # The rests happen inside save(): never under the lock of the DNS tasks.
+        src = (ROOT / "src/app/rewrites.cpp").read_text(encoding="utf-8")
+        save = self.body(src, "RewriteManager::saveLocked()")
+        before = save[: save.index("file_.save(")]
+        self.assertEqual(before.count("{"), before.count("}") + 1)  # no open scope
+        self.assertNotRegex(before, r"(?m)^  platform::LockGuard")
+        rules = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("Guard", self.body(rules, "bool BlocklistManager::saveRules("))
+
+    def test_arduino_ota_rests_after_each_write(self):
+        body = self.main[self.main.index("ArduinoOTA.onProgress(") :]
+        self.assertRegex(
+            body[: body.index("\n  });")], r"vTaskDelay\(pdMS_TO_TICKS\([1-9]\d*\)\);"
+        )
+
+    def test_the_watched_task_never_waits_for_a_rewrites_save(self):
+        src = (ROOT / "src/app/rewrites.cpp").read_text(encoding="utf-8")
+        tick = self.body(src, "void RewriteManager::tick()")
+        self.assertIn("platform::TryLockGuard file(fileLock_);", tick)
+        self.assertIn("if (file) saveLocked();", tick)
+        self.assertNotIn("LongLockGuard", tick)
+        self.assertNotRegex(tick, r"\b(save|loaded)\(")  # these two wait
+        self.assertNotIn(
+            "LockGuard file", self.body(src, "RewriteManager::saveLocked()")
+        )
 
 
 class QueryLogTest(unittest.TestCase):

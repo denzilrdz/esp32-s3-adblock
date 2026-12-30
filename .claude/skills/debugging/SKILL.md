@@ -107,6 +107,9 @@ pio run -e esp32s3 && pio run -e esp32s3_selftest
 python3 tools/selftest_board.py s3adblock.local ~/.s3adblock.netrc
 ```
 
+The `esp32s3_selftest` build restarts after 20 s without a sign of life from the web task
+(release build: 10 min), so don't upload very large blocklists to it.
+
 Household DNS goes through the board, so run them when a short outage is acceptable.
 The Mac itself resolves through the board (Deco DHCP hands it out): a misbehaving board
 shows up in your own tools at once.

@@ -252,8 +252,10 @@ thread (`tcpip_callback`), never from the DNS task.
   sleeps for as long as the previous one took, minus the time that has passed since
   (waiting for the network), so while a file is written the CPUs get at least half of the
   time. The sleep comes in steps of ≤ 50 ms with the watchdogs fed after each, and is at
-  most 1 s per write. This covers blocklist uploads and downloads and the dashboard's
-  firmware upload (which erases 64 KB at a time). ArduinoOTA hides its writes: it sleeps a
+  most 1 s per write. This covers blocklist uploads and downloads, the dashboard's
+  firmware upload (which erases 64 KB at a time) and `util::SafeFile` (§8: an import of 2 ×
+  1000 long rules writes ~125 blocks; it also sleeps 3 ms per 16 KB read back). An edit that
+  writes one block rests once, ~40 ms. ArduinoOTA hides its writes: it sleeps a
   fixed 5 ms after each ~1.4 KB. A flash-bound transfer takes up to twice as long, one
   that waits for the network no longer than before. Deleting or renaming a file only
   updates LittleFS metadata: its blocks are erased when they are next written.
@@ -268,7 +270,11 @@ thread (`tcpip_callback`), never from the DNS task.
   only when it holds no mutex at all. The update lock is held for a whole upload or update,
   so as a mutex it kept a priority inherited for a moment (the Wi-Fi task waiting for the
   flash) until the end: the web task ran at priority 23. It is a `platform::LongLock`, a
-  binary semaphore without inheritance; `platform::Mutex` is for short locks.
+  binary semaphore without inheritance; `platform::Mutex` is for short locks. So are the
+  locks held while rules, bans or rewrites are saved (a full rule list takes seconds).
+  Without inheritance a waiter can wait long, so watched and DNS tasks only try a
+  `LongLock`: rules and bans are changed by the web task alone, and the maintenance task
+  leaves the rewrites file to its next tick if the web task is saving it.
 
 ### 4.3 Watchdog
 
@@ -696,6 +702,7 @@ stateDiagram-v2
   | Upload failed                                     | unchanged    | unchanged                             |
   | Upload ended (any way), no list is loaded         | URL          | requested                             |
   | Upload began, its repair left another list live   | URL          | normal schedule                       |
+  | Upload failed, the backup (another list) is live  | URL          | normal schedule                       |
   | "Update now", or a different URL (form or import) | URL, at once | requested                             |
   | Same URL, or only the time                        | unchanged    | unchanged                             |
   | Boot, uploaded, but no list can be loaded         | URL          | requested                             |
@@ -931,7 +938,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   the OTA password. Values set on the dashboard override them.
 - **Rules, bans and rewrites** (`/custom.txt`, `/allow.txt`, `/banned.txt`,
   `/rewrites.txt`) are written by `util::SafeFile`: write `<file>.new`, close it, read it
-  back and compare, rename `<file>` to `<file>.old`, rename `.new` to `<file>`, delete
+  back and compare (resting in between, §4.2), rename `<file>` to `<file>.old`, rename `.new` to `<file>`, delete
   `.old`. A load uses `<file>`, else `.old`, never `.new`, so a power cut at any step
   leaves the old or the new content, never a truncated file. (Older firmware only knows
   `<file>`, which is missing just between the two renames.) A rule or ban change is saved
@@ -941,9 +948,14 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   is refused (507 "not saved: … can't be read") while that fails. Only a settings import,
   which replaces the whole list, may overwrite it. A file counts as missing only if `stat()`
   says so (`IFileSystem::exists()`; without a mounted file system nothing counts as missing), and `.old` is deleted only once `<file>` was read.
-  Changes and their saves
-  are serialised by `BlocklistManager::rulesMutex_` and `ClientTable::fileMutex_`; the
-  mutexes the DNS tasks take are never held during a write.
+  An import over a file that can't be read, with an `.old` beside it, uses another order,
+  because that `.old` may be the only readable copy: write and verify `.new`, delete
+  `<file>`, rename `.new` to `<file>`, delete `.old`. If it is cut short after `<file>` was
+  deleted, the next load uses `.old`. That can be older than `<file>` was: it is a leftover
+  that an earlier save could not delete, and `<file>` may only have been impossible to open.
+  Changes and their saves are serialised by `BlocklistManager::rulesLock_` and
+  `fileLock_` in `ClientTable` and `RewriteManager` (each a `LongLock`, §4.2); the mutexes
+  the DNS tasks take are never held during a write.
 
 ### 8.1 Settings file (export / import)
 

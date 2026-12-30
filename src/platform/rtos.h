@@ -31,12 +31,14 @@ class Mutex {
   SemaphoreHandle_t handle_;
 };
 
-// A lock held for long work: a whole blocklist update or upload, minutes at a time. Not a
-// mutex, on purpose. FreeRTOS gives a task that inherited a higher priority its own back
-// only when it holds no mutex at all, so with a mutex held throughout, one brief wait of
-// the Wi-Fi task for the flash left the web task (idle priority) at priority 23 until the
-// upload ended (core dump, 2026-12). A binary semaphore neither inherits nor counts. Nobody
-// may wait for it for long: use Mutex for short locks.
+// A lock held for long work: a whole blocklist update or upload (minutes), or the save of a
+// small file (up to seconds). Not a mutex, on purpose. FreeRTOS gives a task that inherited
+// a higher priority its own back only when it holds no mutex at all, so with a mutex held
+// throughout, one brief wait of the Wi-Fi task for the flash left the web task (idle
+// priority) at priority 23 until the upload ended (core dump, 2026-12). A binary semaphore
+// neither inherits nor counts. Without inheritance a waiter can wait long: watched tasks and
+// the DNS tasks only try it (TryLockGuard); LongLockGuard is for the web task and setup().
+// Use Mutex for short locks.
 class LongLock {
  public:
   LongLock() : handle_(xSemaphoreCreateBinary()) { unlock(); }  // created taken
@@ -47,6 +49,8 @@ class LongLock {
   LongLock& operator=(const LongLock&) = delete;
 
   bool valid() const { return handle_ != nullptr; }
+  // Asserts if the semaphore could not be created: check valid() first where that matters.
+  void lock() { xSemaphoreTake(handle_, portMAX_DELAY); }
   // Always false if the semaphore could not be created.
   bool tryLock(uint32_t waitMs = 0) {
     return handle_ && xSemaphoreTake(handle_, pdMS_TO_TICKS(waitMs)) == pdTRUE;
@@ -81,8 +85,20 @@ class LockGuard {
   Mutex& m_;
 };
 
-// Non-blocking acquisition for the maintenance task: an upload can hold the
-// update lock longer than the maintenance watchdog allows it to wait.
+// Waits as long as it takes: never in a watched task or a DNS task (see LongLock).
+class LongLockGuard {
+ public:
+  explicit LongLockGuard(LongLock& m) : m_(m) { m_.lock(); }
+  ~LongLockGuard() { m_.unlock(); }
+  LongLockGuard(const LongLockGuard&) = delete;
+  LongLockGuard& operator=(const LongLockGuard&) = delete;
+
+ private:
+  LongLock& m_;
+};
+
+// Non-blocking acquisition for the maintenance task: an upload can hold the update lock,
+// and a save its file's lock, longer than its watchdog allows it to wait.
 class TryLockGuard {
  public:
   explicit TryLockGuard(LongLock& m) : m_(m), locked_(m.tryLock()) {}

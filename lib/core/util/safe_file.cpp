@@ -7,7 +7,17 @@ namespace util {
 
 using hal::FileMode;
 
-SafeFile::SafeFile(hal::IFileSystem& fs, const char* path) : fs_(fs), path_(path) {
+namespace {
+
+constexpr size_t kWritePiece = 4096;  // one flash block: about one erase between two rests
+// Reads don't erase, but each one stops both cores briefly (ARCHITECTURE.md §4.2).
+constexpr size_t kReadBetweenRests = 16 * 1024;
+constexpr uint32_t kReadRestMs = 3;
+
+}  // namespace
+
+SafeFile::SafeFile(hal::IFileSystem& fs, const char* path, Pacing pacing)
+    : fs_(fs), path_(path), pacing_(pacing) {
   snprintf(new_, sizeof(new_), "%s.new", path);
   snprintf(old_, sizeof(old_), "%s.old", path);
 }
@@ -46,21 +56,28 @@ LoadResult SafeFile::load(const Sink& sink) {
   return LoadResult::kLoaded;
 }
 
-bool SafeFile::writeNew(const uint8_t* data, size_t len) {
+bool SafeFile::writeNew(const uint8_t* data, size_t len, WritePacer& pacer) {
   auto f = fs_.open(new_, FileMode::kWrite);
-  return f && (len == 0 || f->write(data, len) == len) && f->flush();
+  if (!f) return false;
+  for (size_t at = 0; at < len;) {
+    const size_t n = len - at < kWritePiece ? len - at : kWritePiece;
+    if (paced(pacer, [&] { return f->write(data + at, n); }) != n) return false;
+    at += n;
+  }
+  return paced(pacer, [&] { return f->flush(); });
 }
 
 // Arduino's File hides the errors of flush() and close(), so only reading the closed file
 // back tells whether the data reached the flash.
-bool SafeFile::newMatches(const uint8_t* data, size_t len) {
-  auto f = fs_.open(new_, FileMode::kRead);
+bool SafeFile::newMatches(const uint8_t* data, size_t len, WritePacer& pacer) {
+  auto f = paced(pacer, [&] { return fs_.open(new_, FileMode::kRead); });
   if (!f || f->size() != len) return false;
   uint8_t buf[256];
   for (size_t at = 0; at < len;) {
     const size_t want = len - at < sizeof(buf) ? len - at : sizeof(buf);
     if (f->read(buf, want) != want || memcmp(buf, data + at, want) != 0) return false;
     at += want;
+    if (pacing_.sleep && at % kReadBetweenRests == 0) pacing_.sleep(kReadRestMs);
   }
   return true;
 }
@@ -76,7 +93,8 @@ bool SafeFile::save(const void* data, size_t len, SaveMode mode) {
   // An unreadable live file beside an .old one: that .old may be the only good copy, so the
   // live file goes instead, and .old stays until the new content is live.
   const bool keepOld = hadLive && loadIncomplete_ && fs_.exists(old_);
-  if (!writeNew(p, len) || !newMatches(p, len) ||
+  WritePacer pacer;
+  if (!writeNew(p, len, pacer) || !newMatches(p, len, pacer) ||
       (hadLive && !(keepOld ? fs_.remove(path_) : moveLiveAside()))) {
     fs_.remove(new_);
     return false;

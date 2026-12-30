@@ -3,14 +3,17 @@
 
 #include <unity.h>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "fakes/fake_clock.h"
 #include "fakes/mem_file_system.h"
 #include "rules/rule_list.h"
 #include "util/safe_file.h"
+#include "util/write_pacer.h"
 
 using rules::RuleStatus;
 using util::LoadResult;
@@ -397,6 +400,101 @@ static void test_without_a_file_system_nothing_loads_or_saves() {
   expectLoad(LoadResult::kFailed, loadInto(f, got));
 }
 
+// Rests between flash writes ------------------------------------------------------------
+
+static FakeClock paceClock;
+static uint32_t sleeps, sleptMs, longestSleepMs;
+
+static void sleepOnFakeClock(uint32_t ms) {
+  paceClock.advanceMs(ms);
+  sleeps++;
+  sleptMs += ms;
+  longestSleepMs = std::max(longestSleepMs, ms);
+}
+
+struct PacedSave {
+  uint32_t writes = 0;
+  uint32_t writeRests = 0;  // slept before the read-back
+  uint32_t writeSleptMs = 0;
+  uint32_t mostWritesInARow = 0;  // without a sleep
+};
+
+// Saves `text` with every flash write taking `writeMs`. Each write is checked to be small.
+static PacedSave pacedSave(const std::string& text, uint32_t writeMs) {
+  sleeps = sleptMs = longestSleepMs = 0;
+  PacedSave r;
+  uint32_t inARow = 0, sleepsSeen = 0;
+  size_t before = 0;
+  fs->onWrite = [&] {
+    inARow = sleeps == sleepsSeen ? inARow + 1 : 1;
+    sleepsSeen = sleeps;
+    r.mostWritesInARow = std::max(r.mostWritesInARow, inARow);
+    r.writes++;
+    r.writeRests = sleeps;
+    r.writeSleptMs = sleptMs;
+    const size_t now = fs->get(kNew)->size();
+    TEST_ASSERT_LESS_OR_EQUAL(4096, now - before);
+    before = now;
+    paceClock.advanceMs(writeMs);
+  };
+  SafeFile f(*fs, kPath, util::Pacing{&paceClock, sleepOnFakeClock});
+  TEST_ASSERT_TRUE(f.save(text.data(), text.size()));
+  fs->onWrite = nullptr;
+  expectOnlyLive(text, *fs);
+  return r;
+}
+
+// 1000 rules of 253 characters, as an import can hold: ~62 blocks of 4 KB.
+static std::string fullList() {
+  return std::string(1000 * 254, 'a');
+}
+
+static void test_a_long_save_rests_between_its_writes() {
+  const PacedSave r = pacedSave(fullList(), 40);
+  TEST_ASSERT_EQUAL(63, r.writes);  // 62.01 blocks
+  TEST_ASSERT_EQUAL(1, r.mostWritesInARow);
+  TEST_ASSERT_EQUAL(62 * 40, r.writeSleptMs);  // as long as the writes took
+  TEST_ASSERT_LESS_OR_EQUAL(util::WritePacer::kMaxSleepMs, longestSleepMs);
+}
+
+static void test_reading_a_long_file_back_gives_way_too() {
+  pacedSave(fullList(), 0);  // the writes themselves need no rest
+  TEST_ASSERT_EQUAL(1000 * 254 / (16 * 1024), sleeps);
+  TEST_ASSERT_LESS_OR_EQUAL(5, longestSleepMs);
+}
+
+static void test_a_slow_write_is_split_into_short_sleeps() {
+  // The sleep hook feeds the watchdog of the maintenance task (rewrites): often enough.
+  const PacedSave r = pacedSave(std::string(3 * 4096, 'a'), 900);
+  TEST_ASSERT_EQUAL(3, r.writes);
+  TEST_ASSERT_EQUAL(2 * 900, r.writeSleptMs);
+  TEST_ASSERT_EQUAL(util::WritePacer::kMaxSleepMs, longestSleepMs);
+}
+
+static void test_a_normal_edit_hardly_waits() {
+  pacedSave(kAfter, 40);
+  TEST_ASSERT_LESS_OR_EQUAL(40, sleptMs);  // at most as long as its one write
+  pacedSave(kAfter, util::WritePacer::kMinSleepMs - 1);
+  TEST_ASSERT_EQUAL(0, sleeps);
+  pacedSave(std::string(3 * 4096, 'a'), 1);
+  TEST_ASSERT_EQUAL(0, sleeps);
+}
+
+static void test_a_paced_save_that_fails_keeps_the_previous_content() {
+  TEST_ASSERT_TRUE(save(kBefore));
+  const std::string text = fullList();
+  fs->corruptWritePath = kNew;
+  SafeFile f(*fs, kPath, util::Pacing{&paceClock, sleepOnFakeClock});
+  TEST_ASSERT_FALSE(f.save(text.data(), text.size()));
+  fs->corruptWritePath.clear();
+  expectOnlyLive(kBefore, *fs);
+  MemFileSystem small(100 * 1024);  // full part-way
+  SafeFile g(small, kPath, util::Pacing{&paceClock, sleepOnFakeClock});
+  TEST_ASSERT_TRUE(g.save(kBefore.data(), kBefore.size()));
+  TEST_ASSERT_FALSE(g.save(text.data(), text.size()));
+  expectOnlyLive(kBefore, small);
+}
+
 static void test_the_owner_can_reject_what_it_loaded() {
   fs->put(kPath, bytes(kBefore));
   SafeFile f(*fs, kPath);
@@ -514,6 +612,11 @@ static void test_rule_reader_notices_lost_text() {
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_save_then_load);
+  RUN_TEST(test_a_long_save_rests_between_its_writes);
+  RUN_TEST(test_reading_a_long_file_back_gives_way_too);
+  RUN_TEST(test_a_slow_write_is_split_into_short_sleeps);
+  RUN_TEST(test_a_normal_edit_hardly_waits);
+  RUN_TEST(test_a_paced_save_that_fails_keeps_the_previous_content);
   RUN_TEST(test_an_empty_list_is_saved_as_an_empty_file);
   RUN_TEST(test_reads_a_file_written_by_older_firmware);
   RUN_TEST(test_failed_saves_keep_the_previous_content);

@@ -26,7 +26,7 @@ bool RewriteManager::begin() {
   }
   table_ = new (mem) rules::RewriteTable();
 
-  platform::LockGuard file(fileMutex_);
+  platform::LongLockGuard file(fileLock_);
   load(true);
   return true;
 }
@@ -78,7 +78,7 @@ bool RewriteManager::load(bool boot) {
 }
 
 bool RewriteManager::loaded() {
-  platform::LockGuard file(fileMutex_);
+  platform::LongLockGuard file(fileLock_);
   return !file_.loadIncomplete() || load(false);
 }
 
@@ -154,11 +154,18 @@ void RewriteManager::tick() {
   if (activated)
     log_.log(LogLevel::kInfo, kTag, "clock synced: %u saved rewrite(s) active, %u expired",
              static_cast<unsigned>(active), static_cast<unsigned>(dropped));
-  save();
+  // The web task may be saving, at idle priority: never wait for it here. The next tick
+  // saves what is still unsaved then.
+  platform::TryLockGuard file(fileLock_);
+  if (file) saveLocked();
 }
 
 RewriteManager::SaveResult RewriteManager::save() {
-  platform::LockGuard file(fileMutex_);
+  platform::LongLockGuard file(fileLock_);
+  return saveLocked();
+}
+
+RewriteManager::SaveResult RewriteManager::saveLocked() {
   std::unique_ptr<char[]> buf;
   size_t n = 0;
   uint32_t gen;

@@ -99,7 +99,7 @@ void BlocklistManager::begin() {
              blocklist::formatErrorName(rec.liveError));
   // Without a list: from the URL (also after an upload), as soon as the network is up.
   warnUnlessSaved(source_.begin(rec.haveList && install(kLivePath, rec.header)));
-  platform::LockGuard r(rulesMutex_);
+  platform::LongLockGuard r(rulesLock_);
   loadRules(false, true);
   loadRules(true, true);
 }
@@ -245,7 +245,17 @@ bool BlocklistManager::beginUpload() {
 
 void BlocklistManager::endUpload() {
   if (!uploadLock_.held()) return;
-  if (holder_.count() == 0) requestUpdate();  // blocking must not stay off
+  if (holder_.count() == 0) {
+    requestUpdate();  // blocking must not stay off
+  } else {
+    // A failed install may have gone back to the backup, which can be another list.
+    bool saved;
+    {
+      platform::LockGuard g(stateMutex_);
+      saved = source_.liveListChecked();
+    }
+    warnUnlessSaved(saved);
+  }
   uploadLock_.release();
   logCheckTime(uploadCheckMs_);
   uploadCheckMs_ = 0;
@@ -389,7 +399,7 @@ void BlocklistManager::rebuildSets() {
 rules::RuleStatus BlocklistManager::addRule(bool allow, const String& domain) {
   String d;
   if (!normalise(domain, d)) return rules::RuleStatus::kInvalidDomain;
-  platform::LockGuard r(rulesMutex_);
+  platform::LongLockGuard r(rulesLock_);
   if (!rulesLoaded(allow)) return rules::RuleStatus::kNotLoaded;
   std::vector<String>& list = allow ? allow_ : block_;
   const rules::RuleEdit<String> edit = rules::planAdd(list, d, kMaxRules);
@@ -404,7 +414,7 @@ rules::RuleStatus BlocklistManager::addRule(bool allow, const String& domain) {
 rules::RuleStatus BlocklistManager::removeRule(bool allow, const String& domain) {
   String d;
   if (!normalise(domain, d)) return rules::RuleStatus::kNotFound;
-  platform::LockGuard r(rulesMutex_);
+  platform::LongLockGuard r(rulesLock_);
   if (!rulesLoaded(allow)) return rules::RuleStatus::kNotLoaded;
   std::vector<String>& list = allow ? allow_ : block_;
   const rules::RuleEdit<String> edit = rules::planRemove(list, d);
@@ -421,7 +431,7 @@ bool BlocklistManager::replaceRules(bool allow, const std::string& lines) {
   rules::RuleReader<String> reader(next, kMaxRules);
   reader.add(lines.data(), lines.size());
   reader.finish();  // saveRules() refuses a list with lost text
-  platform::LockGuard r(rulesMutex_);
+  platform::LongLockGuard r(rulesLock_);
   if (!saveRules(allow, next, {}, util::SaveMode::kReplace)) return false;
   platform::LockGuard g(stateMutex_);
   (allow ? allow_ : block_).swap(next);
@@ -435,7 +445,7 @@ std::vector<String> BlocklistManager::rules(bool allow) {
 }
 
 bool BlocklistManager::completeRules(bool allow, std::vector<String>& out) {
-  platform::LockGuard r(rulesMutex_);
+  platform::LongLockGuard r(rulesLock_);
   if (!rulesLoaded(allow)) return false;
   out = allow ? allow_ : block_;
   return !rules::lostText(out);
