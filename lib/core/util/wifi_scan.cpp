@@ -4,34 +4,35 @@
 
 namespace util {
 
+size_t addNetwork(ScanEntry* list, size_t count, size_t cap, const ScanEntry& found) {
+  if (!found.ssid[0]) return count;  // hidden network
+  ScanEntry e = found;
+  e.ssid[kMaxSsidLength] = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (strcmp(list[i].ssid, e.ssid) != 0) continue;
+    if (e.security == WifiSecurity::kOpen) e.security = list[i].security;
+    if (e.rssi <= list[i].rssi) {
+      if (list[i].security == WifiSecurity::kOpen) list[i].security = e.security;
+      return count;
+    }
+    // Stronger access point for a known name: drop the old entry, re-insert below.
+    memmove(&list[i], &list[i + 1], (count - i - 1) * sizeof(ScanEntry));
+    count--;
+    break;
+  }
+  // The insertion point keeps the list sorted, strongest first and stable on ties.
+  size_t pos = count;
+  while (pos > 0 && list[pos - 1].rssi < e.rssi) pos--;
+  if (pos >= cap) return count;
+  const size_t keep = count < cap ? count : cap - 1;
+  memmove(&list[pos + 1], &list[pos], (keep - pos) * sizeof(ScanEntry));
+  list[pos] = e;
+  return keep + 1;
+}
+
 size_t pickNetworks(const ScanEntry* in, size_t n, ScanEntry* out, size_t cap) {
   size_t count = 0;
-  for (size_t i = 0; i < n; i++) {
-    const ScanEntry& e = in[i];
-    if (!e.ssid[0]) continue;  // hidden network
-    size_t at = count;
-    for (size_t j = 0; j < count; j++) {
-      if (strcmp(out[j].ssid, e.ssid) == 0) {
-        at = j;
-        break;
-      }
-    }
-    if (at < count) {
-      if (e.rssi <= out[at].rssi) continue;
-      // Stronger access point for a known name: drop the old entry, re-insert below.
-      memmove(&out[at], &out[at + 1], (count - at - 1) * sizeof(ScanEntry));
-      count--;
-    }
-    // Insertion point keeps the list sorted, strongest first and stable on ties.
-    size_t pos = count;
-    while (pos > 0 && out[pos - 1].rssi < e.rssi) pos--;
-    if (pos >= cap) continue;
-    const size_t keep = count < cap ? count : cap - 1;
-    memmove(&out[pos + 1], &out[pos], (keep - pos) * sizeof(ScanEntry));
-    out[pos] = e;
-    out[pos].ssid[kMaxSsidLength] = 0;
-    count = keep + 1;
-  }
+  for (size_t i = 0; i < n; i++) count = addNetwork(out, count, cap, in[i]);
   return count;
 }
 

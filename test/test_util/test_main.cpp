@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 
 #include <utility>
@@ -209,7 +210,7 @@ static util::ScanEntry scan(const char* ssid, int rssi, bool secured = true) {
 
 static void test_pick_networks_dedupes_sorts_and_drops_hidden() {
   const util::ScanEntry in[] = {scan("home", -70), scan("", -40),     scan("cafe", -50, false),
-                                scan("home", -45), scan("work", -80), scan("cafe", -60)};
+                                scan("home", -45), scan("work", -80), scan("cafe", -60, false)};
   util::ScanEntry out[8];
   const size_t n = util::pickNetworks(in, 6, out, 8);
   TEST_ASSERT_EQUAL(3, n);
@@ -231,6 +232,19 @@ static void test_pick_networks_keeps_strongest_within_cap() {
   TEST_ASSERT_EQUAL_STRING("e", out[2].ssid);
   TEST_ASSERT_EQUAL(0, util::pickNetworks(in, 0, out, 3));
   TEST_ASSERT_EQUAL(0, util::pickNetworks(in, 5, out, 0));
+}
+
+static void test_an_open_twin_does_not_hide_the_password() {
+  using util::WifiSecurity;
+  // A stronger open network with a protected one's name, in both orders.
+  const util::ScanEntry strongLast[] = {scan("home", -70), scan("home", -40, false)};
+  const util::ScanEntry strongFirst[] = {scan("home", -40, false), scan("home", -70)};
+  for (const util::ScanEntry* in : {strongLast, strongFirst}) {
+    util::ScanEntry out[3];
+    TEST_ASSERT_EQUAL(1, util::pickNetworks(in, 2, out, 3));
+    TEST_ASSERT_EQUAL(-40, out[0].rssi);
+    TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kPsk), static_cast<int>(out[0].security));
+  }
 }
 
 static void test_signal_bars_thresholds() {
@@ -271,6 +285,52 @@ static void test_check_credentials() {
   TEST_ASSERT_EQUAL(ok, check(4, "longenough", WifiSecurity::kUnknown));
   TEST_ASSERT_EQUAL(name, check(0, "12345678", WifiSecurity::kPsk));
   TEST_ASSERT_EQUAL(name, check(33, "12345678", WifiSecurity::kPsk));
+}
+
+static int problemAfter(std::initializer_list<uint16_t> reasons, bool hasPassword = true) {
+  util::JoinWatch w;
+  w.start();
+  for (uint16_t r : reasons) w.onDisconnected(r);
+  return static_cast<int>(w.problem(hasPassword, 30000));
+}
+
+static void test_join_problem_claims_only_what_the_events_prove() {
+  using util::JoinProblem;
+  const int password = static_cast<int>(JoinProblem::kPassword),
+            missing = static_cast<int>(JoinProblem::kNotFound),
+            unclear = static_cast<int>(JoinProblem::kUnclear);
+  TEST_ASSERT_EQUAL(password, problemAfter({15, 15}));
+  TEST_ASSERT_EQUAL(password, problemAfter({204, 8, 15, 36, 2}));  // our own disconnects don't count
+  TEST_ASSERT_EQUAL(unclear, problemAfter({15}));                  // may be a lost frame
+  TEST_ASSERT_EQUAL(unclear, problemAfter({15, 15}, false));       // an open network
+  TEST_ASSERT_EQUAL(unclear, problemAfter({15, 15, 201}));
+  TEST_ASSERT_EQUAL(unclear, problemAfter({15, 15, 205, 205}));
+  TEST_ASSERT_EQUAL(unclear, problemAfter({202, 202, 202}));  // also a router that refuses new devices
+  TEST_ASSERT_EQUAL(missing, problemAfter({201}));
+  TEST_ASSERT_EQUAL(missing, problemAfter({201, 8, 201}, false));
+  TEST_ASSERT_EQUAL(unclear, problemAfter({201, 203}));
+  for (uint16_t r : {210, 211, 212}) TEST_ASSERT_EQUAL(unclear, problemAfter({r, r}));  // it is there
+  TEST_ASSERT_EQUAL(unclear, problemAfter({}));
+}
+
+static void test_join_problem_no_address() {
+  using util::JoinProblem;
+  util::JoinWatch w;
+  w.start();
+  w.onDisconnected(201);
+  w.onAssociated(5000);
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kNoAddress), static_cast<int>(w.problem(true, 30000)));
+  // Joined just before the time ran out: the router may have been about to answer.
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kUnclear), static_cast<int>(w.problem(true, 14999)));
+  // Joined once, so later handshake failures don't mean a wrong password.
+  w.start();
+  w.onAssociated(5000);
+  for (int i = 0; i < 3; i++) w.onDisconnected(15);
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kUnclear), static_cast<int>(w.problem(true, 30000)));
+  w.start();
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kUnclear), static_cast<int>(w.problem(true, 30000)));
+  w.onDisconnected(201);
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kNotFound), static_cast<int>(w.problem(true, 30000)));
 }
 
 static void test_join_never_joined_opens_portal_at_once() {
@@ -882,8 +942,11 @@ int main(int, char**) {
   RUN_TEST(test_constant_time_equal);
   RUN_TEST(test_pick_networks_dedupes_sorts_and_drops_hidden);
   RUN_TEST(test_pick_networks_keeps_strongest_within_cap);
+  RUN_TEST(test_an_open_twin_does_not_hide_the_password);
   RUN_TEST(test_signal_bars_thresholds);
   RUN_TEST(test_check_credentials);
+  RUN_TEST(test_join_problem_claims_only_what_the_events_prove);
+  RUN_TEST(test_join_problem_no_address);
   RUN_TEST(test_join_never_joined_opens_portal_at_once);
   RUN_TEST(test_join_known_network_never_opens_portal);
   RUN_TEST(test_join_retry_delay_backs_off_to_30s);

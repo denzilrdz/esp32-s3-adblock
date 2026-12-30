@@ -26,8 +26,14 @@ struct ScanEntry {
 
 enum class CredentialCheck : uint8_t { kOk, kBadName, kNeedPassword, kBadPassword };
 
-// Copies at most `cap` distinct, non-empty SSIDs from `in` into `out`, strongest
-// first (ties keep scan order). Returns how many were written.
+// Adds one scan result to a list of `count` networks that is kept distinct and strongest
+// first (ties keep scan order); beyond `cap` the weakest drops out. Hidden names are left
+// out. Returns the new count. An open network with the name of a protected one doesn't
+// make it look open, however strong it is: the setup page then still asks for the
+// password, and a board with a password doesn't join the open one.
+size_t addNetwork(ScanEntry* list, size_t count, size_t cap, const ScanEntry& found);
+
+// The same for a whole array of results. Returns how many were written to `out`.
 size_t pickNetworks(const ScanEntry* in, size_t n, ScanEntry* out, size_t cap);
 
 // 1..4 signal bars: >= -55 dBm 4, >= -67 3, >= -75 2, else 1.

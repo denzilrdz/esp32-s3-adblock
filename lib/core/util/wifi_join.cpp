@@ -11,6 +11,44 @@ JoinAction JoinRetryPolicy::onFailure() {
   return JoinAction::kRetry;
 }
 
+void JoinWatch::start() {
+  handshakes_ = 0;
+  missing_ = 0;
+  others_ = 0;
+  associated_ = false;
+  everAssociated_ = false;
+}
+
+void JoinWatch::onAssociated(uint32_t nowMs) {
+  associatedAt_ = nowMs;
+  everAssociated_ = true;
+  associated_ = true;
+}
+
+void JoinWatch::onDisconnected(uint16_t reason) {
+  associated_ = false;
+  switch (reason) {                  // wifi_err_reason_t, ESP-IDF 5.5
+    case 8:                          // ASSOC_LEAVE and
+    case 36: break;                  // STA_LEAVING: our own disconnect before a retry
+    case 15:                         // 4WAY_HANDSHAKE_TIMEOUT
+    case 204: handshakes_++; break;  // HANDSHAKE_TIMEOUT
+    case 201: missing_++; break;     // NO_AP_FOUND (210-212: found, but it doesn't fit)
+    default: others_++;
+  }
+}
+
+JoinProblem JoinWatch::problem(bool hasPassword, uint32_t nowMs) const {
+  if (associated_)
+    return nowMs - associatedAt_ >= kAddressWaitMs ? JoinProblem::kNoAddress : JoinProblem::kUnclear;
+  if (everAssociated_) return JoinProblem::kUnclear;  // joined once, so the password was right
+  const uint16_t handshakes = handshakes_, missing = missing_, others = others_;
+  if (missing > 0 && handshakes == 0 && others == 0) return JoinProblem::kNotFound;
+  // One failed handshake can be a lost frame. AUTH_FAIL (202) isn't counted: a router that
+  // refuses new devices causes it too.
+  if (hasPassword && handshakes >= 2 && missing == 0 && handshakes > others) return JoinProblem::kPassword;
+  return JoinProblem::kUnclear;
+}
+
 }  // namespace util
 
 namespace util {
