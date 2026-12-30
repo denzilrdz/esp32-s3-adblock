@@ -89,6 +89,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
       case blocklist::MatchSource::kCustomBlock: verdict_.layer = WhyLayer::kBlockRule; break;
       case blocklist::MatchSource::kMainList: verdict_.layer = WhyLayer::kBlocklist; break;
     }
+    verdict_.removed = m.removed && trace.source != blocklist::MatchSource::kMainList;
     offset_ = trace.offset;
     snprintf(verdict_.rule, sizeof(verdict_.rule), "%s", q.qname + trace.offset);
     return m.result == blocklist::MatchResult::kBlocked;
@@ -195,7 +196,12 @@ void describeAfterAllow(const WhyReport& r, char* out, size_t cap) {
                stays ? ", and after that still by the rule " : "", stays ? r.next.rule : "");
       break;
     }
-    case WhyLayer::kAllowRule: snprintf(out, cap, "%s is always allowed", name); break;
+    case WhyLayer::kAllowRule:
+      if (v.removed)
+        snprintf(out, cap, "%s is allowed by the removed rule %s", name, v.rule);
+      else
+        snprintf(out, cap, "%s is always allowed", name);
+      break;
     case WhyLayer::kBan: {
       char client[16];
       formatClient(r.client, client);

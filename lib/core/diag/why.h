@@ -43,6 +43,7 @@ struct WhyMatch {
   blocklist::MatchResult result = blocklist::MatchResult::kNone;
   bool timed = false;  // an allow rule with an end
   uint32_t secondsLeft = 0;
+  bool removed = false;  // a custom rule that is gone, but the matcher still has it
 };
 
 // What dns::IPolicySources reads, without its counters.
@@ -60,6 +61,7 @@ struct WhyVerdict {
   WhyLayer layer = WhyLayer::kNone;
   char rule[kWhyRuleText] = {0};  // the name in the rule or list that matched, or ""
   uint32_t secondsLeft = 0;       // kTimedAllow
+  bool removed = false;           // kAllowRule, kBlockRule: gone, no memory yet to apply that
 };
 
 struct WhyReport {
@@ -90,6 +92,7 @@ void writeWhyVerdict(util::CompactJson<Buffer>& j, const WhyVerdict& v) {
   j << "\"outcome\":\"" << outcomeName(v.outcome) << "\",\"by\":\"" << whyLayerName(v.layer) << "\"";
   if (v.rule[0]) j << ",\"rule\":" << util::JsonQuoted{v.rule, strlen(v.rule)};
   if (v.layer == WhyLayer::kTimedAllow) j << ",\"secondsLeft\":" << v.secondsLeft;
+  if (v.removed) j << ",\"removed\":true";
 }
 
 // False if the buffer could not grow.

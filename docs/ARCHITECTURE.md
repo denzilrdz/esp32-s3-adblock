@@ -592,6 +592,8 @@ that the DNS service wouldn't answer.
 
 - `next` is what would decide without that ban, rewrite (all of them), pause or that one
   custom rule: a second rule for a parent, or the blocklist behind a custom block rule.
+- `"removed":true` with `allow` or `block`: that rule is gone (removed, or its time is over),
+  but there was no memory yet for new rule sets, so it still applies (§6.1).
 - **It can't disagree with real queries by design:** `diag::explain()`
   (`lib/core/diag/why.*`) has no order of its own. It runs `dns::planQuery()`, as
   `DnsService` does, on sources that note who answered (`app::WhySources`: the same
@@ -667,7 +669,8 @@ that the DNS service wouldn't answer.
     (settings written to NVS): the watched supervisor doesn't wait longer for it.
     Addresses a device has already looked up stay in its own cache for their TTL.
   - **Memory:** without enough for the new sets the old ones stay published, also with a rule
-    that is over, and the supervisor tries again on every tick (logged).
+    that is over, and the supervisor tries again on every tick (logged once). Adding and
+    removing rules then answer "saved, but not applied yet".
   - **Time:** the end is a monotonic time; wall-clock steps don't move it. For a restart
     `/allow_until.txt` holds `<name> <from> <until>` in Unix seconds:
 
@@ -686,6 +689,12 @@ that the DNS service wouldn't answer.
     come up wrong after a restart. If it comes up too early, but not before `from`, the rule
     runs on only until the clock is corrected; the next tick then ends it or sets the right
     rest. A clock that jumps too far ahead ends it early.
+
+    One case remains: the clock was synced but ahead when the rule was added, and right
+    after a restart, before anything corrected it in the first run. If the restart comes
+    later than the clock was ahead (else `now` is before `from` and the rule is dropped),
+    the rule runs to its saved `until`, so longer in total than its duration, by as much as
+    the clock was ahead: less than twice the duration, and never past the saved end.
 
 ### 6.2 Validation (a download is rejected unless all pass)
 
