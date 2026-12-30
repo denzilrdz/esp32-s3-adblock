@@ -383,6 +383,41 @@ static void test_blocklist_url_save_failure_changes_nothing() {
   }
 }
 
+static void test_blocklist_time_is_saved_whole_or_not_at_all() {
+  for (size_t works = 0; works <= 2; works++) {
+    MemKvStore kv;
+    kv.setU32("bl_hour", 2);
+    kv.setU32("bl_min", 0);
+    kv.failAfter = kv.writes + works;
+    const bool saved = config::saveBlocklistTime(kv, "bl_hour", "bl_min", 4, 30, 2);
+    TEST_ASSERT_EQUAL(works == 2, saved);
+    uint32_t h = 99, m = 99;
+    kv.getU32("bl_hour", h);
+    kv.getU32("bl_min", m);
+    TEST_ASSERT_EQUAL(saved ? 30 : 0, m);
+    if (works != 1) TEST_ASSERT_EQUAL(saved ? 4 : 2, h);
+  }
+  // Only the second write fails: the hour goes back.
+  struct MinuteFails final : hal::IKeyValueStore {
+    MemKvStore kv;
+    bool getString(const char* k, char* o, size_t n) const override { return kv.getString(k, o, n); }
+    bool setString(const char* k, const char* v) override { return kv.setString(k, v); }
+    bool getU32(const char* k, uint32_t& o) const override { return kv.getU32(k, o); }
+    bool setU32(const char* k, uint32_t v) override { return strcmp(k, "bl_min") != 0 && kv.setU32(k, v); }
+    bool getI64(const char* k, int64_t& o) const override { return kv.getI64(k, o); }
+    bool setI64(const char* k, int64_t v) override { return kv.setI64(k, v); }
+    bool getBlob(const char* k, uint8_t* o, size_t n, size_t& l) const override {
+      return kv.getBlob(k, o, n, l);
+    }
+    bool setBlob(const char* k, const uint8_t* d, size_t n) override { return kv.setBlob(k, d, n); }
+    bool erase(const char* k) override { return kv.erase(k); }
+  } kv;
+  TEST_ASSERT_FALSE(config::saveBlocklistTime(kv, "bl_hour", "bl_min", 4, 30, 2));
+  uint32_t h = 99;
+  TEST_ASSERT_TRUE(kv.getU32("bl_hour", h));
+  TEST_ASSERT_EQUAL(2, h);
+}
+
 static void test_missing_sections_leave_the_device_unchanged() {
   AppConfig current;
   config::setField(current, "up_pri", "quad9");
@@ -649,6 +684,7 @@ int main(int, char**) {
   RUN_TEST(test_blocklist_url_on_boot);
   RUN_TEST(test_blocklist_url_save);
   RUN_TEST(test_blocklist_url_save_failure_changes_nothing);
+  RUN_TEST(test_blocklist_time_is_saved_whole_or_not_at_all);
   RUN_TEST(test_missing_sections_leave_the_device_unchanged);
   RUN_TEST(test_settings_values_accept_text_too);
   RUN_TEST(test_rules_are_normalised_and_deduplicated);

@@ -95,7 +95,7 @@ class BlocklistManager final : public update::IListInstaller {
   enum class SetUrl { kSaved, kInvalid, kNotSaved };  // kNotSaved: NVS write failed, old URL kept
   SetUrl setUrl(const String& url);
   static const char* defaultUrl();
-  void setTime(uint8_t hour, uint8_t minute);
+  bool setTime(uint8_t hour, uint8_t minute);  // false: not saved, the old time stays
 
   // Custom rules (`allow` selects the allowlist), see rules/rule_store.h. Domains are
   // normalised/validated. Web task only: a change waits for flash.

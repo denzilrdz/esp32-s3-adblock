@@ -924,7 +924,11 @@ void Dashboard::handleBlocklistSettings() {
       return;
     }
   }
-  if (s.hasArg("t")) ctx_.blocklist->setTime(h, m);
+  if (s.hasArg("t") && !ctx_.blocklist->setTime(h, m)) {
+    sendText(500, s.hasArg("u") ? "the list URL is saved, but the time could not be saved"
+                                : "could not save the time; nothing changed");
+    return;
+  }
   sendText(200, "saved");
 }
 
@@ -1244,9 +1248,9 @@ void Dashboard::handleImportDone() {
   if (b.hasBlocklist) {
     const bool urlSaved = ctx_.blocklist->setUrl(String(b.blocklistUrl.c_str())) ==  // validated
                           app::BlocklistManager::SetUrl::kSaved;
-    ctx_.blocklist->setTime(b.blocklistHour, b.blocklistMinute);
-    if (!urlSaved) part("blocklist URL", false);
-    part(urlSaved ? "blocklist URL and time" : "blocklist time");
+    const bool timeSaved = ctx_.blocklist->setTime(b.blocklistHour, b.blocklistMinute);
+    part("blocklist URL", urlSaved);
+    part("blocklist time", timeSaved);
   }
   const auto ruleList = [&](bool allow, const rules::RuleListPtr& list) {
     const size_t n = list->count();

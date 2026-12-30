@@ -319,14 +319,14 @@ BlocklistManager::SetUrl BlocklistManager::setUrl(const String& url) {
   return SetUrl::kSaved;
 }
 
-void BlocklistManager::setTime(uint8_t hour, uint8_t minute) {
-  if (hour > 23 || minute > 59) return;
+bool BlocklistManager::setTime(uint8_t hour, uint8_t minute) {
+  if (hour > 23 || minute > 59) return false;
   platform::LockGuard g(stateMutex_);
+  if (!config::saveBlocklistTime(kv_, kKeyHour, kKeyMinute, hour, minute, hour_)) return false;
   hour_ = hour;
   minute_ = minute;
-  kv_.setU32(kKeyHour, hour);
-  kv_.setU32(kKeyMinute, minute);
   scheduler_.setTime(hour, minute);
+  return true;
 }
 
 bool BlocklistManager::normalise(const String& in, String& out) {

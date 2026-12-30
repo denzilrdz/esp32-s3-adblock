@@ -868,11 +868,12 @@ class DashboardServerTest(unittest.TestCase):
         self.assertGreater(body.index("sendText(507,"), scope_end)
         self.assertGreater(body.index("sendBody("), scope_end)
 
-    def test_import_names_a_url_that_was_not_saved(self):
+    def test_import_names_the_url_and_the_time_that_were_not_saved(self):
         body = self.src[self.src.index("void Dashboard::handleImportDone()") :]
         body = body[: body.index("\n}\n")]
         self.assertIn("app::BlocklistManager::SetUrl::kSaved", body)
-        self.assertIn('if (!urlSaved) part("blocklist URL", false);', body)
+        self.assertIn('part("blocklist URL", urlSaved);', body)
+        self.assertIn('part("blocklist time", timeSaved);', body)
         self.assertLess(body.index("applyLive("), body.index("platform::restart("))
 
     def test_rules_are_written_first_and_applied_after(self):

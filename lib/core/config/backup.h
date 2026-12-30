@@ -91,6 +91,11 @@ bool loadBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, con
 const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
                              const char* url, size_t len, const char* current);
 
+// Saves the time of the daily update. False: not saved, and as far as NVS still takes a write
+// the stored hour is `oldHour` again: a restart must not run it at half of the new time.
+bool saveBlocklistTime(hal::IKeyValueStore& kv, const char* hourKey, const char* minuteKey, uint8_t hour,
+                       uint8_t minute, uint8_t oldHour);
+
 // Writes every section of `b` (has* flags are ignored: export is always complete). Out of
 // memory: out.ok() is false. backupTextSize() is enough room to reserve.
 void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out);

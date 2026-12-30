@@ -402,6 +402,14 @@ const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& ke
   return next;
 }
 
+bool saveBlocklistTime(hal::IKeyValueStore& kv, const char* hourKey, const char* minuteKey, uint8_t hour,
+                       uint8_t minute, uint8_t oldHour) {
+  if (!kv.setU32(hourKey, hour)) return false;
+  if (kv.setU32(minuteKey, minute)) return true;
+  kv.setU32(hourKey, oldHour);
+  return false;
+}
+
 bool parseBackup(const char* text, size_t len, const AppConfig& current, Backup& out, char* why,
                  size_t whyCap, util::Memory memory) {
   char dummy[4];
