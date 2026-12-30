@@ -64,7 +64,7 @@ class MemFileSystem final : public hal::IFileSystem {
   const Files& files() const { return files_; }  // what a power cut now would leave
   void restore(const Files& files) { files_ = files; }
 
-  std::string failReadPath;    // open for reading fails
+  std::string failReadPath;    // open for reading fails (the file still exists())
   std::string failRemovePath;  // remove fails
   std::string shortReadPath;   // opens, but reads stop at byte shortReadAt (a flash read error)
   size_t shortReadAt = 0;

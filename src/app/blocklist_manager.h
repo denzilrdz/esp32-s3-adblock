@@ -103,6 +103,8 @@ class BlocklistManager final : public update::IListInstaller {
   rules::RuleStatus addRule(bool allow, const String& domain);
   rules::RuleStatus removeRule(bool allow, const String& domain);
   std::vector<String> rules(bool allow);
+  // The complete list (settings export). False if it can't be read or copied.
+  bool completeRules(bool allow, std::vector<String>& out);
   // Replaces a whole list (settings import): `lines` holds one domain per line. False
   // if it could not be saved (the previous list stays, in memory and on flash).
   bool replaceRules(bool allow, const std::string& lines);
@@ -117,7 +119,7 @@ class BlocklistManager final : public update::IListInstaller {
   // write). loadRules() is false if the file could not be read to its end; `keepPartial`
   // then still uses the part that was read (boot).
   bool loadRules(bool allow, bool keepPartial);
-  bool rulesLoaded(bool allow);  // tries again if that failed at boot
+  bool rulesLoaded(bool allow);  // tries again if not
   bool saveRules(bool allow, const std::vector<String>& list, const rules::RuleEdit<String>& edit,
                  util::SaveMode mode);
   util::SafeFile& ruleFile(bool allow) { return allow ? allowFile_ : blockFile_; }

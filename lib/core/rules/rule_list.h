@@ -7,6 +7,8 @@
 #include <cstring>
 #include <vector>
 
+#include "rules/rule_domain.h"
+
 namespace rules {
 
 // kNotLoaded: the file can't be read, so an edit would lose what else is in it.
@@ -50,6 +52,55 @@ RuleEdit<Str> planRemove(const std::vector<Str>& list, const Str& domain) {
   if (e.skip == kNoRule) e.status = RuleStatus::kNotFound;
   return e;
 }
+
+// Arduino's String becomes empty when it runs out of memory; a rule never is.
+template <typename Str>
+bool lostText(const std::vector<Str>& list) {
+  for (const Str& d : list)
+    if (d.length() == 0) return true;
+  return false;
+}
+
+// Reads the file's text, in pieces of any size, into `list`. Lines that are no valid
+// domain are dropped.
+template <typename Str>
+class RuleReader {
+ public:
+  RuleReader(std::vector<Str>& list, size_t maxRules) : list_(list), max_(maxRules) {}
+
+  void add(const char* p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+      if (p[i] == '\n')
+        endLine();
+      else if (len_ < sizeof(line_))
+        line_[len_++] = p[i];
+      else
+        tooLong_ = true;
+    }
+  }
+
+  // The text is complete: takes a last line without a newline. False: out of memory, the
+  // list lacks rules. Leave it out after a failed load, that line may be cut short.
+  bool finish() {
+    endLine();
+    return !lostText(list_);
+  }
+
+ private:
+  void endLine() {
+    char d[kMaxRuleDomain + 1];
+    if (!tooLong_ && list_.size() < max_ && normaliseRuleDomain(line_, len_, d, sizeof(d)))
+      list_.push_back(Str(d));
+    len_ = 0;
+    tooLong_ = false;
+  }
+
+  std::vector<Str>& list_;
+  size_t max_;
+  char line_[kMaxRuleDomain + 67];  // some room for spaces, "*." and a CR
+  size_t len_ = 0;
+  bool tooLong_ = false;
+};
 
 // Size of the file for the edited list.
 template <typename Str>

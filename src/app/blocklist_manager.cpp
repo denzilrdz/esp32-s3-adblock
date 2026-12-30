@@ -326,27 +326,21 @@ bool BlocklistManager::normalise(const String& in, String& out) {
 }
 
 bool BlocklistManager::loadRules(bool allow, bool keepPartial) {
+  const char* name = allow ? "allow" : "block";
   std::vector<String> next;
-  String line, norm;
-  const auto endLine = [&]() {
-    if (normalise(line, norm) && next.size() < kMaxRules) next.push_back(norm);
-    line = "";
-  };
-  const util::LoadResult r = ruleFile(allow).load([&](const char* p, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-      if (p[i] == '\n')
-        endLine();
-      else
-        line += p[i];
-    }
+  rules::RuleReader<String> reader(next, kMaxRules);
+  bool ok = ruleFile(allow).load([&](const char* p, size_t n) {
+    reader.add(p, n);
     return true;
-  });
-  const bool ok = r != util::LoadResult::kFailed;
-  if (ok)
-    endLine();  // the last line may lack its newline; after a failure it may be cut short
-  else
-    log_.log(LogLevel::kError, kTag, "cannot read all %s rules (got %u)", allow ? "allow" : "block",
+  }) != util::LoadResult::kFailed;
+  if (!ok) {
+    log_.log(LogLevel::kError, kTag, "cannot read all %s rules (got %u)", name,
              static_cast<unsigned>(next.size()));
+  } else if (!reader.finish()) {
+    ok = false;
+    ruleFile(allow).markIncomplete();
+    log_.log(LogLevel::kError, kTag, "out of memory reading the %s rules", name);
+  }
   if (!ok && !keepPartial) return false;
   platform::LockGuard g(stateMutex_);
   (allow ? allow_ : block_).swap(next);
@@ -355,12 +349,18 @@ bool BlocklistManager::loadRules(bool allow, bool keepPartial) {
 }
 
 bool BlocklistManager::rulesLoaded(bool allow) {
+  // A rule whose text got lost (no memory) must not get lost on flash too.
+  if (rules::lostText(allow ? allow_ : block_)) ruleFile(allow).markIncomplete();
   return !ruleFile(allow).loadIncomplete() || loadRules(allow, false);
 }
 
 bool BlocklistManager::saveRules(bool allow, const std::vector<String>& list,
                                  const rules::RuleEdit<String>& edit, util::SaveMode mode) {
   const char* name = allow ? "allow" : "block";
+  if (rules::lostText(list) || (edit.add && !edit.add->length())) {
+    log_.log(LogLevel::kError, kTag, "out of memory changing the %s rules", name);
+    return false;
+  }
   const size_t size = rules::ruleTextSize(list, edit);
   platform::LargeBuffer text;
   if (size) {
@@ -418,15 +418,9 @@ rules::RuleStatus BlocklistManager::removeRule(bool allow, const String& domain)
 
 bool BlocklistManager::replaceRules(bool allow, const std::string& lines) {
   std::vector<String> next;
-  String d;
-  size_t start = 0;
-  while (start < lines.size()) {
-    size_t nl = lines.find('\n', start);
-    if (nl == std::string::npos) nl = lines.size();
-    if (normalise(String(lines.substr(start, nl - start).c_str()), d) && next.size() < kMaxRules)
-      next.push_back(d);
-    start = nl + 1;
-  }
+  rules::RuleReader<String> reader(next, kMaxRules);
+  reader.add(lines.data(), lines.size());
+  reader.finish();  // saveRules() refuses a list with lost text
   platform::LockGuard r(rulesMutex_);
   if (!saveRules(allow, next, {}, util::SaveMode::kReplace)) return false;
   platform::LockGuard g(stateMutex_);
@@ -438,6 +432,13 @@ bool BlocklistManager::replaceRules(bool allow, const std::string& lines) {
 std::vector<String> BlocklistManager::rules(bool allow) {
   platform::LockGuard g(stateMutex_);
   return allow ? allow_ : block_;
+}
+
+bool BlocklistManager::completeRules(bool allow, std::vector<String>& out) {
+  platform::LockGuard r(rulesMutex_);
+  if (!rulesLoaded(allow)) return false;
+  out = allow ? allow_ : block_;
+  return !rules::lostText(out);
 }
 
 BlocklistHealth BlocklistManager::health() {

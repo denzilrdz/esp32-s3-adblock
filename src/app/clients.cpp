@@ -74,6 +74,21 @@ bool ClientTable::loadBans() {
   return ok;
 }
 
+bool ClientTable::bansLoaded() {
+  if (!banFile_.loadIncomplete()) return true;
+  clients::BanList next;
+  if (!readBans(next)) return false;
+  applyBans(next);
+  return true;
+}
+
+bool ClientTable::completeBans(clients::BanList& out) {
+  platform::LockGuard f(fileMutex_);
+  if (!bansLoaded()) return false;
+  out = bans();
+  return true;
+}
+
 void ClientTable::applyBans(const clients::BanList& next) {
   platform::LockGuard g(mutex_);
   bans_ = next;
@@ -125,11 +140,9 @@ ClientTable::BanResult ClientTable::toggleBan(uint32_t ip) {
   platform::LockGuard f(fileMutex_);
   clients::BanList next = bans();
   const bool ban = !next.contains(ip);  // what the user saw and asked for
-  if (banFile_.loadIncomplete()) {
-    if (!readBans(next)) return BanResult::kNotLoaded;
-    applyBans(next);
-    if (next.contains(ip) == ban) return ban ? BanResult::kBanned : BanResult::kUnbanned;
-  }
+  if (!bansLoaded()) return BanResult::kNotLoaded;
+  next = bans();
+  if (next.contains(ip) == ban) return ban ? BanResult::kBanned : BanResult::kUnbanned;
   if (ban && !next.add(ip)) return BanResult::kListFull;
   if (!ban) next.remove(ip);
   if (!saveBans(next, util::SaveMode::kEdit)) return BanResult::kNotSaved;

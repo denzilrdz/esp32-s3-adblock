@@ -12,16 +12,10 @@ SafeFile::SafeFile(hal::IFileSystem& fs, const char* path) : fs_(fs), path_(path
   snprintf(old_, sizeof(old_), "%s.old", path);
 }
 
-// Puts the live file back if a save stopped between its two renames, and drops the copies.
-// If that fails, .old stays: load() reads it while there is no live file, and save() can't
-// move a live file onto it.
-void SafeFile::repair() {
-  if (fs_.exists(new_)) fs_.remove(new_);
-  if (!fs_.exists(old_)) return;
-  if (fs_.exists(path_))
-    fs_.remove(old_);
-  else
-    fs_.rename(old_, path_);
+// Puts the live file back if a save stopped between its two renames. True if there is a
+// live file.
+bool SafeFile::restoreLive() {
+  return fs_.exists(path_) || (fs_.exists(old_) && fs_.rename(old_, path_));
 }
 
 size_t wholeLines(const char* text, size_t len) {
@@ -30,9 +24,9 @@ size_t wholeLines(const char* text, size_t len) {
 }
 
 LoadResult SafeFile::load(const Sink& sink) {
-  repair();
-  const char* from = fs_.exists(path_) ? path_ : old_;
-  // Missing after a failed load: it was there, so it can't be opened any more.
+  if (fs_.exists(new_)) fs_.remove(new_);
+  const char* from = restoreLive() ? path_ : old_;
+  // Missing after a failed load: it was there a moment ago.
   if (!fs_.exists(from)) return loadIncomplete_ ? LoadResult::kFailed : LoadResult::kMissing;
   loadIncomplete_ = true;
   auto f = fs_.open(from, FileMode::kRead);
@@ -45,6 +39,9 @@ LoadResult SafeFile::load(const Sink& sink) {
     if (n == 0 || !sink(buf, n)) return LoadResult::kFailed;
     at += n;
   }
+  f.reset();
+  // Only now: until the live file has been read, .old may be the only good copy.
+  if (from == path_ && fs_.exists(old_)) fs_.remove(old_);
   loadIncomplete_ = false;
   return LoadResult::kLoaded;
 }
@@ -68,12 +65,15 @@ bool SafeFile::newMatches(const uint8_t* data, size_t len) {
   return true;
 }
 
+bool SafeFile::moveLiveAside() {
+  return (!fs_.exists(old_) || fs_.remove(old_)) && fs_.rename(path_, old_);
+}
+
 bool SafeFile::save(const void* data, size_t len, SaveMode mode) {
   if (loadIncomplete_ && mode == SaveMode::kEdit) return false;
-  repair();
   const uint8_t* p = static_cast<const uint8_t*>(data);
-  const bool hadLive = fs_.exists(path_);
-  if (!writeNew(p, len) || !newMatches(p, len) || (hadLive && !fs_.rename(path_, old_))) {
+  const bool hadLive = restoreLive();
+  if (!writeNew(p, len) || !newMatches(p, len) || (hadLive && !moveLiveAside())) {
     fs_.remove(new_);
     return false;
   }

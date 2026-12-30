@@ -34,8 +34,9 @@ constexpr const char* kUploadTmp = update::Paths{}.upload;
 constexpr const char* kSessionCookie = "ab_session";
 constexpr size_t kPageSendPiece = 1436;  // one TCP segment
 constexpr uint32_t kPageSendBudgetMs = 20000;
-constexpr const char* kNotSaved = "not saved: storage is full or failing";        // with 507
-constexpr const char* kNotLoaded = "not saved: the list on flash can't be read";  // with 507
+constexpr const char* kNotSaved = "not saved: storage is full or failing";  // with 507
+constexpr const char* kNotLoaded =
+    "not saved: the list on flash can't be read; restart the device, or import a settings file";  // with 507
 
 // Where the dashboard's "Check for updates" looks for update.json and the firmware
 // (published to GitHub Pages by release.yml: Pages sends CORS headers, release
@@ -993,14 +994,31 @@ void Dashboard::handleFirmwareUploadDone() {
 void Dashboard::handleExport() {
   if (!guard(Access::kRead)) return;
   config::Backup b;
+  // A backup that lacks rules or bans would replace the good lists when it is imported.
+  std::vector<String> block, allow;
+  String unread;
+  bool allRead = true;
+  const auto need = [&](bool complete, const char* what) {
+    if (complete) return;
+    unread += (allRead ? "" : ", ") + String(what);
+    allRead = false;
+  };
+  need(ctx_.blocklist->completeRules(false, block), "block rules");
+  need(ctx_.blocklist->completeRules(true, allow), "allow rules");
+  need(ctx_.clients->completeBans(b.bans), "banned clients");
+  if (!allRead) {
+    ctx_.log->log(LogLevel::kError, kTag, "settings export refused: cannot read the %s", unread.c_str());
+    sendText(507,
+             "not exported: the " + unread + " can't be read from storage; restart the device and try again");
+    return;
+  }
   b.settings = *ctx_.config;
   const app::BlocklistStatus bl = ctx_.blocklist->status();
   if (bl.url != app::BlocklistManager::defaultUrl()) b.blocklistUrl = bl.url.c_str();  // "" = default
   b.blocklistHour = bl.hour;
   b.blocklistMinute = bl.minute;
-  for (const String& d : ctx_.blocklist->rules(false)) config::addRule(b.blockRules, b.blockCount, d.c_str());
-  for (const String& d : ctx_.blocklist->rules(true)) config::addRule(b.allowRules, b.allowCount, d.c_str());
-  b.bans = ctx_.clients->bans();
+  for (const String& d : block) config::addRule(b.blockRules, b.blockCount, d.c_str());
+  for (const String& d : allow) config::addRule(b.allowRules, b.allowCount, d.c_str());
 
   const time_t now = time(nullptr);
   struct tm tmv;

@@ -210,6 +210,29 @@ class DashboardPageTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_refused_export_shows_the_reason_and_downloads_nothing(self):
+        exp = self.html[
+            self.html.index("$('exp').onclick=") : self.html.index("$('imp').onclick=")
+        ]
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        const why = "not exported: the allow rules can't be read from storage";
+        const fields = {exp:{}}, $ = id => fields[id], shown = [];
+        const toast = (t, bad) => shown.push([t, !!bad]), setAuth = () => assert.fail('logged out');
+        const el = () => assert.fail('download started');
+        const fetch = async () => ({status:507,ok:false,statusText:'',text:async()=>why});
+        """
+            + exp
+            + r"""
+        fields.exp.onclick().then(() => assert.deepEqual(shown, [['export failed: ' + why, true]]))
+          .catch(e => {console.error(e);process.exit(1)});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_blocklist_save_and_import_clear_edits_before_refresh(self):
         api = self.html[
             self.html.index("async function api(") : self.html.index("// Login:")
@@ -774,6 +797,28 @@ class DashboardServerTest(unittest.TestCase):
         toggle = toggle[: toggle.index("\n}\n")]
         self.assertIn("LockGuard f(fileMutex_)", toggle)
         self.assertNotIn("(mutex_)", toggle)
+
+    def test_export_is_refused_while_a_list_is_incomplete(self):
+        body = self.src[self.src.index("void Dashboard::handleExport()") :]
+        body = body[: body.index("\n}\n")]
+        refuse = body.index("sendText(507,")
+        for s in (
+            "completeRules(false, block)",
+            "completeRules(true, allow)",
+            "completeBans(b.bans)",
+        ):
+            self.assertLess(body.index(s), refuse, s)
+        self.assertLess(refuse, body.index("config::writeBackup("))
+        # The plain getters return whatever was read.
+        self.assertNotRegex(body, r"->(rules|bans)\(")
+
+    def test_a_file_that_cannot_be_opened_is_not_missing(self):
+        # LittleFS.exists() opens the file: a damaged one looked missing and the next
+        # edit replaced it.
+        src = (ROOT / "src/platform/littlefs_fs.h").read_text(encoding="utf-8")
+        code = re.sub(r"//.*", "", src)
+        self.assertNotIn("LittleFS.exists(", code)
+        self.assertIn("::stat(full, &st) == 0 || errno != ENOENT", code)
 
     def test_rules_are_written_first_and_applied_after(self):
         src = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")

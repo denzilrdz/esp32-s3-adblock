@@ -939,8 +939,9 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   the file to its end (bytes read against the file size, or no memory) is logged; the whole
   lines that were read apply, and the file is left alone: each edit reads it again first and
   is refused (507 "not saved: … can't be read") while that fails. Only a settings import,
-  which replaces the whole list, may overwrite it. Limit: `exists()` on the device opens the
-  file, so one that can never be opened looks like one never saved. Changes and their saves
+  which replaces the whole list, may overwrite it. A file counts as missing only if `stat()`
+  says so (`IFileSystem::exists()`), and `.old` is deleted only once `<file>` was read.
+  Changes and their saves
   are serialised by `BlocklistManager::rulesMutex_` and `ClientTable::fileMutex_`; the
   mutexes the DNS tasks take are never held during a write.
 
@@ -964,7 +965,8 @@ metadata only and never imported):
 }
 ```
 
-- **Export** (`GET /api/settings/export`, logged in): always complete. `url` is empty
+- **Export** (`GET /api/settings/export`, logged in): always complete: while a rule list
+  or the bans can't be read it is refused (507 `not exported: the allow rules …`). `url` is empty
   for the built-in list, so a later default change still applies. An uploaded list isn't
   in it, nor that there is one. Never includes passwords, Wi-Fi credentials, rewrites
   (temporary), statistics or the query log.

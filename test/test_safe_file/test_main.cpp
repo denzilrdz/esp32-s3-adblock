@@ -287,6 +287,46 @@ static void test_a_file_that_vanishes_after_a_failed_load_is_still_a_failure() {
   expectText(kBefore, got);
 }
 
+static void test_a_backup_outlives_a_live_file_that_cannot_be_read() {
+  // Power lost before the old copy was deleted, and now the new one can't be read.
+  for (const bool cantOpen : {true, false}) {
+    setUp();
+    fs->put(kPath, bytes(kAfter));
+    fs->put(kOld, bytes(kBefore));
+    if (cantOpen) {
+      fs->failReadPath = kPath;
+      TEST_ASSERT_TRUE(fs->exists(kPath));  // IFileSystem: only a missing file is missing
+    } else {
+      fs->shortReadPath = kPath;
+      fs->shortReadAt = 5;
+    }
+    const auto both = fs->files();
+    SafeFile f(*fs, kPath);
+    std::string got;
+    expectLoad(LoadResult::kFailed, loadInto(f, got));
+    TEST_ASSERT_TRUE(fs->files() == both);
+    fs->corruptWritePath = kNew;
+    TEST_ASSERT_FALSE(f.save(kNothing.data(), kNothing.size(), SaveMode::kReplace));
+    TEST_ASSERT_TRUE(fs->files() == both);
+    fs->failReadPath.clear();
+    fs->shortReadPath.clear();
+    expectLoad(LoadResult::kLoaded, loadInto(f, got));
+    expectText(kAfter, got);
+    expectOnlyLive(kAfter, *fs);
+  }
+}
+
+static void test_the_owner_can_reject_what_it_loaded() {
+  fs->put(kPath, bytes(kBefore));
+  SafeFile f(*fs, kPath);
+  std::string got;
+  expectLoad(LoadResult::kLoaded, loadInto(f, got));
+  f.markIncomplete();
+  TEST_ASSERT_FALSE(f.save(kAfter.data(), kAfter.size()));
+  expectLoad(LoadResult::kLoaded, loadInto(f, got));
+  TEST_ASSERT_TRUE(f.save(kAfter.data(), kAfter.size()));
+}
+
 static void test_missing_and_empty_files_are_complete() {
   SafeFile f(*fs, kPath);
   std::string got;
@@ -352,6 +392,44 @@ static void test_rule_edits_that_change_nothing() {
   TEST_ASSERT_FALSE(e.changes());
 }
 
+static void test_rule_reader_splits_lines_across_pieces() {
+  List list;
+  rules::RuleReader<std::string> r(list, 3);
+  const std::string text =
+      "ADS.example.com\r\n\nnot a domain\n" + std::string(400, 'x') + ".com\n*.b.com\nc.com";
+  for (const char c : text) r.add(&c, 1);
+  TEST_ASSERT_TRUE((list == List{"ads.example.com", "b.com"}));  // "c.com" may still go on
+  TEST_ASSERT_TRUE(r.finish());
+  TEST_ASSERT_TRUE((list == List{"ads.example.com", "b.com", "c.com"}));
+
+  List few;
+  rules::RuleReader<std::string> limited(few, 1);
+  limited.add("a.com\nb.com\n", 12);
+  TEST_ASSERT_TRUE(limited.finish());
+  TEST_ASSERT_EQUAL(1, few.size());
+}
+
+// Like Arduino's String: a failed allocation leaves it empty.
+struct FlakyString {
+  static int failAt;  // the n-th one from now fails, 0 = none
+  std::string s;
+  FlakyString(const char* p) : s(failAt && --failAt == 0 ? "" : p) {}
+  size_t length() const { return s.size(); }
+};
+int FlakyString::failAt = 0;
+
+static void test_rule_reader_notices_lost_text() {
+  const std::string text = "a.com\nb.com\nc.com";  // the last line is added by finish()
+  for (int failAt = 0; failAt <= 3; failAt++) {
+    FlakyString::failAt = failAt;
+    std::vector<FlakyString> list;
+    rules::RuleReader<FlakyString> r(list, 10);
+    r.add(text.data(), text.size());
+    TEST_ASSERT_EQUAL(failAt == 0, r.finish());
+    TEST_ASSERT_EQUAL(failAt != 0, rules::lostText(list));
+  }
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_save_then_load);
@@ -366,6 +444,10 @@ int main(int, char**) {
   RUN_TEST(test_a_failed_load_never_overwrites_the_good_file);
   RUN_TEST(test_replacing_the_whole_content_ends_an_incomplete_load);
   RUN_TEST(test_a_file_that_vanishes_after_a_failed_load_is_still_a_failure);
+  RUN_TEST(test_a_backup_outlives_a_live_file_that_cannot_be_read);
+  RUN_TEST(test_the_owner_can_reject_what_it_loaded);
+  RUN_TEST(test_rule_reader_splits_lines_across_pieces);
+  RUN_TEST(test_rule_reader_notices_lost_text);
   RUN_TEST(test_missing_and_empty_files_are_complete);
   RUN_TEST(test_whole_lines_drops_a_cut_off_last_line);
   RUN_TEST(test_rule_edits_are_written_before_they_are_applied);

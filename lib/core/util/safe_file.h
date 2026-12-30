@@ -14,9 +14,6 @@
 // Saving an edit of that would lose the rest for good, so save() refuses it until a load
 // succeeds or the whole content is replaced.
 //
-// Limit: on the device exists() opens the file too, so a file that can never be opened
-// looks like one that was never saved, and is overwritten (unless a load failed before).
-//
 // Not thread-safe: the owner holds one lock around save() and load(). They touch flash, so
 // that lock must not be one the DNS tasks take.
 
@@ -56,13 +53,16 @@ class SafeFile {
 
   // The last load() failed, and nothing replaced the file since.
   bool loadIncomplete() const { return loadIncomplete_; }
+  // For the owner: what load() passed on could not be kept (no memory).
+  void markIncomplete() { loadIncomplete_ = true; }
 
   // Replaces the content. False: not saved, load() still finds the previous content.
   // Always false for kEdit while loadIncomplete().
   bool save(const void* data, size_t len, SaveMode mode = SaveMode::kEdit);
 
  private:
-  void repair();
+  bool restoreLive();
+  bool moveLiveAside();
   bool writeNew(const uint8_t* data, size_t len);
   bool newMatches(const uint8_t* data, size_t len);
 

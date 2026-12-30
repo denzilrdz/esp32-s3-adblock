@@ -23,6 +23,8 @@ class IFileSystem {
  public:
   virtual ~IFileSystem() = default;
   virtual std::unique_ptr<IFile> open(const char* path, FileMode mode) = 0;  // null on error
+  // False only if there is certainly no such file. A file that can't be opened or whose
+  // state can't be read exists: callers overwrite what doesn't.
   virtual bool exists(const char* path) const = 0;
   virtual bool remove(const char* path) = 0;
   virtual bool rename(const char* from, const char* to) = 0;  // replaces nothing; `to` must not exist

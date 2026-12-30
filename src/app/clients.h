@@ -43,7 +43,7 @@ class ClientTable {
   // Bans change only once they are on flash: kNotSaved / false changes nothing,
   // nor does kNotLoaded (the file could not be read at boot, nor now).
   BanResult toggleBan(uint32_t ip);
-  clients::BanList bans();                         // copy (settings export)
+  bool completeBans(clients::BanList& out);        // settings export; false: can't be read
   bool replaceBans(const clients::BanList& list);  // settings import
   void pause(uint32_t seconds);                    // 0 = until resumed
   void resume();
@@ -60,6 +60,8 @@ class ClientTable {
   bool saveBans(const clients::BanList& next, util::SaveMode mode);
   // Reads the file into `out` (what there is of it on failure). Same locks.
   bool readBans(clients::BanList& out);
+  bool bansLoaded();  // tries again if that failed at boot. Same locks.
+  clients::BanList bans();
   void applyBans(const clients::BanList& next);  // caller holds fileMutex_, not mutex_
 
   platform::Mutex fileMutex_;  // held across every ban change, so none gets lost
