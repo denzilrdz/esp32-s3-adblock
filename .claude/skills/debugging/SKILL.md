@@ -26,14 +26,14 @@ pio device monitor -e esp32s3        # 115200 baud, filters: esp32_exception_dec
   2 = valid, 3 = invalid (rolled back).
 - Lines look like `[I][up] cloudflare-dot: unknown -> up (180 ms)`. Tags: `dns`, `up`
   (upstream), `bl` (blocklist), `time`, `wifi`, `web`, `ota`, `boot`.
-- Log level: dashboard _Settings → Log level_ (error/warn/info/debug), stored in NVS and
+- Log level: dashboard _Settings → Technical details → Messages on the serial console_ (error/warn/info/debug), stored in NVS and
   applied live. Use debug only temporarily.
 - Boot banner: `[adblock] v<version> booting (PSRAM <n> KB)`, then `[boot] hostname:`, the
   setup code (if no password is set), list size and `ready`.
 
 ## Crash / backtrace
 
-- **Without a cable (v0.2.7+):** _Device → Health_ shows _Last restart_ (power on,
+- **Without a cable (v0.2.7+):** _Settings → Technical details_ shows _Last restart_ (power on,
   crash, watchdog, brownout, or the firmware's own reason such as "Wi-Fi down for 10
   min") and, if the `coredump` partition holds one, the crash record: task, panic
   reason and backtrace (`restart` in `/api/stats`). The record stays in flash until
@@ -60,7 +60,7 @@ pio device monitor -e esp32s3        # 115200 baud, filters: esp32_exception_dec
 
 ## Memory
 
-- `/api/stats` (and the dashboard's _Device → Health_) reports `heap` (internal free),
+- `/api/stats` (and the dashboard's _Settings → Health_ and _Technical details_) reports `heap` (internal free),
   `heapMin` (lowest since boot) and `psram` (free PSRAM). From v0.2.6 it needs the
   login: `curl --netrc-file <netrc> http://s3adblock.local/api/stats`.
 - Warning signs:
@@ -97,8 +97,8 @@ crash record. Provoking all this on purpose, under load: skill `board-test`.
 ## Firmware update rollback
 
 - `[E][ota] rollback: new firmware without Wi-Fi or DNS after 5 min` / `... never
-finished booting` (stuck in `setup()`, e.g. a Wi-Fi regression; times in ARCHITECTURE.md §9) → the previous image runs again; the reason is under _Device →
-  Health_.
+finished booting` (stuck in `setup()`, e.g. a Wi-Fi regression; times in ARCHITECTURE.md §9) → the previous
+  image runs again; the reason is under _Settings → Technical details_.
 - An image stays **pending** (no "marked valid" line) while the dashboard doesn't
   answer its local self-check (`GET /api/stats` over 127.0.0.1 with the board's IP as Host, 401
   expected). That never rolls
@@ -121,7 +121,7 @@ retries hourly (up to 6 times a day) and the old list stays active.
 reason ...): retry N` (our own retries: 10 s, 20 s, then every 30 s; a due retry waits
   up to 30 s while associated and waiting for DHCP: `joined, waiting for an address`) and
   `reconnected after N s (N retries, rssi ...)`; after 10 minutes down the device
-  reboots. Set _Settings → Log level_ to **debug** for every driver event: each
+  reboots. Set _Settings → Technical details → Messages on the serial console_ to **debug** for every driver event: each
   disconnect with its reason and RSSI, and which BSSID (mesh node) and channel it joins.
 - Common reasons: `201 NO_AP_FOUND` (router off), `210` (network seen, security doesn't
   match: a mesh router that reboots in stages), `6 NOT_AUTHED`, `200 BEACON_TIMEOUT`, `15`

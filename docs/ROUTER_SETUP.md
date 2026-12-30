@@ -36,17 +36,17 @@ The blocker's address must not change, or your devices will lose DNS.
 
 - **In the router (best):** open **LAN → DHCP → Static lease / Address reservation** and
   reserve the address the blocker has now, if the router lets you (the dashboard shows it under
-  _Device → Health → Address_). If you chose another one, unplug the blocker and plug it in
+  _Settings → Network → Address_). If you chose another one, unplug the blocker and plug it in
   again. In the router's list of connected devices it should appear as `s3adblock`, unless you
   renamed it.
 - **The router asks for a MAC address?** Copy it from the same list. The dashboard
   doesn't show the blocker's own MAC address. To be sure you have the right entry, compare the
   end: the four characters after `S3-AdBlock-` in the name of the setup Wi-Fi are the last
   four of the MAC address.
-- **The router can't do this?** Use a static IP. In the dashboard, open _Settings → IP address_
-  and set _Mode_ to _Static_. Pick an address the router doesn't hand out by itself (outside
+- **The router can't do this?** Use a static IP. In the dashboard, open _Settings → Network →
+  Address → Edit_ and choose _Always the same_. Pick an address the router doesn't hand out by itself (outside
   its _DHCP range_). If that range is 192.168.1.100 to 192.168.1.200, for example,
-  192.168.1.50 is fine. Press _Save settings_ and wait for the restart. Then log in at the new
+  192.168.1.50 is fine. Press _Save and restart_ and wait for the restart. Then log in at the new
   address within 10 minutes, or the blocker goes back to an automatic one.
 
 **Check before you go on:** open `http://` followed by that address. The blocker's login page must
@@ -88,7 +88,7 @@ Leave the ISP router as it is and plug a second router's **WAN/Internet** port i
 one of its LAN ports. The second router runs its own network, which you fully control:
 
 1. Second router: **Router** mode (not access point), internet type **Dynamic IP**.
-2. Join the blocker to the second router's Wi-Fi (dashboard _Device → Maintenance → Forget Wi-Fi_, or hold
+2. Join the blocker to the second router's Wi-Fi (dashboard _Settings → Network → Wi-Fi → Change_, or hold
    BOOT for 10 seconds while it runs and let go), then pick the new network on its setup page.
    BOOT also removes the dashboard password; the setup page asks for a new one.
 3. Reserve the blocker's address in the second router's DHCP settings ([§1](#1-give-the-blocker-a-fixed-address)).
@@ -154,8 +154,8 @@ support such rules.
 
 ## 6. Check that it works
 
-**Without any tools:** open the dashboard's _Clients_ tab. Then, on your phone, open a website
-you haven't visited today. The phone's address should appear in the table within about 10 seconds.
+**Without any tools:** open _Devices_ on the dashboard. Then, on your phone, open a website
+you haven't visited today. The phone's address should appear there within about a minute.
 (You find that address in the phone's Wi-Fi settings.) A device that never appears there, or
 shows almost no lookups, uses some other DNS server: reconnect it first, then
 check [§3](#3-ipv6-the-most-common-bypass), [§4](#4-browser-and-os-secure-dns) and

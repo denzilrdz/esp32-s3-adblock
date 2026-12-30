@@ -173,13 +173,13 @@ else on your network can claim the blocker.
 </details>
 
 The dashboard always opens on a login screen and shows nothing before you log in. You
-stay logged in while it is open (up to 24 h); _Log out_ is in the top bar, and
+stay logged in while it is open (up to 24 h); _Log out_ is under _Settings → Access and setup_, and
 changing the password logs out every browser.
 
-While you're there, pick your **time zone** under _Settings → Time & scheduled reboot_
-(default UTC; the page can offer your browser's zone) so the daily list update runs at
-night for you. Restoring a board? _Device → Backup & restore → Import settings_ brings
-back everything you exported before.
+While you're there, pick your **time zone** under _Settings → Technical details_
+(default UTC; the page offers your browser's zone) so the daily list update runs at
+night for you. Restoring a board? _Settings → Care → Restore_ brings
+back everything from a backup file.
 
 ### 4. Point your network at it
 
@@ -188,7 +188,7 @@ back everything you exported before.
    password. You need them [if the internet stops](#no-internet-at-home), when you can't look
    anything up.
 2. **Give the blocker a fixed address:** in the router's DHCP settings, reserve the address
-   the blocker has now (the dashboard shows it under _Device → Health → Address_). If you
+   the blocker has now (the dashboard shows it under _Settings → Network → Address_). If you
    chose another one, unplug the blocker and plug it in again.
    Router can't do that? Use a [static IP](docs/ROUTER_SETUP.md#1-give-the-blocker-a-fixed-address).
 3. **Check that address:** open `http://` followed by it, for example `http://192.168.1.50`.
@@ -208,14 +208,15 @@ back everything you exported before.
 
 ### 5. Check it works
 
-Open the _Clients_ tab of the dashboard. Then, on your phone, open a website you haven't
-visited today. The phone's address should appear in the table within about 10 seconds.
+Open _Devices_ on the dashboard. Then, on your phone, open a website you haven't
+visited today. The phone's address should appear within about a minute.
 (You find that address in the phone's Wi-Fi settings.) If it doesn't appear, the phone
 still uses another DNS: turn its Wi-Fi off and on, then go through
 [the router guide](docs/ROUTER_SETUP.md#3-ipv6-the-most-common-bypass). (Did you set only
-the router's _WAN_ or _Internet_ DNS? Then only the router appears in the table.)
+the router's _WAN_ or _Internet_ DNS? Then only the router appears there.) _Settings →
+Access and setup → Finish setup_ walks you through the same steps and tests them.
 
-After a while, _Overview_ should show a rising share of blocked lookups.
+After a while, _Home_ should show blocked lookups.
 
 <details>
 <summary><b>Or check from a terminal</b></summary>
@@ -360,9 +361,17 @@ Design details, memory budget and threading: [docs/ARCHITECTURE.md](docs/ARCHITE
 ## Configuration
 
 Everything is on the dashboard at `http://s3adblock.local` (stored in flash/NVS,
-survives updates). Its overview shows the block rate, live queries per minute, how
-queries were answered, upstream health and per-client totals; the charts are drawn from
-what the page has seen since it opened (light and dark themes).
+survives updates):
+
+- **Home:** how much was blocked today and this week, compared with yesterday, how lookups
+  were answered and how long that took, and which devices ask most.
+- **Activity:** every lookup, with the reason why it was blocked or answered.
+- **Devices:** what each device asks for; pause one.
+- **Blocking:** the blocklist, your own allowed and blocked sites, and redirects.
+- **Settings:** everything else, including the colours (six accents, dark or light, kept in
+  each browser).
+
+The page needs Safari 16.4, Chrome 111, Firefox 113 or newer.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/settings-dark.png" />
@@ -390,7 +399,7 @@ network OTA password). It is gitignored.
 
 ### Device hostname
 
-Set _Settings → Device name → Hostname_ to give each blocker a unique name (for
+Set _Settings → Network → Name_ to give each blocker a unique name (for
 example, `adblock-01`). Use 1–31 ASCII letters, digits or hyphens, starting and ending
 with a letter or digit. The name is stored in lowercase; omit the `.local` suffix.
 Saving a changed hostname restarts the board. Reconnect at the new `.local` address
@@ -400,10 +409,10 @@ to avoid name collisions when copying settings to a second board.
 
 ### Backup and restore
 
-_Device → Backup & restore → Export settings_ downloads one JSON file
+_Settings → Care → Backup_ downloads one JSON file
 (`s3adblock-settings-<date>-<time>.json`) with everything in the table above except
 rewrites and allow rules that end by themselves, plus your block/allow rules, banned clients,
-device names and profiles. **Passwords and Wi-Fi are never in it**, so it is safe to keep with your notes. _Import settings_ takes that
+device names and profiles. **Passwords and Wi-Fi are never in it**, so it is safe to keep with your notes. _Restore_ takes that
 file back, on the same board after an erase or on a second board:
 
 - The whole file is checked first; one bad value (named in the error, e.g.
@@ -418,25 +427,26 @@ file back, on the same board after an erase or on a second board:
 ### Scheduled reboot
 
 The device doesn't need regular restarts, but if you want one (for example after a
-router that misbehaves until clients reconnect), set _Settings → Time & scheduled
-reboot_ to _Every day_ or _Every week_ and pick the day and time (device time zone).
+router that misbehaves until clients reconnect), set _Settings → Technical
+details → Planned restart_ to _Every day_ or _Every week_ and pick the day and time (device time zone).
 The dashboard shows the next one. It waits for the clock to be set, never reboots
 twice in one day (also when daylight saving time repeats an hour), skips a day if the
 device started less than 10 minutes before, and if it was off or busy (installing
 firmware) at that time it tries for an hour and then waits for the next one. The
-reason shows under _Device → Health → Last restart_.
+reason shows under _Settings → Technical details → Last restart_.
 
 ### DNS rewrites
 
-_Rewrites_ answers a name with an address or another domain, for good or for a set time.
-Type the domain, the answer (an IPv4 address, an IPv6 address or a domain name) and pick
-_Always_ or a duration from 15 minutes to 24 hours.
+_Blocking → Redirects_ answers a name with an address or another name, for good or for a set
+time. Select _Add a redirect_ and enter the name, where it leads to (an IPv4 address, an IPv6
+address or a domain name) and how long: _Always_, or 15 minutes to 24 hours.
 
 **Give your NAS a name:**
 
 1. Give the NAS a fixed address in your router (often called address reservation), for
    example `192.168.1.20`. Otherwise the name points nowhere once the address changes.
-2. Under _Rewrites_, enter `nas.home`, that address, and _Always_. Then select _Add rewrite_.
+2. Under _Blocking → Redirects_, select _Add a redirect_, enter `nas.home` and that address,
+   leave _Always_ and select _Save_.
 3. Open `http://nas.home` on a device that uses the blocker for DNS (add the port if your NAS
    needs one, such as `http://nas.home:5000`). Type the `http://` too, or the browser may
    search for the name instead.
@@ -582,8 +592,9 @@ that reset is refused (507): see `storage_unreadable` under [Troubleshooting](#t
 
 ### Why is this blocked?
 
-A site is broken: scripts can ask what the board does with a name and which rule decides
-it, and let the name through for a while. (There is no dashboard page for this yet.)
+A site is broken: open it again, then look for its name under _Activity → Blocked_ and select
+it. The dashboard says what decides about the name and offers _Allow for 1 hour_ or _Always
+allow_. Scripts can ask and allow too:
 
 ```bash
 curl -u admin:<password> 'http://s3adblock.local/api/why?name=x.ads.example.com'
@@ -633,7 +644,7 @@ curl -u admin:<password> http://s3adblock.local/api/history
 
 The board remembers the last ~4,800 queries: who asked for what, and whether it was
 blocked, cached or forwarded. It is kept in memory only (a restart clears it) and needs
-the dashboard login. There is no dashboard page for it yet; scripts can read it:
+the dashboard login. _Activity_ shows it; scripts can read it too:
 
 ```bash
 curl -u admin:<password> 'http://s3adblock.local/api/log?outcome=blocked&limit=20'
@@ -791,10 +802,10 @@ python3 tools/build_blocklist.py my.bin                       # default sources
 python3 tools/build_blocklist.py my.bin hosts.txt https://...  # hosts files, domain lists, AdGuard ||rules^
 ```
 
-Upload `my.bin` under _Blocklist & rules → Upload list_, or host it on HTTPS and set it as the list URL. Up
-to 900,000 names fit.
+Upload `my.bin` under _Blocking → List updates → Use your own list_, or host it on HTTPS and
+set it as the address of the list (_Change_). Up to 900,000 names fit.
 
-An uploaded list stays, also across restarts: daily updates are off, and the Blocklist card
+An uploaded list stays, also across restarts: daily updates are off, and the blocklist card
 says so. _Update now_, or saving a different list URL (also by importing settings), goes
 back to the URL and downloads its list. Saving only the update time keeps the uploaded list.
 An uploaded file isn't part of a settings export. A list uploaded with v0.10.0 or older doesn't count as
@@ -826,7 +837,7 @@ who can see it:
   can't answer itself. They are encrypted, so your internet provider can't read them. It can
   still see that you use such a provider, and which servers your devices then connect to.
   Only if no encrypted connection works do lookups go out unencrypted; you can turn that off
-  under _Settings → Upstream → Plain DNS as last resort_.
+  under _Settings → DNS provider → If encryption fails_.
 - **This project** gets nothing from your blocker. The daily blocklist and the updates come
   from GitHub, which sees your internet address, as any website does. The blocker gets the
   time from Cloudflare's time servers or `pool.ntp.org`.
@@ -839,11 +850,11 @@ Tell the people in your home that lookups are logged.
 ## Updating firmware
 
 - **From the dashboard (v0.1.2 and later):** the dashboard checks for a newer release
-  when it opens (since v0.2.0; older versions: _Device → Check for updates_) and shows
-  a banner when there is one. _Device → Download & install_ fetches it into the
-  browser from this project's GitHub Pages site and installs it through the normal
-  upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`. With a domain of your own, also add a DNS record for `*.check.<your domain>` ([why](docs/ARCHITECTURE.md#510-is-it-working-post-apicheckstart-get-apicheck)).
-- **Manual file:** _Device → Install a firmware file manually → Flash firmware_ with
+  when it opens (since v0.2.0; older versions: _Device → Check for
+  updates_). _Settings → Update → Install_ fetches it into the
+  browser from this project's GitHub Pages site, checks it against its
+  published SHA-256 and installs it through the normal upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`. With a domain of your own, also add a DNS record for `*.check.<your domain>` ([why](docs/ARCHITECTURE.md#510-is-it-working-post-apicheckstart-get-apicheck)).
+- **Manual file:** _Settings → Update → Use a file_ with
   **`firmware-esp32s3-vX.Y.Z.bin`** from a [release](https://github.com/denzilrdz/esp32-s3-adblock/releases) (not the larger
   `factory-…` image, which is for first installs; the board rejects it). Settings, Wi-Fi
   and the blocklist are kept. v0.1.0 can't update itself this way: install v0.1.1 or
@@ -883,7 +894,7 @@ minutes, or 10 if it never finishes starting.
 
 **Giving it away?** Erase it after these steps, or the next owner gets your Wi-Fi password and
 rules: open the [web installer](https://denzilrdz.github.io/esp32-s3-adblock/), install again
-and tick **Erase device**. It then starts like new. (_Forget Wi-Fi_ and the **BOOT** button
+and tick **Erase device**. It then starts like new. (_Settings → Network → Wi-Fi → Change_ and the **BOOT** button
 are not enough: your rules, device names and settings stay.)
 
 ## Troubleshooting
@@ -937,25 +948,25 @@ the reset, as at the [first start](#3-log-in-to-the-dashboard).
 
 ### Other problems
 
-| Symptom                                 | Fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ads still show on some devices          | They use another DNS (IPv6, private DNS, hard-coded). Check the client table and [ROUTER_SETUP.md §6](docs/ROUTER_SETUP.md#6-check-that-it-works).                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Router set, but nothing is blocked      | Devices keep their old DNS setting until they reconnect: turn Wi-Fi off and on on each one (wired: unplug the cable for a moment), or restart the router.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| The setup page doesn't open             | Stay on the `S3-AdBlock-XXXX` Wi-Fi, even if the phone says it has no internet, and open `http://192.168.4.1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| New router or new Wi-Fi password        | While the blocker is running, hold **BOOT** for 10 seconds, then let go. The setup network opens again, and you choose a new dashboard password there and press **BOOT** once at the end. Rules and other settings stay, but a static IP is removed. Still get into the dashboard? _Device → Maintenance → Forget Wi-Fi_ does the same and keeps the password. Afterwards, check that the blocker still has the address your router uses as DNS. With a new router, do [step 4](#4-point-your-network-at-it) again and check your [bans](#device-names-and-bans): some count for an IP address. |
-| No setup network after a power cut      | That is intended. Once the blocker has joined a network, it waits for that one and tries again every 5 to 30 seconds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Dashboard shows **Plain DNS in use**    | Ports 853 and 443 to 1.1.1.1/9.9.9.9 fail from your network. Check with `kdig @1.1.1.1 +tls example.com` from a computer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| A standby upstream shows **down**       | Usually left over from a short outage: standbys are only used when the active one fails. Click _Test all upstreams_ under Upstream DNS.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| "clock not synced" stays                | NTP (UDP 123) to 162.159.200.1 / pool.ntp.org is blocked; the daily update waits for the clock.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Blocklist "invalid list"                | The URL isn't a format-v2 file (`tools/build_blocklist.py` output), or the download was cut off. The old list stays active.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Dashboard asks to log in again          | Normal after 24 h, 30 min after closing the tab, or after a password change. Right after updating from v0.2.5, reload the tab once.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Can't log in, "too many failed logins"  | Wait (30 s to 5 min) or use another device.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Forgot the dashboard password           | See [above](#forgot-the-dashboard-password).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| The board isn't in the installer's list | Use a USB cable that carries data. If the board's LED stays off, turn the USB-C plug over (some boards work one way round only). **Windows:** if Device Manager shows a device with a yellow mark, install the driver for the USB chip on your board (often CP2102 or CH343); close the installer's list without picking anything and it shows the links. **Linux:** add yourself to the `dialout` group, then log out and in again.                                                                                                                                                            |
-| Installer can't connect or fails        | Hold **BOOT**, tap **RST**, release **BOOT**, try again. Close other programs using the port (serial monitors, the Arduino IDE). Does this computer use the blocker for DNS? Connect it to a phone hotspot: the installer needs the internet while the blocker is off.                                                                                                                                                                                                                                                                                                                          |
-| Board boot-loops after flashing         | Wrong memory type: N16R8 must use `qio_opi` (the `esp32s3` env does).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `storage_unreadable` in `/api/health`   | The board answers DNS but blocks nothing, because it can't read its storage (blocklist, custom rules, redirects, profiles, history). It erases nothing by itself. Unplug it for a few seconds first: if the storage can be read again, everything is back. If not, start with empty storage: `curl -u admin:<password> -X POST -H "X-Requested-With: adblock" http://s3adblock.local/api/storage/reset`. The blocklist downloads again; custom rules and profiles come back from a settings file, if you exported one.                                                                          |
-| It restarts at random                   | Usually power: try another USB cable or charger. The dashboard shows the reason under _Device → Health → Last restart_.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Symptom                                                | Fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ads still show on some devices                         | They use another DNS (IPv6, private DNS, hard-coded). Check _Devices_ and [ROUTER_SETUP.md §6](docs/ROUTER_SETUP.md#6-check-that-it-works).                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Router set, but nothing is blocked                     | Devices keep their old DNS setting until they reconnect: turn Wi-Fi off and on on each one (wired: unplug the cable for a moment), or restart the router.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| The setup page doesn't open                            | Stay on the `S3-AdBlock-XXXX` Wi-Fi, even if the phone says it has no internet, and open `http://192.168.4.1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| New router or new Wi-Fi password                       | While the blocker is running, hold **BOOT** for 10 seconds, then let go. The setup network opens again, and you choose a new dashboard password there and press **BOOT** once at the end. Rules and other settings stay, but a static IP is removed. Still get into the dashboard? _Settings → Network → Wi-Fi → Change_ does the same and keeps the password. Afterwards, check that the blocker still has the address your router uses as DNS. With a new router, do [step 4](#4-point-your-network-at-it) again and check your [bans](#device-names-and-bans): some count for an IP address. |
+| No setup network after a power cut                     | That is intended. Once the blocker has joined a network, it waits for that one and tries again every 5 to 30 seconds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Dashboard says **Lookups are not encrypted right now** | Ports 853 and 443 to 1.1.1.1/9.9.9.9 fail from your network. Check with `kdig @1.1.1.1 +tls example.com` from a computer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| A standby upstream shows **down**                      | Usually left over from a short outage: standbys are only used when the active one fails. Select _Settings → DNS provider → Connections → Show_, then _Test all_.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| "clock not synced" stays                               | NTP (UDP 123) to 162.159.200.1 / pool.ntp.org is blocked; the daily update waits for the clock.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Blocklist "invalid list"                               | The URL isn't a format-v2 file (`tools/build_blocklist.py` output), or the download was cut off. The old list stays active.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Dashboard asks to log in again                         | Normal after 24 h, 30 min after closing the tab, or after a password change. Right after updating from v0.2.5, reload the tab once.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Can't log in, "too many failed logins"                 | Wait (30 s to 5 min) or use another device.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Forgot the dashboard password                          | See [above](#forgot-the-dashboard-password).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| The board isn't in the installer's list                | Use a USB cable that carries data. If the board's LED stays off, turn the USB-C plug over (some boards work one way round only). **Windows:** if Device Manager shows a device with a yellow mark, install the driver for the USB chip on your board (often CP2102 or CH343); close the installer's list without picking anything and it shows the links. **Linux:** add yourself to the `dialout` group, then log out and in again.                                                                                                                                                            |
+| Installer can't connect or fails                       | Hold **BOOT**, tap **RST**, release **BOOT**, try again. Close other programs using the port (serial monitors, the Arduino IDE). Does this computer use the blocker for DNS? Connect it to a phone hotspot: the installer needs the internet while the blocker is off.                                                                                                                                                                                                                                                                                                                          |
+| Board boot-loops after flashing                        | Wrong memory type: N16R8 must use `qio_opi` (the `esp32s3` env does).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `storage_unreadable` in `/api/health`                  | The board answers DNS but blocks nothing, because it can't read its storage (blocklist, custom rules, redirects, profiles, history). It erases nothing by itself. Unplug it for a few seconds first: if the storage can be read again, everything is back. If not, start with empty storage: `curl -u admin:<password> -X POST -H "X-Requested-With: adblock" http://s3adblock.local/api/storage/reset`. The blocklist downloads again; custom rules come back from a settings file, if you exported one.                                                                                                 |
+| It restarts at random                                  | Usually power: try another USB cable or charger. The dashboard shows the reason under _Settings → Technical details → Last restart_.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 Still stuck? [Ask a question or report a problem](#support).
 
@@ -1009,7 +1020,7 @@ Built by [Denzil Rodrigues](https://denzilrodrigues.dev/?ref=gh-esp32-s3-adblock
 
 <div align="center">
 
-<sub>If it blocks something it shouldn't, add it to the allowlist on the dashboard, or
+<sub>If it blocks something it shouldn't, allow it on the dashboard, or
 <a href="https://github.com/denzilrdz/esp32-s3-adblock/issues/new?template=blocked_by_mistake.yml">tell us</a> so the default list improves.</sub>
 
 </div>

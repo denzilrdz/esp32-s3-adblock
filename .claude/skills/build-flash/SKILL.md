@@ -86,7 +86,7 @@ export. Normally the device downloads the list itself.
 
 The same check as for USB comes first.
 
-- Dashboard: _Device → Install a firmware file manually → Flash firmware_ with `.pio/build/esp32s3/firmware.bin`.
+- Dashboard: _Settings → Update → Use a file_ with `.pio/build/esp32s3/firmware.bin`.
 - Script: `tools/board_update.py` uploads and waits until the image is kept (skill `board-test`).
 - API:
   `curl --netrc-file <netrc> -H 'X-Requested-With: adblock' -F 'f=@.pio/build/esp32s3/firmware.bin' http://s3adblock.local/api/firmware`.
