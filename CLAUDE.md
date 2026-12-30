@@ -210,7 +210,10 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   0x9000 (NVS) with 0xFF, so Wi-Fi, password and settings go even without _Erase device_.
   LittleFS (rules, bans, rewrites, list) lies beyond the image and stays unless erased.
 - **BOOT button = GPIO 0:** held during a reset the S3 starts its flashing mode, so recovery is
-  a 10 s hold while the firmware runs (`platform::bootButtonHeld()`, acts on release).
+  a 10 s hold while the firmware runs (`platform::bootButtonHeld()`, acts on release). It clears
+  Wi-Fi, static IP **and dashboard password** (`web::resetAccess()`, ARCHITECTURE.md §8.4); the
+  dashboard's "Forget Wi-Fi" (`web::resetNetwork()`) keeps the password. Never call the first
+  one for anything that comes over the network or the serial port.
   Serial tools drive the same pin through DTR: never act on a mere low level.
 - **Static IP is tried, not trusted** (`config::StaticIpTrial`): only a dashboard login at the
   new address keeps it. Any new way to set `ip_*` must call `prepare()` before saving.

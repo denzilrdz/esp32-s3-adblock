@@ -39,7 +39,7 @@ not yet measured on the board.
 - Truncated FNV-1a hashes of domains instead of strings (compact, no per-entry
   allocation, deterministic).
 - Parent-domain matching: a listed `ads.example.com` also blocks `x.ads.example.com`.
-- Captive-portal Wi-Fi provisioning, network reset by holding BOOT (10 s, while running), mDNS name.
+- Captive-portal Wi-Fi provisioning, Wi-Fi and password reset by holding BOOT (10 s, while running), mDNS name.
 - Dashboard CSRF guard (custom header) and HTML escaping. Upstream's Basic Auth is
   replaced by a login form and session cookie (§9), still accepted for scripts.
 - Upstream reply matching from issue #10 (random txid, match txid + question +
@@ -136,6 +136,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
   portal/     flow.{h,cpp}        the Wi-Fi setup pages' forms: checks, token, what comes next
               pages.cpp           the pages themselves (§9.1; design rules: skill web-ui)
               saved_wifi.{h,cpp}  the saved Wi-Fi details: reading, saving, forgetting
+              reset.{h,cpp}       the reset with the BOOT button (§8.4)
               html.{h,cpp}        HTML in pieces, escaping of network names
               search_gate.h       when "Search again" may use the radio
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
@@ -1360,10 +1361,40 @@ other settings are kept.
   Wi-Fi without one, or any restart, goes back to DHCP. If the attempt can't be recorded,
   the board uses DHCP.
 - **Later lockout** (a new router with another subnet): holding BOOT for 10 to 30 s while the
-  firmware runs, the wait for Wi-Fi and the setup pages included, then letting go clears the Wi-Fi credentials
-  and the static IP (`util::ButtonHold`). It acts on release and ignores longer holds because
+  firmware runs, the wait for Wi-Fi and the setup pages included, then letting go clears the Wi-Fi credentials,
+  the static IP and the dashboard password (`util::ButtonHold`; next section). It acts on release and ignores longer holds because
   the USB bridge's DTR signal drives the same pin. Holding BOOT _during_ a reset starts the
   chip's flashing mode, not the firmware.
+
+### 8.4 Reset with the BOOT button
+
+One gesture for every way of being locked out: the Wi-Fi details, a static IP and the dashboard
+password go, everything else stays (`portal/reset.*`). There is no second gesture for the
+password alone: nobody could see which of the two the board took. "Forget Wi-Fi" on the
+dashboard keeps the password. The board answers DNS until the button is let go, then restarts,
+which also ends every login session and lockout (both are only in RAM).
+
+Order of the writes, so that no cut and no failed write leaves the setup network open while the
+old password still counts:
+
+1. **Mark** (`reset_begun`): a reset has begun, and for which password (the first 4 bytes of its
+   random salt). If it can't be written, nothing happens.
+2. **Password.** Checked by reading. If it can't be erased, the mark goes too, a line in the log
+   says so, and nothing else changes.
+3. **Static IP and Wi-Fi details.** If power goes before this, the board may only be on the old
+   Wi-Fi without a password, where nobody can choose one without the code from the serial
+   console.
+4. **Mark removed.** While it is there, every start repeats steps 2 to 4 before it reads the
+   settings or the password (`web::finishReset()`).
+
+A mark that stays behind (a flash fault, or a rollback to firmware that doesn't know it) must not
+remove a password chosen later: it names another one and is dropped.
+
+**Values in `src/secrets.h`** count again, as at the first start. A real `WEB_PASS` is then the
+password, so whoever changed it because others know it must change it again. With a placeholder or
+weak one, a board with Wi-Fi in `secrets.h` rejoins that Wi-Fi without a setup page and needs the
+one-time code from the serial console. ArduinoOTA only knows `OTA_PASS`, never the dashboard
+password; the reset doesn't change it.
 
 ## 9. Security model
 
@@ -1444,6 +1475,14 @@ other settings are kept.
     token ties that step to the phone that sent the Wi-Fi details; the Wi-Fi password itself
     is refused. "Forget Wi-Fi"
     on a configured board opens the setup page again but never offers a password.
+  - **Forgotten password:** only a hold of the BOOT button removes it (§8.4), never a request
+    or a serial command. Then the board is as open as at its first start: until its owner has
+    finished the setup, anyone in radio range can, also with a Wi-Fi of their own, and then
+    read what stays on the board (rules, device names, rewrites, hourly totals; not the query
+    log, which is only in RAM). Accepted: whoever can press the button can also read the flash
+    over USB. Not told apart from a press: a serial program that holds the line low for 10 to
+    30 s and then lets go (DTR on without RTS). It needs a cable, and that computer could erase
+    the board anyway.
   - Without the setup page (Wi-Fi from `secrets.h`), a random one-time setup code printed on the
     serial console is required; a placeholder/weak `secrets.h` password never works.
   - Changing the password checks the current one (or the setup code) through the

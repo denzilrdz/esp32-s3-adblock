@@ -58,6 +58,9 @@ network as hostile.
       line. Its privacy level is applied when writing, and a stricter one erases
       (`diag::QueryLog::setLevel()`); a new copy of names or clients needs the same
       (`diag::History::setLevel()` for today's lists in `GET /api/history`).
+- [ ] Only a hold of the BOOT button removes the password (`web::resetAccess()`): no route,
+      serial command or timer. A new step in that reset keeps the order of ARCHITECTURE.md
+      §8.4 and gets the power-cut tests of `test_reset`.
 - [ ] Failed-login backoff still applies (per client + fixed 1 s delay); no endpoint
       leaks passwords, the password hash, the setup code, `OTA_PASS` or Wi-Fi
       credentials. The setup code is only ever printed to the serial console.

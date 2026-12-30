@@ -89,7 +89,8 @@ one of its LAN ports. The second router runs its own network, which you fully co
 
 1. Second router: **Router** mode (not access point), internet type **Dynamic IP**.
 2. Join the blocker to the second router's Wi-Fi (dashboard _Device → Maintenance → Forget Wi-Fi_, or hold
-   BOOT for 10 seconds while it runs and let go, then pick the new network on its setup page).
+   BOOT for 10 seconds while it runs and let go), then pick the new network on its setup page.
+   BOOT also removes the dashboard password; the setup page asks for a new one.
 3. Reserve the blocker's address in the second router's DHCP settings ([§1](#1-give-the-blocker-a-fixed-address)).
 4. Make that router hand out the blocker as DNS, with no secondary DNS.
 5. Turn off IPv6 on the second router.
