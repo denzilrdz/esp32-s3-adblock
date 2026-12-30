@@ -137,7 +137,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               client_directory.*  the devices seen since boot; who has which address now
               device_store.*      the three together, for the DNS tasks and the dashboard (§5.9)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
-  family/     profiles.{h,cpp}    profiles of some devices: rules, order, /profiles.txt (§5.10)
+  family/     profiles.{h,cpp}    profiles of some devices: rules, order, /profiles.txt (§5.11)
               profile_store.{h,cpp}  the table with its file; starts and ends bedtimes
               profile_json.{h,cpp}  one form for the API and the settings file
               schedule.{h,cpp}    bedtimes in local time
@@ -229,7 +229,7 @@ flowchart LR
    on a loopback "wake" socket (self-pipe pattern), so it sleeps until there is
    work and never polls.
 2. Each datagram is validated (§5.1). Invalid → FORMERR/NOTIMP/drop.
-3. The **policy** decides: banned client, profile of the device (§5.10), DNS rewrite (§5.7), blocking paused,
+3. The **policy** decides: banned client, profile of the device (§5.11), DNS rewrite (§5.7), blocking paused,
    allowlist, custom blocklist, main blocklist. Local names (§5.5) are answered
    just before it, private-use names (`.lan`, …) just after it. The whole order is
    `dns::planQuery()`.
@@ -741,7 +741,7 @@ that the DNS service wouldn't answer.
   | `local`                | the device always answers this name itself (§5.5)              |                        | null   |
   | `own`                  | the board's own lookup (`client` 127.x.x.x) skips every rule   |                        | null   |
   | `ban`                  | the client is banned                                           |                        | yes    |
-  | `profile_pause`        | the internet of the client's profile is paused (§5.10)         |                        | yes    |
+  | `profile_pause`        | the internet of the client's profile is paused (§5.11)         |                        | yes    |
   | `bedtime`              | a bedtime of that profile                                      |                        | yes    |
   | `profile_allow`        | an allow rule of that profile                                  | the name in the rule   | yes    |
   | `profile_block`        | a block rule of that profile                                   | the name in the rule   | yes    |
@@ -892,7 +892,7 @@ which address.
   check runs. A LAN host can forge a sender, so the result is a hint for the owner and permits
   nothing. The board's own lookups (127.x.x.x) never count.
 
-### 5.10 Profiles for some devices
+### 5.11 Profiles for some devices
 
 `lib/core/family`. A **profile** ("Kids") limits the devices that belong to it: rules of its own
 (at most 64, 3 KB of text), blocked services, safe search, YouTube's restricted mode, up to 8
@@ -1536,7 +1536,7 @@ metadata only and never imported):
   doesn't count. Both lose the timed rewrites that couldn't be read. `format` and `version` are required; a higher
   `version` is refused (newer firmware), unknown keys are skipped and counted, so a
   file from newer firmware with only new keys still imports.
-- **Profiles** (§5.10) are one more list: present, it replaces all of them. Pauses are in no file, and
+- **Profiles** (§5.11) are one more list: present, it replaces all of them. Pauses are in no file, and
   a profile that is paused stays so if the file has one of its name. Firmware that doesn't know the
   key skips it. A service that this firmware doesn't know is skipped and counted.
 - **Parser limits** (hostile input): strict RFC 8259 syntax, nesting depth 16,
@@ -2042,7 +2042,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                                       |
 | Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                               |
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                 |
-| Profiles (§5.10): 8 profiles, 96 devices                                    | 36 KB; an edit briefly needs 75 KB more, an export up to 96 KB                                                                                                                                                        |
+| Profiles (§5.11): 8 profiles, 96 devices                                    | 36 KB; an edit briefly needs 75 KB more, an export up to 96 KB                                                                                                                                                        |
 | Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                                  |
 | Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)           |
 | Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                         |
