@@ -120,6 +120,18 @@ static void test_corrupt_files_are_rejected() {
   assertInvalid(FormatError::kTooManyEntries, good, strict);
 }
 
+static void test_a_read_error_is_not_reported_as_corruption() {
+  MemFileSystem fs;
+  const Bytes good = testbl::build(testbl::syntheticNames(2000));
+  fs.put("/bl.bin", good);
+  fs.shortReadPath = "/bl.bin";
+  for (size_t at : {size_t{0}, size_t{10}, kHeaderSize, size_t{100000}, good.size() - 1}) {
+    fs.shortReadAt = at;
+    TEST_ASSERT_EQUAL_STRING(formatErrorName(FormatError::kIoError),
+                             formatErrorName(validateFile(fs, "/bl.bin", small(), nullptr)));
+  }
+}
+
 static void test_structural_corruption_with_valid_crc_is_rejected() {
   // A writer bug (not transport corruption): CRC is right but the data is wrong.
   const Bytes good = testbl::build(testbl::syntheticNames(2000));
@@ -316,6 +328,7 @@ int main(int, char**) {
   RUN_TEST(test_valid_file_passes_full_validation);
   RUN_TEST(test_validation_reports_progress_for_large_files);
   RUN_TEST(test_corrupt_files_are_rejected);
+  RUN_TEST(test_a_read_error_is_not_reported_as_corruption);
   RUN_TEST(test_structural_corruption_with_valid_crc_is_rejected);
   RUN_TEST(test_memory_and_file_index_agree);
   RUN_TEST(test_large_buckets_have_no_false_negatives);
