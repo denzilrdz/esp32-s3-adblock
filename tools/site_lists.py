@@ -12,9 +12,10 @@ Every Pages deploy replaces the whole site, so each one carries the lists along:
 blocklist.bin is the firmware's default list (DEFAULT_BLOCKLIST_URL). Without a good one the
 run fails, so nothing is deployed and the site stays as it is. Any other list that can't be
 built keeps its published version, or is left out if there is none yet (404), with a warning.
-If Pages doesn't say whether it has one (an outage), the run fails too: a deploy would delete
-it, and the boards that use it would get a 404. A damaged one that can't be replaced is left out
-by the daily run (boards refuse it anyway); without --rebuild it fails the run.
+If Pages doesn't say whether it has one (an outage, or anything that isn't a list), the run
+fails too: a deploy would delete it, and the boards that use it would get a 404. A damaged one
+that can't be replaced is left out by the daily run (boards refuse it anyway), but only if Pages
+sends the same damaged file twice; without --rebuild it fails the run.
 
 A source with far fewer names than usual (MIN_NAMES) counts as failed. So does a list with less
 than half or more than double the names of its published version. If such a jump is right:
@@ -341,25 +342,38 @@ def make_site(repo: str, rebuild: bool, web, now: int, clock, accept_jump: str):
     """
     base = pages_url(repo)
 
-    def fetch(name):
+    def fetch(name, again=""):
         # The query string goes past Pages' 10-minute CDN cache, so that a deploy right
         # after another one carries the newest lists over.
-        return web(f"{base}{name}?t={now}", MAX_SECONDS)
+        seconds = TRY_SECONDS if again else MAX_SECONDS
+        return web(f"{base}{name}?t={now}{again}", seconds)
 
     def published(want):
-        """(HTTP status, the list, or b"" if there is no good one)"""
-        status, data = fetch(want.file)
-        print(f"{want.id}: published {len(data):,} bytes (HTTP {status})")
-        if status == 200 and not valid(data):
-            warn(f"{want.id}: the published {want.file} is damaged")
-            data = b""
-        return status, data
+        """(HTTP status, the list, or b"" if there is no good one, the body as it came)"""
+        status, body = fetch(want.file)
+        print(f"{want.id}: published {len(body):,} bytes (HTTP {status})")
+        if status != 200 or valid(body):
+            return status, body, body
+        warn(f"{want.id}: Pages sent no valid {want.file}")
+        return status, b"", body
+
+    def ask_again(want, first):
+        """The list after all, or b"" if the file on Pages really is damaged."""
+        status, body = fetch(want.file, again="-again")
+        if status == 200 and valid(body):
+            return body
+        if status == 200 and body == first:
+            return b""
+        raise BuildError(
+            f"two different answers for {want.file} (HTTP {status}): a deploy could delete a "
+            "good list"
+        )
 
     sources = Sources(web, clock)
     files, stale = {}, []
 
     # The default list, before anything that only the others need.
-    status, old = published(DEFAULT)
+    status, old, _ = published(DEFAULT)
     good = old
     if not old:
         if status != 404 and not rebuild:
@@ -376,8 +390,10 @@ def make_site(repo: str, rebuild: bool, web, now: int, clock, accept_jump: str):
 
     extras = [(want, *published(want)) for want in LISTS if want is not DEFAULT]
     sources.limit(EXTRA_SECONDS)
-    for want, status, old in extras:
-        if status not in (200, 404):
+    for want, status, old, body in extras:
+        # An error page can come with status 200 too. Only a file that starts like a list
+        # can be a damaged list.
+        if status != 404 and not (status == 200 and body.startswith(b"ADBL")):
             raise BuildError(
                 f"cannot tell whether Pages has {want.file} (HTTP {status}): a deploy could "
                 "delete it"
@@ -388,6 +404,8 @@ def make_site(repo: str, rebuild: bool, web, now: int, clock, accept_jump: str):
                 good = build(want, sources, old, now, accept_jump == want.id)
             except BuildError as e:
                 warn(f"{want.id}: not updated, {e}")
+                if status == 200 and not old:
+                    good = old = ask_again(want, body)
                 if not old or now - built_at(old) >= STALE_DAYS * 86400:
                     stale.append(want.id)
         if good:

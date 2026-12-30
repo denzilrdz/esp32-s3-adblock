@@ -38,7 +38,8 @@ def hosts(domains):
 
 
 class FakeWeb:
-    """URL -> body, or an HTTP status. Everything else is a 404. Counts the requests."""
+    """URL -> body, or an HTTP status, or a list of those: one per request. Everything else
+    is a 404. Counts the requests."""
 
     def __init__(self):
         self.pages = {
@@ -49,6 +50,7 @@ class FakeWeb:
             THREATS: text(names("threat", 50)),
         }
         self.asked = []
+        self.urls = []  # with the query string
         self.slow = {}  # URL -> seconds until it answers
         self.clock = 0.0
         self.cached = {}  # Pages' CDN: what it serves without a query string
@@ -61,7 +63,10 @@ class FakeWeb:
         if self.slow.get(plain, 0) > seconds:
             return 0, b""
         self.asked.append(plain)
+        self.urls.append(url)
         page = self.pages.get(plain, 404)
+        if isinstance(page, list):
+            page = page.pop(0)
         return (page, b"") if isinstance(page, int) else (200, page)
 
     def publish(self, site):
@@ -357,10 +362,14 @@ class SiteListsTest(unittest.TestCase):
     def test_a_damaged_extra_does_not_stop_the_daily_run(self):
         # Boards refuse that file anyway, so leaving it out takes nothing from them.
         self.publish()
-        self.web.pages[PAGES + FILES[2]] = b"<html>oops</html>"
+        self.web.pages[PAGES + FILES[2]] = self.web.pages[PAGES + FILES[2]][:-4]
         self.web.pages[THREATS] = 503
         self.web.pages[LIGHT] = text(names("light", 61))
+        self.web.urls.clear()
         site, changed, said = self.run_tool()
+        # Asked twice, each time past any cache.
+        asked = [u for u in self.web.urls if u.startswith(PAGES + FILES[2] + "?")]
+        self.assertEqual(len(set(asked)), 2)
         self.assertEqual(changed, "true")
         self.assertEqual(
             [x["id"] for x in self.index(site)["lists"]], ["light", "balanced"]
@@ -496,6 +505,36 @@ class SiteListsTest(unittest.TestCase):
             [x["id"] for x in self.index(site)["lists"]], ["light", "balanced"]
         )
         self.assertEqual(self.web.clock, site_lists.EXTRA_SECONDS)
+
+    def test_an_error_page_with_status_200_is_an_outage(self):
+        # It says nothing about the list, which may be fine: a deploy would delete it.
+        self.publish()
+        for body in (b"<html>oops</html>", b""):
+            for source in (503, text(names("threat", 50))):  # as with a 5xx: either way
+                with self.subTest(body=body, source=source):
+                    self.web.pages[PAGES + FILES[2]] = body
+                    self.web.pages[THREATS] = source
+                    self.run_tool(fails=True)
+                    self.run_tool(rebuild=False, fails=True)
+
+    def test_a_list_is_left_out_only_if_it_is_damaged_twice(self):
+        old = self.publish()[FILES[2]]
+        self.web.pages[THREATS] = 503
+        cut = old[:-4]
+        for second in (503, 404, 0, b"<html>oops</html>", old[:-8]):
+            with self.subTest(second=str(second)[:20]):
+                self.web.pages[PAGES + FILES[2]] = [cut, second]
+                self.run_tool(fails=True)
+        # The first answer was cut off: the list itself is fine, so nothing has changed.
+        self.web.pages[PAGES + FILES[2]] = [cut, old]
+        site, changed, _ = self.run_tool()
+        self.assertEqual((site / FILES[2]).read_bytes(), old)
+        self.assertEqual((changed, self.stale), ("false", ""))
+        # Its age still counts.
+        self.now += 4 * 86400
+        self.web.pages[PAGES + FILES[2]] = [cut, old]
+        self.run_tool()
+        self.assertEqual(self.stale, "strong")
 
     def test_an_extra_that_fails_for_days_is_reported(self):
         self.publish()
@@ -662,6 +701,15 @@ class DownloadTest(unittest.TestCase):
     def test_a_cut_off_file_is_no_answer(self):
         with mock.patch.object(self.Answer, "headers", {"Content-Length": "3"}):
             self.assertEqual(self.fetch(b"ok", b"abc"), ((200, b"abc"), 2))
+
+    def test_a_cut_off_list_without_a_length_is_not_valid(self):
+        # Nobody can tell from the answer; the list's own header can.
+        with mock.patch.object(site_lists, "MIN_ENTRIES", 50):
+            whole = encode_v2(names("a", 60), 1)
+            for data, good in ((whole, True), (whole[:-4], False), (whole[:20], False)):
+                (status, body), _ = self.fetch(data)
+                self.assertEqual((status, body), (200, data))
+                self.assertEqual(site_lists.valid(body), good)
 
     def test_the_time_limit_holds_for_a_trickling_server(self):
         # Every byte in time for the socket's timeout, but no end in sight.
