@@ -40,10 +40,10 @@ class LittleFsFileSystem final : public hal::IFileSystem {
   }
   // Not LittleFS.exists(): that opens the file, so one that can't be opened (damaged, out
   // of memory) looked missing and was overwritten. stat() reports LittleFS errors as they
-  // are; ENOENT also means "not mounted", when nothing can be written either.
+  // are. Not mounted has to be checked first: ESP-IDF reports it as ENOENT.
   bool exists(const char* path) const override {
     const char* root = LittleFS.mountpoint();
-    if (!root) return false;
+    if (!root) return true;
     char full[96];
     const int n = snprintf(full, sizeof(full), "%s%s", root, path);
     if (n < 0 || static_cast<size_t>(n) >= sizeof(full)) return true;  // can't tell

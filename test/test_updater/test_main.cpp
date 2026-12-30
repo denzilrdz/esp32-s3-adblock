@@ -624,6 +624,22 @@ static void test_failed_download_or_upload_after_reclaim_keeps_the_backup() {
   TEST_ASSERT_EQUAL(1, fs->files().size());
 }
 
+static void test_without_a_file_system_everything_fails_cleanly() {
+  http.next.body = newList;
+  fs->unmounted = true;
+  const auto r = BlocklistUpdater::recover(*fs, limits());
+  TEST_ASSERT_FALSE(r.haveList);
+  reclaim();
+  const auto u = run();  // reported as a failure, so the scheduler's capped retries apply
+  TEST_ASSERT_FALSE(u.success());
+  TEST_ASSERT_EQUAL_STRING("cannot write temp file", u.detail);
+  BlocklistUpdater up(limits(), *fs, http, kv, installer, logger);
+  TEST_ASSERT_FALSE(up.installFile("/upload.tmp").success());
+  TEST_ASSERT_EQUAL(0, installer.calls);
+  fs->unmounted = false;
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);
+}
+
 static void test_every_power_cut_leaves_a_recoverable_list() {
   const Bytes third = testbl::build(testbl::syntheticNames(1100, "third"));
   http.next.body = newList;
@@ -806,6 +822,7 @@ int main(int, char**) {
   RUN_TEST(test_reclaim_removes_only_the_unneeded_copy);
   RUN_TEST(test_reclaim_removes_nothing_after_a_read_error);
   RUN_TEST(test_failed_download_or_upload_after_reclaim_keeps_the_backup);
+  RUN_TEST(test_without_a_file_system_everything_fails_cleanly);
   RUN_TEST(test_every_power_cut_leaves_a_recoverable_list);
   RUN_TEST(test_reclaim_drops_the_validator_with_the_live_file);
   RUN_TEST(test_reclaim_serves_the_backup_if_nothing_else_does);

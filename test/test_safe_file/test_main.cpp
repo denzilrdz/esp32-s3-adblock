@@ -316,6 +316,87 @@ static void test_a_backup_outlives_a_live_file_that_cannot_be_read() {
   }
 }
 
+// Live can't be read, .old can: the state a power cut and then a bad block leave behind.
+static void putUnreadableLiveAndBackup() {
+  setUp();
+  fs->put(kPath, bytes("damaged"));
+  fs->put(kOld, bytes(kBefore));
+  fs->failReadPath = kPath;
+}
+
+static bool replaceUnreadable(const std::string& with) {
+  SafeFile f(*fs, kPath);
+  std::string got;
+  expectLoad(LoadResult::kFailed, loadInto(f, got));
+  const bool ok = f.save(with.data(), with.size(), SaveMode::kReplace);
+  TEST_ASSERT_EQUAL(!ok, f.loadIncomplete());
+  return ok;
+}
+
+static void test_a_failed_replace_keeps_the_only_readable_copy() {
+  putUnreadableLiveAndBackup();
+  fs->failRenameFrom = {kPath};  // live can't be moved: it needn't be
+  TEST_ASSERT_TRUE(replaceUnreadable(kAfter));
+  expectOnlyLive(kAfter, *fs);
+
+  for (const bool backupMoves : {true, false}) {
+    putUnreadableLiveAndBackup();
+    fs->failRenameFrom = {kNew};
+    if (!backupMoves) fs->failRenameFrom.insert(kOld);
+    TEST_ASSERT_FALSE(replaceUnreadable(kAfter));
+    fs->failReadPath.clear();
+    expectText(kBefore, load(*fs));
+  }
+
+  putUnreadableLiveAndBackup();
+  fs->failRemovePath = kPath;
+  TEST_ASSERT_FALSE(replaceUnreadable(kAfter));
+  TEST_ASSERT_TRUE(*fs->get(kOld) == bytes(kBefore));
+}
+
+static void test_a_power_cut_while_replacing_keeps_a_readable_copy() {
+  for (const bool swapFails : {false, true}) {
+    putUnreadableLiveAndBackup();
+    if (swapFails) fs->failRenameFrom = {kNew};
+    int cuts = 0;
+    const auto cut = [&] {
+      cuts++;
+      MemFileSystem boot;
+      boot.restore(fs->files());
+      const bool damaged = boot.exists(kPath) && *boot.get(kPath) == bytes("damaged");
+      if (damaged) boot.failReadPath = kPath;
+      const std::string got = load(boot);
+      if (damaged) {
+        expectText("<failed>", got);  // and the backup is still there for a later save
+        TEST_ASSERT_NOT_NULL(boot.get(kOld));
+        TEST_ASSERT_TRUE(*boot.get(kOld) == bytes(kBefore));
+      } else {
+        TEST_ASSERT_TRUE_MESSAGE(got == kBefore || got == kAfter, got.c_str());
+        expectOnlyLive(got, boot);
+      }
+    };
+    fs->onChange = cut;
+    fs->onWriteStep = cut;
+    TEST_ASSERT_EQUAL(!swapFails, replaceUnreadable(kAfter));
+    fs->onChange = nullptr;
+    fs->onWriteStep = nullptr;
+    // create, half, written, live deleted, new -> live, .old deleted
+    // or: ..., live deleted, .old -> live, new deleted
+    TEST_ASSERT_EQUAL(6, cuts);
+  }
+}
+
+static void test_without_a_file_system_nothing_loads_or_saves() {
+  fs->put(kPath, bytes(kBefore));
+  fs->unmounted = true;
+  SafeFile f(*fs, kPath);
+  std::string got;
+  expectLoad(LoadResult::kFailed, loadInto(f, got));  // "never saved" would export as empty
+  TEST_ASSERT_FALSE(f.save(kAfter.data(), kAfter.size()));
+  TEST_ASSERT_FALSE(f.save(kAfter.data(), kAfter.size(), SaveMode::kReplace));
+  expectLoad(LoadResult::kFailed, loadInto(f, got));
+}
+
 static void test_the_owner_can_reject_what_it_loaded() {
   fs->put(kPath, bytes(kBefore));
   SafeFile f(*fs, kPath);
@@ -445,6 +526,9 @@ int main(int, char**) {
   RUN_TEST(test_replacing_the_whole_content_ends_an_incomplete_load);
   RUN_TEST(test_a_file_that_vanishes_after_a_failed_load_is_still_a_failure);
   RUN_TEST(test_a_backup_outlives_a_live_file_that_cannot_be_read);
+  RUN_TEST(test_a_failed_replace_keeps_the_only_readable_copy);
+  RUN_TEST(test_a_power_cut_while_replacing_keeps_a_readable_copy);
+  RUN_TEST(test_without_a_file_system_nothing_loads_or_saves);
   RUN_TEST(test_the_owner_can_reject_what_it_loaded);
   RUN_TEST(test_rule_reader_splits_lines_across_pieces);
   RUN_TEST(test_rule_reader_notices_lost_text);

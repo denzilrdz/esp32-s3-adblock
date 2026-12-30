@@ -940,7 +940,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   lines that were read apply, and the file is left alone: each edit reads it again first and
   is refused (507 "not saved: … can't be read") while that fails. Only a settings import,
   which replaces the whole list, may overwrite it. A file counts as missing only if `stat()`
-  says so (`IFileSystem::exists()`), and `.old` is deleted only once `<file>` was read.
+  says so (`IFileSystem::exists()`; without a mounted file system nothing counts as missing), and `.old` is deleted only once `<file>` was read.
   Changes and their saves
   are serialised by `BlocklistManager::rulesMutex_` and `ClientTable::fileMutex_`; the
   mutexes the DNS tasks take are never held during a write.

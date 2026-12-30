@@ -20,6 +20,7 @@ class MemFileSystem final : public hal::IFileSystem {
   explicit MemFileSystem(size_t capacity = 8 * 1024 * 1024) : capacity_(capacity) {}
 
   std::unique_ptr<hal::IFile> open(const char* path, hal::FileMode mode) override {
+    if (unmounted) return nullptr;
     if (mode == hal::FileMode::kRead) {
       if (failReadPath == path) return nullptr;
       auto it = files_.find(path);
@@ -33,14 +34,14 @@ class MemFileSystem final : public hal::IFileSystem {
     changed();
     return std::make_unique<File>(*this, b, true, SIZE_MAX, corruptWritePath == path);
   }
-  bool exists(const char* path) const override { return files_.count(path) > 0; }
+  bool exists(const char* path) const override { return unmounted || files_.count(path) > 0; }
   bool remove(const char* path) override {
-    if (failRemovePath == path || files_.erase(path) == 0) return false;
+    if (unmounted || failRemovePath == path || files_.erase(path) == 0) return false;
     changed();
     return true;
   }
   bool rename(const char* from, const char* to) override {
-    if (failRename || failRenameFrom.count(from)) return false;
+    if (unmounted || failRename || failRenameFrom.count(from)) return false;
     auto it = files_.find(from);
     if (it == files_.end() || files_.count(to)) return false;
     files_[to] = std::move(it->second);
@@ -49,6 +50,7 @@ class MemFileSystem final : public hal::IFileSystem {
     return true;
   }
   size_t freeBytes() const override {
+    if (unmounted) return 0;
     size_t used = 0;
     for (const auto& f : files_) used += f.second.size();
     return used >= capacity_ ? 0 : capacity_ - used;
@@ -75,6 +77,7 @@ class MemFileSystem final : public hal::IFileSystem {
   std::function<void()> onWriteStep;     // halfway through and after each write: a crash point
   bool failOpenWrite = false;
   bool failRename = false;
+  bool unmounted = false;  // nothing works, and nothing is known to be missing
 
  private:
   class File final : public hal::IFile {

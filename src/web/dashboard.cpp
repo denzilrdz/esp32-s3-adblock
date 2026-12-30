@@ -991,54 +991,72 @@ void Dashboard::handleFirmwareUploadDone() {
 
 // ---- settings file (config/backup.h) ----------------------------------------------
 
+namespace {
+
+// Puts the rules and bans into `b`. A backup that lacks some would replace the good lists
+// when it is imported: returns the names of those that can't be loaded completely.
+String collectLists(const DashboardContext& ctx, config::Backup& b, bool& complete) {
+  String missing;
+  complete = true;
+  const auto need = [&](bool ok, const char* what) {
+    if (ok) return;
+    missing += (complete ? "" : ", ") + String(what);
+    complete = false;
+  };
+  std::vector<String> list;
+  need(ctx.blocklist->completeRules(false, list), "block rules");
+  for (const String& d : list) config::addRule(b.blockRules, b.blockCount, d.c_str());
+  need(ctx.blocklist->completeRules(true, list), "allow rules");
+  for (const String& d : list) config::addRule(b.allowRules, b.allowCount, d.c_str());
+  need(ctx.clients->completeBans(b.bans), "banned clients");
+  return missing;
+}
+
+}  // namespace
+
 void Dashboard::handleExport() {
   if (!guard(Access::kRead)) return;
-  config::Backup b;
-  // A backup that lacks rules or bans would replace the good lists when it is imported.
-  std::vector<String> block, allow;
-  String unread;
-  bool allRead = true;
-  const auto need = [&](bool complete, const char* what) {
-    if (complete) return;
-    unread += (allRead ? "" : ", ") + String(what);
-    allRead = false;
-  };
-  need(ctx_.blocklist->completeRules(false, block), "block rules");
-  need(ctx_.blocklist->completeRules(true, allow), "allow rules");
-  need(ctx_.clients->completeBans(b.bans), "banned clients");
-  if (!allRead) {
-    ctx_.log->log(LogLevel::kError, kTag, "settings export refused: cannot read the %s", unread.c_str());
-    sendText(507,
-             "not exported: the " + unread + " can't be read from storage; restart the device and try again");
+  std::string text;
+  String missing;
+  bool complete;
+  char file[64];
+  {
+    config::Backup b;
+    missing = collectLists(ctx_, b, complete);
+    b.settings = *ctx_.config;
+    const app::BlocklistStatus bl = ctx_.blocklist->status();
+    if (bl.url != app::BlocklistManager::defaultUrl()) b.blocklistUrl = bl.url.c_str();  // "" = default
+    b.blocklistHour = bl.hour;
+    b.blocklistMinute = bl.minute;
+
+    const time_t now = time(nullptr);
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+    char exported[24] = "";
+    if (ctx_.clock->wallClockSynced()) {
+      strftime(exported, sizeof(exported), "%Y-%m-%d %H:%M", &tmv);
+      char stamp[16];
+      strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M", &tmv);
+      snprintf(file, sizeof(file), "%s-settings-%s.json", ctx_.hostname, stamp);
+    } else {
+      snprintf(file, sizeof(file), "%s-settings.json", ctx_.hostname);
+    }
+    config::BackupMeta meta;
+    meta.firmware = ctx_.version;
+    meta.hostname = ctx_.hostname;
+    meta.exported = exported;
+    if (complete) {
+      text.reserve(2048 + b.blockRules.size() + b.allowRules.size() + b.blockCount * 8 + b.allowCount * 8);
+      config::writeBackup(b, meta, text);
+    }
+  }  // the lists are freed here
+  if (!complete) {
+    ctx_.log->log(LogLevel::kError, kTag, "settings export refused: %s not loaded completely",
+                  missing.c_str());
+    sendText(507, "not exported: the " + missing +
+                      " could not be loaded completely; restart the device and try again");
     return;
   }
-  b.settings = *ctx_.config;
-  const app::BlocklistStatus bl = ctx_.blocklist->status();
-  if (bl.url != app::BlocklistManager::defaultUrl()) b.blocklistUrl = bl.url.c_str();  // "" = default
-  b.blocklistHour = bl.hour;
-  b.blocklistMinute = bl.minute;
-  for (const String& d : block) config::addRule(b.blockRules, b.blockCount, d.c_str());
-  for (const String& d : allow) config::addRule(b.allowRules, b.allowCount, d.c_str());
-
-  const time_t now = time(nullptr);
-  struct tm tmv;
-  localtime_r(&now, &tmv);
-  char exported[24] = "", file[64];
-  if (ctx_.clock->wallClockSynced()) {
-    strftime(exported, sizeof(exported), "%Y-%m-%d %H:%M", &tmv);
-    char stamp[16];
-    strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M", &tmv);
-    snprintf(file, sizeof(file), "%s-settings-%s.json", ctx_.hostname, stamp);
-  } else {
-    snprintf(file, sizeof(file), "%s-settings.json", ctx_.hostname);
-  }
-  config::BackupMeta meta;
-  meta.firmware = ctx_.version;
-  meta.hostname = ctx_.hostname;
-  meta.exported = exported;
-  std::string text;
-  text.reserve(2048 + b.blockRules.size() + b.allowRules.size() + b.blockCount * 8 + b.allowCount * 8);
-  config::writeBackup(b, meta, text);
   ctx_.server->sendHeader("Content-Disposition", String("attachment; filename=\"") + file + "\"");
   ctx_.server->sendHeader("Cache-Control", "no-store");
   sendBody(text.data(), text.size(), "application/json", false);

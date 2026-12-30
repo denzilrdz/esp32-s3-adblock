@@ -73,7 +73,11 @@ bool SafeFile::save(const void* data, size_t len, SaveMode mode) {
   if (loadIncomplete_ && mode == SaveMode::kEdit) return false;
   const uint8_t* p = static_cast<const uint8_t*>(data);
   const bool hadLive = restoreLive();
-  if (!writeNew(p, len) || !newMatches(p, len) || (hadLive && !moveLiveAside())) {
+  // An unreadable live file beside an .old one: that .old may be the only good copy, so the
+  // live file goes instead, and .old stays until the new content is live.
+  const bool keepOld = hadLive && loadIncomplete_ && fs_.exists(old_);
+  if (!writeNew(p, len) || !newMatches(p, len) ||
+      (hadLive && !(keepOld ? fs_.remove(path_) : moveLiveAside()))) {
     fs_.remove(new_);
     return false;
   }
