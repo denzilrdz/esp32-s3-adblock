@@ -47,6 +47,7 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
 - **Private-use names** (`lan`, `internal`, `home.arpa` and below, with `priv_rev`) →
   NXDOMAIN, but only **after** the policy: a rewrite for `nas.lan` must win. New zones a
   user may want to rewrite go in `classifyPrivateName()`, not `classifyLocal()`.
+  Exception: DS with DO for exactly `home.arpa` is forwarded (RFC 8375 §4).
 - **Upstream timeout / all upstreams down** → SERVFAIL (never silence).
 - **DNS rewrites** (`dns/rewrite_reply`, ARCHITECTURE.md §5.7): address rewrites
   answer A/AAAA, other types NODATA + SOA; aliases answer a CNAME chain plus the
@@ -105,6 +106,9 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
    dig @<ip> nas.home A               # 192.168.1.20, TTL <= 30, no ad flag
    dig @<ip> nas.home AAAA            # NOERROR, ANSWER 0, AUTHORITY 1 (SOA)
    dig @<ip> yt.home A                # CNAME restrict.youtube.com + its A records
+   # with files.home -> nas.lan and no rewrite for nas.lan:
+   dig @<ip> files.home A             # NXDOMAIN + CNAME nas.lan + SOA; "forwarded" in /api/stats unchanged
+   dig @<ip> home.arpa DS +dnssec     # forwarded: NOERROR, ANSWER 0, signed NSEC/SOA in AUTHORITY
    dig @<ip> example.com +dnssec      # flags include ad
    dig @<ip> txt-big.example +bufsize=512   # tc set, then +tcp works
    ```

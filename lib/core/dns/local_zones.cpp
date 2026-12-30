@@ -55,10 +55,13 @@ LocalAnswer classifyLocal(const char* qname, size_t len, const LocalZoneOptions&
   return LocalAnswer::kNone;
 }
 
-LocalAnswer classifyPrivateName(const char* qname, size_t len, const LocalZoneOptions& opt) {
+LocalAnswer classifyPrivateName(const Query& q, const LocalZoneOptions& opt) {
+  // RFC 8375 §4 item 4.B (see local_zones.h).
+  if (q.qtype == kTypeDs && q.edns.dnssecOk && equals(q.qname, q.qnameLen, "home.arpa"))
+    return LocalAnswer::kNone;
   if (opt.privateReverse)
     for (const char* zone : kPrivateNameZones)
-      if (inZone(qname, len, zone)) return LocalAnswer::kNxDomain;
+      if (inZone(q.qname, q.qnameLen, zone)) return LocalAnswer::kNxDomain;
   return LocalAnswer::kNone;
 }
 

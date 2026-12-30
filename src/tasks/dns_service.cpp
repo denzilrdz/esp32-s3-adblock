@@ -348,8 +348,7 @@ size_t DnsService::processRewrite(const dns::Query& q, const ClientRef& client, 
   }
   size_t n;
   // A private-use target without a rewrite of its own doesn't leak either.
-  if (dns::classifyPrivateName(work.target.qname, work.target.qnameLen, cfg_.local) !=
-      dns::LocalAnswer::kNone) {
+  if (dns::classifyPrivateName(work.target, cfg_.local) != dns::LocalAnswer::kNone) {
     stats_.local++;
     n = dns::buildNegativeReply(work.target, dns::Rcode::kNxDomain, cfg_.localTtl, work.scratch,
                                 work.scratchCap);

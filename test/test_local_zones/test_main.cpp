@@ -6,6 +6,7 @@
 #include <initializer_list>
 
 #include "dns/local_zones.h"
+#include "fakes/dns_builder.h"
 
 using dns::LocalAnswer;
 
@@ -71,7 +72,10 @@ static void test_resolver_arpa_is_always_nodata() {
 }
 
 static LocalAnswer classifyPrivate(const char* name, const dns::LocalZoneOptions& o = {}) {
-  return dns::classifyPrivateName(name, strlen(name), o);
+  const testdns::Bytes pkt = testdns::makeQuery(name, dns::kTypeA);
+  dns::Query q;
+  dns::parseQuery(pkt.data(), pkt.size(), q);
+  return dns::classifyPrivateName(q, o);
 }
 
 static void test_private_names_follow_the_private_option() {

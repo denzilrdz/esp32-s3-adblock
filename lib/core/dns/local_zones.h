@@ -3,6 +3,8 @@
 
 #include <cstddef>
 
+#include "dns/message.h"
+
 namespace dns {
 
 enum class LocalAnswer {
@@ -26,6 +28,10 @@ LocalAnswer classifyLocal(const char* qname, size_t len, const LocalZoneOptions&
 // Private-use names (lan, internal, home.arpa and everything below them): NXDOMAIN with
 // opt.privateReverse, else kNone. Only for names without a DNS rewrite ("nas.lan" may
 // have one), so check it after the policy: dns::planQuery() keeps that order.
-LocalAnswer classifyPrivateName(const char* qname, size_t len, const LocalZoneOptions& opt);
+// One exception, RFC 8375 §4 item 4.B: "a query for a DS record with the DO bit set MUST
+// return the correct answer", so DS + DO for exactly home.arpa is kNone (forwarded). The
+// public zone proves the delegation is insecure; without that proof a validating resolver
+// behind this device would treat a rewrite such as nas.home.arpa as bogus.
+LocalAnswer classifyPrivateName(const Query& q, const LocalZoneOptions& opt);
 
 }  // namespace dns

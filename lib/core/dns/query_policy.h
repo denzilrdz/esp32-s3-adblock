@@ -77,7 +77,7 @@ inline QueryPlan planQuery(IQueryPolicy& policy, const Query& q, uint32_t client
   plan.local = classifyLocal(q.qname, q.qnameLen, opt);
   if (plan.local != LocalAnswer::kNone) return plan;
   plan.action = policy.decide(q, clientIpv4, rewrite);
-  if (plan.action == PolicyAction::kForward) plan.local = classifyPrivateName(q.qname, q.qnameLen, opt);
+  if (plan.action == PolicyAction::kForward) plan.local = classifyPrivateName(q, opt);
   return plan;
 }
 

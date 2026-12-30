@@ -120,8 +120,11 @@ class FakePolicy final : public dns::IQueryPolicy {
 };
 
 static void assertPlan(dns::LocalAnswer local, PolicyAction action, const char* name, uint32_t client,
-                       const dns::LocalZoneOptions& opt = {}) {
-  testdns::Bytes pkt = testdns::makeQuery(name, dns::kTypeA);
+                       const dns::LocalZoneOptions& opt = {}, uint16_t qtype = dns::kTypeA,
+                       bool dnssecOk = false) {
+  testdns::QueryOpts qo;
+  qo.edns = qo.dnssecOk = dnssecOk;
+  testdns::Bytes pkt = testdns::makeQuery(name, qtype, qo);
   dns::Query q;
   dns::parseQuery(pkt.data(), pkt.size(), q);
   dns::RewriteAnswer rw;
@@ -151,6 +154,23 @@ static void test_rewrites_bans_and_lists_beat_private_names() {
   assertPlan(dns::LocalAnswer::kNone, PolicyAction::kBan, "nas.lan", kLan);
 }
 
+static void test_only_the_home_arpa_ds_proof_is_forwarded() {
+  // RFC 8375 §4 item 4.B: DS with DO for the apex gets the real answer (the proof that the
+  // delegation is insecure); everything else stays local.
+  const dns::LocalAnswer nx = dns::LocalAnswer::kNxDomain, none = dns::LocalAnswer::kNone;
+  const PolicyAction fwd = PolicyAction::kForward;
+  assertPlan(none, fwd, "home.arpa", kLan, {}, dns::kTypeDs, true);
+  assertPlan(none, fwd, "Home.ARPA", kLan, {}, dns::kTypeDs, true);
+  assertPlan(nx, fwd, "home.arpa", kLan, {}, dns::kTypeDs, false);  // no DO: not the exception
+  assertPlan(nx, fwd, "x.home.arpa", kLan, {}, dns::kTypeDs, true);
+  assertPlan(nx, fwd, "home.arpa", kLan, {}, dns::kTypeA, true);
+  assertPlan(nx, fwd, "home.arpa", kLan, {}, dns::kTypeNs, true);
+  assertPlan(nx, fwd, "lan", kLan, {}, dns::kTypeDs, true);
+  assertPlan(nx, fwd, "internal", kLan, {}, dns::kTypeDs, true);
+  src.isBanned = true;
+  assertPlan(none, PolicyAction::kBan, "home.arpa", kLan, {}, dns::kTypeDs, true);
+}
+
 static void test_always_local_names_skip_the_policy() {
   src.isBanned = src.hasRewrite = src.isListed = true;
   assertPlan(dns::LocalAnswer::kNoData, PolicyAction::kForward, "_dns.resolver.arpa", kLan);
@@ -175,6 +195,7 @@ int main(int, char**) {
   RUN_TEST(test_the_devices_own_lookups_skip_everything);
   RUN_TEST(test_private_names_are_answered_locally);
   RUN_TEST(test_rewrites_bans_and_lists_beat_private_names);
+  RUN_TEST(test_only_the_home_arpa_ds_proof_is_forwarded);
   RUN_TEST(test_always_local_names_skip_the_policy);
   RUN_TEST(test_the_devices_own_private_lookups_do_not_leak_either);
   return UNITY_END();

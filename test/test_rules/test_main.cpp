@@ -962,7 +962,7 @@ static void test_alias_to_private_name_gets_cname_and_nxdomain() {
   TEST_ASSERT_TRUE(dns::rewriteTargetQuery(q, rw, tq));
   TEST_ASSERT_EQUAL_STRING("1.9.lan", tq.qname);
   TEST_ASSERT_EQUAL(static_cast<int>(dns::LocalAnswer::kNxDomain),
-                    static_cast<int>(dns::classifyPrivateName(tq.qname, tq.qnameLen, {})));
+                    static_cast<int>(dns::classifyPrivateName(tq, {})));
   uint8_t neg[512];
   const size_t n = dns::buildNegativeReply(tq, dns::Rcode::kNxDomain, 60, neg, sizeof(neg));
   const Bytes target(neg, neg + n);

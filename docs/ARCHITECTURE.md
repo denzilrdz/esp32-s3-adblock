@@ -91,7 +91,9 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               local_zones.{h,cpp} localhost, private zones, canary domains, resolver.arpa
               rewrite_reply.{h,cpp} replies for DNS rewrites (local A/AAAA, CNAME
                                   chain + decompressed upstream records)
-              query_policy.h      IQueryPolicy: forward / block / ban
+              query_policy.h      IQueryPolicy: forward / block / ban / rewrite;
+                                  decidePolicy() = policy order, planQuery() = the
+                                  whole order with the local and private names
   blocklist/  hash.h              FNV-1a 64 -> 48-bit domain hash
               format.{h,cpp}      v2 header, streaming + full-file validation, CRC
               index.{h,cpp}       MemoryIndex, FileIndex, IndexHolder (lock-free swap)
@@ -363,7 +365,10 @@ DO bit echoed, and the extended RCODE recomputed. Upstream queries carry our own
   locally, under the same setting. Turn it off if a custom upstream knows these names.
   Checked **after** the policy (`dns::classifyPrivateName()`), so a DNS rewrite for
   `nas.lan` wins (§5.7); an alias pointing at such a name without a rewrite of its own
-  gets the CNAME with the local NXDOMAIN.
+  gets the CNAME with the local NXDOMAIN. One exception (RFC 8375 §4): a DS query with
+  the DO bit for exactly `home.arpa` is forwarded, because the public zone's proof that
+  the delegation is insecure lets a validating resolver behind the device accept
+  rewrites such as `nas.home.arpa`.
 - `resolver.arpa` and everything below it → NODATA, always (RFC 9462 §6.1: discovery of
   the resolver's own encrypted endpoints, which this device doesn't have; forwarding it
   would return the public resolver's).

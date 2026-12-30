@@ -24,6 +24,7 @@ constexpr uint16_t kTypePtr = 12;
 constexpr uint16_t kTypeTxt = 16;
 constexpr uint16_t kTypeAaaa = 28;
 constexpr uint16_t kTypeOpt = 41;
+constexpr uint16_t kTypeDs = 43;
 constexpr uint16_t kTypeSvcb = 64;
 constexpr uint16_t kTypeHttps = 65;
 constexpr uint16_t kTypeAny = 255;
