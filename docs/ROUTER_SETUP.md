@@ -8,27 +8,42 @@ check the result. The same ideas apply to any router.
 > from several makers). The names below are the usual ones; look for the closest
 > match on your router's admin page (often `http://192.168.1.1`).
 
-> **No internet at home?** Unplug the blocker, wait 10 seconds and plug it in again. Still
-> nothing after 2 minutes? Set the router's DNS back to automatic, then turn Wi-Fi off and on
-> on your devices.
+> **No internet at home?**
+>
+> 1. Unplug the blocker, wait 10 seconds and plug it in again. Wait 2 minutes.
+> 2. Still nothing? Open your router by its number address (this works without internet) and
+>    set DNS back to automatic.
+> 3. Turn Wi-Fi off and on on your devices.
+>
+> Still no internet? Then the blocker is probably not the cause: contact your internet provider.
+> To read this page meanwhile, use mobile data.
 
-**Before you start:** write down your router's current DNS setting, or take a photo. You need
-it if you ever [stop using the blocker](#7-stop-using-the-blocker).
+**Before you start, write down on paper:** your router's current DNS setting, its address as a
+number (such as `http://192.168.1.1`; your phone's Wi-Fi settings show it as _Router_ or
+_Gateway_) and its password. Router names such as `tplinkwifi.net` may not work when the
+internet is down. Keep the note with the steps above.
 
 ## 1. Give the blocker a fixed address
 
 The blocker's address must not change, or your devices will lose DNS.
 
 - **In the router (best):** open **LAN → DHCP → Static lease / Address reservation** and
-  reserve an address for the blocker. In the router's list of connected devices it should appear as
-  `s3adblock`, unless you renamed it. Many routers let you pick it from that list.
+  reserve the address the blocker has now, if the router lets you. If you chose another one,
+  unplug the blocker and plug it in again. In the router's list of connected devices it should
+  appear as `s3adblock`, unless you renamed it.
 - **The router asks for a MAC address?** Copy it from the same list. The dashboard
   doesn't show the blocker's own MAC address. To be sure you have the right entry, compare the
   end: the four characters after `S3-AdBlock-` in the name of the setup Wi-Fi are the last
   four of the MAC address.
-- **The router can't do this?** In the dashboard, open _Settings → IP address_ and set _Mode_
-  to _Static_. Pick an address outside the router's DHCP range. Then log in at the new address
-  within 10 minutes, or the blocker goes back to an automatic one.
+- **The router can't do this?** Use a static IP. In the dashboard, open _Settings → IP address_
+  and set _Mode_ to _Static_. Pick an address outside the router's DHCP range: the addresses
+  the router hands out by itself, for example 192.168.1.100 to 192.168.1.200. Press _Save
+  settings_ and wait for the restart. Then log in at the new address within 10 minutes, or the
+  blocker goes back to an automatic one.
+
+**Check before you go on:** open `http://` followed by that address. The blocker's login page must
+appear. If you point the router at an address the blocker doesn't have, your home loses its
+internet.
 
 ## 2. Hand the blocker out as DNS (IPv4)
 
@@ -37,8 +52,9 @@ Best: tell the router's DHCP server to give your devices the blocker as their DN
 1. Set **LAN → DHCP server → Primary DNS** to the blocker's address.
 2. Leave the secondary DNS **empty**. With a public one such as 8.8.8.8, devices skip the
    blocker whenever they like.
-3. **Turn Wi-Fi off and on** on each phone and computer, or restart the router. Devices keep
-   their old DNS setting until they reconnect, sometimes for a day.
+3. **Reconnect every device:** turn Wi-Fi off and on on phones, computers, TVs and consoles. On
+   wired devices, unplug the network cable for a moment. Restarting the router usually does it
+   for all of them. Devices keep their old DNS setting until they reconnect, sometimes for a day.
 
 **The fields are locked?** Some ISP routers do that. On some fibre (GPON) gateways the
 customer login shows LAN DNS, the DHCP on/off switch, static DHCP leases, IPv6 LAN DNS and
@@ -51,12 +67,12 @@ the WAN settings all greyed out. You can still give the blocker a static address
 3. **Turn off the router's DHCP server** and run DHCP elsewhere (another router in
    access-point mode, or a small server). The blocker does not run a DHCP server yet; see the
    [roadmap](../README.md#roadmap).
-4. **Point only the router's WAN/Internet DNS** at the blocker. Your devices then still ask
-   the router, which asks the blocker. This works, but every lookup appears to come from the
-   router, so the dashboard's statistics and bans show one device. The whole network also
-   shares one device's share of lookups waiting for an answer (16 at a time; plenty for a
-   household, but a burst during an internet hiccup can see a few more errors than with
-   options 1 to 3).
+4. **Point only the router's WAN/Internet DNS** at the blocker, if that field isn't locked.
+   Your devices then still ask the router, which asks the blocker. This works, but every lookup
+   appears to come from the router, so the dashboard's statistics and bans show one device. The
+   whole network also shares one device's share of lookups waiting for an answer (16 at a time;
+   plenty for a household, but a burst during an internet hiccup can see a few more errors than
+   with options 1 to 3).
 
 ### 2a. Your own router behind a locked ISP router
 
@@ -132,9 +148,11 @@ support such rules.
 **Without any tools:** open the dashboard's _Clients_ tab. Then, on your phone, open a website
 you haven't visited today. The phone's address should appear in the table within about 10 seconds.
 (You find that address in the phone's Wi-Fi settings.) A device that never appears there, or
-shows almost no lookups, uses some other DNS server: turn its Wi-Fi off and on first, then
+shows almost no lookups, uses some other DNS server: reconnect it first, then
 check [§3](#3-ipv6-the-most-common-bypass), [§4](#4-browser-and-os-secure-dns) and
-[§5](#5-devices-with-hard-coded-dns).
+[§5](#5-devices-with-hard-coded-dns). With option 4 of [§2](#2-hand-the-blocker-out-as-dns-ipv4),
+only the router appears there; use the terminal check below instead (it then
+names the router as the server).
 
 **From a terminal** on a computer in your network:
 
@@ -155,13 +173,17 @@ dig -6 doubleclick.net                  # if this returns a real ad-server addre
 
 ## 7. Stop using the blocker
 
-While the router points at the blocker, your home has no working internet without it. So
-change the router first:
+While your network points at the blocker, your home has no working internet without it. So
+undo that first:
 
-1. In your router, set DNS back to automatic, or to what you wrote down before. If you turned
-   off IPv6 or its DNS (§3), turn that on again.
-2. Turn Wi-Fi off and on on your devices. If you typed the blocker's address into a device by
-   hand, set its DNS back to automatic too.
-3. Now unplug the board.
+1. In your router, set every DNS field you changed (LAN/DHCP or WAN/Internet) back to
+   automatic, or to what you wrote down. If you turned off IPv6 or its DNS (§3), turn that on
+   again.
+2. Did you type the blocker's address into devices by hand? Set their DNS back to automatic.
+3. Did you turn off the router's DHCP server? Turn it on again, and turn off the one you used
+   instead. Never run both.
+4. Reconnect your devices: turn their Wi-Fi off and on, or unplug the network cable for a
+   moment.
+5. Now unplug the blocker.
 
-Giving it away? [Erase it first](../README.md#stop-using-the-blocker).
+Giving it away? [Erase it after these steps](../README.md#stop-using-the-blocker).

@@ -61,6 +61,7 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 
 ## Contents
 
+- **[No internet at home?](#no-internet-at-home)**
 - [How it compares](#how-it-compares)
 - [Quick start](#quick-start)
 - [Features](#features)
@@ -112,9 +113,9 @@ You need:
 
 > [!IMPORTANT]
 > **Already using the blocker?** Update it [from the dashboard](#updating-firmware)
-> instead. The web installer always removes the Wi-Fi details, the dashboard password and
-> the settings. With _Erase device_ ticked it also removes your rules, banned devices and
-> DNS rewrites.
+> instead. The web installer always removes the password, the Wi-Fi details and all
+> settings. With _Erase device_ ticked it also removes your rules, banned devices and DNS
+> rewrites.
 
 <details>
 <summary><b>Or build and flash from source</b> (macOS/Linux/Windows with PlatformIO)</summary>
@@ -175,15 +176,20 @@ back everything you exported before.
 
 ### 4. Point your network at it
 
-1. **Write down your router's current DNS setting**, or take a photo. You need it if you ever
-   [stop using the blocker](#stop-using-the-blocker).
-2. **Give the blocker a fixed address:** reserve its address in the router's DHCP settings.
-   Router can't do that? In the dashboard, open _Settings → IP address_ and set _Mode_ to
-   _Static_. Pick an address outside the router's DHCP range, then log in at the new address
-   within 10 minutes, or the blocker goes back to an automatic one.
-3. **Set the router's DHCP DNS server** to that address and leave the second DNS field empty.
-4. **Turn Wi-Fi off and on** on each phone and computer, or restart the router. Devices keep
-   their old DNS setting until they reconnect, sometimes for a day.
+1. **Write down on paper:** your router's current DNS setting, its address as a number (such as
+   `http://192.168.1.1`; your phone's Wi-Fi settings show it as _Router_ or _Gateway_) and its
+   password. You need them [if the internet stops](#no-internet-at-home), when you can't look
+   anything up.
+2. **Give the blocker a fixed address:** in the router's DHCP settings, reserve the address
+   the blocker has now. If you chose another one, unplug the blocker and plug it in again.
+   Router can't do that? Use a [static IP](docs/ROUTER_SETUP.md#1-give-the-blocker-a-fixed-address).
+3. **Check that address:** open `http://` followed by it, for example `http://192.168.1.50`.
+   The blocker's login page must appear. Don't go on until it does.
+4. **Set the router's DHCP DNS server** to that address and leave the second DNS field empty.
+5. **Reconnect every device:** turn Wi-Fi off and on on phones, computers, TVs and consoles.
+   On wired devices, unplug the network cable for a moment. Restarting the router usually
+   does it for all of them. Devices keep their old DNS setting until they reconnect,
+   sometimes for a day.
 
 > [!WARNING]
 > **IPv6 (most fibre and cable routers):** the router also advertises its own IPv6
@@ -198,7 +204,8 @@ Open the _Clients_ tab of the dashboard. Then, on your phone, open a website you
 visited today. The phone's address should appear in the table within about 10 seconds.
 (You find that address in the phone's Wi-Fi settings.) If it doesn't appear, the phone
 still uses another DNS: turn its Wi-Fi off and on, then go through
-[the router guide](docs/ROUTER_SETUP.md#3-ipv6-the-most-common-bypass).
+[the router guide](docs/ROUTER_SETUP.md#3-ipv6-the-most-common-bypass). (Did you set only
+the router's _WAN_ or _Internet_ DNS? Then only the router appears in the table.)
 
 After a while, _Overview_ should show a rising share of blocked lookups.
 
@@ -612,22 +619,27 @@ An uploaded file isn't part of a settings export.
 The blocker sees which sites every device in your home looks up. This is what it keeps and
 who can see it:
 
-- **On the board, until it restarts:** the last 4,800 or so lookups (which device asked for
-  which name, and when), and for each device its address and how many of its lookups were
-  blocked. Reading this needs the dashboard password. You can leave the device addresses out
-  of the log or turn the log off; for now that takes a command, see [Query log](#query-log).
-- **On the board, also after a restart:** settings, rules, banned devices, DNS rewrites and
+- **On the blocker, until it restarts:** the last 4,800 or so lookups (which device asked for
+  which name, and when). For each device also its IP and MAC address and how many lookups
+  were allowed and blocked. Reading this needs the dashboard password. You can leave the
+  device addresses out of the log or turn the log off; for now that takes a command, see
+  [Query log](#query-log).
+- **On the blocker, also after a restart:** settings, rules, banned devices, DNS rewrites and
   the Wi-Fi password. The Wi-Fi password isn't encrypted there, so somebody who has the
-  board in hand could read it out. [Erase the board](#stop-using-the-blocker) before you
-  give it away. Of the dashboard password it keeps only a hash.
-- **In a backup file:** settings, rules and banned devices. No passwords and no Wi-Fi details.
+  blocker in hand could read it out. Of the dashboard password it keeps only a hash.
+  [Erase the blocker](#stop-using-the-blocker) before you give it away.
+- **After a crash:** a technical crash record, which also survives a restart. It can contain a
+  few of the names being looked up at that moment. The dashboard shows only its technical
+  summary, without names; reading the rest takes the blocker in hand.
+- **In a backup file:** settings, the blocklist's address, rules and banned devices. Not in it:
+  passwords, Wi-Fi details, DNS rewrites, the blocker's name and a static IP.
 - **Cloudflare or Quad9**, or the DNS provider you set, receive the lookups that the blocker
   can't answer itself. They are encrypted, so your internet provider can't read them. It can
   still see that you use such a provider, and which servers your devices then connect to.
   Only if no encrypted connection works do lookups go out unencrypted; you can turn that off
   under _Settings → Upstream → Plain DNS as last resort_.
-- **This project** gets nothing from your board. The daily blocklist and the updates come
-  from GitHub, which sees your internet address, as any website does. The board gets the
+- **This project** gets nothing from your blocker. The daily blocklist and the updates come
+  from GitHub, which sees your internet address, as any website does. The blocker gets the
   time from Cloudflare's time servers or `pool.ntp.org`.
 - **Anyone on your home network** can open the login page and the
   [health check](#health-check-for-monitoring), which shows the version and totals but no
@@ -655,9 +667,9 @@ or doesn't get there within 5 minutes, the device rolls back to the previous ver
 
 ## Limitations
 
-- **Your home needs the board to be on.** Devices look up every site through it. If it is
+- **Your home needs the blocker to be on.** Devices look up every site through it. If it is
   unplugged or broken, websites stop loading until it is back or you set your router's DNS
-  back to automatic. See [Stop using the blocker](#stop-using-the-blocker).
+  back to automatic. See [No internet at home?](#no-internet-at-home)
 - **YouTube and similar ads** come from the same domains as the videos: DNS can't
   block them without breaking the site.
 - **IPv6 DNS from the router** and **browser/OS secure DNS** (Firefox DoH set by hand,
@@ -673,28 +685,55 @@ or doesn't get there within 5 minutes, the device rolls back to the previous ver
 
 1. In your router, set DNS back to automatic, or to what you wrote down before. If you turned
    off IPv6 or its DNS for the blocker, turn that on again.
-2. Turn Wi-Fi off and on on your devices, so they pick up the change. If you typed the
-   blocker's address into a device by hand, set its DNS back to automatic too.
-3. Now unplug the board.
+2. Reconnect your devices, so they pick up the change: turn their Wi-Fi off and on, or unplug
+   the network cable for a moment.
+3. Set up the router in another way, such as DNS typed into each device? Undo that too: see
+   the [router guide](docs/ROUTER_SETUP.md#7-stop-using-the-blocker).
+4. Now unplug the blocker.
 
-**Giving the board away?** Erase it first, or the next owner gets your Wi-Fi password and
-rules: open the [web installer](https://denzilrdz.github.io/esp32-s3-adblock/), install
-again and tick **Erase device**. It then starts like new. (_Forget Wi-Fi_ and the **BOOT** button remove only
-the Wi-Fi details and a static IP.)
+**Giving it away?** Erase it after these steps, or the next owner gets your Wi-Fi password and
+rules: open the [web installer](https://denzilrdz.github.io/esp32-s3-adblock/), install again
+and tick **Erase device**. It then starts like new. (_Forget Wi-Fi_ and the **BOOT** button
+remove only the Wi-Fi details and a static IP.)
 
 ## Troubleshooting
 
-> [!TIP]
-> **No internet at home?** Unplug the blocker, wait 10 seconds and plug it in again. Still
-> nothing after 2 minutes? Set the router's DNS back to automatic, then turn Wi-Fi off and on
-> on your devices.
+### No internet at home?
+
+1. Unplug the blocker, wait 10 seconds and plug it in again. Wait 2 minutes.
+2. Still nothing? Open your router by its number address, such as `http://192.168.1.1`. This
+   works without internet. Your phone's Wi-Fi settings show the address as _Router_ or
+   _Gateway_.
+3. Set the router's DNS back to automatic, or to what you wrote down.
+4. Turn Wi-Fi off and on on your devices.
+
+Still no internet? Then the blocker is probably not the cause: contact your internet
+provider. To read this page meanwhile, use mobile data.
+
+### Forgot the dashboard password?
+
+You install again, which removes the password, the Wi-Fi details and all settings. Rules,
+banned devices and DNS rewrites stay.
+
+1. Connect the computer to a phone hotspot, or set your router's DNS back to automatic and
+   reconnect the computer. The installer needs the internet while the blocker is off.
+2. Open the [web installer](https://denzilrdz.github.io/esp32-s3-adblock/), install again and
+   leave _Erase device_ **unticked**.
+3. Do the [Wi-Fi setup](#2-connect-it-to-wi-fi) again and choose a new password.
+4. Import your backup if you have one. Without it, set your own choices again, including the
+   query log setting. A static IP and a blocklist file you uploaded are never in a backup:
+   set or upload them again.
+5. Check that the blocker still has the address your router uses as DNS, or do
+   [step 4](#4-point-your-network-at-it) again.
+
+### Other problems
 
 | Symptom                                 | Fix                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Ads still show on some devices          | They use another DNS (IPv6, private DNS, hard-coded). Check the client table and [ROUTER_SETUP.md §6](docs/ROUTER_SETUP.md#6-check-that-it-works).                                                                                                                                                                                                                                                                                   |
-| Router changed, but nothing is blocked  | Devices keep their old DNS setting until they reconnect: turn Wi-Fi off and on on each one, or restart the router.                                                                                                                                                                                                                                                                                                                   |
+| Router set, but nothing is blocked      | Devices keep their old DNS setting until they reconnect: turn Wi-Fi off and on on each one (wired: unplug the cable for a moment), or restart the router.                                                                                                                                                                                                                                                                            |
 | The setup page doesn't open             | Stay on the `S3-AdBlock-XXXX` Wi-Fi, even if the phone says it has no internet, and open `http://192.168.4.1`.                                                                                                                                                                                                                                                                                                                       |
-| New router or new Wi-Fi password        | While the board is running, hold **BOOT** for 10 seconds, then let go. The setup network opens again. Your dashboard password, settings and rules stay. If you can still log in, _Device → Forget Wi-Fi_ does the same.                                                                                                                                                                                                              |
+| New router or new Wi-Fi password        | While the blocker is running, hold **BOOT** for 10 seconds, then let go. The setup network opens again. Your dashboard password, rules and other settings stay, but a static IP is removed. Afterwards, check that the blocker still has the address your router uses as DNS. With a new router, do [step 4](#4-point-your-network-at-it) again.                                                                                     |
 | No setup network after a power cut      | That is intended. Once the blocker has joined a network, it waits for that one and tries again every 5 to 30 seconds.                                                                                                                                                                                                                                                                                                                |
 | Dashboard shows **Plain DNS in use**    | Ports 853 and 443 to 1.1.1.1/9.9.9.9 fail from your network. Check with `kdig @1.1.1.1 +tls example.com` from a computer.                                                                                                                                                                                                                                                                                                            |
 | A standby upstream shows **down**       | Usually left over from a short outage: standbys are only used when the active one fails. Click _Test all upstreams_ under Upstream DNS.                                                                                                                                                                                                                                                                                              |
@@ -702,11 +741,11 @@ the Wi-Fi details and a static IP.)
 | Blocklist "invalid list"                | The URL isn't a format-v2 file (`tools/build_blocklist.py` output), or the download was cut off. The old list stays active.                                                                                                                                                                                                                                                                                                          |
 | Dashboard asks to log in again          | Normal after 24 h, 30 min after closing the tab, or after a password change. Right after updating from v0.2.5, reload the tab once.                                                                                                                                                                                                                                                                                                  |
 | Can't log in, "too many failed logins"  | Wait (30 s to 5 min) or use another device.                                                                                                                                                                                                                                                                                                                                                                                          |
-| Forgot the dashboard password           | Install again with the [web installer](https://denzilrdz.github.io/esp32-s3-adblock/) and leave _Erase device_ unticked. This removes the password, the Wi-Fi details and the settings; rules, banned devices and DNS rewrites stay. Then go through the Wi-Fi setup again and import your backup if you have one.                                                                                                                   |
+| Forgot the dashboard password           | See [above](#forgot-the-dashboard-password).                                                                                                                                                                                                                                                                                                                                                                                         |
 | The board isn't in the installer's list | Use a USB cable that carries data. If the board's LED stays off, turn the USB-C plug over (some boards work one way round only). **Windows:** if Device Manager shows a device with a yellow mark, install the driver for the USB chip on your board (often CP2102 or CH343); close the installer's list without picking anything and it shows the links. **Linux:** add yourself to the `dialout` group, then log out and in again. |
-| Installer can't connect or fails        | Hold **BOOT**, tap **RST**, release **BOOT**, try again. Close other programs using the port (serial monitors, the Arduino IDE).                                                                                                                                                                                                                                                                                                     |
+| Installer can't connect or fails        | Hold **BOOT**, tap **RST**, release **BOOT**, try again. Close other programs using the port (serial monitors, the Arduino IDE). Does this computer use the blocker for DNS? Connect it to a phone hotspot: the installer needs the internet while the blocker is off.                                                                                                                                                               |
 | Board boot-loops after flashing         | Wrong memory type: N16R8 must use `qio_opi` (the `esp32s3` env does).                                                                                                                                                                                                                                                                                                                                                                |
-| Random reboots                          | Power: try another USB cable/port. Check the reset reason in the boot log.                                                                                                                                                                                                                                                                                                                                                           |
+| It restarts at random                   | Usually power: try another USB cable or charger. The dashboard shows the reason under _Device → Health → Last restart_.                                                                                                                                                                                                                                                                                                              |
 
 Still stuck? [Ask a question or report a problem](#support).
 
