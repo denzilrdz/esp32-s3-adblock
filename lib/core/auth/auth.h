@@ -58,6 +58,13 @@ class PasswordStore {
   // Wi-Fi joined: the password is final. False if NVS failed (call again next boot).
   bool lockInitial();
 
+  // For the reset with the BOOT button (portal/reset.h), which restarts the board: a store
+  // that already exists keeps what it has read.
+  // Tells one stored password from another (from its random salt); 0 = none stored.
+  static uint32_t storedId(const hal::IKeyValueStore& kv);
+  // True once no password is stored.
+  static bool eraseStored(hal::IKeyValueStore& kv);
+
  private:
   bool store(const char* next, const char** why);
   void deriveKey(const char* password, const uint8_t* salt, uint8_t out[util::kSha256Size]) const;
