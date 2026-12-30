@@ -62,12 +62,13 @@ anywhere: it contains `src/secrets.h`.
 
 - `installer/min-update-from` stays `0.0.0`: partition table, settings schema (1) and blocklist format (2)
   are those of v0.10.0. Check again before tagging.
-- Under **Security**, the setup fix, with the repair, as **updating doesn't repair an affected board**:
-  - v0.2.2 to v0.10.0 dropped a Wi-Fi password typed under _Other network_ if the strongest network of
-    that name was open when the board searched. The board then saved the network as open and joins any
-    open network of that name.
-  - Repair: _Forget Wi-Fi_ on the dashboard (keeps the dashboard password), or hold BOOT for 10 s
-    (removes it too), then set up Wi-Fi again **with the new version**.
+- Under **Security**, the setup fix. **Updating doesn't repair an affected board**, and most aren't affected:
+  - v0.2.2 to v0.10.0 saved a network as open if the strongest one of that name was open when the board
+    searched: a typed password was dropped, and after a tap in the list none was asked for. The board
+    then joins any open network of that name.
+  - The note starts with a check (does the dashboard open from the owner's own Wi-Fi with a password?),
+    so that nobody resets a healthy board or logs in through a stranger's network. Repair: BOOT with
+    v0.10.0 and a visible network, else the web installer; update afterwards.
 - Under **Changed**: BOOT for 10 s now removes the dashboard password as well, and that setup ends with
   a press of BOOT (v0.10.0 cleared only Wi-Fi and static IP).
 - What going back to v0.10.0 costs is in the README: names, permanent rewrites, bans by last address.

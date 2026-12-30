@@ -373,7 +373,7 @@ what the page has seen since it opened (light and dark themes).
 | Query padding, DNSSEC AD pass-through                                           | on                                                         |
 | Blocked answer TTL                                                              | 10 s                                                       |
 | Firefox DoH canary / iCloud Private Relay opt-out                               | on / off                                                   |
-| Private names (`.lan`, `.internal`, `home.arpa`) and reverse lookups stay local | on (turn it off if your own upstream DNS knows them)       |
+| Private names (`.lan`, `.internal`, `home.arpa`) and reverse lookups stay local | on (turn it off if your own DNS server knows them)         |
 | Blocklist URL and daily update time                                             | this repo's daily list, 02:00                              |
 | Time zone                                                                       | UTC (50 zones in a dropdown, or any POSIX TZ string)       |
 | Scheduled reboot                                                                | never (or every day / every week at a set time)            |
@@ -743,7 +743,8 @@ to 900,000 names fit.
 An uploaded list stays, also across restarts: daily updates are off, and the Blocklist card
 says so. _Update now_, or saving a different list URL (also by importing settings), goes
 back to the URL and downloads its list. Saving only the update time keeps the uploaded list.
-An uploaded file isn't part of a settings export.
+An uploaded file isn't part of a settings export. A list uploaded with v0.10.0 or older doesn't count as
+uploaded after the update to a newer version: upload it again, or a daily update replaces it.
 
 ## Privacy
 

@@ -10,25 +10,32 @@ All notable changes to this project are documented here. The format follows
      merged, then delete the comment. None of them may be left when the version is tagged. -->
 
 The first stable release. Setup is easier, a forgotten password can be reset without a computer,
-you can find out why a site is blocked, and bans stay with a device. Version 1.0.0 follows 0.10.0
-directly.
+and bans stay with a device. Version 1.0.0 follows 0.10.0 directly.
+
+<!-- after merge of the dashboard, in the sentence above: "you can find out why a site is blocked". -->
+
+**If you set up the Wi-Fi with version 0.2.2 to 0.10.0, read _Security_ first:** a short check shows
+whether you have to do something.
 
 Update from the dashboard (_Device → Check for updates_). Your password, Wi-Fi, settings, rules,
-bans and rewrites stay. **If you set up the Wi-Fi with version 0.2.2 to 0.10.0 and typed the
-network's name yourself, read _Security_ first.**
+bans and rewrites stay.
 
 What is different after the update, without you doing anything:
 
 - The blocker remembers the last ~4,800 lookups with the device that asked. This stays in its
   memory, needs the login and is gone after a restart. [How to keep
-  less](https://github.com/denzilrdz/esp32-s3-adblock#query-log).
+  less](https://github.com/denzilrdz/esp32-s3-adblock#query-log) (with a command for now).
 - It also counts lookups per hour for 8 days and saves these numbers, without names or devices.
-- Bans follow the device instead of its IP address.
-- Names that end in `.lan`, `.internal` or `home.arpa` are no longer sent to the internet.
-- Holding **BOOT** for 10 seconds now also removes the dashboard password.
+- Bans follow the device instead of its IP address, with exceptions, mostly behind repeaters.
+- Names that end in `.lan`, `.internal` or `home.arpa` are no longer sent on. **If your own DNS
+  server knows such names,** turn off _Answer private names and reverse lookups locally_ in the
+  settings. If you had turned off _Answer private reverse lookups locally_ in 0.10.0, nothing changes.
+- Holding **BOOT** for 10 seconds now also removes the dashboard password, not only the Wi-Fi
+  details and a static IP.
 
-The blocklist stays the one you chose, and it is still updated daily, at 02:00 unless you changed
-that.
+The blocklist address stays the one you chose, and the list is still updated daily, at 02:00 unless
+you changed that. **Did you upload your own list file with 0.10.0 or older? Upload it again after the
+update,** or a daily update replaces it.
 
 <!-- after merge of the dashboard (feat/dashboard-on-stage3), one more point in the list:
 - The dashboard looks different, and things have moved: _Home_, _Activity_, _Devices_, _Blocking_ and
@@ -36,22 +43,32 @@ that.
 
 ### Security
 
-- **The Wi-Fi setup of versions 0.2.2 to 0.10.0 could lose your Wi-Fi password.** It happened if
-  you typed the network's name under _Other network_, and the strongest network of that name
-  nearby was one without a password when the blocker searched. The blocker then saved your network
-  as one without a password. It can join any open network of that name, also a stranger's, which
-  then carries its traffic and can reach its login page.
-  - **Who is not affected:** you tapped your network in the list and were asked for its password,
-    or the blocker works in a Wi-Fi that can only be joined with a password.
-  - **How to notice it:** nothing on the dashboard says so. A sign is that the setup seemed to
-    work, but the blocker doesn't appear in your router's list of devices. If you aren't sure,
-    repair it.
-  - **Repair: updating alone doesn't help.** Update first, then select _Forget Wi-Fi_ on the
-    dashboard and set up the Wi-Fi again. You can't open the dashboard? With 0.10.0, hold **BOOT**
-    for 10 seconds and let go, tap your network in the list (it must ask for the password), and
-    update afterwards. With an older version or a hidden network, use the [web
-    installer](https://denzilrdz.github.io/esp32-s3-adblock/); it removes the password, the Wi-Fi
-    details and all settings.
+- **The Wi-Fi setup of versions 0.2.2 to 0.10.0 could lose your Wi-Fi password.** This could happen
+  if a network without a password had the same name as yours and looked stronger to the blocker. If
+  you typed the name under _Other network_, your password was dropped without a word. If you tapped
+  the name in the list, you were not asked for a password. The blocker can then join any open
+  network of that name, also a stranger's, which then carries its traffic and can reach its login
+  page.
+  - **Check:** connect your phone to your own Wi-Fi, the one with a password, and open the dashboard.
+    If it opens, you are not affected and have nothing to repair. (Only if your router also has an
+    open network of the same name, this check says nothing: then repair.)
+  - **Signs that you are affected:** the setup seemed to work, but the dashboard doesn't open and your
+    router doesn't list the blocker as connected, or the setup network came back although the
+    password was right.
+  - **Don't join an open network with your Wi-Fi's name to look for the blocker,** and don't log in
+    there.
+  - **Repair: an update alone doesn't help. Set up the Wi-Fi again.** Until you finish, devices that
+    use the blocker have no internet. A static IP is removed.
+    - _Version 0.10.0, and your network's name is visible:_ hold **BOOT** for 10 seconds while the
+      blocker runs, then let go. If the network `S3-AdBlock-XXXX` is already there, skip this. Tap
+      your network in the list. **It must ask for the Wi-Fi password. If it doesn't, stop** and use the
+      web installer. Update once the dashboard opens in your own Wi-Fi.
+    - _An older version, a hidden network, or you don't know the version:_ use the [web
+      installer](https://denzilrdz.github.io/esp32-s3-adblock/) with a computer and a USB cable. It
+      installs the new version and removes the password, the Wi-Fi details and all settings. Rules,
+      bans and rewrites stay unless you tick _Erase device_.
+  - **Did you log in to the dashboard while the blocker was in another network?** Choose a new
+    dashboard password after the repair.
 - The setup never joins an open network in place of yours when you entered a password, and says so
   before it joins one without a password.
 - The setup pages refuse most forms sent by other websites and can't be shown inside them.
@@ -116,8 +133,9 @@ names. Names and devices stay in memory and follow the query log setting.
 
 - **Holding BOOT for 10 seconds now also removes the dashboard password,** not only the Wi-Fi
   details and a static IP. The setup then asks for a new one and ends with a short press of
-  **BOOT**, so that nobody nearby can finish it without touching the blocker. To change only the
-  Wi-Fi, use _Forget Wi-Fi_ on the dashboard: it keeps the password.
+  **BOOT**, which keeps somebody nearby from taking over the blocker. Until you finish,
+  devices that use the blocker have no internet. Rules, bans and other settings stay. To change only
+  the Wi-Fi, use _Forget Wi-Fi_ on the dashboard: it keeps the password, but not a static IP.
 - Your Wi-Fi password is refused as the dashboard password in the setup.
 - Names under `.lan`, `.internal` and `home.arpa` stay in your network: the blocker answers "no
   such name" itself instead of asking the public DNS servers, unless a DNS rewrite covers them.
@@ -130,6 +148,7 @@ because the blocker now keeps answering DNS meanwhile. Uploads are cut off after
 - The blocker's own address (127.x) can't be banned any more. That ban never did anything.
 - Going back to 0.10.0 is possible, but it ignores device names, can lose rewrites without an end,
   and applies bans to the last known IP address. Export your settings first.
+  Its Wi-Fi setup has the fault described under _Security_, so don't set up the Wi-Fi with it.
 
 For scripts:
 
