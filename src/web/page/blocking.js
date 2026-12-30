@@ -487,7 +487,8 @@ const loadList = () => post("/api/blocklist/update");
 async function setList(u, n, more) {
   let r = await post("/api/blocklist/settings", { u: u === urlOf(LISTS[0]) ? "" : u, ...more });
   if (!isBad(r)) {
-    if ((await fresh("live")) && !S.blocklist.downloading) r = await loadList();
+    // Also if that can't be read now: asking twice does no harm, not asking would look like success.
+    if (!(await fresh("live")) || !S.blocklist.downloading) r = await loadList();
     if (!isBad(r)) LW = { at: Date.now(), u: u || urlOf(LISTS[0]), n };
   }
   return r;

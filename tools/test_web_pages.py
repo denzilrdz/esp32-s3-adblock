@@ -570,6 +570,10 @@ class DashboardServerTest(unittest.TestCase):
             body.index("if (!guard(Access::kAuth)) return;"),
             body.index("allowStorageFormat("),
         )
+        # Working storage is never erased, whoever asks.
+        self.assertRegex(
+            body, r'if \(storageOk\(\)\) \{\s+sendText\(409, "[^"]+"\);\s+return;\s+\}'
+        )
         self.assertLess(body.index("sendText(409"), body.index("allowStorageFormat("))
 
     def test_blocklist_upload_locks_updates_out_and_always_lets_go(self):

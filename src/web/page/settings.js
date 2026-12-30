@@ -618,6 +618,29 @@ const backup = work("Saving", async () => {
     toast(plain(""), null, 1);
   }
 });
+// A backup has the address of the blocklist too, and another address is loaded at once.
+async function checkBackup(file) {
+  if (file.size > 1e6) return "This file is too big for a backup.";
+  let b;
+  try {
+    b = JSON.parse(await file.text()).blocklist;
+  } catch {
+    return "This isn’t a backup file, or it is damaged. Nothing changed.";
+  }
+  if (!b) return "";
+  if (!(await sure("full"))) return "Nothing changed.";
+  const u = b.url || urlOf(LISTS[0]);
+  return u === S.blocklist.url
+    ? ""
+    : {
+        ask: [
+          "The blocklist then comes from ",
+          h("b", { class: "brk" }, u),
+          ownFile() ? ". This replaces your own file. To go back to it, upload it again." : ".",
+        ],
+        verb: ownFile() ? "Replace my file" : "Restore",
+      };
+}
 const restore = (k) =>
   sheet(
     "Restore a backup",
@@ -631,7 +654,7 @@ const restore = (k) =>
           hint: "It ends in .json",
           accept: ".json,application/json",
           done: "Restored",
-          check: (file) => (file.size > 1e6 ? "This file is too big for a backup." : ""),
+          check: checkBackup,
           send: async (file, progress, stop) => {
             const r = await upload("/api/settings/import", file, progress, stop);
             if (r.status === 401) return (signedOut(), " ");

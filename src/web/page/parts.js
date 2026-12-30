@@ -553,7 +553,24 @@ function drop(o) {
     pick = async (file) => {
       if (!file) return;
       const wrong = await o.check(file);
-      if (wrong) return end(wrong, file.name);
+      if (!wrong) return send(file);
+      if (!wrong.ask) return end(wrong, file.name);
+      // The file is fine, but does something that has to be known before.
+      L.replaceChildren(
+        say(B(file.name), ". ", wrong.ask),
+        two(
+          "Cancel",
+          btn(wrong.verb, () => send(file), { cls: "main" }),
+          again,
+        ),
+      );
+      $("button", L).focus();
+    },
+    again = () => {
+      L.replaceChildren(zone());
+      $("input", L).focus();
+    },
+    send = async (file) => {
       const bar = h("i"),
         pc = h("span", { class: "tn" }, "0%"),
         P = h(
@@ -585,10 +602,7 @@ function drop(o) {
       end(err, file.name);
     },
     end = (err, name) => {
-      const again = sm("Choose another", () => {
-        L.replaceChildren(zone());
-        $("input", L).focus();
-      });
+      const more = sm("Choose another", again);
       L.replaceChildren(
         h(
           "div",
@@ -596,9 +610,9 @@ function drop(o) {
           h("span", { class: "dot " + (err ? "s-in" : "s-g") }, ic(err ? "x" : "ok")),
           h("div", {}, err || o.done, h("div", { class: "sub brk" }, name)),
         ),
-        again,
+        more,
       );
-      again.focus();
+      more.focus();
     },
     zone = () => {
       const z = h(

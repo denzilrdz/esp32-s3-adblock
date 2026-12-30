@@ -755,6 +755,41 @@ class DashboardLogicTest(unittest.TestCase):
         }
         """)
 
+    def test_a_backup_that_changes_the_list_says_so_first(self):
+        self.run_page(self.LISTS + r"""
+        const OWN = {source: 'uploaded', from: ''};
+        const back = async (o, file) => {
+          await pick(o); dialog().close(); at('settings'); S = aStats({blocklist: list(o)}); restore('re');
+          const t = typeof file === 'string' ? file : JSON.stringify(file);
+          inside(dialog(), 'input')[0].onchange({target: {files: [new File([t], 'b.json')]}}); await flush();
+        };
+        const sent = [['/api/settings/import', 'file']], bl = url => ({blocklist: {url, time: '02:00'}});
+        // Another address: named before anything is sent. An uploaded file is replaced by it.
+        for (const [o, url, shown, verb] of [[{}, X, X, 'Restore'], [{}, 'https://l.example/x.bin', 'https://l.example/x.bin', 'Restore'], [{url: X}, '', L, 'Restore'], [OWN, X, X, 'Replace my file']]) {
+          await back(o, bl(url)); assert.deepEqual(SENT, []); const t = text(dialog()); assert.ok(t.includes('The blocklist then comes from ' + shown), t);
+          assert.equal(/This replaces your own file\. To go back to it, upload it again/.test(t), o === OWN); assert.equal(text(document.activeElement), 'Cancel');
+          await press(dialog(), verb); await flush(); assert.deepEqual(SENT, sent);
+        }
+        // A backup without an address in it stands for the usual list.
+        await back({url: X}, {blocklist: {time: '02:00'}}); assert.deepEqual(SENT, []); assert.ok(text(dialog()).includes(L));
+        await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Choose a backup file/);
+        // The same address loads nothing, so an uploaded file stays. The same without the blocklist.
+        for (const [o, f] of [[{}, bl(L)], [{}, bl('')], [OWN, bl(L)], [OWN, {rules: {}}]]) { await back(o, f); assert.deepEqual(SENT, sent) }
+        // Uploaded in another browser since; and if that can't be read, nothing is sent.
+        await pick({}); dialog().close(); GET['/api/stats'] = () => aStats({blocklist: list(OWN)}); at('settings'); S = aStats({blocklist: list({})}); assert.match(text((await checkBackup(new File([JSON.stringify(bl(X))], 'b'))).ask), /replaces your own file/);
+        GET['/api/stats'] = () => 503; at('settings'); assert.equal(await checkBackup(new File([JSON.stringify(bl(X))], 'b')), 'Nothing changed.');
+        for (const t of ['no json', 'null', '']) { await back({}, t); assert.deepEqual(SENT, []); assert.match(text(dialog()), /isn’t a backup file, or it is damaged/) }
+        """)
+
+    def test_a_refused_update_without_a_reason_does_not_hang(self):
+        self.run_page(r"""
+        const image = new Uint8Array(40); image[0] = 0xe9; image.set([0x32, 0x54, 0xcd, 0xab], 32);
+        for (const code of [400, 413, 507]) {
+          at('settings'); reply = (p, d, progress) => { progress(100, 100); return [code, ''] };
+          await sendUpdate(new File([image], 'firmware-esp32s3-v1.3.0.bin')); assert.equal(st.ph, 'refused'); assert.match(text(G.refused()), /didn’t answer/);
+        }
+        """)
+
     def test_an_upload_that_breaks_off_is_no_restart(self):
         self.run_page(r"""
         const image = new Uint8Array(40); image[0] = 0xe9; image.set([0x32, 0x54, 0xcd, 0xab], 32);
@@ -917,6 +952,11 @@ class DashboardLogicTest(unittest.TestCase):
         await pick({}); assert.doesNotMatch(text(dialog()), /This replaces/);
         // There is always a way out, also while the lists are being asked for.
         dialog().close(); pickList('pk'); assert.match(text(dialog()), /Looking at the lists/); press(dialog(), 'Cancel'); assert.ok(!dialog()); await flush();
+        // What became of it can't be read: asked for anyway, never closed as if it had worked.
+        for (const ans of [[200, 'queued'], [507, 'the storage can\'t be read']]) {
+          await pick({}); await press(dialog(), 'Strong'); reply = p => { GET['/api/stats?view=live'] = () => 503; return p.endsWith('update') ? ans : [200, 'saved'] }; await press(dialog(), 'Use Strong');
+          assert.deepEqual(SENT, [['/api/blocklist/settings', {u: X}], ['/api/blocklist/update', undefined]]); assert.equal(!!dialog(), ans[0] === 507); assert.equal(LW, 0); assert.match(said(), ans[0] === 200 ? /The blocker/ : /can’t be read|can't be read/);
+        }
         // Refused: it stays open.
         await pick({}); await press(dialog(), 'Strong'); reply = () => [500, 'could not save the settings']; await press(dialog(), 'Use Strong'); assert.ok(dialog()); assert.equal(LW, 0); assert.match(said(), /Could not save/);
         """)
