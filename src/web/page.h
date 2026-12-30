@@ -190,7 +190,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <label class=chk><input type=checkbox name=ad><span>Pass DNSSEC "validated" (AD) flag</span></label>
 <label class=chk><input type=checkbox name=ff_canary><span>Stop Firefox bypassing via its own DoH</span></label>
 <label class=chk><input type=checkbox name=icloud><span>Disable iCloud Private Relay on this network</span></label>
-<label class=chk><input type=checkbox name=priv_rev><span>Answer private reverse lookups locally</span></label>
+<label class=chk><input type=checkbox name=priv_rev><span>Answer private names and reverse lookups locally<small>.lan, .internal, home.arpa. Off: ask your upstream DNS</small></span></label>
 <div class=row><label class=fld style="flex:0 1 160px">Blocked answer TTL<select name=blk_ttl><option value=0>0 s (not cached)<option value=5>5 s<option value=10>10 s (default)<option value=30>30 s<option value=60>1 min<option value=300>5 min<option value=900>15 min<option value=3600>1 hour</select></label><label class=fld style="flex:0 1 110px">Log level<select name=log><option value=0>Errors<option value=1>Warnings<option value=2>Info<option value=3>Debug</select></label></div>
 <small class=hint>How long devices may cache a blocked answer. Short means an allowlist change works sooner.</small></fieldset>
 <fieldset><legend>Time &amp; scheduled reboot</legend>

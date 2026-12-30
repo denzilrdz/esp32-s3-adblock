@@ -173,6 +173,9 @@ bool rewriteTargetQuery(const Query& q, const RewriteAnswer& rw, Query& out) {
   size_t len;
   const uint8_t* wire = rw.hop(rw.hops - 1, len);
   out = q;
+  // The letter case of the client's name means nothing here and would garble replies
+  // built for this name (writeQuestionName).
+  memset(out.qnameCase, 0, sizeof(out.qnameCase));
   const NameParse np = parseUncompressedName(wire, len, 0, out.qnameWire, out.qname);
   if (!np.ok || np.end != len || np.wireLen <= 1) return false;  // never the root
   out.qnameWireLen = np.wireLen;

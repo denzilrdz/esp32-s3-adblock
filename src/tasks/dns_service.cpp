@@ -280,8 +280,10 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
     return dns::buildErrorReply(q, errorRcode, out, outCap);
   }
 
-  // Local names never leave the device.
-  switch (dns::classifyLocal(q.qname, q.qnameLen, cfg_.local)) {
+  // Local names never leave the device; a private-use name can have a rewrite.
+  const dns::QueryPlan plan =
+      dns::planQuery(policy_, q, client.addr.sin_addr.s_addr, cfg_.local, work.rewrite);
+  switch (plan.local) {
     case dns::LocalAnswer::kLocalhost: {
       static const uint8_t v4[4] = {127, 0, 0, 1};
       static const uint8_t v6[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
@@ -291,10 +293,13 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
     case dns::LocalAnswer::kNxDomain:
       stats_.local++;
       return dns::buildNegativeReply(q, dns::Rcode::kNxDomain, cfg_.localTtl, out, outCap);
+    case dns::LocalAnswer::kNoData:
+      stats_.local++;
+      return dns::buildNegativeReply(q, dns::Rcode::kNoError, cfg_.localTtl, out, outCap);
     case dns::LocalAnswer::kNone: break;
   }
 
-  const dns::PolicyAction action = policy_.decide(q, client.addr.sin_addr.s_addr, work.rewrite);
+  const dns::PolicyAction action = plan.action;
   if (action == dns::PolicyAction::kRewrite) return processRewrite(q, client, work, out, outCap, forwarded);
   if (action != dns::PolicyAction::kForward) {
     dns::BlockedReplyOptions opt;
@@ -342,6 +347,14 @@ size_t DnsService::processRewrite(const dns::Query& q, const ClientRef& client, 
     return dns::buildErrorReply(q, dns::Rcode::kServFail, out, outCap);
   }
   size_t n;
+  // A private-use target without a rewrite of its own doesn't leak either.
+  if (dns::classifyPrivateName(work.target.qname, work.target.qnameLen, cfg_.local) !=
+      dns::LocalAnswer::kNone) {
+    stats_.local++;
+    n = dns::buildNegativeReply(work.target, dns::Rcode::kNxDomain, cfg_.localTtl, work.scratch,
+                                work.scratchCap);
+    return dns::buildRewriteReply(q, rw, work.scratch, n, limit, out, outCap);
+  }
   cache::ResponseCache::KeyHash cacheKey;
   {
     platform::LockGuard g(cacheMutex_);

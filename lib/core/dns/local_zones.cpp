@@ -35,16 +35,29 @@ const char* const kPrivateZones[] = {
     "b.e.f.ip6.arpa",       "local",
 };
 
+// Reserved for private networks (ICANN .internal, RFC 8375 home.arpa) or never delegated
+// but widely used by routers (.lan): a public resolver can only learn from them.
+const char* const kPrivateNameZones[] = {"lan", "internal", "home.arpa"};
+
 }  // namespace
 
 LocalAnswer classifyLocal(const char* qname, size_t len, const LocalZoneOptions& opt) {
   if (inZone(qname, len, "localhost")) return LocalAnswer::kLocalhost;
+  // Discovery of Designated Resolvers: about this resolver, never forwarded (RFC 9462 §6.1).
+  if (inZone(qname, len, "resolver.arpa")) return LocalAnswer::kNoData;
   if (opt.firefoxCanary && equals(qname, len, "use-application-dns.net")) return LocalAnswer::kNxDomain;
   if (opt.icloudPrivateRelay &&
       (equals(qname, len, "mask.icloud.com") || equals(qname, len, "mask-h2.icloud.com")))
     return LocalAnswer::kNxDomain;
   if (opt.privateReverse)
     for (const char* zone : kPrivateZones)
+      if (inZone(qname, len, zone)) return LocalAnswer::kNxDomain;
+  return LocalAnswer::kNone;
+}
+
+LocalAnswer classifyPrivateName(const char* qname, size_t len, const LocalZoneOptions& opt) {
+  if (opt.privateReverse)
+    for (const char* zone : kPrivateNameZones)
       if (inZone(qname, len, zone)) return LocalAnswer::kNxDomain;
   return LocalAnswer::kNone;
 }

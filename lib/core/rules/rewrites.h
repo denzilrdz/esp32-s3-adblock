@@ -7,8 +7,10 @@
 //    any wildcard; among wildcards the longest (most specific) wins.
 //  - Per name: one IPv4 and/or one IPv6, or one alias (CNAME), never both (RFC 1034
 //    §3.6.2). Adding the same name and kind again replaces its answer and time.
-//  - Names answered locally anyway (localhost, private reverse zones, .local, the
-//    Firefox/iCloud canaries) can't be rewritten or be alias targets.
+//  - Names answered locally anyway (localhost, private reverse zones, .local,
+//    resolver.arpa, the Firefox/iCloud canaries) can't be rewritten or be alias targets.
+//    Private-use names (.lan, .internal, home.arpa) can: a rewrite wins over their
+//    local NXDOMAIN.
 //  - Times are monotonic milliseconds, so a wall-clock jump never ends a rewrite early.
 //    The file stores absolute Unix expiry times; entries loaded from it wait ("pending")
 //    until the clock is synced, then get their remaining time back or are dropped.
@@ -30,7 +32,7 @@ enum class RewriteStatus {
   kUpdated,  // same name and kind: answer/time replaced
   kRemoved,
   kBadDomain,
-  kLocalName,  // answered locally (localhost, .local, private reverse, canaries)
+  kLocalName,  // answered locally (localhost, .local, private reverse, resolver.arpa, canaries)
   kBadTarget,
   kSelfTarget,
   kLoop,  // the alias would loop or make a chain longer than dns::kMaxRewriteHops

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "dns/local_zones.h"
 #include "dns/message.h"
 #include "dns/name.h"
 #include "dns/rewrite_reply.h"
@@ -191,6 +192,13 @@ static void test_domain_validation() {
       {"use-application-dns.net", RewriteStatus::kLocalName, "", false},
       {"mask.icloud.com", RewriteStatus::kLocalName, "", false},
       {"*.in-addr.arpa", RewriteStatus::kAdded, "in-addr.arpa", true},
+      // Private-use names are answered locally only when they have no rewrite.
+      {"nas.lan", RewriteStatus::kAdded, "nas.lan", false},
+      {"*.home.arpa", RewriteStatus::kAdded, "home.arpa", true},
+      {"db.internal", RewriteStatus::kAdded, "db.internal", false},
+      {"resolver.arpa", RewriteStatus::kLocalName, "", false},
+      {"_dns.resolver.arpa", RewriteStatus::kLocalName, "", false},
+      {"*.resolver.arpa", RewriteStatus::kLocalName, "", false},
   };
   for (const Case& c : cases) {
     const RewriteStatus st = rules::parseRewriteDomain(c.in, d, len, wc);
@@ -284,6 +292,8 @@ static void test_target_validation() {
     expectStatus(RewriteStatus::kBadTarget, rules::parseRewriteTarget(bad, k, a, t, tl), bad);
   expectStatus(RewriteStatus::kLocalName, rules::parseRewriteTarget("localhost", k, a, t, tl), "localhost");
   expectStatus(RewriteStatus::kLocalName, rules::parseRewriteTarget("nas.local", k, a, t, tl), ".local");
+  expectStatus(RewriteStatus::kLocalName, rules::parseRewriteTarget("resolver.arpa", k, a, t, tl), "ddr");
+  expectStatus(RewriteStatus::kAdded, rules::parseRewriteTarget("nas.lan", k, a, t, tl), ".lan");
 }
 
 // ---------------------------------------------------------------------------
@@ -938,6 +948,40 @@ static void test_target_query_edge_cases() {
   TEST_ASSERT_FALSE(rw.addHop(w, 0));
 }
 
+// An alias to a private-use name without a rewrite of its own: the service builds the
+// target's NXDOMAIN itself (never forwarded) and wraps it like an upstream answer.
+static void test_alias_to_private_name_gets_cname_and_nxdomain() {
+  auto t = table();
+  t->add("files.example.com", "1.9.lan", 60, kNow);
+  const RewriteAnswer rw = resolved(*t, "files.example.com");
+  TEST_ASSERT_TRUE(rw.forwards());
+  testdns::QueryOpts o;
+  o.edns = true;
+  const dns::Query q = query("FILES.Example.COM", dns::kTypeA, o);
+  dns::Query tq;
+  TEST_ASSERT_TRUE(dns::rewriteTargetQuery(q, rw, tq));
+  TEST_ASSERT_EQUAL_STRING("1.9.lan", tq.qname);
+  TEST_ASSERT_EQUAL(static_cast<int>(dns::LocalAnswer::kNxDomain),
+                    static_cast<int>(dns::classifyPrivateName(tq.qname, tq.qnameLen, {})));
+  uint8_t neg[512];
+  const size_t n = dns::buildNegativeReply(tq, dns::Rcode::kNxDomain, 60, neg, sizeof(neg));
+  const Bytes target(neg, neg + n);
+  const Reply r = reply(q, rw, &target);
+  TEST_ASSERT_EQUAL(3, r.rcode());
+  TEST_ASSERT_EQUAL_STRING("FILES.Example.COM", r.qname.c_str());
+  TEST_ASSERT_EQUAL(1, r.an);
+  TEST_ASSERT_EQUAL(dns::kTypeCname, r.answers[0].type);
+  TEST_ASSERT_EQUAL_STRING("1.9.lan", r.answers[0].data.c_str());
+  TEST_ASSERT_EQUAL(1, r.ns);
+  TEST_ASSERT_EQUAL(dns::kTypeSoa, r.authority[0].type);
+  TEST_ASSERT_EQUAL_STRING("1.9.lan", r.authority[0].name.c_str());
+  TEST_ASSERT_EQUAL_UINT32(30, r.authority[0].ttl);
+  TEST_ASSERT_EQUAL(1, r.ar);  // our own OPT, once
+  // With a rewrite for the target, that one answers.
+  t->add("1.9.lan", "192.168.1.9", 60, kNow);
+  TEST_ASSERT_FALSE(resolved(*t, "files.example.com").forwards());
+}
+
 static void test_encode_and_read_name() {
   uint8_t w[dns::kMaxNameWire];
   TEST_ASSERT_EQUAL(1, dns::encodeName("", 0, w, sizeof(w)));
@@ -1018,6 +1062,7 @@ int main(int, char**) {
   RUN_TEST(test_forwarded_reply_rejects_bad_upstream_answers);
   RUN_TEST(test_other_rdata_types_copied_and_decompressed);
   RUN_TEST(test_target_query_edge_cases);
+  RUN_TEST(test_alias_to_private_name_gets_cname_and_nxdomain);
   RUN_TEST(test_encode_and_read_name);
   return UNITY_END();
 }

@@ -109,6 +109,62 @@ static void test_the_devices_own_lookups_skip_everything() {
   TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kBan), static_cast<int>(decide(ip(192, 168, 1, 127))));
 }
 
+// ---------------------------------------------------------------------------
+// planQuery(): local zones, then the policy, then private names nothing else claimed
+
+class FakePolicy final : public dns::IQueryPolicy {
+ public:
+  PolicyAction decide(const dns::Query& q, uint32_t client, dns::RewriteAnswer& rw) override {
+    return dns::decidePolicy(src, q, client, rw);
+  }
+};
+
+static void assertPlan(dns::LocalAnswer local, PolicyAction action, const char* name, uint32_t client,
+                       const dns::LocalZoneOptions& opt = {}) {
+  testdns::Bytes pkt = testdns::makeQuery(name, dns::kTypeA);
+  dns::Query q;
+  dns::parseQuery(pkt.data(), pkt.size(), q);
+  dns::RewriteAnswer rw;
+  FakePolicy policy;
+  const dns::QueryPlan p = dns::planQuery(policy, q, client, opt, rw);
+  TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(local), static_cast<int>(p.local), name);
+  TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(action), static_cast<int>(p.action), name);
+}
+
+static void test_private_names_are_answered_locally() {
+  for (const char* n : {"nas.lan", "NAS.Lan", "db.internal", "printer.home.arpa"})
+    assertPlan(dns::LocalAnswer::kNxDomain, PolicyAction::kForward, n, kLan);
+  assertPlan(dns::LocalAnswer::kNone, PolicyAction::kForward, "lan.example.com", kLan);
+  src.paused = true;  // pausing the blocker doesn't start leaking them
+  assertPlan(dns::LocalAnswer::kNxDomain, PolicyAction::kForward, "nas.lan", kLan);
+  dns::LocalZoneOptions off;
+  off.privateReverse = false;
+  assertPlan(dns::LocalAnswer::kNone, PolicyAction::kForward, "nas.lan", kLan, off);
+}
+
+static void test_rewrites_bans_and_lists_beat_private_names() {
+  src.isListed = true;
+  assertPlan(dns::LocalAnswer::kNone, PolicyAction::kBlock, "nas.lan", kLan);
+  src.hasRewrite = true;
+  assertPlan(dns::LocalAnswer::kNone, PolicyAction::kRewrite, "nas.lan", kLan);
+  src.isBanned = true;
+  assertPlan(dns::LocalAnswer::kNone, PolicyAction::kBan, "nas.lan", kLan);
+}
+
+static void test_always_local_names_skip_the_policy() {
+  src.isBanned = src.hasRewrite = src.isListed = true;
+  assertPlan(dns::LocalAnswer::kNoData, PolicyAction::kForward, "_dns.resolver.arpa", kLan);
+  assertPlan(dns::LocalAnswer::kLocalhost, PolicyAction::kForward, "localhost", kLan);
+  assertPlan(dns::LocalAnswer::kNxDomain, PolicyAction::kForward, "printer.local", kLan);
+  TEST_ASSERT_EQUAL(0, src.calls.size());
+}
+
+static void test_the_devices_own_private_lookups_do_not_leak_either() {
+  assertPlan(dns::LocalAnswer::kNxDomain, PolicyAction::kForward, "nas.lan", ip(127, 0, 0, 1));
+  for (const char* n : {"pool.ntp.org", "denzilrdz.github.io", "example.com"})  // what the firmware looks up
+    assertPlan(dns::LocalAnswer::kNone, PolicyAction::kForward, n, ip(127, 0, 0, 1));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_listed_name_is_blocked_and_counted);
@@ -117,5 +173,9 @@ int main(int, char**) {
   RUN_TEST(test_rewrite_beats_the_lists_and_applies_while_paused);
   RUN_TEST(test_pause_lets_listed_names_through);
   RUN_TEST(test_the_devices_own_lookups_skip_everything);
+  RUN_TEST(test_private_names_are_answered_locally);
+  RUN_TEST(test_rewrites_bans_and_lists_beat_private_names);
+  RUN_TEST(test_always_local_names_skip_the_policy);
+  RUN_TEST(test_the_devices_own_private_lookups_do_not_leak_either);
   return UNITY_END();
 }

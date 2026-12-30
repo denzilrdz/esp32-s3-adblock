@@ -92,7 +92,7 @@ const char* rewriteStatusMessage(RewriteStatus s) {
       return "invalid domain (use a name like nas.home or *.example.com for its subdomains)";
     case RewriteStatus::kLocalName:
       return "that name is always answered by the device itself (localhost, .local, private reverse "
-             "lookups, Firefox/iCloud canaries)";
+             "lookups, resolver.arpa, Firefox/iCloud canaries)";
     case RewriteStatus::kBadTarget: return "answer must be an IPv4 address, an IPv6 address or a domain name";
     case RewriteStatus::kSelfTarget: return "a domain can't be an alias of itself";
     case RewriteStatus::kLoop: return "that alias would loop or chain more than 8 names";

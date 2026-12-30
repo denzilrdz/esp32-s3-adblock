@@ -88,7 +88,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
   dns/        message.{h,cpp}     parse/validate queries, build replies, EDNS0,
                                   truncation, blocked/NODATA/SERVFAIL synthesis
               name.{h,cpp}        wire-name parsing/compare, bounds-checked
-              local_zones.{h,cpp} localhost, private reverse zones, canary domains
+              local_zones.{h,cpp} localhost, private zones, canary domains, resolver.arpa
               rewrite_reply.{h,cpp} replies for DNS rewrites (local A/AAAA, CNAME
                                   chain + decompressed upstream records)
               query_policy.h      IQueryPolicy: forward / block / ban
@@ -189,7 +189,8 @@ flowchart LR
 2. Each datagram is validated (§5.1). Invalid → FORMERR/NOTIMP/drop.
 3. The **policy** decides: banned client, DNS rewrite (§5.7), blocking paused,
    allowlist, custom blocklist, main blocklist. Local names (§5.5) are answered
-   just before it.
+   just before it, private-use names (`.lan`, …) just after it. The whole order is
+   `dns::planQuery()`.
 4. Blocked/local replies are built in place and sent immediately.
 5. Allowed names are looked up in the **response cache**. Hits are served
    immediately with the client's id, decremented TTLs and fresh EDNS.
@@ -355,8 +356,17 @@ DO bit echoed, and the extended RCODE recomputed. Upstream queries carry our own
 
 - `localhost.` and `*.localhost.` → `127.0.0.1` / `::1`.
 - Reverse lookups for RFC 1918/6303 private ranges (`10.in-addr.arpa`,
-  `168.192.in-addr.arpa`, ...) → NXDOMAIN locally. Optionally they can go to the
-  router instead, for local hostnames.
+  `168.192.in-addr.arpa`, ...) and `.local` (mDNS) → NXDOMAIN locally. With the
+  setting off (`priv_rev`, on by default) they are forwarded like any other name; there
+  is no way to send them to the router instead.
+- `lan`, `internal`, `home.arpa` (RFC 8375) and everything below them → NXDOMAIN
+  locally, under the same setting. Turn it off if a custom upstream knows these names.
+  Checked **after** the policy (`dns::classifyPrivateName()`), so a DNS rewrite for
+  `nas.lan` wins (§5.7); an alias pointing at such a name without a rewrite of its own
+  gets the CNAME with the local NXDOMAIN.
+- `resolver.arpa` and everything below it → NODATA, always (RFC 9462 §6.1: discovery of
+  the resolver's own encrypted endpoints, which this device doesn't have; forwarding it
+  would return the public resolver's).
 - `use-application-dns.net` → NXDOMAIN. This is Firefox's canary domain; it tells
   Firefox not to enable its built-in DoH, which would otherwise bypass the
   blocker. On by default.
@@ -387,12 +397,13 @@ Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (repli
   1034 §3.6.2). Re-adding the same name and kind replaces the answer and the time.
   At most 64 entries (`RewriteTable::kMax`).
 - **Order in the pipeline:** local zones (§5.5) → banned client → **rewrite** →
-  pause/blocklist. A rewrite therefore wins over the allow and block lists and works
+  pause/blocklist → private-use names (`.lan`, `.internal`, `home.arpa`, §5.5). A
+  rewrite therefore wins over the allow and block lists and the local NXDOMAIN, and works
   while blocking is paused, but never helps a banned client. The device's own lookups
   (127.0.0.1) are not rewritten, so a rewrite can't break NTP, the blocklist download
   or the update check. Names answered locally anyway (localhost, private reverse
-  zones, `.local`, the canaries, with every optional zone counted as on) are refused
-  as rewrite names and as alias targets.
+  zones, `.local`, `resolver.arpa`, the canaries, with every optional zone counted as on) are
+  refused as rewrite names and as alias targets.
 - **Replies** (all: RA = 1, AA = 0, **AD = 0**, ID/RD/CD copied, question echoed, our
   own OPT when the query had one, TC = 1 when it doesn't fit):
 
@@ -403,6 +414,7 @@ Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (repli
   | alias → CNAME query                | the CNAME chain only                                                                                     |
   | alias → target has a rewrite       | the CNAME chain, then the target's address (or NODATA + SOA), all local                                  |
   | alias → target without a rewrite   | the CNAME chain, then the answer and authority records of the target's own lookup (cache, else upstream) |
+  | alias → private-use name (§5.5)    | without a rewrite for it: the CNAME chain, then the local NXDOMAIN + SOA                                 |
   | loop, or a chain > 8 names / 512 B | SERVFAIL (add-time checks refuse these; this only guards entries that changed underneath)                |
 
 - **Alias resolution:** the client's query is re-issued for the last name in the chain

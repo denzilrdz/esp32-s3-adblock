@@ -4,6 +4,7 @@
 
 #include <cstdint>
 
+#include "dns/local_zones.h"
 #include "dns/message.h"
 #include "dns/rewrite_reply.h"
 
@@ -56,6 +57,28 @@ inline PolicyAction decidePolicy(IPolicySources& src, const Query& q, uint32_t c
   const bool blocked = src.blockingOn() && src.listed(q);
   src.record(clientIpv4, blocked);
   return blocked ? PolicyAction::kBlock : PolicyAction::kForward;
+}
+
+// What to do with a valid query, before the cache and the upstreams.
+struct QueryPlan {
+  LocalAnswer local = LocalAnswer::kNone;        // not kNone: answer this, ignore `action`
+  PolicyAction action = PolicyAction::kForward;  // otherwise
+};
+
+// The whole decision order (ARCHITECTURE.md §5.5/§5.7):
+//  1. names the device always answers itself (classifyLocal);
+//  2. the policy: ban, rewrite, pause, lists (decidePolicy);
+//  3. what the policy would forward, but is a private-use name: answered locally. After
+//     the policy, so a rewrite for nas.lan wins and a banned client stays banned.
+// `rewrite` is filled when the action is kRewrite.
+inline QueryPlan planQuery(IQueryPolicy& policy, const Query& q, uint32_t clientIpv4,
+                           const LocalZoneOptions& opt, RewriteAnswer& rewrite) {
+  QueryPlan plan;
+  plan.local = classifyLocal(q.qname, q.qnameLen, opt);
+  if (plan.local != LocalAnswer::kNone) return plan;
+  plan.action = policy.decide(q, clientIpv4, rewrite);
+  if (plan.action == PolicyAction::kForward) plan.local = classifyPrivateName(q.qname, q.qnameLen, opt);
+  return plan;
 }
 
 }  // namespace dns

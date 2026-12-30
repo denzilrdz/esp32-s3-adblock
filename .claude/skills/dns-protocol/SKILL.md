@@ -8,7 +8,8 @@ description: Rules and checklist for DNS packet handling. Use before changing an
 Code: `lib/core/dns/message.{h,cpp}` (parse/build), `name.{h,cpp}`,
 `local_zones.{h,cpp}`, `rewrite_reply.{h,cpp}`, `query_policy.h`; the pipeline that applies them is
 `DnsService::processQuery()` in `src/tasks/dns_service.cpp`; the policy order is
-`dns::decidePolicy()` in `query_policy.h` (adapter: `src/app/app_policy.h`). Tests:
+`dns::decidePolicy()` and the whole decision order `dns::planQuery()`, both in
+`query_policy.h` (adapter: `src/app/app_policy.h`). Tests:
 `test/test_dns`, `test/test_local_zones`, `test/test_rules` (rewrites), `test/test_policy`.
 Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
 
@@ -41,7 +42,11 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
   info-code 15 "Blocked" (17 "Filtered" for a banned client).
 - **Local:** `localhost`/`*.localhost` → 127.0.0.1 / ::1; RFC 6303 private reverse
   zones → NXDOMAIN; `use-application-dns.net` → NXDOMAIN; iCloud Private Relay
-  canaries → NXDOMAIN only if enabled.
+  canaries → NXDOMAIN only if enabled; `resolver.arpa` and below → NODATA for every
+  type, no setting (RFC 9462 §6.1).
+- **Private-use names** (`lan`, `internal`, `home.arpa` and below, with `priv_rev`) →
+  NXDOMAIN, but only **after** the policy: a rewrite for `nas.lan` must win. New zones a
+  user may want to rewrite go in `classifyPrivateName()`, not `classifyLocal()`.
 - **Upstream timeout / all upstreams down** → SERVFAIL (never silence).
 - **DNS rewrites** (`dns/rewrite_reply`, ARCHITECTURE.md §5.7): address rewrites
   answer A/AAAA, other types NODATA + SOA; aliases answer a CNAME chain plus the
@@ -109,4 +114,4 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
 
 1035 (core), 2181 §9 (TC), 2308 (negative caching), 6303 (local zones),
 6840 §5.7–5.8 (AD), 6891 (EDNS0), 7766 (TCP), 7830/8467 (padding), 8020 (NXDOMAIN
-cut), 8482 (ANY), 8914 (EDE), 9460 (SVCB/HTTPS).
+cut), 8375 (home.arpa), 8482 (ANY), 8914 (EDE), 9460 (SVCB/HTTPS), 9462 (resolver.arpa).

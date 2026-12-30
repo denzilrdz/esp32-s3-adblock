@@ -40,7 +40,7 @@ test/
                                  replaced, wrap-safe), per-client in-flight limiter
   test_soak/test_main.cpp        DNS pipeline soak under ASan (-DSOAK_SCALE=10 for long)
   test_netsim/test_main.cpp      90 days of bad internet: scheduler + updater + watchdog
-  test_local_zones/test_main.cpp localhost, canary domains, private reverse zones
+  test_local_zones/test_main.cpp localhost, canaries, private zones, resolver.arpa
   test_util/test_main.cpp        CRC-32, civil time, SHA-256/HMAC/PBKDF2 vectors, paced
                                  send (pieces and partial sends under one deadline),
                                  private-IPv4 ranges, certificate validity dates

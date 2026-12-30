@@ -6,7 +6,7 @@
 //                              connections (RFC 7766; clients retry here after TC=1).
 //  dns_up   (core 1, prio 8):  owns the Forwarder and its DoT/DoH/UDP transports.
 //
-// dns_io and dns_tcp share one query pipeline (validate, local zones, policy, cache).
+// dns_io and dns_tcp share one query pipeline (validate, local zones, policy, private names, cache).
 // Misses go to dns_up through a fixed slot pool + queue; dns_up writes the reply into
 // the slot and hands it back to the task that owns the client's socket, waking it
 // through a loopback "self-pipe" socket. Each socket is used by exactly one task (our

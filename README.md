@@ -308,18 +308,19 @@ what the page has seen since it opened (light and dark themes).
   <img src="docs/img/settings-light.png" alt="The Settings tab: upstream DNS, privacy options, a blocked-answer TTL dropdown, and a time zone dropdown with a weekly reboot on Sunday at 04:00" width="100%" />
 </picture>
 
-| Setting                                                                           | Default                                                    |
-| --------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Primary / secondary upstream                                                      | Cloudflare / Quad9 (or a custom DoT server: IP + TLS name) |
-| DoH fallback / plain-DNS fallback                                                 | on / on                                                    |
-| Query padding, DNSSEC AD pass-through                                             | on                                                         |
-| Blocked answer TTL                                                                | 10 s                                                       |
-| Firefox DoH canary / iCloud Private Relay opt-out / local private reverse lookups | on / off / on                                              |
-| Blocklist URL and daily update time                                               | this repo's daily list, 02:00                              |
-| Time zone                                                                         | UTC (50 zones in a dropdown, or any POSIX TZ string)       |
-| Scheduled reboot                                                                  | never (or every day / every week at a set time)            |
-| Custom block / allow rules, banned clients, pause                                 |                                                            |
-| DNS rewrites (up to 64, each 15 min to 24 h)                                      | none                                                       |
+| Setting                                                                         | Default                                                    |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Primary / secondary upstream                                                    | Cloudflare / Quad9 (or a custom DoT server: IP + TLS name) |
+| DoH fallback / plain-DNS fallback                                               | on / on                                                    |
+| Query padding, DNSSEC AD pass-through                                           | on                                                         |
+| Blocked answer TTL                                                              | 10 s                                                       |
+| Firefox DoH canary / iCloud Private Relay opt-out                               | on / off                                                   |
+| Private names (`.lan`, `.internal`, `home.arpa`) and reverse lookups stay local | on (turn it off if your own upstream DNS knows them)       |
+| Blocklist URL and daily update time                                             | this repo's daily list, 02:00                              |
+| Time zone                                                                       | UTC (50 zones in a dropdown, or any POSIX TZ string)       |
+| Scheduled reboot                                                                | never (or every day / every week at a set time)            |
+| Custom block / allow rules, banned clients, pause                               |                                                            |
+| DNS rewrites (up to 64, each 15 min to 24 h)                                    | none                                                       |
 
 `src/secrets.h` only holds first-boot defaults (Wi-Fi, initial dashboard password, the
 network OTA password). It is gitignored.
@@ -384,8 +385,9 @@ duration from 15 minutes to 24 hours:
   an alias, not both, and an alias chain (followed through your other rewrites) may be
   at most 8 names long; loops are refused when you add them.
 - Adding the same name and kind again replaces its answer and restarts its time.
-- Names the device answers itself (`localhost`, `.local`, private reverse lookups, the
-  Firefox/iCloud canaries) can't be rewritten.
+- Names the device answers itself (`localhost`, `.local`, private reverse lookups,
+  `resolver.arpa`, the Firefox/iCloud canaries) can't be rewritten. `nas.lan` and
+  `*.home.arpa` can: a rewrite wins over the local "no such name".
 - Rewrites are kept in flash with their end time. After a reboot they come back once
   the clock is synced (NTP), minus the time the board was off.
 - Scripts: `curl -u admin:<password> -H 'X-Requested-With: adblock' -d d=nas.home -d t=192.168.1.20 -d m=60 http://s3adblock.local/api/rewrites/add`
