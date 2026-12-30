@@ -151,18 +151,23 @@ Status ProfileStore::commit(const ProfileTablePtr& next, util::SaveMode mode) {
 }
 
 template <typename Fn>
-Status ProfileStore::edit(Fn change) {
+Status ProfileStore::edit(uint8_t id, const char* was, Fn change) {
   if (!table_) return Status::kNoMemory;
   if (!loaded()) return Status::kNotLoaded;
+  if (id != kEveryoneId && was) {
+    const int at = table_->indexOf(id);
+    if (at < 0) return Status::kNotFound;
+    if (strcmp(table_->at(static_cast<size_t>(at)).name, was) != 0) return Status::kNotTheSame;
+  }
   const ProfileTablePtr next = makeProfileTable(memory_, table_.get());
   if (!next) return Status::kNoMemory;
   const Status st = change(*next);
   return st == Status::kOk ? commit(next, util::SaveMode::kEdit) : st;
 }
 
-Status ProfileStore::put(const Profile& p, uint8_t& id, const clients::DeviceKey* devices,
-                         size_t deviceCount) {
-  return edit([&](ProfileTable& t) {
+Status ProfileStore::put(const Profile& p, uint8_t& id, const clients::DeviceKey* devices, size_t deviceCount,
+                         const char* was) {
+  return edit(p.id, was, [&](ProfileTable& t) {
     const int before = p.id ? t.indexOf(p.id) : -1;
     const int64_t paused = before < 0 ? 0 : t.at(static_cast<size_t>(before)).pausedUntil;
     const Status st = t.put(p, id);
@@ -172,18 +177,18 @@ Status ProfileStore::put(const Profile& p, uint8_t& id, const clients::DeviceKey
   });
 }
 
-Status ProfileStore::remove(uint8_t id, size_t& devices) {
+Status ProfileStore::remove(uint8_t id, size_t& devices, const char* was) {
   size_t n = 0;
-  const Status st = edit([&](ProfileTable& t) { return t.remove(id, n); });
+  const Status st = edit(id, was, [&](ProfileTable& t) { return t.remove(id, n); });
   devices = st == Status::kOk ? n : 0;
   return st;
 }
 
-Status ProfileStore::assign(uint8_t profile, const clients::DeviceKey& k) {
-  return edit([&](ProfileTable& t) { return t.assign(profile, k); });
+Status ProfileStore::assign(uint8_t profile, const clients::DeviceKey& k, const char* was) {
+  return edit(profile, was, [&](ProfileTable& t) { return t.assign(profile, k); });
 }
 
-Status ProfileStore::pause(uint8_t id, uint32_t minutes) {
+Status ProfileStore::pause(uint8_t id, uint32_t minutes, const char* was) {
   if (minutes > kMaxPauseMinutes && minutes != kUntilResumed) return Status::kBadPause;
   int64_t until = 0;
   if (minutes == kUntilResumed) {
@@ -192,7 +197,7 @@ Status ProfileStore::pause(uint8_t id, uint32_t minutes) {
     if (!clock_.wallClockSynced()) return Status::kNoClock;
     until = clock_.unixTime() + int64_t{minutes} * 60;
   }
-  return edit([&](ProfileTable& t) {
+  return edit(id, was, [&](ProfileTable& t) {
     const int at = t.indexOf(id);
     if (at < 0) return Status::kNotFound;
     t.setPause(static_cast<size_t>(at), until);

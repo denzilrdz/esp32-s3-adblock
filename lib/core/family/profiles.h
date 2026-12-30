@@ -41,6 +41,7 @@ enum class Status : uint8_t {
   kNameTaken,
   kTooManyProfiles,
   kNotFound,
+  kNotTheSame,  // another name than the caller expects: an id is used again after a removal
   kBadRule,
   kRuleInBothLists,
   kTooManyRules,

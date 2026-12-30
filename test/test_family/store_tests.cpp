@@ -311,6 +311,30 @@ void test_an_edit_that_cannot_be_saved_changes_nothing() {
   TEST_ASSERT_NOT_EQUAL(gen, b.store->generation());
 }
 
+// Another page has removed "Kids" and made "Guests", which got its id.
+void test_an_old_page_does_not_change_another_profile() {
+  Board b;
+  size_t n;
+  const uint8_t kidsId = b.add(kids());
+  ASSERT_SAME(Status::kOk, b.store->remove(kidsId, n, "Kids"));
+  ASSERT_SAME(Status::kNotFound, b.store->pause(kidsId, 5, "Kids"));
+  const uint8_t id = b.add(profile("Guests"));
+  TEST_ASSERT_EQUAL(kidsId, id);
+  const std::string before = b.file();
+  Profile p = profile("Children");
+  p.id = id;
+  uint8_t out;
+  ASSERT_SAME(Status::kNotTheSame, b.store->remove(id, n, "Kids"));
+  ASSERT_SAME(Status::kNotTheSame, b.store->pause(id, 5, "Kids"));
+  ASSERT_SAME(Status::kNotTheSame, b.store->put(p, out, nullptr, 0, "Kids"));
+  ASSERT_SAME(Status::kNotTheSame, b.store->assign(id, key("10.0.0.1"), "Kids"));
+  TEST_ASSERT_TRUE(before == b.file());
+  ASSERT_SAME(Status::kOk, b.store->assign(0, key("10.0.0.1"), "Everyone"));
+  ASSERT_SAME(Status::kOk, b.store->put(p, out, nullptr, 0, "Guests"));
+  ASSERT_SAME(Status::kOk, b.store->pause(id, 5, "Children"));
+  ASSERT_SAME(Status::kOk, b.store->remove(id, n));
+}
+
 void test_a_damaged_file() {
   Board b;
   const uint8_t id = b.add(kids());
@@ -488,6 +512,7 @@ void runStoreTests() {
   RUN_TEST(test_a_pause_from_a_wrong_clock);
   RUN_TEST(test_a_tick_and_an_edit);
   RUN_TEST(test_an_edit_that_cannot_be_saved_changes_nothing);
+  RUN_TEST(test_an_old_page_does_not_change_another_profile);
   RUN_TEST(test_a_damaged_file);
   RUN_TEST(test_a_file_with_other_content);
   RUN_TEST(test_an_import_replaces_a_file_that_cannot_be_read);

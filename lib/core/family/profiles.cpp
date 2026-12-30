@@ -72,6 +72,7 @@ const char* statusMessage(Status s) {
     case Status::kNameTaken: return "there is already a profile with this name";
     case Status::kTooManyProfiles: return "there are already 8 profiles";
     case Status::kNotFound: return "this profile no longer exists";
+    case Status::kNotTheSame: return "this profile was changed or replaced meanwhile: reload the page";
     case Status::kBadRule: return "not a valid domain";
     case Status::kRuleInBothLists: return "the same domain can't be allowed and blocked";
     case Status::kTooManyRules: return "too many rules in this profile (at most 64, and 3 KB of text)";
