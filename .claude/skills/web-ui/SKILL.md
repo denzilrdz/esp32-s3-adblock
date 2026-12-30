@@ -38,7 +38,7 @@ dialogs), `entry.js` (login, restart, update, first steps), `check.js` ("Is it w
 | Address           | Content                | Cache                  | Budget (gzip) |
 | ----------------- | ---------------------- | ---------------------- | ------------- |
 | `/`               | HTML, CSS, two scripts | fetched on every visit | 12 KB         |
-| `/a-<hash>.js`    | the script             | a year, name = content | 56 KB         |
+| `/a-<hash>.js`    | the script             | a year, name = content | 60 KB         |
 | `/f-<hash>.woff2` | Outfit, Latin, 300–500 | a year, name = content | about 13 KB   |
 
 Colours use `light-dark()`. `web_page.py` adds an `@supports not` block with the same colours for
