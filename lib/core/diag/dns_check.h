@@ -1,6 +1,7 @@
 #pragma once
 // "Is it working?" (ARCHITECTURE.md §5.9): the dashboard lets the browser look up a few
-// one-time names, and this notes which of them reach the blocker, and from which address.
+// one-time names, and this notes which of them reach the blocker, and from which address. Only
+// lookups for an IPv4 address (type A) count; the others are answered.
 //
 // The names are below check.<host of the update site>. They must exist publicly, so that a
 // lookup that goes around the blocker behaves like the one of a real ad name. With a reserved

@@ -81,6 +81,9 @@ bool DnsCheck::note(const dns::Query& q, uint32_t client, bool tcp) {
   Check* c = find(q.qname, clock_.monotonicMs());
   if (!c) return false;
   if (isLoopback(client)) return true;  // the board itself
+  // A browser with an IPv4 address (it opened this dashboard) always asks for A, but may send
+  // AAAA and HTTPS to another server. One lookup per name, or two servers look like one.
+  if (q.qtype != dns::kTypeA) return true;
   if (client != c->client && !(c->seen[n] & kOther)) c->via[n] = client;
   c->seen[n] = static_cast<uint8_t>(c->seen[n] | (client == c->client ? kSame : kOther) | (tcp ? kTcp : 0));
   return true;
@@ -105,13 +108,8 @@ bool DnsCheck::start(uint32_t client, Id& id) {
   Guard g(lock_);
   fresh.startedMs = clock_.monotonicMs();
   Check* slot = &checks_[0];
-  for (Check& c : checks_) {
-    if (!c.id[0]) {
-      slot = &c;
-      break;
-    }
-    if (c.startedMs < slot->startedMs) slot = &c;  // the oldest: one that is over, if there is any
-  }
+  for (Check& c : checks_)
+    if (c.startedMs < slot->startedMs) slot = &c;  // the oldest; 0 = never used
   *slot = fresh;
   return true;
 }

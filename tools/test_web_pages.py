@@ -1435,6 +1435,11 @@ class DnsCheckTest(unittest.TestCase):
         for later in ("stats_.", "logged(", "dns::planQuery(", "cache_->", "forward("):
             self.assertGreater(body.index(later), answer, later)
         self.assertEqual(self.service.count("cfg_.check->answer("), 1)
+        self.assertIn(
+            "return cfg_.check->answer(q, client.addr.sin_addr.s_addr, "
+            "client.origin == Origin::kTcp, out, outCap);",
+            body,
+        )
 
     def test_a_check_is_not_in_the_answer_times(self):
         body = self.body(self.service, "size_t DnsService::processQuery(")
@@ -1465,6 +1470,15 @@ class DnsCheckTest(unittest.TestCase):
                 body.splitlines()[1].strip(), f"if (!guard(Access::{access})) return;"
             )
             self.assertIn('sendHeader("Cache-Control", "no-store")', body)
+        # The address as it came (network byte order), and pause and ban not mixed up.
+        for call in (
+            "ctx_.check->start(static_cast<uint32_t>(s.client().remoteIP()), id)",
+            "const uint32_t client = static_cast<uint32_t>(s.client().remoteIP());",
+            "ctx_.check->result(id.c_str(), id.length(), client, r)",
+            "diag::writeCheckJson(id.c_str(), r, ctx_.clients->blockingOn(), "
+            "ctx_.clients->isBanned(client), body, sizeof(body));",
+        ):
+            self.assertIn(call, re.sub(r"\s+", " ", web))
         self.assertNotIn("log->", web)
 
     def test_the_zone_comes_from_the_update_address(self):

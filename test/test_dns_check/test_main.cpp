@@ -163,18 +163,37 @@ static void test_ids() {
     ids.insert(id);
   }
   TEST_ASSERT_EQUAL(200, ids.size());
+  std::set<char> used;
+  for (const std::string& id : ids) used.insert(id.begin(), id.end());
+  TEST_ASSERT_EQUAL(36, used.size());  // fewer would make them easier to guess
 }
 
 static void test_a_name_is_seen_from_the_same_address() {
   Board b;
   const std::string id = b.start(kPhone);
   b.ask(name(id, 1), kPhone);
-  b.ask(name(id, 6), kPhone, dns::kTypeAaaa);
+  b.ask(name(id, 6), kPhone);
   const auto r = b.result(id, kPhone);
   TEST_ASSERT_TRUE(r.names[0].same && r.names[5].same);
   TEST_ASSERT_EQUAL(2, count(r, kSame));
   TEST_ASSERT_EQUAL(0, count(r, kOther));
   TEST_ASSERT_EQUAL(0, count(r, kTcp));
+}
+
+static void test_only_the_lookup_for_an_ipv4_address_counts() {
+  // A browser asks for A, AAAA and often HTTPS. If any of them counted, a device that takes two
+  // DNS servers in turn would often get six of six although a part goes elsewhere.
+  Board b;
+  const std::string id = b.start(kPhone);
+  for (uint16_t type : {dns::kTypeAaaa, dns::kTypeHttps, dns::kTypeAny}) {
+    TEST_ASSERT_EQUAL(0, rcode(b.ask(name(id, 1), kPhone, type, true)));  // answered all the same
+    b.ask(name(id, 1), kRouter, type);
+  }
+  auto r = b.result(id, kPhone);
+  TEST_ASSERT_FALSE(r.names[0].same || r.names[0].other || r.names[0].tcp);
+  b.ask(name(id, 1), kPhone);
+  r = b.result(id, kPhone);
+  TEST_ASSERT_TRUE(r.names[0].same && !r.names[0].other && !r.names[0].tcp);
 }
 
 static void test_other_addresses() {
@@ -262,6 +281,18 @@ static void test_reply_is_the_one_of_a_blocked_name() {
   }
 }
 
+static void test_reply_to_all_other_names() {
+  Board b;
+  const std::string n = "old." + kZone;
+  const Bytes reply = b.ask(n, kPhone), pkt = testdns::makeQuery(n, dns::kTypeA, {});
+  dns::Query q;
+  dns::parseQuery(pkt.data(), pkt.size(), q);
+  uint8_t want[512];
+  const size_t len = dns::buildNegativeReply(q, dns::Rcode::kNxDomain, DnsCheck::kTtl, want, sizeof(want));
+  TEST_ASSERT_EQUAL(len, reply.size());
+  TEST_ASSERT_EQUAL_MEMORY(want, reply.data(), len);
+}
+
 // ---- time and room
 
 static void test_a_check_ends_after_a_minute() {
@@ -340,11 +371,13 @@ static void test_size_and_locking() {
   TEST_ASSERT_TRUE(sizeof(DnsCheck) < 512);
   // Ordinary names never touch the lock, nor do names that can't be a check's.
   Board b;
-  b.start(kPhone);
+  const std::string id = b.start(kPhone);
   const size_t before = b.lock.taken;
   TEST_ASSERT_EQUAL(0, b.ask("www.example.com", kPhone).size());
   b.ask("www." + kZone, kPhone);
   TEST_ASSERT_EQUAL(before, b.lock.taken);
+  b.ask(name(id, 1), kPhone);
+  TEST_ASSERT_EQUAL(before + 1, b.lock.taken);
 }
 
 static void test_several_tasks() {
@@ -445,7 +478,7 @@ DnsCheck::Result simulate(const Device& d, uint32_t seed) {
   const std::string id = b.start(kPhone);
   for (int n = 1; n <= 6; n++) {
     if (d.secureDns && (d.publicZone || !d.asksAgain)) continue;
-    for (uint16_t type : {dns::kTypeA, dns::kTypeAaaa}) {
+    for (uint16_t type : {dns::kTypeA, dns::kTypeAaaa, dns::kTypeHttps}) {
       int server = static_cast<int>(rng() % static_cast<uint32_t>(d.servers));
       for (int attempt = 0; attempt < 4; attempt++, server = (server + 1) % d.servers) {
         if (server == 1) break;                          // the other server has an answer
@@ -461,7 +494,7 @@ DnsCheck::Result simulate(const Device& d, uint32_t seed) {
 }  // namespace
 
 static void test_simulated_devices() {
-  int some = 0;
+  int some = 0, all = 0;
   for (uint32_t seed = 1; seed <= 200; seed++) {
     Device plain;
     TEST_ASSERT_EQUAL(6, count(simulate(plain, seed), kSame));
@@ -476,6 +509,7 @@ static void test_simulated_devices() {
     two.servers = 2;
     const int seen = count(simulate(two, seed), kSame);
     some += seen > 0 && seen < 6;
+    all += seen == 6;
     Device secure;
     secure.secureDns = secure.asksAgain = true;
     TEST_ASSERT_EQUAL(0, count(simulate(secure, seed), kSame));
@@ -483,10 +517,9 @@ static void test_simulated_devices() {
     secure.publicZone = false;
     TEST_ASSERT_EQUAL(6, count(simulate(secure, seed), kSame));
   }
-  // Two servers in turn: a mixed answer is the rule, though not certain. (A name counts if
-  // its A or its AAAA lookup arrived.)
-  printf("two servers: mixed answer in %d of 200 checks\n", some);
-  TEST_ASSERT_TRUE(some > 130);
+  // Two servers in turn: 6 of 6 by chance in 1 of 64 checks.
+  printf("two servers: mixed answer in %d of 200 checks, 6 of 6 in %d\n", some, all);
+  TEST_ASSERT_TRUE(some > 180 && all < 10);
 }
 
 // What every other query pays for this. Printed, not judged: it depends on the machine.
@@ -512,12 +545,14 @@ int main(int, char**) {
   RUN_TEST(test_the_update_site_itself_is_an_ordinary_name);
   RUN_TEST(test_ids);
   RUN_TEST(test_a_name_is_seen_from_the_same_address);
+  RUN_TEST(test_only_the_lookup_for_an_ipv4_address_counts);
   RUN_TEST(test_other_addresses);
   RUN_TEST(test_upper_case_is_the_same_name_and_is_echoed);
   RUN_TEST(test_wrong_names_count_for_nobody);
   RUN_TEST(test_the_boards_own_lookups_do_not_count);
   RUN_TEST(test_tcp_is_noted);
   RUN_TEST(test_reply_is_the_one_of_a_blocked_name);
+  RUN_TEST(test_reply_to_all_other_names);
   RUN_TEST(test_a_check_ends_after_a_minute);
   RUN_TEST(test_a_new_check_replaces_the_oldest);
   RUN_TEST(test_two_devices_at_once);

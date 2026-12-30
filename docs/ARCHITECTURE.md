@@ -760,12 +760,21 @@ that the DNS service wouldn't answer.
 ### 5.9 "Is it working?" (`POST /api/check/start`, `GET /api/check`)
 
 Tells a browser whether its own lookups reach the blocker. The page starts a check, asks for six
-one-time names `<id>-1.<zone>` to `<id>-6.<zone>` (the answer to the fetch doesn't matter, only
-the lookup does) and then reads which of them arrived, and from which address.
+one-time names `<id>-1.<zone>` to `<id>-6.<zone>` and then reads which of them arrived, and from
+which address.
 
 - **"Seen" means "this lookup reached the blocker"**, nothing more. Secure DNS may have failed
   for a moment and the browser fallen back; a second DNS server may be set but not in use now.
   "Not seen" doesn't say why.
+- **Only type A counts.** A browser that has an IPv4 address (it opened the dashboard with it) always
+  asks for A, and mostly for AAAA and HTTPS too. With two DNS servers in turn, "any lookup of the name
+  arrived" gives a false 6 of 6 in 18 % of the checks, and in 45 % with HTTPS; A alone in 1.6 %. The other types get the same reply as ever.
+- **A fetch that succeeds proves another DNS server.** The blocker never gives a real address, so an
+  answer means the browser got one elsewhere, even if all six lookups arrived too (systems that ask
+  two servers at once and take the first answer). The page counts these; the board can't see them. In
+  Chrome 159, 42 of 42 fetches that got GitHub's address succeeded (an opaque 404, after 0.34 to 0.53 s).
+  A fetch that fails proves nothing. Exception: some browsers on macOS and Linux connect to 0.0.0.0,
+  so with a web server of its own on port 80 a computer looks as if it had a second DNS server.
 - **The zone is `check.<host of UPDATE_BASE_URL>`**, so a fork uses its own. Only names below it
   are special; the host itself (updates, blocklists) resolves as ever. An IP address as the
   host (local test builds) means no check: 503.
@@ -783,7 +792,7 @@ the lookup does) and then reads which of them arrived, and from which address.
   blocking is paused and for a banned device (the answer says both), and it is in no
   statistics, chart, client entry or log. Never cached or forwarded.
 - **Reply:** a name of a current check gets a blocked name's (0.0.0.0, ::, NODATA for HTTPS; TTL
-  10 s, no EDE), so nothing connects. A router with rebind protection may drop it; the lookup
+  10 s, no EDE), and normally nothing listens there. A router with rebind protection may drop it; the lookup
   has arrived by then. NXDOMAIN would make some systems try the name with a search suffix.
   Everything else in the zone gets NXDOMAIN.
 - **Bounds:** 4 checks of 60 s in internal RAM (`sizeof(diag::DnsCheck)` < 512 bytes, tested), one
