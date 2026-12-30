@@ -44,7 +44,7 @@ tools/make_factory.sh                    # merged image flashable at 0x0 (after 
 python3 tools/build_blocklist.py out.bin # build a format-v2 blocklist (stdlib only)
 python3 tools/site_lists.py out/ --rebuild   # the three published lists + lists.json (downloads the sources)
 python3 tools/make_update_json.py fw.bin vX.Y.Z update.json   # dashboard update manifest
-python3 tools/build_demo.py out/demo 0.5.0   # Pages dashboard demo (page.h + installer/demo/api.js)
+python3 tools/build_demo.py out/demo 0.5.0   # Pages dashboard demo (src/web/page/ + installer/demo/api.js)
 gh workflow run pages.yml                # redeploy the Pages site (installer/ on main + latest release)
 python3 -m unittest discover -s tools -p 'test_*.py'   # tool + web page tests
 ```
@@ -61,7 +61,8 @@ lib/core/      portable C++17 logic, NO Arduino/IDF headers (tested natively)
 src/           ESP32-only: main.cpp (composition root), platform/ (HAL impls: TLS,
                transports, LittleFS, NVS, HTTP), tasks/ (DNS service tasks),
                app/ (blocklist manager, clients, DNS rewrites, chart history, DNS policy),
-               web/ (dashboard REST API, page.h (served gzipped), Wi-Fi setup portal; skill web-ui)
+               web/ (dashboard REST API, page/ (dashboard sources, embedded gzipped by
+               tools/embed_page.py), Wi-Fi setup portal; skill web-ui)
 test/          Unity tests: test/test_<area>/test_main.cpp, fakes in test/fakes/
 fuzz/          libFuzzer targets for lib/core parsers (fuzz.yml; seeds from make_seeds.py)
 tools/         blocklist, site and factory image builders, checks, board tests, test_*.py
@@ -234,7 +235,7 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **No namespace `setup`:** Arduino.h declares `void setup()`, so code that includes it can't use
   one (the setup pages are `portal::`).
 - **Restarts:** call `platform::restart("why")` (`src/platform/restart_info.h`), never
-  `ESP.restart()`: the reason is kept in RTC memory and shown under _Device → Health_.
+  `ESP.restart()`: the reason is kept in RTC memory and shown under _Settings → Technical details_.
   Planned ones go through `saveAndRestart()` (dashboard.cpp, main.cpp), which first saves the
   hourly totals (ARCHITECTURE.md §4.5).
 - **OTA rollback** (`diag::otaVerdict()`): only missing Wi-Fi/DNS may roll a pending

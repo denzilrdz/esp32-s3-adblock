@@ -175,9 +175,9 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               dashboard_why.cpp   GET /api/why
               dashboard_check.cpp POST /api/check/start, GET /api/check
               dashboard_history.cpp  GET /api/history
-              page.h              dashboard page (design rules: skill web-ui); the build
-                                  gzips it (tools/embed_page.py) and GET / always sends
-                                  Content-Encoding: gzip
+              page/               dashboard page, its script and font (design rules: skill
+                                  web-ui); the build joins and gzips them
+                                  (tools/embed_page.py), see §9 "Dashboard page"
               portal.*            Wi-Fi join at boot, setup access point, routes of the pages
                                   in lib/core/portal, "Search again"
 
@@ -365,7 +365,7 @@ rollback guard (§9) decides then. The restart skips ESP-IDF's shutdown handlers
 
 **Software watchdog** (`diag::LivenessMonitor`, wired in `src/main.cpp`): everything
 the hardware watchdog can't see has a backstop, so a real hang always ends in a
-restart whose reason names it (_Device → Health_):
+restart whose reason names it (_Settings → Technical details_):
 
 | Activity             | Beats                             | Limit  | Why the hardware watchdog misses it           |
 | -------------------- | --------------------------------- | ------ | --------------------------------------------- |
@@ -645,7 +645,7 @@ DO bit echoed, and the extended RCODE recomputed. Upstream queries carry our own
 
 ### 5.7 DNS rewrites (local records)
 
-The dashboard's _Rewrites_ tab answers a name with a fixed address or aliases it to
+The dashboard's _Blocking_ page (_Redirects_) answers a name with a fixed address or aliases it to
 another name, for good or for 1 minute to 24 hours (the page offers 15 min … 24 h). Modelled on
 AdGuard Home's DNS rewrites and Pi-hole's local DNS / CNAME records, plus an expiry.
 Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (replies),
@@ -1398,7 +1398,7 @@ automatically. This is a circuit-breaker with exponential backoff.
 
 A standby upstream gets client queries only when the ones before it fail, so after a
 short outage its `Down`/`Degraded` state can stay on the dashboard for days. The
-**upstream test** (dashboard _Test all upstreams_, `POST /api/upstreams/test`,
+**upstream test** (dashboard _Settings → Connections → Test all_, `POST /api/upstreams/test`,
 `Forwarder::startProbe`) checks them on demand: `dns_up` sends one `example.com` A
 query to each upstream in chain order, one at a time, in a slot reserved for it, so
 it never takes a client's. It ignores health and the plain-fallback rule, never
@@ -1831,15 +1831,27 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   The original full stats response remains available to scripts. The dashboard uses
   `GET /api/stats?view=live` between full refreshes: it omits custom rules (but not
   `rulesState`, whose change triggers a full refresh), the blocklist
-  URL and schedule, the update URL, and restart diagnostics. Full settings are fetched
-  on first load, after actions, when a tab becomes visible, and every minute while
-  visible; a change in device identity or a decrease in uptime also triggers a full
-  refresh. Hidden tabs poll live statistics once a minute to retain chart history
-  (subject to browser background throttling). Client
+  URL and schedule, the update URL, and restart diagnostics. Client
   counters, rewrites, upstream tests and blocklist update status remain live.
   Authenticated clients can also request only the omitted fields with
-  `GET /api/stats/settings`. The built-in dashboard uses the combined response when
-  both views are due, avoiding a second HTTP request.
+  `GET /api/stats/settings`.
+- **What the dashboard asks for:** one request at a time, never a second one while one
+  is on its way. A visible page asks once every 10 s for what is most overdue on the
+  open page: live statistics every 30 to 60 s, the full ones and `/api/history` every
+  minute, the query log every 20 s on _Activity_ (not while a line is open or the page is
+  scrolled down) and once a minute on _Home_, `/api/health` every 1 to 3 minutes. Opening a page, coming back to the tab and
+  an action read what they need at once. A running provider test is followed every
+  second, a lost connection retried every 5 s. A hidden tab reads live statistics once a
+  minute (subject to browser throttling). Uploads stop all of it. Without
+  `/api/history` (404, or 503: no memory for the counters) the page leaves the charts out.
+- **Dashboard page:** three files without data, so without a login: `/` (about 10 KB
+  gzipped, fetched on every visit), its script (`/a-<hash>.js`, about 43 KB) and the font
+  (`/f-<hash>.woff2`, about 13 KB). The names of the last two change with the content and
+  browsers keep them for a year, so an ordinary visit transfers only the first. They
+  are loaded one after the other or over at most two connections (§11). The CSP allows
+  the two inline scripts by hash and what they load (`'strict-dynamic'`); markup that got
+  into the page could not run anything. If the script doesn't arrive (the board is
+  busy or has just been updated), the page tries again every 2 s and then reloads itself.
 - **Query log** (§4.4) is browsing history: `GET /api/log` needs a login
   (`Access::kRead`), `POST /api/log/clear` also the CSRF checks. It lives only in RAM:
   never in flash, on the serial console, or in `/api/health`, `/api/stats` or a settings
@@ -2243,4 +2255,3 @@ IDLE0, app rollback enabled. New: lwIP core locking is on.
 - Answering DNS on IPv6 (needs more lwIP sockets; see the socket budget in §11).
 - An optional DHCP server so the device can hand itself out as DNS when the ISP router
   locks the DNS fields.
-- A dashboard page for the query log (the API is there, §4.4).

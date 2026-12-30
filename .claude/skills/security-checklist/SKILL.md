@@ -47,8 +47,9 @@ network as hostile.
       `'self'` plus the update origin only; a new external fetch needs its origin
       added there deliberately, never `*`.
 - [ ] All values rendered into HTML are escaped (setup pages: `portal::Html::text()`); JSON strings are
-      escaped (`q()` in `dashboard.cpp`, `util::JsonWriter` for the settings file); no `innerHTML` with server data in `page.h`, use
-      `textContent`. `tools/test_web_pages.py` checks the pages (skill `web-ui`).
+      escaped (`q()` in `dashboard.cpp`, `util::JsonWriter` for the settings file); no markup from strings in
+      `src/web/page/`, build elements with `h()`/`s()` (text only). `tools/test_web_pages.py` checks the pages
+      (skill `web-ui`).
 - [ ] Inputs are validated (domain syntax, IPs, numeric ranges), with the **same**
       function on every path that sets the value (dashboard and settings import:
       e.g. `config::validBlocklistUrl()`), including length limits of the storage it
