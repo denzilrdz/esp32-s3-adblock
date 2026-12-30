@@ -88,7 +88,7 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 
 Code: `lib/core/sched/daily_scheduler.*`, `lib/core/update/updater.*`, wired up in
 `src/app/blocklist_manager.*` (PSRAM/file index install, custom rules, NVS settings
-`bl_url`, `bl_hour`, `bl_min`, `bl_etag`, `sch_last`). HTTPS client:
+`bl_url`, `bl_hour`, `bl_min`, `bl_etag`, `bl_src`, `sch_last`). HTTPS client:
 `src/platform/esp_http.*` (esp_http_client + CA bundle, manual redirects, ETag).
 
 1. Wait for NTP sync (and a plausible year). Timezone from config (POSIX TZ, default `UTC0`).
@@ -105,7 +105,8 @@ Code: `lib/core/sched/daily_scheduler.*`, `lib/core/update/updater.*`, wired up 
    `IndexHolder::publish()` swaps it in (readers never lock; the old index is freed
    once its reader count is zero). If PSRAM can't hold both, it bridges through a
    file-backed index.
-7. Failure → retry hourly, max 6 times, then wait for the next 02:00.
+7. Failure → retry hourly, max 6 times, then wait for the next 02:00. Also for a
+   requested run ("Update now", new URL) on a day that already succeeded.
 8. ETag in NVS (`bl_etag`), last result/time in NVS (`bl_res`, `bl_at`); entry
    count and build date come from the loaded list. All shown on the dashboard.
    Only `https://` URLs are accepted, for the request and every redirect.
@@ -113,7 +114,12 @@ Code: `lib/core/sched/daily_scheduler.*`, `lib/core/update/updater.*`, wired up 
 Boot recovery: valid live → use it; else valid `.old` → restore it; else empty
 list + immediate download.
 
-## Tests to keep green (`test/test_blocklist`, `test_scheduler`, `test_updater`)
+**Uploaded list:** `lib/core/update/list_source.*` (`bl_src`). After an upload nothing is
+scheduled until "Update now" or a different URL. Every new way to start a download goes
+through `BlocklistManager::requestUpdate()`, never straight to the scheduler. Event table,
+request/upload order and power loss: ARCHITECTURE.md §6.3.
+
+## Tests to keep green (`test/test_blocklist`, `test_scheduler`, `test_updater`, `test_list_source`)
 
 - **Parent matching:** `ads.example.com` blocks `x.ads.example.com`, not
   `example.com`.
@@ -126,6 +132,8 @@ list + immediate download.
 
 ## Troubleshooting
 
+- The list never updates and the card says "Uploaded list" → someone uploaded one:
+  _Update now_ goes back to the URL.
 - Dashboard says `invalid list: crc mismatch` / `download truncated` → network
   problem or a wrong file at the URL; the old list stays. `bad magic` → not a v2
   file (e.g. an HTML error page or an old 40-bit list).

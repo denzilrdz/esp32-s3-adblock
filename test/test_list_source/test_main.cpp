@@ -1,0 +1,227 @@
+// Tests for lib/core/update/list_source: whether the live blocklist follows the URL or
+// is an uploaded file, the order of requests, downloads and uploads, and restarts
+// between any two NVS writes.
+
+#include <unity.h>
+
+#include <cstring>
+
+#include "config/backup.h"
+#include "fakes/mem_kv_store.h"
+#include "update/list_source.h"
+
+using update::ListSource;
+using update::ListSourceState;
+
+static MemKvStore kv;
+
+void setUp() {
+  kv = MemKvStore{};
+}
+void tearDown() {}
+
+// The state a restart would load from the current NVS (with a valid list on flash).
+static ListSourceState rebooted(bool haveList = true) {
+  ListSourceState s(kv);
+  s.begin(haveList);
+  return s;
+}
+
+static void upload(ListSourceState& s, bool ok = true) {
+  const uint32_t t = s.ticket();
+  if (ok) s.uploadInstalled(t);
+}
+
+static void download(ListSourceState& s, bool ok = true) {
+  s.downloadFinished(s.ticket(), ok);
+}
+
+static void test_missing_or_unknown_key_means_url() {
+  ListSourceState s = rebooted();
+  TEST_ASSERT_FALSE(s.uploaded());
+  TEST_ASSERT_FALSE(s.requested());
+  TEST_ASSERT_EQUAL(0, kv.writes);         // an upgraded board writes nothing
+  kv.setU32(ListSourceState::kKey, 1234);  // written by a newer firmware
+  TEST_ASSERT_FALSE(rebooted().uploaded());
+}
+
+static void test_source_names() {
+  TEST_ASSERT_EQUAL_STRING("url", update::listSourceName(ListSource::kUrl));
+  TEST_ASSERT_EQUAL_STRING("uploaded", update::listSourceName(ListSource::kUploaded));
+}
+
+static void test_upload_is_kept_across_restarts() {
+  ListSourceState s = rebooted();
+  upload(s);
+  TEST_ASSERT_TRUE(s.uploaded());
+  TEST_ASSERT_FALSE(s.requested());
+  TEST_ASSERT_TRUE(rebooted().uploaded());
+  TEST_ASSERT_FALSE(rebooted().requested());
+}
+
+static void test_failed_upload_changes_nothing() {
+  ListSourceState s = rebooted();
+  s.requestUpdate();
+  upload(s, false);
+  TEST_ASSERT_FALSE(s.uploaded());
+  TEST_ASSERT_TRUE(s.requested());  // the request still runs
+  download(s);
+  upload(s);
+  upload(s, false);
+  TEST_ASSERT_TRUE(s.uploaded());  // and an earlier upload is still kept
+  TEST_ASSERT_TRUE(rebooted().uploaded());
+}
+
+static void test_request_switches_to_url_at_once() {
+  ListSourceState s = rebooted();
+  upload(s);
+  s.requestUpdate();
+  TEST_ASSERT_FALSE(s.uploaded());  // before any download
+  TEST_ASSERT_TRUE(s.requested());
+  download(s);
+  TEST_ASSERT_FALSE(s.uploaded());
+  TEST_ASSERT_FALSE(s.requested());
+  TEST_ASSERT_FALSE(rebooted().requested());
+}
+
+static void test_request_survives_a_restart_until_a_download_succeeds() {
+  ListSourceState s = rebooted();
+  upload(s);
+  s.requestUpdate();
+  TEST_ASSERT_FALSE(rebooted().uploaded());
+  TEST_ASSERT_TRUE(rebooted().requested());  // restart before the download
+  download(s, false);
+  TEST_ASSERT_FALSE(s.requested());  // the scheduler's hourly retry takes over
+  TEST_ASSERT_TRUE(rebooted().requested());
+  download(s, true);  // a retry
+  TEST_ASSERT_FALSE(rebooted().requested());
+}
+
+static void test_request_during_a_download_runs_afterwards() {
+  ListSourceState s = rebooted();
+  s.requestUpdate();
+  const uint32_t t = s.ticket();  // the download starts
+  s.requestUpdate();
+  s.downloadFinished(t, true);
+  TEST_ASSERT_TRUE(s.requested());
+  TEST_ASSERT_TRUE(rebooted().requested());
+  download(s);
+  TEST_ASSERT_FALSE(s.requested());
+}
+
+static void test_upload_drops_older_requests() {
+  ListSourceState s = rebooted();
+  s.requestUpdate();  // not started yet when the file arrives
+  upload(s);
+  TEST_ASSERT_TRUE(s.uploaded());
+  TEST_ASSERT_FALSE(s.requested());
+  TEST_ASSERT_FALSE(rebooted().requested());
+}
+
+static void test_upload_that_waited_for_a_download_drops_its_request() {
+  ListSourceState s = rebooted();
+  const uint32_t scheduled = s.ticket();  // the 02:00 download starts
+  s.requestUpdate();                      // pressed while it runs
+  const uint32_t file = s.ticket();       // then a file arrives and waits for the lock
+  s.downloadFinished(scheduled, true);
+  TEST_ASSERT_TRUE(s.requested());
+  s.uploadInstalled(file);
+  TEST_ASSERT_TRUE(s.uploaded());
+  TEST_ASSERT_FALSE(s.requested());
+  TEST_ASSERT_TRUE(rebooted().uploaded());
+}
+
+static void test_request_during_an_upload_wins_over_it() {
+  ListSourceState s = rebooted();
+  const uint32_t file = s.ticket();
+  s.requestUpdate();  // newer than the file
+  s.uploadInstalled(file);
+  TEST_ASSERT_FALSE(s.uploaded());
+  TEST_ASSERT_TRUE(s.requested());
+  TEST_ASSERT_TRUE(rebooted().requested());
+}
+
+// The file waited so long that the newer request was already served: the upload is
+// installed over that download, so the request must run again.
+static void test_newer_request_served_before_the_upload_runs_again() {
+  ListSourceState s = rebooted();
+  const uint32_t file = s.ticket();
+  s.requestUpdate();
+  download(s);
+  s.uploadInstalled(file);
+  TEST_ASSERT_FALSE(s.uploaded());
+  TEST_ASSERT_TRUE(s.requested());
+  TEST_ASSERT_TRUE(rebooted().requested());
+}
+
+static void test_boot_without_a_list_returns_to_the_url() {
+  ListSourceState s = rebooted();
+  upload(s);
+  ListSourceState b = rebooted(false);
+  TEST_ASSERT_FALSE(b.uploaded());
+  TEST_ASSERT_TRUE(b.requested());
+  // Restarting again before the download doesn't bring "uploaded" back.
+  TEST_ASSERT_FALSE(rebooted().uploaded());
+  TEST_ASSERT_TRUE(rebooted().requested());
+  kv = MemKvStore{};
+  TEST_ASSERT_TRUE(rebooted(false).requested());  // first boot
+}
+
+static void test_a_failed_nvs_write_is_reported_and_retried() {
+  ListSourceState s = rebooted();
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(s.uploadInstalled(s.ticket()));
+  TEST_ASSERT_TRUE(s.uploaded());  // kept at least until the next restart
+  kv.failWrites = false;
+  TEST_ASSERT_TRUE(s.uploadInstalled(s.ticket()));
+  TEST_ASSERT_TRUE(rebooted().uploaded());
+}
+
+static void test_scheduled_downloads_do_not_write_the_source() {
+  ListSourceState s = rebooted();
+  for (int day = 0; day < 5; day++) download(s, day % 2 == 0);
+  TEST_ASSERT_EQUAL(0, kv.writes);
+}
+
+// BlocklistManager::setUrl(): URL first, then the source. Power lost between the two
+// keeps the uploaded list; it never fetches the previous URL over it.
+static void test_power_loss_while_saving_a_new_url() {
+  const config::BlocklistUrlKeys keys{"bl_url", "bl_etag"};
+  const char* def = "https://example.org/default.bin";
+  const char* next = "https://example.org/mine.bin";
+  for (size_t cut = 0; cut <= 2; cut++) {
+    kv = MemKvStore{};
+    ListSourceState s = rebooted();
+    upload(s);
+    kv.failAfter = kv.writes + cut;
+    config::saveBlocklistUrl(kv, keys, def, next, strlen(next), def);
+    s.requestUpdate();
+    kv.failAfter = SIZE_MAX;
+    char url[200];
+    config::loadBlocklistUrl(kv, keys, def, url, sizeof(url));
+    ListSourceState b = rebooted();
+    TEST_ASSERT_EQUAL_STRING(cut >= 1 ? next : def, url);
+    TEST_ASSERT_EQUAL(cut < 2, b.uploaded());
+    TEST_ASSERT_EQUAL(cut == 2, b.requested());
+  }
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_missing_or_unknown_key_means_url);
+  RUN_TEST(test_source_names);
+  RUN_TEST(test_upload_is_kept_across_restarts);
+  RUN_TEST(test_failed_upload_changes_nothing);
+  RUN_TEST(test_request_switches_to_url_at_once);
+  RUN_TEST(test_request_survives_a_restart_until_a_download_succeeds);
+  RUN_TEST(test_request_during_a_download_runs_afterwards);
+  RUN_TEST(test_upload_drops_older_requests);
+  RUN_TEST(test_upload_that_waited_for_a_download_drops_its_request);
+  RUN_TEST(test_request_during_an_upload_wins_over_it);
+  RUN_TEST(test_newer_request_served_before_the_upload_runs_again);
+  RUN_TEST(test_boot_without_a_list_returns_to_the_url);
+  RUN_TEST(test_a_failed_nvs_write_is_reported_and_retried);
+  RUN_TEST(test_scheduled_downloads_do_not_write_the_source);
+  RUN_TEST(test_power_loss_while_saving_a_new_url);
+  return UNITY_END();
+}

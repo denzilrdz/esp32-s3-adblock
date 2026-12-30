@@ -107,6 +107,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
   sched/      daily_scheduler.{h,cpp}  02:00 local trigger, retry, dedupe
               reboot_schedule.{h,cpp}  optional daily/weekly reboot (§8.2)
   update/     updater.{h,cpp}     download -> validate -> swap, boot recovery
+              list_source.{h,cpp} list from the URL or uploaded, order of requests (§6.3)
   config/     config.{h,cpp}      settings, validation, NVS, upstream chain builder
               backup.{h,cpp}      settings file export/import and validation (§8.1)
   auth/       auth.{h,cpp}        password hashing, setup code, lockout, Host/Origin,
@@ -558,6 +559,31 @@ stateDiagram-v2
   Clear the HTTP validator so retrying the same list still attempts installation.
   The dashboard shows the last attempt time, result, entry count, list build date
   and next scheduled run.
+- **A requested run that fails** ("Update now", a new URL) is retried hourly like a
+  scheduled one, even if today's run had already succeeded.
+- **Uploaded list** (`update::ListSourceState`): a list uploaded on the dashboard stays
+  until the user goes back to the URL. One NVS value, `bl_src`: missing or 0 = URL,
+  1 = uploaded (no scheduled updates), 2 = URL with a requested download that hasn't
+  succeeded yet, so a request survives a restart.
+
+  | Event                                             | Source       | Download                              |
+  | ------------------------------------------------- | ------------ | ------------------------------------- |
+  | Upload installed                                  | uploaded     | requests older than the file dropped  |
+  | Upload failed                                     | unchanged    | unchanged                             |
+  | "Update now", or a different URL (form or import) | URL, at once | requested                             |
+  | Same URL, or only the time                        | unchanged    | unchanged                             |
+  | Boot, uploaded, but no list can be loaded         | URL          | requested                             |
+  | Download finished                                 | URL          | requests made since it started remain |
+
+  _Order:_ requests are numbered. A download serves those made before it started; an
+  upload replaces those made before its file had arrived (`installUpload()` takes the
+  number before it waits for a running download); a later request wins over the upload.
+  Downloads and uploads never overlap (`updateMutex_`).
+
+  _Power loss:_ an upload is recorded after the swap, so one cut off in between counts as
+  never confirmed (the URL's list replaces it at the next run). A new URL is saved
+  before the source changes, so a cut there keeps the uploaded list. A request is cleared
+  last, after the download is installed and recorded: a cut there only repeats it.
 
 ---
 
@@ -759,8 +785,8 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   `setField()` and as a whole with `validate()`): upstream providers and the custom
   DoT server, DoH and plain fallbacks, padding, AD pass-through, blocked TTL, local
   answer toggles, time zone (POSIX TZ, default `UTC0`), log level, and the reboot
-  schedule (`rb_mode`, `rb_day`, `rb_time`). The blocklist URL and update time belong
-  to `BlocklistManager` (own NVS keys); rules and bans live in LittleFS files.
+  schedule (`rb_mode`, `rb_day`, `rb_time`). The blocklist URL, update time and source
+  (`bl_src`, §6.3) belong to `BlocklistManager` (own NVS keys); rules and bans live in LittleFS files.
 - **Storage:** NVS through `IKeyValueStore`, one key per field plus `cfg_ver`
   (schema version; firmware never loads settings written by a newer schema). A
   combination that fails validation loads as defaults, except the hostname. New keys
@@ -793,8 +819,8 @@ metadata only and never imported):
 ```
 
 - **Export** (`GET /api/settings/export`, logged in): always complete. `url` is empty
-  for the built-in list, so a later default change still applies. Never includes
-  passwords, Wi-Fi credentials, rewrites (temporary) or statistics.
+  for the built-in list, so a later default change still applies. An uploaded list isn't
+  in it, nor that there is one. Never includes passwords, Wi-Fi credentials, rewrites (temporary) or statistics.
 - **Import** (`POST /api/settings/import`, multipart, logged in + CSRF checks): the
   upload goes into one PSRAM buffer sized from Content-Length (at most 640 KB:
   2 × 1000 rules of 253 characters), then `parseBackup()` validates the **whole** file

@@ -17,9 +17,9 @@ HealthReport evaluateHealth(const HealthInput& in) {
   if (in.timeSynced && in.lastSuccessUnix > 0) {
     const int64_t age = in.nowUnix > in.lastSuccessUnix ? in.nowUnix - in.lastSuccessUnix : 0;
     r.successAgeH = static_cast<int32_t>(age / 3600 > INT32_MAX ? INT32_MAX : age / 3600);
-    if (age > kBlocklistStaleAfterS) r.issues |= kIssueBlocklistStale;
+    if (age > kBlocklistStaleAfterS && !in.listUploaded) r.issues |= kIssueBlocklistStale;
   }
-  if (in.updateAttempted && !in.lastUpdateOk) r.issues |= kIssueBlocklistUpdateFailed;
+  if (in.updateAttempted && !in.lastUpdateOk && !in.listUploaded) r.issues |= kIssueBlocklistUpdateFailed;
   if (in.plainFallback) r.issues |= kIssuePlainFallback;
   if (!in.encryptedHealthy) r.issues |= kIssueUpstreamDown;
   if (in.heapBlock < kHeapLowBlockBytes) r.issues |= kIssueHeapLow;
@@ -198,7 +198,7 @@ size_t writeHealthJson(const HealthInput& in, const HealthReport& report, const 
   else
     w.add("null");
   w.add(",\"nextUpdateInH\":%ld,\"lastResult\":\"%s\"}",
-        static_cast<long>(in.nextUpdateInMin < 0 ? -1 : in.nextUpdateInMin / 60),
+        static_cast<long>(in.listUploaded || in.nextUpdateInMin < 0 ? -1 : in.nextUpdateInMin / 60),
         codeOrUnknown(in.lastResult));
   w.add(",\"upstream\":{\"encrypted\":%s,\"plainFallback\":%s}",
         jsonBool(in.encryptedHealthy && !in.plainFallback), jsonBool(in.plainFallback));

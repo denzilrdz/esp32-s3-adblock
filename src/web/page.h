@@ -442,6 +442,11 @@ async function loadStats(){let s;
  if(!cfgLoaded){try{const c=await fetchStats('/api/config');if(!c)return;for(const [k,v] of Object.entries(c)){const i=$('cfg').elements[k];if(!i)continue;if(i.type==='checkbox')i.checked=v;else setVal(i,v)}
   tpSet('rbTime',c.rb_time||'04:00');syncTz();syncRb();syncIp();ipEdited=false;cfgLoaded=true}catch(e){}}
  if(cfgLoaded)syncHost(s.hostname)}
+// Blocklist card, top part. An uploaded list has no scheduled updates.
+function blocklistInfo(bl){const up=bl.source==='uploaded',st=el('div',undefined,'badge is-'+(bl.lastOk?'good':'warn'));st.append(el('i',undefined,'dot'),'Last update '+bl.lastAttempt+': '+bl.lastResult);
+ const dl=el('dl',undefined,'kv');for(const [k,v] of [['Domains',fmt(bl.entries)+(bl.inMemory?' (in PSRAM)':' (from flash)')],['Built',bl.built],...(up?[]:[['Next update','daily at '+bl.time]])])dl.append(el('dt',k),el('dd',v));
+ const row=el('div',undefined,'row');row.append(st);
+ return up?[dl,row,el('div','Uploaded list: daily updates are off. Update now, or saving a different URL, returns to the list URL.','hint')]:[dl,row]}
 let renderedRules=null;
 function render(s){const d=s.dns,bl=s.blocklist;
  document.title=(s.blocking?'':'(paused) ')+'AdBlock · '+s.hostname;
@@ -484,9 +489,7 @@ function render(s){const d=s.dns,bl=s.blocklist;
  $('ups2').tBodies[0].replaceChildren(...idle.map(u=>{const tr=el('tr'),td=el('td');td.append(stateBadge(u.state));tr.append(el('td',u.name,'mono'),el('td',transport(u.name,u.encrypted)),td,tdT(u));return tr}));
  $('upTest').disabled=!!s.upstreamTest;$('upTest').textContent=s.upstreamTest?'Testing…':'Test all upstreams';
  // Blocklist
- const st=el('div',undefined,'badge is-'+(bl.lastOk?'good':'warn'));st.append(el('i',undefined,'dot'),'Last update '+bl.lastAttempt+': '+bl.lastResult);
- const dl=el('dl',undefined,'kv');for(const [k,v] of [['Domains',fmt(bl.entries)+(bl.inMemory?' (in PSRAM)':' (from flash)')],['Built',bl.built],['Next update','daily at '+bl.time]])dl.append(el('dt',k),el('dd',v));
- $('blInfo').replaceChildren(dl,el('div',undefined,'row'));$('blInfo').lastChild.append(st);
+ $('blInfo').replaceChildren(...blocklistInfo(bl));
  if(renderedRules!==s.rules){if(!$('blUrl').dataset.dirty&&$('blUrl').value!==bl.url)$('blUrl').value=bl.url;if(!$('blTime').dataset.dirty)tpSet('blTime',bl.time);}
  const rb=s.reboot||{mode:'off'};$('rbNext').textContent=rb.mode==='off'?'The device restarts only when it needs to (updates, settings).':rb.next?'Next reboot: '+DAYS[rb.nextDay]+' '+rb.next.slice(0,10)+', '+rb.next.slice(11)+' (device time)':'Waiting for the clock to sync before scheduling.';
  if(renderedRules!==s.rules){renderedRules=s.rules;for(const [list,id] of [['block','ruleBlock'],['allow','ruleAllow']]){const items=s.rules[list];

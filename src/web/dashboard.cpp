@@ -397,7 +397,8 @@ void Dashboard::handleStats() {
   }
   j << "],\"blocklist\":{\"entries\":" << bl.entries << ",\"inMemory\":" << b(bl.inMemory)
     << ",\"built\":" << q(formatTime(bl.buildTime)) << ",\"lastAttempt\":" << q(formatTime(bl.lastAttempt))
-    << ",\"lastOk\":" << b(bl.lastOk) << ",\"lastResult\":" << q(bl.lastResult);
+    << ",\"lastOk\":" << b(bl.lastOk) << ",\"lastResult\":" << q(bl.lastResult)
+    << ",\"source\":" << q(update::listSourceName(bl.source));
   if (!live) {
     j << ",";
     writeBlocklistSettings(j, bl);
@@ -442,7 +443,7 @@ void Dashboard::handleStatsSettings() {
   DashboardJson j(body, 1024);
   j << "{\"updateUrl\":" << q(UPDATE_BASE_URL);
   writeRestart(j, ctx_.restart);
-  j << ",\"blocklist\":{";
+  j << ",\"blocklist\":{\"source\":" << q(update::listSourceName(bl.source)) << ",";
   writeBlocklistSettings(j, bl);
   j << "}";
   writeRules(j, *ctx_.blocklist);
@@ -479,6 +480,7 @@ void Dashboard::handleHealth() {
   in.inMemory = bl.inMemory;
   in.updateAttempted = bl.lastAttempt > 0;
   in.lastUpdateOk = bl.lastOk;
+  in.listUploaded = bl.uploaded;
   in.lastSuccessUnix =
       diag::blocklistSuccessUnix(bl.lastOk, bl.lastAttempt, bl.lastSuccessDate, bl.buildTime, utcOffset);
   in.timeSynced = bl.timeSynced;
@@ -777,22 +779,23 @@ void Dashboard::handlePause() {
 void Dashboard::handleBlocklistSettings() {
   if (!guard(Access::kAuth)) return;
   WebServer& s = *ctx_.server;
+  // Checked before the URL is saved: a different URL replaces the list.
+  uint8_t h = 0, m = 0;
+  if (s.hasArg("t")) {
+    String t = s.arg("t");
+    t.trim();
+    if (!util::parseHhMm(t.c_str(), h, m)) {
+      sendText(400, "time must be HH:MM");
+      return;
+    }
+  }
   if (s.hasArg("u") && !ctx_.blocklist->setUrl(s.arg("u"))) {
     const char* why = "invalid URL";
     config::validBlocklistUrl(s.arg("u").c_str(), s.arg("u").length(), &why);
     sendText(400, why);
     return;
   }
-  if (s.hasArg("t")) {
-    String t = s.arg("t");
-    t.trim();
-    uint8_t h = 0, m = 0;
-    if (!util::parseHhMm(t.c_str(), h, m)) {
-      sendText(400, "time must be HH:MM");
-      return;
-    }
-    ctx_.blocklist->setTime(h, m);
-  }
+  if (s.hasArg("t")) ctx_.blocklist->setTime(h, m);
   sendText(200, "saved");
 }
 

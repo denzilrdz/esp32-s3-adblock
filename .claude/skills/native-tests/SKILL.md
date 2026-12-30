@@ -30,6 +30,8 @@ test/
   test_upstream/test_main.cpp    fallback chain, health FSM, pipelining, timeouts, blame
                                  windows (stuck bursts), kTooBig, plain-UDP socket rotation
   test_updater/test_main.cpp     ETag, validation, atomic swap, corrupt download
+  test_list_source/test_main.cpp uploaded list or URL: order of requests, restarts
+                                 between NVS writes
   test_config/test_main.cpp      settings validation, NVS round trip, upstream chain
   test_auth/test_main.cpp        password hashing, setup code, lockout, Host/Origin, sessions
   test_diag/test_main.cpp        restart cause names, crash summary, backtrace text,

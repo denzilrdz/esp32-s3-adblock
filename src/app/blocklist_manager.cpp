@@ -55,7 +55,8 @@ BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http,
       holder_(yieldBriefly),
       matcher_(holder_),
       scheduler_(sched::ScheduleConfig{}, clock, kv, random),
-      updater_(limits_, fs, http, kv, *this, log) {
+      updater_(limits_, fs, http, kv, *this, log),
+      source_(kv) {
   updater_.setProgress(tick);
 }
 
@@ -80,13 +81,11 @@ void BlocklistManager::begin() {
 
   const update::RecoveryResult rec = update::BlocklistUpdater::recover(fs_, limits_, update::Paths{}, tick_);
   if (rec.restoredOld) log_.log(LogLevel::kWarn, kTag, "restored previous list after an interrupted update");
-  if (rec.haveList) {
-    if (!install(kLivePath, rec.header)) scheduler_.requestNow();
-  } else {
+  if (!rec.haveList)
     log_.log(LogLevel::kWarn, kTag, "no valid blocklist (%s): blocking only custom rules until the download",
              blocklist::formatErrorName(rec.liveError));
-    scheduler_.requestNow();  // fetch as soon as the network is up
-  }
+  // Without a list: from the URL (also after an upload), as soon as the network is up.
+  source_.begin(rec.haveList && install(kLivePath, rec.header));
   loadRules();
 }
 
@@ -170,15 +169,17 @@ void BlocklistManager::loop() {
   platform::TryLockGuard updateLock(updateMutex_);
   if (!updateLock) return;
   String url;
-  uint32_t revision;
+  uint32_t revision, ticket;
   {
     platform::LockGuard g(stateMutex_);
-    if (updateRequested_.exchange(false)) scheduler_.requestNow();
+    if (source_.uploaded()) return;
+    if (source_.requested()) scheduler_.requestNow();
     const bool due = scheduler_.due();
     nextRunInMin_.store(scheduler_.minutesUntilNext());
     if (!due) return;
     url = url_;
     revision = urlRevision_;
+    ticket = source_.ticket();
   }
   log_.log(LogLevel::kInfo, kTag, "updating blocklist from %s", url.c_str());
   const update::UpdateReport r = updater_.update(url.c_str());
@@ -186,25 +187,41 @@ void BlocklistManager::loop() {
     platform::LockGuard g(stateMutex_);
     record(r);
     // setUrl() can run during the download. Never retain the previous URL's
-    // ETag or mark the new URL as already updated today.
+    // ETag or mark the new URL as already updated today (it has requested its own run).
     if (revision != urlRevision_) {
       kv_.erase(update::BlocklistUpdater::kEtagKey);
-      scheduler_.requestNow();
     } else if (r.success()) {
       scheduler_.markSuccess();
     } else {
       scheduler_.markFailure();
     }
+    source_.downloadFinished(ticket, r.success());  // last: a restart before this downloads again
     nextRunInMin_.store(scheduler_.minutesUntilNext());
   }
 }
 
 update::UpdateReport BlocklistManager::installUpload(const char* path) {
+  uint32_t ticket;
+  {
+    platform::LockGuard g(stateMutex_);
+    ticket = source_.ticket();  // before waiting for a running download
+  }
   platform::LockGuard updateLock(updateMutex_);
   const update::UpdateReport r = updater_.installFile(path);
-  platform::LockGuard g(stateMutex_);
-  record(r);
+  if (!r.success()) return r;  // only the uploader is told: schedule and last result stay
+  bool saved;
+  {
+    platform::LockGuard g(stateMutex_);
+    saved = source_.uploadInstalled(ticket);
+    record(r);
+  }
+  if (!saved) log_.log(LogLevel::kWarn, kTag, "could not save that the list was uploaded");
   return r;
+}
+
+void BlocklistManager::requestUpdate() {
+  platform::LockGuard g(stateMutex_);
+  source_.requestUpdate();
 }
 
 const char* BlocklistManager::defaultUrl() {
@@ -219,7 +236,10 @@ bool BlocklistManager::setUrl(const String& url) {
   const String previous = url_;
   url_ =
       config::saveBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, url.c_str(), url.length(), url_.c_str());
-  if (previous != url_) ++urlRevision_;
+  if (previous != url_) {
+    ++urlRevision_;
+    source_.requestUpdate();  // after the URL: a restart in between keeps an uploaded list
+  }
   return true;
 }
 
@@ -346,7 +366,8 @@ BlocklistHealth BlocklistManager::health() {
   h.lastAttempt = lastAttempt_;
   h.lastOk = lastOk_;
   h.lastResult = lastCode_;
-  h.nextRunInMin = nextRunInMin_.load();
+  h.uploaded = source_.uploaded();
+  h.nextRunInMin = h.uploaded ? -1 : nextRunInMin_.load();
   return h;
 }
 
@@ -363,6 +384,7 @@ BlocklistStatus BlocklistManager::status(bool includeSettings) {
   s.lastResult = lastResult_;
   s.hour = hour_;
   s.minute = minute_;
+  s.source = source_.source();
   if (includeSettings) s.url = url_;
   s.customBlock = block_.size();
   s.customAllow = allow_.size();

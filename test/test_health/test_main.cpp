@@ -166,6 +166,18 @@ static void test_update_failed_only_after_an_attempt() {
   TEST_ASSERT_EQUAL_UINT32(0, issuesOf(in));
 }
 
+// An uploaded list has no scheduled updates: old age or an old failure is no issue.
+static void test_uploaded_list_is_never_stale_or_failed() {
+  HealthInput in = healthy();
+  in.listUploaded = true;
+  in.lastSuccessUnix = kNow - 90 * 86400;
+  in.lastUpdateOk = false;
+  TEST_ASSERT_EQUAL_UINT32(0, issuesOf(in));
+  TEST_ASSERT_NOT_NULL(strstr(json(in).c_str(), "\"nextUpdateInH\":-1"));  // whatever the scheduler says
+  in.entries = 0;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistEmpty, issuesOf(in));
+}
+
 static void test_plain_fallback() {
   HealthInput in = healthy();
   in.plainFallback = true;
@@ -730,6 +742,7 @@ int main(int, char**) {
   RUN_TEST(test_blocking_off);
   RUN_TEST(test_blocklist_empty_when_no_entries_or_not_loaded);
   RUN_TEST(test_blocklist_stale_boundary_is_48_hours);
+  RUN_TEST(test_uploaded_list_is_never_stale_or_failed);
   RUN_TEST(test_blocklist_stale_skipped_while_clock_unsynced);
   RUN_TEST(test_unknown_success_time_is_not_stale);
   RUN_TEST(test_success_in_the_future_counts_as_now);

@@ -19,6 +19,7 @@
 #include "hal/random.h"
 #include "platform/rtos.h"
 #include "sched/daily_scheduler.h"
+#include "update/list_source.h"
 #include "update/updater.h"
 
 namespace app {
@@ -34,6 +35,7 @@ struct BlocklistStatus {
   uint32_t lastSuccessDate = 0;  // yyyymmdd
   uint8_t hour = 2;
   uint8_t minute = 0;
+  update::ListSource source = update::ListSource::kUrl;
   String url;
   size_t customBlock = 0;
   size_t customAllow = 0;
@@ -50,7 +52,8 @@ struct BlocklistHealth {
   bool lastOk = false;
   uint32_t lastSuccessDate = 0;
   const char* lastResult = "never";  // update::updateStatusCode() or "never" (static strings)
-  int32_t nextRunInMin = -1;         // -1 while the clock isn't synced
+  int32_t nextRunInMin = -1;         // -1 while the clock isn't synced or `uploaded`
+  bool uploaded = false;             // an uploaded list: no scheduled updates
 };
 
 class BlocklistManager final : public update::IListInstaller {
@@ -71,9 +74,10 @@ class BlocklistManager final : public update::IListInstaller {
   bool install(const char* path, const blocklist::Header& header) override;
   bool matchesActiveList(uint32_t crc) override;
 
+  // On success the uploaded list stays until requestUpdate() or a different URL.
   update::UpdateReport installUpload(const char* path);
-  void requestUpdate() { updateRequested_.store(true); }
-  bool setUrl(const String& url);  // "" = the built-in default list
+  void requestUpdate();            // back to the URL's list, downloaded by the maintenance task
+  bool setUrl(const String& url);  // "" = the built-in default list; a different URL requests an update
   static const char* defaultUrl();
   void setTime(uint8_t hour, uint8_t minute);
 
@@ -112,7 +116,7 @@ class BlocklistManager final : public update::IListInstaller {
   int64_t buildTime_ = 0;
   uint32_t activeCrc_ = 0;
   uint32_t urlRevision_ = 0;
-  std::atomic<bool> updateRequested_{false};
+  update::ListSourceState source_;
 
   platform::Mutex updateMutex_;  // one update/upload at a time
   platform::Mutex stateMutex_;   // rules + status + scheduler

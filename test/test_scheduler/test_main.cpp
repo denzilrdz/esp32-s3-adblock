@@ -145,6 +145,38 @@ static void test_manual_request_runs_even_if_done_today() {
   TEST_ASSERT_FALSE(s.due());
 }
 
+// A request (new URL, back from an uploaded list) whose download fails is retried like a
+// scheduled run, although today's run had already succeeded.
+static void test_failed_request_is_retried_even_if_done_today() {
+  kv.setU32(DailyScheduler::kLastSuccessKey, 20261015);
+  DailyScheduler s(noJitter(), fakeClock, kv, fakeRandom);
+  fakeClock.setLocal(2026, 10, 15, 12, 0);
+  TEST_ASSERT_FALSE(s.due());
+  s.requestNow();
+  s.markFailure();
+  TEST_ASSERT_FALSE(s.due());
+  TEST_ASSERT_EQUAL_INT32(60, s.minutesUntilNext());
+  fakeClock.advanceSeconds(3600);
+  TEST_ASSERT_EQUAL_INT32(0, s.minutesUntilNext());
+  TEST_ASSERT_TRUE(s.due());
+  s.markSuccess();
+  TEST_ASSERT_FALSE(s.due());
+  TEST_ASSERT_EQUAL_UINT32(20261015, s.lastSuccessDate());
+}
+
+static void test_request_that_failed_before_time_sync_runs_after_it() {
+  kv.setU32(DailyScheduler::kLastSuccessKey, 20261015);
+  DailyScheduler s(noJitter(), fakeClock, kv, fakeRandom);
+  fakeClock.setLocal(2026, 10, 15, 12, 0);
+  fakeClock.setSynced(false);
+  s.requestNow();
+  TEST_ASSERT_TRUE(s.due());
+  s.markFailure();
+  TEST_ASSERT_FALSE(s.due());
+  fakeClock.setSynced(true);
+  TEST_ASSERT_TRUE(s.due());
+}
+
 static void test_configurable_time_and_late_slot_clamped() {
   kv.setU32(DailyScheduler::kLastSuccessKey, 20261014);
   ScheduleConfig c;
@@ -208,6 +240,8 @@ int main(int, char**) {
   RUN_TEST(test_failure_retries_hourly_then_gives_up_until_tomorrow);
   RUN_TEST(test_retry_success_records_the_day);
   RUN_TEST(test_manual_request_runs_even_if_done_today);
+  RUN_TEST(test_failed_request_is_retried_even_if_done_today);
+  RUN_TEST(test_request_that_failed_before_time_sync_runs_after_it);
   RUN_TEST(test_configurable_time_and_late_slot_clamped);
   RUN_TEST(test_minutes_until_next_run);
   RUN_TEST(test_minutes_until_next_run_after_failures);

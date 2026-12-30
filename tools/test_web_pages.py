@@ -464,6 +464,37 @@ class DashboardPageTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_blocklist_card_for_an_uploaded_list(self):
+        fn = re.search(
+            r"^function blocklistInfo\(.*?^(?=\S)", self.html, re.M | re.S
+        ).group(0)
+        js = (
+            r"""
+        const fmt = String;
+        const el = (tag, text, cls) => ({tag, text, cls, kids: [],
+            append(...k) {this.kids.push(...k)}});
+        const words = n => typeof n === 'string' ? [n]
+            : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)];
+        """
+            + fn
+            + r"""
+        const bl = {entries: 5, inMemory: true, built: 'b', time: '02:00', lastOk: true,
+                    lastAttempt: 'l', lastResult: 'updated'};
+        const show = source => blocklistInfo({...bl, source}).flatMap(words).join('|');
+        console.log(JSON.stringify([show('url'), show('uploaded'), show(undefined)]));
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        url, uploaded, old = json.loads(r.stdout)
+        self.assertIn("Next update|daily at 02:00", url)
+        self.assertNotIn("Uploaded list", url)
+        self.assertEqual(old, url)
+        self.assertNotIn("Next update", uploaded)
+        self.assertIn("Uploaded list: daily updates are off", uploaded)
+        self.assertIn("Update now", uploaded)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_time_ticks_are_round_and_distinct(self):
         # Regression: a 4 s span used to print the same second twice on the x-axis.
         fn = re.search(r"^function timeTicks\(.*$", self.html, re.M).group(0)
@@ -579,6 +610,17 @@ class DashboardServerTest(unittest.TestCase):
 
     src = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
 
+    def test_stats_expose_the_list_source(self):
+        stats = self.src[self.src.index("void Dashboard::handleStats()") :]
+        cut = stats.index("void Dashboard::handleStatsSettings()")
+        settings = stats[cut : stats.index("// Password-free status")]
+        # In the live view too, so that the card follows an upload or a boot switch.
+        live = stats[: stats.index("writeBlocklistSettings(")]
+        for part in (live, settings):
+            self.assertIn(
+                '\\"source\\":" << q(update::listSourceName(bl.source))', part
+            )
+
     def test_every_route_bounds_the_request_body(self):
         # WebServer buffers a plain POST body of any size before a handler runs (also
         # for unknown URLs); BoundedRoute refuses that with 413. s.on()/onNotFound()
@@ -618,6 +660,43 @@ class DashboardServerTest(unittest.TestCase):
             "object-src 'none'",
         ):
             self.assertIn(d, self.src)
+
+
+class BlocklistSourceTest(unittest.TestCase):
+    """src/app/blocklist_manager.cpp: the order that update::ListSourceState relies on."""
+
+    def body(self, fn):
+        src = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
+        body = src[src.index(f"BlocklistManager::{fn}(") :]
+        return body[: body.index("\n}\n")]
+
+    def assert_order(self, body, *steps):
+        at = [body.index(s) for s in steps]
+        self.assertEqual(at, sorted(at), steps)
+
+    def test_order_of_locks_and_nvs_writes(self):
+        self.assert_order(
+            self.body("installUpload"),
+            "ticket = source_.ticket()",
+            "updateLock(updateMutex_)",
+            "updater_.installFile(",
+            "if (!r.success()) return r;",
+            "source_.uploadInstalled(ticket)",
+            "record(r)",
+        )
+        self.assert_order(
+            self.body("setUrl"), "config::saveBlocklistUrl(", "source_.requestUpdate()"
+        )
+        self.assert_order(
+            self.body("loop"),
+            "updateLock(updateMutex_)",
+            "if (source_.uploaded()) return;",
+            "scheduler_.due()",
+            "ticket = source_.ticket()",
+            "updater_.update(",
+            "scheduler_.markSuccess()",
+            "source_.downloadFinished(ticket",
+        )
 
 
 class FirmwareTlsTest(unittest.TestCase):
@@ -754,7 +833,8 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.settings = Object.keys(settings).every(k => ['updateUrl', 'restart', 'blocklist', 'rules'].includes(k))
     && settings.updateUrl === s0.updateUrl && JSON.stringify(settings.rules) === JSON.stringify(s0.rules)
     && settings.blocklist.url === s0.blocklist.url && settings.blocklist.time === s0.blocklist.time
-    && Object.keys(settings.blocklist).length === 2;
+    && settings.blocklist.source === 'url' && live.blocklist.source === 'url'
+    && Object.keys(settings.blocklist).length === 3;
   out.version = s0.version;
   out.updateUrl = s0.updateUrl;
   out.hist = JSON.parse(store['ab.hist']).s.length;
@@ -771,6 +851,23 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await post('/api/rewrites/add', {d: 'printer.home', t: '192.168.1.60', m: 15});
   out.rewrite = (await get('/api/stats')).rewrites.items.find(r => r.d === 'printer.home');
   out.ban = (await post('/api/clients/ban', {ip: '192.168.1.10'}))[1];
+  const source = async () => (await get('/api/stats?view=live')).blocklist.source;
+  const url = s0.blocklist.url, file = new FormData();
+  file.append('f', new Blob(['x']), 'my.bin');
+  const upload = () => fetch('/api/blocklist/upload', {method: 'POST', body: file});
+  const imports = async u => {
+    const fd = new FormData();
+    fd.append('f', new Blob([JSON.stringify({blocklist: {url: u, time: '03:00'}})]), 's.json');
+    await fetch('/api/settings/import', {method: 'POST', body: fd});
+  };
+  out.source = [];
+  const step = async f => { await upload(); await f(); out.source.push(await source()) };
+  await step(async () => {});
+  await step(() => post('/api/blocklist/settings', {u: url, t: '04:00'}));
+  await step(() => imports(url));
+  await step(() => post('/api/blocklist/update'));
+  await step(() => post('/api/blocklist/settings', {u: 'https://example.org/a.bin', t: '04:00'}));
+  await step(() => imports('https://example.org/b.bin'));
   out.firmware = (await post('/api/firmware'))[0];
   await post('/api/reboot');
   out.rebootReset = (await get('/api/stats')).dns.queries < s0.dns.queries;
@@ -848,6 +945,7 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["rewrite"]["k"], "ipv4")
         self.assertGreater(res["rewrite"]["s"], 14 * 60)
         self.assertEqual(res["ban"], "banned")
+        self.assertEqual(res["source"], ["uploaded"] * 3 + ["url"] * 3)
         self.assertEqual(res["firmware"], 400)  # never pretends to flash
         self.assertTrue(res["rebootReset"])
         self.assertEqual(res["loggedOut"], 401)

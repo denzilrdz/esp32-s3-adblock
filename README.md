@@ -194,6 +194,7 @@ and the _Overview_ should show a rising share of queries blocked.
   bad firmware updates, Wi-Fi supervision.
 - **Self-updating blocklist**: daily at 02:00 local time (configurable). Unchanged
   lists aren't downloaded again (ETag); a bad download never replaces the working list.
+  A list you upload yourself stays until you go back to the URL.
 - **Backup and restore**: export every setting, the reboot schedule, the blocklist
   URL and time, your block/allow rules and banned clients to one JSON file, and import
   it on the same or a new board. A file with an error changes nothing.
@@ -453,8 +454,9 @@ queries lost when the network stack's 6-packet receive buffer overflows can't be
 counted with the prebuilt libraries. `rateLimited` counts queries refused because one
 client had too many in flight, or from a banned client. `fsUsedPct` (measured every 10
 minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be read,
-`successAgeH` is `null` and `nextUpdateInH` is `-1` until the clock is synced. `build`
-is the git commit the firmware was built from.
+`successAgeH` is `null` and `nextUpdateInH` is `-1` until the clock is synced;
+`nextUpdateInH` is also `-1` with an uploaded blocklist, which has no scheduled updates.
+`build` is the git commit the firmware was built from.
 
 `ok` is `true` when `issues` is empty. Alert on `ok == false` and show `issues`:
 
@@ -462,8 +464,8 @@ is the git commit the firmware was built from.
 | ------------------------- | ----------------------------------------------------------------------------- |
 | `blocking_off`            | Blocking is paused                                                            |
 | `blocklist_empty`         | No blocklist loaded                                                           |
-| `blocklist_stale`         | Last successful list update more than 48 h ago (only once the clock syncs)    |
-| `blocklist_update_failed` | The latest list update failed                                                 |
+| `blocklist_stale`         | No list update for over 48 h (needs a synced clock; not for an uploaded list) |
+| `blocklist_update_failed` | The latest list update failed (not for an uploaded list)                      |
 | `plain_fallback`          | DNS is going out unencrypted (plain fallback)                                 |
 | `upstream_down`           | No encrypted upstream is working                                              |
 | `heap_low`                | Largest free RAM block under 32 KB (a new TLS connection may fail)            |
@@ -491,6 +493,11 @@ python3 tools/build_blocklist.py my.bin hosts.txt https://...  # hosts files, do
 
 Upload `my.bin` under _Blocklist & rules → Upload list_, or host it on HTTPS and set it as the list URL. For a
 bigger list, Hagezi's `pro-onlydomains.txt` (~370k) fits easily on the S3.
+
+An uploaded list stays, also across restarts: daily updates are off, and the Blocklist card
+says so. _Update now_, or saving a different list URL (also by importing settings), goes
+back to the URL and downloads its list. Saving only the update time keeps the uploaded list.
+An uploaded file isn't part of a settings export.
 
 ## Updating firmware
 

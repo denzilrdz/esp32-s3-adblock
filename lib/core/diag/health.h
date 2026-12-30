@@ -116,7 +116,7 @@ struct HealthInput {
   uint32_t socketsUsed = 0;
   uint32_t fsUsedPct = 0;
   uint32_t wifiReconnects = 0;
-  int32_t nextUpdateInMin = -1;  // -1 while the clock isn't synced
+  int32_t nextUpdateInMin = -1;  // -1 while the clock isn't synced (or listUploaded)
   uint32_t bootCount = 0;
   uint32_t crashCount = 0;
   // --- 1 byte ---
@@ -124,6 +124,7 @@ struct HealthInput {
   bool inMemory = false;
   bool updateAttempted = false;  // at least one update attempt recorded
   bool lastUpdateOk = false;     // the latest attempt succeeded
+  bool listUploaded = false;     // no scheduled updates: never stale or failed, no next run
   bool timeSynced = false;
   bool plainFallback = false;     // plain DNS in use: names leave the LAN unencrypted
   bool encryptedHealthy = false;  // see anyEncryptedHealthy()

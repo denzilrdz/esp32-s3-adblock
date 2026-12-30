@@ -142,6 +142,7 @@
         lastResult: "updated",
         url: "https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin",
         time: "02:00",
+        source: "url",
       },
       out: false,
     };
@@ -196,6 +197,7 @@
     st = JSON.parse(sessionStorage.getItem(KEY) || "null");
   } catch (e) {}
   if (st && st.cfg && !st.cfg.hostname) st.cfg.hostname = "s3adblock";
+  if (st && st.bl && !st.bl.source) st.bl.source = "url";
   if (st && st.cfg && !st.cfg.ip_mode)
     Object.assign(st.cfg, {
       ip_mode: "dhcp",
@@ -315,6 +317,7 @@
         lastAttempt: stamp(st.bl.lastAttempt),
         lastOk: st.bl.lastOk,
         lastResult: st.bl.lastResult,
+        source: st.bl.source,
         url: st.bl.url,
         time: st.bl.time,
       },
@@ -357,6 +360,16 @@
     }
   }
 
+  // Going back to the list URL ends an uploaded list, like on the board.
+  function downloadList(now, result) {
+    Object.assign(st.bl, { source: "url", lastAttempt: now, lastOk: true, lastResult: result });
+  }
+  function setListUrl(url, now) {
+    if (url === st.bl.url) return;
+    st.bl.url = url;
+    downloadList(now, "updated");
+  }
+
   // ---- request handling -----------------------------------------------------------
   const text = (body, status = 200, headers = {}) =>
     new Response(body, { status, headers: Object.assign({ "Content-Type": "text/plain" }, headers) });
@@ -386,7 +399,7 @@
         return json({
           updateUrl: s.updateUrl,
           restart: s.restart,
-          blocklist: { url: s.blocklist.url, time: s.blocklist.time },
+          blocklist: { url: s.blocklist.url, time: s.blocklist.time, source: s.blocklist.source },
           rules: s.rules,
         });
       }
@@ -510,17 +523,19 @@
         msg = "cache flushed";
         break;
       case "/api/blocklist/settings":
-        if (a.get("u")) st.bl.url = a.get("u");
+        if (a.get("u")) setListUrl(a.get("u"), now);
         if (/^\d\d:\d\d$/.test(a.get("t") || "")) st.bl.time = a.get("t");
         msg = "saved";
         break;
       case "/api/blocklist/update":
-        st.bl.lastAttempt = now;
-        st.bl.lastOk = true;
-        st.bl.lastResult = "unchanged";
+        downloadList(now, "unchanged");
         msg = "update queued; result appears under Blocklist";
         break;
       case "/api/blocklist/upload":
+        st.bl.source = "uploaded";
+        st.bl.lastAttempt = now;
+        st.bl.lastOk = true;
+        st.bl.lastResult = "updated";
         msg = "demo: the list stayed in your browser (a board would load it now)";
         break;
       case "/api/firmware":
@@ -565,6 +580,8 @@
               for (const k in j.config)
                 if (k in st.cfg && k !== "hostname" && !k.startsWith("ip_")) st.cfg[k] = j.config[k];
             if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow)) st.rules = j.rules;
+            if (j.blocklist && j.blocklist.url) setListUrl(j.blocklist.url, now);
+            if (j.blocklist && /^\d\d:\d\d$/.test(j.blocklist.time)) st.bl.time = j.blocklist.time;
             ok = true;
           }
         } catch (e) {}
