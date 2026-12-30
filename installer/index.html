@@ -435,8 +435,8 @@
               >See the
               <a href="https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/ROUTER_SETUP.md"
                 >router setup guide</a
-              >. It also covers IPv6, and how to stop using the blocker later. Then turn Wi-Fi off and on on
-              each phone and computer: devices keep their old setting until they reconnect.</span
+              >. It also covers IPv6, what to do if the internet stops, and how to stop using the blocker.
+              Afterwards, reconnect every device: devices keep their old setting until then.</span
             >
           </li>
         </ol>
@@ -465,6 +465,10 @@
           <ul>
             <li>Hold <b>BOOT</b>, tap <b>RST</b>, release <b>BOOT</b> and try again.</li>
             <li>Close other programs using the port (serial monitors, the Arduino IDE).</li>
+            <li>
+              Does this computer use the blocker for DNS? Connect it to a phone hotspot: this page needs the
+              internet while the blocker is off.
+            </li>
           </ul>
         </details>
         <details>
@@ -475,9 +479,14 @@
               them, keeping your settings.
             </li>
             <li>
-              Installing from this page always removes the Wi-Fi details, the dashboard password and the
-              settings. With <i>Erase device</i> ticked, it also removes your rules, banned devices and DNS
-              rewrites.
+              Installing from this page always removes the password, the Wi-Fi details and all settings,
+              including a static IP. A blocklist file you uploaded is replaced by the default list. With
+              <i>Erase device</i> ticked, it also removes your rules, banned devices and DNS rewrites.
+            </li>
+            <li>
+              Need to install again anyway? First connect this computer to a phone hotspot, or set your
+              router's DNS back to automatic and reconnect. This page needs the internet while the blocker is
+              off.
             </li>
           </ul>
         </details>
