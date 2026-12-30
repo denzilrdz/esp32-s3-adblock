@@ -707,8 +707,12 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 | `ota_rolled_back`         | A firmware update was rolled back since the last boot                                      |
 | `rules_off`               | Custom rules are off after a failed start (still stored; load them again on the dashboard) |
 | `rules_incomplete`        | Custom rules, or allow rules with an end, could not be read completely                     |
-| `storage_unreadable`      | The flash storage can't be read, so there are no lists; nothing on it was erased           |
+| `storage_unreadable`      | The flash storage can't be read, so there are no lists (see below)                         |
 | `dns_down`                | The blocker doesn't answer lookups at all; it tries to start again every 10 seconds        |
+
+With `storage_unreadable`, `storage` in `/api/stats` says more. `unreadable`: nothing on it was erased.
+`broken`: erasing it, at the first start or because you asked for it, failed too; the flash is
+probably defective.
 
 The response never includes client addresses, names, settings, URLs or crash
 details, but anyone on your network can read it (firmware version and build

@@ -1076,14 +1076,17 @@ stateDiagram-v2
   aborted (it always does, also when the client disappears). `util::HeldLock` makes the
   release safe to repeat.
 - **An upload gets 5 minutes in total** (`util::UploadLimit`; firmware and settings files too), counted
-  from its first file part; then nothing of it is kept, the update lock is released and the client gets a 408. The largest list needs about 100 s on a fast link (measured: 880,001 names in 102 s, with
-  the rests between writes, §4.2) and 13 KB/s on a slow one; the firmware needs 6 KB/s. Checking and
-  installing what has arrived doesn't count.
+  from its first file part. Then it ends: nothing of it is kept and the update lock is released. A client
+  that is still sending usually gets a 408; one that only trickles usually gets no answer (below). The
+  largest list needs about 100 s on a fast link (measured: 880,001 names in 102 s, with the rests between
+  writes, §4.2) and 13 KB/s on a slow one; the firmware needs 6 KB/s. Checking and installing what has
+  arrived doesn't count.
   WebServer delivers 1436 bytes at a time, so a client that sends a byte every few seconds would need
   hours to the next check. Therefore the Wi-Fi supervisor looks every 2 s and, when the time is
-  up, shuts the socket down for reading. The library then gives up within its 5 s read timeout, and the
-  web task cleans up as after any aborted upload. This is the one exception to "one task per socket"
-  (§4.1): a lock makes sure that the web task hasn't closed the socket by then.
+  up, shuts the socket down for reading. The library then gives up within its 5 s read timeout and the
+  web task cleans up as after any aborted upload. It takes the connection for closed and sends nothing
+  more. This is the one exception to "one task per socket" (§4.1): a lock makes sure that the web
+  task hasn't closed the socket by then.
 - **The swap (double buffering + atomic pointer):**
   1. Validate `/blocklist.tmp`.
   2. Rename the live file to `/blocklist.old`, then `/blocklist.tmp` → live.

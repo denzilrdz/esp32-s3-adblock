@@ -1158,6 +1158,8 @@ void Dashboard::handleListUpload() {
 // fed both watchdogs on every chunk, so nothing ever ended it.
 void Dashboard::rejectUpload(const Check& c) {
   uploadLimit_.stop();  // before the socket is closed
+  // Reaches the client only if endSlowUpload() hasn't shut the reading down: after that write() sends
+  // nothing.
   NetworkClient& client = ctx_.server->client();
   client.printf(
       "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %u\r\nConnection: close\r\n\r\n%s",
@@ -1179,7 +1181,8 @@ bool Dashboard::uploadTimedOut() {
 }
 
 void Dashboard::endSlowUpload() {
-  // Only the reading: the web task still sends its answer, and closes the socket.
+  // Only the reading: the web task closes the socket. The library takes the connection for gone
+  // then, so the client usually gets no answer.
   uploadLimit_.watch([](int fd) { lwip_shutdown(fd, SHUT_RD); });
 }
 
