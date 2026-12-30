@@ -875,6 +875,13 @@ class DashboardLogicTest(unittest.TestCase):
         home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); press(dialog(), 'Delete this profile'); assert.match(text(dialog()), /Delete “Kids”\?2 devices go back to Everyone, without limits/); assert.equal(text(document.activeElement), 'Cancel'); assert.deepEqual(SENT, []); reply = () => [200, 'x']; await press(dialog(), 'Delete'); await flush(); assert.deepEqual(SENT, [['/api/profiles/remove', {id: 1, was: 'Kids'}]]);
         """)
 
+    def test_a_profile_is_sent_as_json_and_a_form_as_a_form(self):
+        self.run_page(r"""
+        let H, body; globalThis.XMLHttpRequest = class { open() { H = {}; } setRequestHeader(k, v) { H[k] = v } getResponseHeader() {} send(b) { body = b; this.status = 200; this.responseText = 'ok'; this.onload() } };
+        assert.ok((await realPost('/api/profiles', '{"name":"Kids"}')).ok); assert.deepEqual(H, {'X-Requested-With': 'adblock', 'Content-Type': 'application/json'}); assert.equal(body, '{"name":"Kids"}');
+        await realPost('/api/profiles/pause', {id: 1}); assert.deepEqual(H, {'X-Requested-With': 'adblock'}); assert.equal(String(body), 'id=1');
+        """)
+
     def test_a_device_moves_to_a_profile(self):
         self.run_page(self.FAMILY + r"""
         const move = async (ip, v) => { const s = inside(document.querySelector('#app'), 'select').find(x => /^Profile of/.test(x.at['aria-label'])); assert.ok(s, ip); s.onchange({target: {value: v}}); await flush() };
@@ -895,7 +902,7 @@ class DashboardLogicTest(unittest.TestCase):
           [{by: 'bedtime', until: 1, untilText: '07:00'}, 'Bedtime of Kids until 7:00 AM.'], [{by: 'bedtime'}, 'Bedtime of Kids.'],
           [{by: 'profile_pause', untilText: '22:00', then: {untilText: '07:00'}}, 'The internet of Kids is paused until 10:00 PM, then bedtime until 7:00 AM.'], [{by: 'profile_pause'}, 'The internet of Kids is paused.'],
           [{by: 'profile_block', rule: 'example'}, 'The profile Kids blocks example, which covers every name under it.'], [{by: 'profile_allow', rule: 'a.example', outcome: 'forwarded'}, 'The profile Kids allows a.example.'],
-          [{by: 'service', service: 'Instagram, Facebook and Messenger'}, 'Instagram, Facebook and Messenger is blocked for Kids.'],
+          [{by: 'service', service: 'Instagram, Facebook and Messenger'}, 'Blocked for Kids: Instagram, Facebook and Messenger.'],
           [{by: 'safe_search', outcome: 'rewritten'}, 'Kids gets it with safe search.'], [{by: 'safe_search'}, 'It has no safe search, so it is blocked for Kids.'],
           [{by: 'private_relay'}, 'Apple’s Private Relay is off for Kids, because lookups would get past the limits.'],
         ]) { assert.equal(text(because(w(y))), t); const a = words([whyActs(w(y))].flat().filter(Boolean)); assert.deepEqual(a, y.by === 'private_relay' ? [] : ['Go to profiles'], y.by) }

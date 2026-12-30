@@ -117,7 +117,7 @@ function because({ data: y, r }) {
     profile_pause: ["The internet of ", who, ` is paused${til(y)}${thenBed(y)}.`],
     profile_allow: ["The profile ", who, " allows ", rule, covers, "."],
     profile_block: ["The profile ", who, " blocks ", rule, covers, "."],
-    service: [B(y.service), " is blocked for ", who, "."],
+    service: ["Blocked for ", who, ": ", B(y.service), "."],
     safe_search:
       y.outcome === "rewritten"
         ? [who, " gets it with safe search."]

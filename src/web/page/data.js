@@ -115,8 +115,8 @@ const wants = (v) => ({
   health: v === "home" || v === "settings" ? 60 : 180,
   // Nothing moves under the finger: no new lines while one is open or the page is scrolled down.
   log: v === "home" ? 60 : v !== "activity" || (LG.key === logKey() && (st.open || scrollY > 600)) ? 0 : 20,
-  // A list that is being loaded is worth a look at every beat, but not for ever.
   prof: v === "devices" ? 30 : 0,
+  // A list that is being loaded is worth a look at every beat, but not for ever.
   live: DL && Date.now() - DL < 36e4 ? 10 : v === "activity" ? 60 : 30,
 });
 // The most overdue kind, or "" if nothing is due. `force`: only what is needed now.
