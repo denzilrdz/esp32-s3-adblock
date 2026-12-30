@@ -58,6 +58,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   family::Profile profile;  // of kPhone, once it has a name
   family::Closed closed;
   bool rulesOff = false;  // the last start left the custom rules on flash
+  bool profilesIncomplete = false;
 
   void setList(const std::vector<std::string>& names) {
     std::unique_ptr<ListedNames> list(new ListedNames());
@@ -120,6 +121,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   }
   bool whyBlockingOn() override { return pause.blockingOn(now); }
   bool whyRulesOff() override { return rulesOff; }
+  bool whyProfilesIncomplete() override { return profilesIncomplete; }
   diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& t) override {
     diag::WhyMatch m;
     m.result = matcher.match(q.qname, q.qnameLen, &t);
@@ -530,6 +532,16 @@ static void test_says_that_the_custom_rules_are_off() {
       json(b.why("ads.example.com")).c_str());
 }
 
+static void test_says_that_limits_may_be_missing() {
+  Board b;
+  TEST_ASSERT_NULL(strstr(json(b.why("example.com", kPhone)).c_str(), "profilesIncomplete"));
+  b.profilesIncomplete = true;
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"name\":\"example.com\",\"client\":\"\",\"profilesIncomplete\":true,\"outcome\":\"forwarded\","
+      "\"by\":\"none\",\"next\":null}",
+      json(b.why("example.com")).c_str());
+}
+
 static void test_text_after_allowing() {
   Board b;
   b.setList({"ads.example.com"});
@@ -702,6 +714,7 @@ int main(int, char**) {
   RUN_TEST(test_the_devices_own_lookups);
   RUN_TEST(test_input);
   RUN_TEST(test_says_that_the_custom_rules_are_off);
+  RUN_TEST(test_says_that_limits_may_be_missing);
   RUN_TEST(test_text_after_allowing);
   RUN_TEST(test_agrees_with_real_queries);
   return UNITY_END();

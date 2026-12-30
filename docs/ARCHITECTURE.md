@@ -763,6 +763,8 @@ that the DNS service wouldn't answer.
   custom rule: a second rule for a parent, or the blocklist behind a custom block rule.
 - `"rulesOff":true` at the top: the last start left the custom rules on flash (§4.3). The rest
   of the answer is what queries get now, without any of them.
+- `"profilesIncomplete":true` at the top, for any client: the saved profiles couldn't be read
+  completely (§5.11), so a limit that the owner expects may be missing.
 - **It can't disagree with real queries by design:** `diag::explain()`
   (`lib/core/diag/why.*`) has no order of its own. It runs `dns::planQuery()`, as
   `DnsService` does, on sources that note who answered (`app::WhySources`: the same

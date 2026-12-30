@@ -607,6 +607,7 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
   it, a restart ends it. Not in backups.
 - `"rulesOff":true` in the answer: the device left your rules off after a failed start (the
   dashboard has a button that loads them). Rules with an end are off with them.
+- `"profilesIncomplete":true`: the saved profiles couldn't be read completely, so a limit may be missing.
 
 ### Counters for the charts
 

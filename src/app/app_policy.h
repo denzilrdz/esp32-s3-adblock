@@ -61,6 +61,7 @@ class WhySources final : public diag::IWhySources {
   }
   bool whyBlockingOn() override { return clients_.blockingOn(); }
   bool whyRulesOff() override { return blocklist_.ruleProblems().skipped; }
+  bool whyProfilesIncomplete() override { return profiles_.incomplete(); }
   diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& trace) override {
     return blocklist_.explain(q.qname, q.qnameLen, trace);
   }

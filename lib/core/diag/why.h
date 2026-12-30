@@ -67,6 +67,7 @@ class IWhySources {
   virtual bool whyRewrite(const dns::Query& q, dns::RewriteAnswer& out, char (&rule)[kWhyRuleText]) = 0;
   virtual bool whyBlockingOn() = 0;
   virtual bool whyRulesOff() = 0;  // rules::RuleProblems::skipped
+  virtual bool whyProfilesIncomplete() = 0;
   virtual WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& trace) = 0;
 };
 
@@ -84,8 +85,9 @@ struct WhyVerdict {
 
 struct WhyReport {
   char name[kWhyNameMax + 1] = {0};
-  uint32_t client = 0;    // network byte order, 0 = none given
-  bool rulesOff = false;  // no custom rule applies, though there are some on flash
+  uint32_t client = 0;              // network byte order, 0 = none given
+  bool rulesOff = false;            // no custom rule applies, though there are some on flash
+  bool profilesIncomplete = false;  // a limit of the device may be missing, and so its reason
   WhyVerdict now;
   // Without the deciding custom rule, ban, rewrite, pause or part of the profile. Not for what the user can't
   // take away.
@@ -132,6 +134,7 @@ bool writeWhyJson(Buffer& out, const WhyReport& r) {
   formatClient(r.client, client);
   j << "{\"name\":" << util::JsonQuoted{r.name, strlen(r.name)} << ",\"client\":\"" << client << "\",";
   if (r.rulesOff) j << "\"rulesOff\":true,";
+  if (r.profilesIncomplete) j << "\"profilesIncomplete\":true,";
   writeWhyVerdict(j, r.now);
   j << ",\"next\":";
   if (r.hasNext) {
