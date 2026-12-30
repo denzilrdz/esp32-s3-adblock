@@ -86,10 +86,12 @@ update,** or a daily update replaces it.
 - **A new dashboard.** _Home_ shows how much was blocked today and this week, with charts. _Activity_
   shows every lookup and why it was blocked, and allows a site for an hour or for good. Dark, light or
   like your device, in six colours. -->
-<!-- after merge of feat/family and its page (not finished yet, check every word):
-- **Profiles for the devices of your family:** bedtimes, pausing the internet, blocked services such as
-  YouTube or TikTok, safe search, and rules of their own. Mobile data, a VPN or an app's own
-  encrypted DNS get around them. -->
+<!-- after merge of feat/family and its page (the page doesn't exist yet):
+- **Profiles for some devices:** bedtimes, blocked services, safe search, rules of their own and a pause
+  for the devices you choose. They go by the device, not its address, are part of the settings file, and
+  go on while ad blocking is paused. They don't work over mobile data or a VPN; the README says what
+  else they can't do.
+- `/api/why`, the query log and `/api/health` (`profiles_incomplete`) know about profiles. -->
 <!-- after merge of feat/check and its page:
 - **"Is it working?"** checks whether the browser you use really asks the blocker, also while blocking is
   paused. If its lookups go around the blocker, it asks GitHub Pages for six random names. -->
