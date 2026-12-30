@@ -3,6 +3,7 @@
 #include <unity.h>
 
 #include <initializer_list>
+#include <random>
 
 #include "fakes/fake_clock.h"
 #include "family/schedule.h"
@@ -139,6 +140,86 @@ void test_against_every_ten_minutes() {
     }
 }
 
+// Every window of ten days, joined until nothing changes: slow and simple.
+BedtimeState simply(const Bedtime* w, size_t count, const FakeClock& c, int64_t now) {
+  BedtimeState s;
+  int64_t end = now;
+  s.checkAt = now + kHour;
+  for (bool longer = true; longer;) {
+    longer = false;
+    for (int d = -2; d <= 8; d++)
+      for (size_t i = 0; i < count; i++) {
+        const util::CivilTime day = util::addDays(c.localTimeAt(now), d);
+        if (!(w[i].days & (1 << util::weekday(day)))) continue;
+        const int64_t from = family::momentOf(day, w[i].start, c);
+        const int64_t to = family::momentOf(w[i].end > w[i].start ? day : util::addDays(day, 1), w[i].end, c);
+        if (from > now && to > from && from < s.checkAt) s.checkAt = from;
+        if (from > end || to <= end) continue;
+        end = to;
+        longer = true;
+      }
+  }
+  s.active = end > now;
+  s.until = end - now > 7 * 24 * kHour || !s.active ? 0 : end;
+  if (s.active) s.checkAt = end < now + kHour ? end : now + kHour;
+  return s;
+}
+
+void test_random_weeks_against_the_simple_way() {
+  std::mt19937 rng(20261231);
+  int32_t (*const zones[])(int64_t) = {berlin, lordHowe, midnight, kolkata};
+  int active = 0, endless = 0;
+  for (int i = 0; i < 3000; i++) {
+    FakeClock c;
+    c.setOffsetRule(zones[i % 4]);
+    Bedtime w[family::kMaxWindows];
+    const size_t n = 1 + rng() % family::kMaxWindows;
+    for (size_t k = 0; k < n; k++) {
+      w[k].days = static_cast<uint8_t>(1 + rng() % 0x7F);
+      w[k].start = static_cast<uint16_t>(rng() % 48 * 30);
+      w[k].end = static_cast<uint16_t>(rng() % 48 * 30);
+    }
+    const int64_t changes[] = {utc(2026, 3, 28, 22), utc(2026, 4, 4, 15), utc(2026, 10, 25, 1)};
+    const int64_t now = changes[rng() % 3] + (static_cast<int64_t>(rng() % 961) - 480) * 1800;
+    const BedtimeState want = simply(w, n, c, now), got = family::bedtimeAt(w, n, c, now);
+    TEST_ASSERT_EQUAL(want.active, got.active);
+    TEST_ASSERT_EQUAL_INT64(want.until, got.until);
+    TEST_ASSERT_EQUAL_INT64(want.checkAt, got.checkAt);
+    active += want.active;
+    endless += want.active && !want.until;
+  }
+  TEST_ASSERT_GREATER_THAN(300, active);
+  TEST_ASSERT_GREATER_THAN(30, endless);
+}
+
+void test_the_end_is_known_up_to_seven_days_ahead() {
+  FakeClock c;
+  c.setOffsetRule(kolkata);
+  const int64_t sunday = utc(2026, 1, 4, 0) - 19800;
+  // From Sunday 9:30 on, and then on and on until the next Sunday, 9:20.
+  const Bedtime w[] = {
+      {0x3F, at(9, 30), at(9, 30)}, {kSaturday, at(9, 30), at(0, 5)}, {kSunday, at(0, 5), at(9, 20)}};
+  const BedtimeState s = family::bedtimeAt(w, 3, c, sunday + 9 * kHour + 1800);
+  TEST_ASSERT_EQUAL_INT64(sunday + 7 * 24 * kHour + 9 * kHour + 1200, s.until);
+}
+
+void test_what_an_answer_costs_at_the_most() {
+  struct Counting final : hal::IClock {
+    uint64_t monotonicMs() const override { return 0; }
+    bool wallClockSynced() const override { return true; }
+    int64_t unixTime() const override { return 0; }
+    util::CivilTime localTimeAt(int64_t t) const override {
+      calls++;
+      return util::civilFromUnix(t, berlin(t));
+    }
+    mutable int calls = 0;
+  } c;
+  Bedtime w[family::kMaxWindows];  // each leads into the one before it
+  for (int i = 0; i < 8; i++) w[7 - i] = {kEveryDay, at(i * 3), static_cast<uint16_t>((i + 1) % 8 * 180)};
+  TEST_ASSERT_TRUE(family::bedtimeAt(w, 8, c, utc(2026, 3, 27, 12)).active);
+  TEST_ASSERT_LESS_THAN(800, c.calls);
+}
+
 }  // namespace
 
 void runScheduleTests() {
@@ -146,4 +227,7 @@ void runScheduleTests() {
   RUN_TEST(test_whole_day_and_overlaps);
   RUN_TEST(test_nights_with_a_clock_change);
   RUN_TEST(test_against_every_ten_minutes);
+  RUN_TEST(test_random_weeks_against_the_simple_way);
+  RUN_TEST(test_the_end_is_known_up_to_seven_days_ahead);
+  RUN_TEST(test_what_an_answer_costs_at_the_most);
 }

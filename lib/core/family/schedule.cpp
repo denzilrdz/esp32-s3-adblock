@@ -7,7 +7,7 @@ namespace family {
 namespace {
 
 constexpr int64_t kDay = 86400;
-constexpr int kDaysAhead = 8;
+constexpr int kDaysAhead = 7;
 
 int64_t offsetAt(const hal::IClock& clock, int64_t t) {
   return util::unixFromCivil(clock.localTimeAt(t), 0) - t;
@@ -40,26 +40,29 @@ BedtimeState bedtimeAt(const Bedtime* windows, size_t count, const hal::IClock& 
   BedtimeState s;
   s.checkAt = now + 3600;
   const util::CivilTime today = clock.localTimeAt(now);
-  int64_t end = now;
-  // Each round goes on from the end of a window into the next one, if that has begun by then.
-  // In order of the days a window is met before the one that follows it, or in the next round.
-  for (bool longer = true; longer;) {
-    longer = false;
-    for (int d = -2; d <= kDaysAhead; d++) {
-      const util::CivilTime day = util::addDays(today, d);
-      const unsigned bit = 1u << util::weekday(day);
-      for (size_t i = 0; i < count; i++) {
-        const Bedtime& w = windows[i];
-        if (!w.valid() || !(w.days & bit)) continue;
-        const int64_t from = momentOf(day, w.start, clock);
-        const int64_t to = momentOf(w.end > w.start ? day : util::addDays(day, 1), w.end, clock);
-        if (from <= end && to > end) {
-          end = to;
+  int64_t end = now;  // of the windows that hold now, and of those that begin before they end
+  for (int d = -2; d <= kDaysAhead && (d < 2 || end > now); d++) {
+    const util::CivilTime day = util::addDays(today, d);
+    struct {
+      int64_t from, to;
+    } of[kMaxWindows];
+    size_t n = 0;
+    for (size_t i = 0; i < count && i < kMaxWindows; i++) {
+      const Bedtime& w = windows[i];
+      if (!w.valid() || !(w.days & (1u << util::weekday(day)))) continue;
+      of[n].from = momentOf(day, w.start, clock);
+      of[n].to = momentOf(w.end > w.start ? day : util::addDays(day, 1), w.end, clock);
+      if (of[n].from > now && of[n].to > of[n].from) s.checkAt = std::min(s.checkAt, of[n].from);
+      n++;
+    }
+    // Those of one day lead into each other in any order; one of a later day never leads back.
+    for (bool longer = true; longer;) {
+      longer = false;
+      for (size_t i = 0; i < n; i++)
+        if (of[i].from <= end && of[i].to > end) {
+          end = of[i].to;
           longer = true;
-        } else if (from > now && to > from) {
-          s.checkAt = std::min(s.checkAt, from);
         }
-      }
     }
   }
   if (end == now) return s;

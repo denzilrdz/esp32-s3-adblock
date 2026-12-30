@@ -5,7 +5,8 @@
 //  - a time that the clock skips (spring) is the moment it jumps;
 //  - a time that comes twice (autumn) is the first of the two.
 //
-// Not for the DNS hot path: local times cost a few µs each. The owner asks again at `checkAt`.
+// Not for the DNS hot path: local times cost a few µs each, and one answer needs up to 800 of them.
+// The owner asks again at `checkAt`.
 
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +16,7 @@
 namespace family {
 
 constexpr uint16_t kDayMinutes = 24 * 60;
+constexpr size_t kMaxWindows = 8;
 
 struct Bedtime {
   uint8_t days = 0;    // bit 0 = Sunday .. bit 6 = Saturday: the days it starts on
@@ -30,7 +32,7 @@ struct BedtimeState {
   int64_t checkAt = 0;  // nothing changes before; at most an hour away (the zone can be edited)
 };
 
-// `now` must be a synced time.
+// `now` must be a synced time, `count` at most kMaxWindows.
 BedtimeState bedtimeAt(const Bedtime* windows, size_t count, const hal::IClock& clock, int64_t now);
 
 // The first moment of the date of `day` at which the local clock shows `minute` or later.
