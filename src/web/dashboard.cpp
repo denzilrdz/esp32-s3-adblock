@@ -811,6 +811,12 @@ void Dashboard::handleBlocklistSettings() {
 void Dashboard::handleListUpload() {
   HTTPUpload& u = ctx_.server->upload();
   static File file;
+  // Ends the upload's hold on flash and on updates. Safe to repeat.
+  const auto drop = [&]() {
+    if (file) file.close();
+    LittleFS.remove(kUploadTmp);
+    ctx_.blocklist->endUpload();
+  };
   switch (u.status) {
     case UPLOAD_FILE_START: {
       const Check c = check(Access::kAuth);
@@ -820,6 +826,7 @@ void Dashboard::handleListUpload() {
         rejectUpload(c);
         break;
       }
+      uploadDeadline_.start(*ctx_.clock);  // for the whole request, however many files it has
       uploadProgress();
       // Without the lock the file is read and dropped: browsers don't show a reply that
       // comes before they have sent the whole request.
@@ -829,13 +836,25 @@ void Dashboard::handleListUpload() {
       }
       uploadProgress();  // checking two large lists takes a while
       file = LittleFS.open(kUploadTmp, "w");
-      if (!file) uploadResult_ = "cannot write to flash";
+      if (!file) {
+        drop();
+        uploadResult_ = "cannot write to flash";
+      }
       break;
     }
     case UPLOAD_FILE_WRITE:
-      if (uploadAuthorized_) uploadProgress();  // the whole upload runs inside one handleClient() call
-      if (uploadAuthorized_ && file && file.write(u.buf, u.currentSize) != u.currentSize) {
-        file.close();
+      if (!uploadAuthorized_) break;
+      if (uploadDeadline_.expired(*ctx_.clock)) {
+        drop();
+        uploadAuthorized_ = false;  // whatever still comes is ignored
+        uploadResult_ = "upload took too long (limit: 5 minutes)";
+        ctx_.log->log(LogLevel::kWarn, kTag, "blocklist %s", uploadResult_.c_str());
+        rejectUpload({false, 408, uploadResult_.c_str()});
+        break;
+      }
+      uploadProgress();  // the whole upload runs inside one handleClient() call
+      if (file && file.write(u.buf, u.currentSize) != u.currentSize) {
+        drop();  // the rest of the file is only read and discarded: let updates run
         uploadResult_ = "not enough flash";
       }
       break;
@@ -843,22 +862,21 @@ void Dashboard::handleListUpload() {
       if (!uploadAuthorized_) break;
       if (file) {
         file.close();
+        uploadProgress();  // checking and loading a large list takes a while
         const update::UpdateReport r = ctx_.blocklist->installUpload(kUploadTmp);
         uploadResult_ = String(update::updateStatusName(r.status)) + ": " + r.detail;
       }
-      LittleFS.remove(kUploadTmp);
-      ctx_.blocklist->endUpload();
+      drop();
       break;
     case UPLOAD_FILE_ABORTED:
-      if (file) file.close();
-      LittleFS.remove(kUploadTmp);
-      ctx_.blocklist->endUpload();
-      uploadResult_ = "upload aborted";
+      drop();
+      uploadDeadline_.stop();
+      if (uploadAuthorized_) uploadResult_ = "upload aborted";  // else keep the refusal
       break;
   }
 }
 
-// An upload that fails its auth check is answered and closed at once. Reading (and
+// An upload that fails its auth check (or runs out of time) is answered and closed at once. Reading (and
 // discarding) the rest would let anyone without a login trickle a multipart body for
 // as long as they like, holding the single web task; before the 2026-11 review it also
 // fed both watchdogs on every chunk, so nothing ever ended it.
@@ -868,6 +886,7 @@ void Dashboard::rejectUpload(const Check& c) {
       "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %u\r\nConnection: close\r\n\r\n%s",
       c.code,
       c.code == 429   ? "Too Many Requests"
+      : c.code == 408 ? "Request Timeout"
       : c.code == 401 ? "Unauthorized"
                       : "Forbidden",
       static_cast<unsigned>(strlen(c.message)), c.message);
@@ -886,6 +905,7 @@ bool Dashboard::uploadDoneAllowed() {
 }
 
 void Dashboard::handleListUploadDone() {
+  uploadDeadline_.stop();
   if (!uploadDoneAllowed()) return;
   sendText(uploadResult_.startsWith("updated") ? 200 : 400, uploadResult_);
 }

@@ -28,6 +28,7 @@
 #include "hal/logger.h"
 #include "platform/psram.h"
 #include "tasks/dns_service.h"
+#include "util/deadline.h"
 
 namespace web {
 
@@ -134,6 +135,8 @@ class Dashboard {
   DashboardContext ctx_;
   bool uploadAuthorized_ = false;
   String uploadResult_;
+  // A blocklist upload holds the update lock; a slow 4 MB one takes a minute or two.
+  util::Deadline uploadDeadline_{5 * 60 * 1000};
   platform::LargeBuffer importBuf_;  // settings file being uploaded (PSRAM)
   size_t importCap_ = 0, importLen_ = 0;
   const char* importError_ = nullptr;  // set when the upload can't be kept...

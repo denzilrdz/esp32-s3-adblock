@@ -657,15 +657,42 @@ class DashboardServerTest(unittest.TestCase):
         # every started upload with END or ABORTED (also when the client disappears).
         body = self.src[self.src.index("void Dashboard::handleListUpload()") :]
         body = body[: body.index("\n}\n")]
-        start, end = body.split("case UPLOAD_FILE_WRITE:")
+        drop = body[body.index("const auto drop = [&]") :]
+        drop = drop[: drop.index("};")]
+        self.assertLess(
+            drop.index("LittleFS.remove(kUploadTmp)"), drop.index("endUpload();")
+        )
+        start, rest = body.split("case UPLOAD_FILE_WRITE:")
         self.assertLess(start.index("beginUpload()"), start.index("LittleFS.open("))
         self.assertIn("update in progress", start)
-        end, aborted = end.split("case UPLOAD_FILE_ABORTED:")
-        for part in (end.split("case UPLOAD_FILE_END:")[1], aborted):
-            self.assertIn("endUpload();", part)
-            self.assertLess(
-                part.index("LittleFS.remove(kUploadTmp)"), part.index("endUpload();")
-            )
+        self.assertIn("drop();", start[start.index("if (!file)") :])
+        write, rest = rest.split("case UPLOAD_FILE_END:")
+        end, aborted = rest.split("case UPLOAD_FILE_ABORTED:")
+        self.assertIn("drop();", write[write.index("not enough flash") - 200 :])
+        self.assertIn("drop();", end)
+        self.assertIn("drop();", aborted)
+        # Validating a large list starts with a fresh software-watchdog window.
+        self.assertLess(end.index("uploadProgress();"), end.index("installUpload("))
+
+    def test_blocklist_upload_has_a_total_time_limit(self):
+        # Review of #34: every chunk fed the watchdog and WebServer only limits the gap
+        # between bytes, so a trickling client could hold the update lock for good.
+        body = self.src[self.src.index("void Dashboard::handleListUpload()") :]
+        body = body[: body.index("\n}\n")]
+        self.assertLess(
+            body.index("uploadDeadline_.start("), body.index("beginUpload()")
+        )
+        write = body.split("case UPLOAD_FILE_WRITE:")[1]
+        expired = write[write.index("uploadDeadline_.expired(") :]
+        self.assertLess(
+            write.index("uploadDeadline_.expired("), write.index("uploadProgress()")
+        )
+        self.assertLess(expired.index("drop();"), expired.index("rejectUpload("))
+        self.assertLess(expired.index("rejectUpload("), expired.index("break;"))
+        aborted = body.split("case UPLOAD_FILE_ABORTED:")[1]
+        self.assertIn("uploadDeadline_.stop();", aborted)
+        done = self.src[self.src.index("void Dashboard::handleListUploadDone()") :]
+        self.assertIn("uploadDeadline_.stop();", done[: done.index("\n}\n")])
 
     def test_page_csp(self):
         for d in (

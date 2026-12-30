@@ -16,6 +16,7 @@
 #include "util/cert_time.h"
 #include "util/civil_time.h"
 #include "util/crc32.h"
+#include "util/deadline.h"
 #include "util/held_lock.h"
 #include "util/net.h"
 #include "util/send_deadline.h"
@@ -444,6 +445,40 @@ static void test_send_with_deadline_stops_when_the_connection_goes() {
   TEST_ASSERT_TRUE(util::sendWithDeadline(0, 100, 1000, clock, [](size_t, size_t) { return true; }).complete);
 }
 
+static void test_deadline_bounds_a_trickling_upload() {
+  FakeClock clock;
+  util::Deadline limit(300000);
+  TEST_ASSERT_FALSE(limit.expired(clock));  // not started
+  limit.start(clock);
+  int chunks = 0;
+  while (!limit.expired(clock) && chunks < 1000) {
+    clock.advanceMs(4000);  // each chunk arrives within the 5 s read timeout
+    limit.start(clock);     // another file part in the same request buys no time
+    chunks++;
+  }
+  TEST_ASSERT_EQUAL(76, chunks);  // 300 s are still fine, 304 s are not
+  limit.stop();
+  TEST_ASSERT_FALSE(limit.expired(clock));
+  limit.start(clock);  // the next upload has the full time again
+  clock.advanceMs(300000);
+  TEST_ASSERT_FALSE(limit.expired(clock));
+  clock.advanceMs(1);
+  TEST_ASSERT_TRUE(limit.expired(clock));
+}
+
+static void test_deadline_survives_a_clock_wrap() {
+  FakeClock clock;
+  clock.advanceMs(UINT64_MAX - clock.monotonicMs() - 1000);  // wraps in one second
+  util::Deadline limit(300000);
+  limit.start(clock);
+  TEST_ASSERT_FALSE(limit.expired(clock));
+  clock.advanceMs(300000);
+  TEST_ASSERT_TRUE(clock.monotonicMs() < 300000);  // it did wrap
+  TEST_ASSERT_FALSE(limit.expired(clock));
+  clock.advanceMs(1);
+  TEST_ASSERT_TRUE(limit.expired(clock));
+}
+
 static void test_send_all_handles_partial_sends() {
   FakeClock clock;
   std::string out;
@@ -701,6 +736,8 @@ int main(int, char**) {
   RUN_TEST(test_send_with_deadline_sends_everything_in_pieces);
   RUN_TEST(test_send_with_deadline_gives_up_on_a_trickling_reader);
   RUN_TEST(test_send_with_deadline_stops_when_the_connection_goes);
+  RUN_TEST(test_deadline_bounds_a_trickling_upload);
+  RUN_TEST(test_deadline_survives_a_clock_wrap);
   RUN_TEST(test_send_all_handles_partial_sends);
   RUN_TEST(test_send_all_gives_up_on_a_trickling_reader);
   RUN_TEST(test_send_all_stops_on_error_and_accepts_empty);

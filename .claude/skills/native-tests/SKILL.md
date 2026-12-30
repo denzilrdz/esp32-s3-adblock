@@ -108,7 +108,7 @@ builder, including its limits against `format.h` and `partitions_16MB.csv`
 `src/` can't be compiled natively, so put the **decision** in `lib/core` as a small
 pure function or class and keep only the I/O in `src/`: e.g. `dns::decidePolicy()`
 (AppPolicy), `diag::otaVerdict()` (rollback), `clients::InFlightLimiter` and
-`util::sendAllWithDeadline()` (DnsService), `util::HeldLock` (upload lock),
+`util::sendAllWithDeadline()` (DnsService), `util::HeldLock` and `util::Deadline` (uploads),
 `util::certValidity()` (TlsStream). A
 change in `src/` that has no such seam needs one before its fix.
 

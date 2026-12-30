@@ -575,16 +575,25 @@ stateDiagram-v2
 
 - **Uploads and updates exclude each other:** `beginUpload()` takes the update lock
   before the first byte is written and waits 1 s at most; during an update the upload is
-  refused with "update in progress". The lock is held until the web server reports the
-  upload as ended or aborted (it always does, also when the client disappears).
-  `util::HeldLock` makes the release safe to repeat.
+  refused with "update in progress". The lock is released as soon as the file can't be
+  opened or written, and otherwise when the web server reports the upload as ended or
+  aborted (it always does, also when the client disappears). `util::HeldLock` makes the
+  release safe to repeat.
+- **An upload gets 5 minutes in total** (`util::Deadline`), counted from its first file
+  part; then it is dropped, the lock released and the connection closed with a 408. The
+  limit is checked for each 1436-byte chunk WebServer delivers. A client so slow that one
+  chunk takes longer keeps the lock until that chunk is full, or until the software
+  watchdog restarts the board 10 min after the last one: about 15 min at the very most.
 - **The swap (double buffering + atomic pointer):**
   1. Validate `/blocklist.tmp`.
   2. Rename the live file to `/blocklist.old`, then `/blocklist.tmp` → live.
      Keep `.old` until installation succeeds. On boot, a valid leftover `.old`
      with a missing or invalid live file is restored. If that rollback fails,
      subsequent updates preserve the backup rather than discarding it. A `.old` that
-     can't be read at boot is kept too, unless the live file can't be read either.
+     can't be read at boot is kept too, with one exception: if the live file can't be
+     read either, `recover()` deletes `.old`. That can lose a good backup, on purpose: a
+     swap refuses to choose between two unreadable files, so a permanent read error
+     would block every later update. With `.old` gone, a new list is downloaded.
   3. Allocate a new PSRAM buffer and read the file into it.
   4. `IndexHolder::publish()`: the holder has two slots and a reader count per slot.
      A reader increments its slot's count, re-checks the current slot, reads, and
@@ -950,7 +959,11 @@ other settings are kept.
 - A LAN client that deliberately trickles a request body (a byte every few seconds)
   holds the single web task: the dashboard is unavailable meanwhile (DNS is not
   affected), and after 10 min the software watchdog restarts the board. Every
-  accidental slow-client case is bounded by seconds (§4.3).
+  accidental slow-client case is bounded by seconds (§4.3). File uploads are different:
+  each 1436-byte chunk of a logged-in client's upload counts as progress. A blocklist
+  upload, which also keeps updates out, is cut off after 5 minutes (§6.3). Firmware and
+  settings uploads have no total limit, so someone with the password can hold the web
+  task with one for as long as they keep sending chunks.
 - `GET /api/health` tells any LAN host the firmware version and build commit and
   coarse health (e.g. that DNS is on plain fallback or the list is stale, query
   totals). The version helps an
