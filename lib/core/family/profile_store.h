@@ -70,6 +70,11 @@ class ProfileStore final : public clients::IDeviceProfiles {
   // paused stays paused: an import must not switch the internet on.
   Status replaceAll(const ProfileTable& next);
 
+  // Devices as the page names them, to put or assign them: each becomes the one that `seen` knows,
+  // so that an address and a MAC are the same device. kOk, kNoMemory or, for a MAC that several
+  // devices have now, kSharedDevice; but an entry that the profiles already have stays as it is.
+  Status identify(clients::DeviceStore& seen, clients::DeviceKey* devices, size_t n) const;
+
   // A copy for the page or an export. Null: no memory. `why` kNotLoaded: only part was read.
   ProfileTablePtr copy(Status* why = nullptr) const;
   Closed closed(size_t index) const;  // of the profile at this place in the table

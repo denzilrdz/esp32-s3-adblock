@@ -117,6 +117,39 @@ void test_refusals_say_why() {
   TEST_ASSERT_EQUAL_HEX32(bit(family::Service::kX), read.in->profile.services);
 }
 
+void test_an_edit_from_the_page() {
+  const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+  uint8_t id;
+  family::Profile kids = profile("Kids");
+  kids.safeSearch = true;
+  ASSERT_SAME(Status::kOk, t->put(profile("Guests"), id));
+  ASSERT_SAME(Status::kOk, t->put(kids, id));
+  char why[160];
+  std::unique_ptr<ProfileInput> in;
+  const auto edit = [&](const std::string& text) {
+    in.reset(new ProfileInput());
+    return family::readEdit(text.data(), text.size(), *t, *in, why, sizeof(why));
+  };
+  // The id counts wherever it is; what isn't there stays.
+  ASSERT_SAME(Status::kOk,
+              edit("{\"services\":[\"tiktok\"],\"was\":\"Kids\",\"id\":" + std::to_string(id) + "}"));
+  TEST_ASSERT_EQUAL(id, in->profile.id);
+  TEST_ASSERT_EQUAL_STRING("Kids", in->profile.name);
+  TEST_ASSERT_TRUE(in->profile.safeSearch && in->hasWas);
+  TEST_ASSERT_EQUAL_STRING("Kids", in->was);
+  ASSERT_SAME(Status::kOk, edit("{\"name\":\"New\"}"));
+  TEST_ASSERT_EQUAL(0, in->profile.id);
+  TEST_ASSERT_FALSE(in->hasWas || in->profile.safeSearch);
+  for (const char* gone : {"{\"id\":0}", "{\"id\":7}", "{\"id\":255,\"name\":\"x\"}"})
+    ASSERT_SAME(Status::kNotFound, edit(gone));
+  for (const char* wrong :
+       {"", "[]", "{", "{\"id\":-1}", "{\"id\":256}", "{\"id\":\"1\"}", "{\"id\":1.5}", "{\"name\":\"a\"} x",
+        "{\"name\":7}", "{\"name\":\"\"}", "{\"was\":[]}", "{\"services\":[\"nonsense\"]}"}) {
+    ASSERT_SAME(Status::kBadProfile, edit(wrong));
+    TEST_ASSERT_TRUE_MESSAGE(why[0], wrong);
+  }
+}
+
 void test_keys_of_newer_firmware_are_skipped() {
   Read read;
   TEST_ASSERT_TRUE(read("{\"name\":\"K\",\"schoolHoursAllowed\":{\"x\":[1]},\"bedtimes\":[{\"days\":[1],"
@@ -221,6 +254,7 @@ void runJsonTests() {
   RUN_TEST(test_a_profile_is_the_same_in_and_out);
   RUN_TEST(test_an_edit_changes_what_it_names);
   RUN_TEST(test_refusals_say_why);
+  RUN_TEST(test_an_edit_from_the_page);
   RUN_TEST(test_keys_of_newer_firmware_are_skipped);
   RUN_TEST(test_the_list_for_the_page);
   RUN_TEST(test_the_largest_profile_fits_a_request);

@@ -159,6 +159,15 @@ class Dashboard {
   void handleDevicesReset();
   bool readDevice(clients::DeviceKey& who);  // ip= or mac=; false: answered
   void handlePause();
+  // dashboard_family.cpp
+  void handleProfiles();
+  void handleProfileSet();
+  void handleProfileRemove();
+  void handleProfilePause();
+  void handleProfileDevice();
+  void handleProfilesReset();
+  bool readProfileId(uint8_t& id, String& was, const char*& expected);
+  void sendProfileError(family::Status st, const char* why = nullptr);
   void handleWhy();  // dashboard_why.cpp
   // After an allow rule was set: what applies to the name now. "" if no query can ask for it.
   String allowedText(const String& domain, uint32_t client);  // dashboard_why.cpp

@@ -79,6 +79,9 @@ const char* statusMessage(Status s) {
     case Status::kBadBedtime: return "a bedtime needs at least one day, a start and an end";
     case Status::kTooManyBedtimes: return "a profile can have 8 bedtimes";
     case Status::kUnknownService: return "this service is unknown";
+    case Status::kBadProfile: return "not a valid profile";
+    case Status::kSharedDevice:
+      return "several devices share this hardware address (a repeater?): use the IP address";
     case Status::kBadDevice: return "not a valid device address";
     case Status::kTooManyDevices: return "96 devices already have a profile";
     case Status::kBadPause: return "a pause lasts 1 minute to 7 days, or until you end it";
@@ -88,6 +91,15 @@ const char* statusMessage(Status s) {
     case Status::kNoMemory: return "not enough free memory, nothing was changed";
   }
   return "?";
+}
+
+void closureText(const Closure& c, char* out, size_t cap) {
+  if (!cap) return;
+  out[0] = 0;
+  if (c.by == Closure::By::kNothing) return;
+  snprintf(out, cap, "%s%s%s%s%s%s", c.by == Closure::By::kBedtime ? "bedtime" : "paused",
+           c.untilText[0] ? " until " : "", c.untilText, c.thenBedtime ? ", then bedtime" : "",
+           c.backText[0] ? " until " : "", c.backText);
 }
 
 // ---- One profile

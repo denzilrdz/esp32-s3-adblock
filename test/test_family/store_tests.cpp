@@ -335,6 +335,28 @@ void test_an_old_page_does_not_change_another_profile() {
   ASSERT_SAME(Status::kOk, b.store->remove(id, n));
 }
 
+// Nothing mounted: no limits are in effect, and nobody may take that for "there are none".
+void test_without_a_file_system_the_profiles_count_as_not_loaded() {
+  Board b;
+  b.add(kids());
+  const std::string before = b.file();
+  b.fs.unmounted = true;
+  ProfileStore s(b.fs, {}, HeapMemory::get(), b.lock, b.log, b.clock);
+  TEST_ASSERT_TRUE(s.begin());
+  TEST_ASSERT_TRUE(s.incomplete());
+  Status why;
+  s.copy(&why);
+  ASSERT_SAME(Status::kNotLoaded, why);
+  uint8_t id;
+  ASSERT_SAME(Status::kNotLoaded, s.put(profile("New"), id));
+  ASSERT_SAME(ProfileStore::StartAgain::kNotSaved, s.startAgain());
+  ASSERT_SAME(Status::kNotSaved, s.replaceAll(*family::makeProfileTable(HeapMemory::get())));
+  TEST_ASSERT_TRUE(s.incomplete());
+  b.fs.unmounted = false;
+  TEST_ASSERT_TRUE(before == b.file());
+  TEST_ASSERT_TRUE(s.begin() && !s.incomplete());
+}
+
 void test_a_damaged_file() {
   Board b;
   const uint8_t id = b.add(kids());
@@ -513,6 +535,7 @@ void runStoreTests() {
   RUN_TEST(test_a_tick_and_an_edit);
   RUN_TEST(test_an_edit_that_cannot_be_saved_changes_nothing);
   RUN_TEST(test_an_old_page_does_not_change_another_profile);
+  RUN_TEST(test_without_a_file_system_the_profiles_count_as_not_loaded);
   RUN_TEST(test_a_damaged_file);
   RUN_TEST(test_a_file_with_other_content);
   RUN_TEST(test_an_import_replaces_a_file_that_cannot_be_read);

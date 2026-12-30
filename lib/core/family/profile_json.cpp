@@ -260,6 +260,45 @@ bool readProfile(util::JsonReader& r, Source source, ProfileInput& in, char* why
   return Input(r, source, in, why, cap).run();
 }
 
+Status readEdit(const char* json, size_t len, const ProfileTable& t, ProfileInput& in, char* why,
+                size_t cap) {
+  const auto bad = [&](Status st, const char* text) {
+    snprintf(why, cap, "%s", text);
+    return st;
+  };
+  // First which profile it is, wherever that stands: the rest changes what this one has.
+  util::JsonReader ids(json, len);
+  uint32_t id = 0;
+  bool hasId = false;
+  char key[16];
+  if (ids.beginObject()) {
+    while (ids.nextKey(key, sizeof(key))) {
+      if (!strcmp(key, "id")) {
+        hasId = true;
+        if (!ids.readU32(id)) break;
+      } else if (!strcmp(key, "was")) {
+        in.hasWas = true;
+        if (!ids.readString(in.was, sizeof(in.was))) break;
+      } else if (!ids.skipValue()) {
+        break;
+      }
+    }
+  }
+  if (!ids.ok()) return bad(Status::kBadProfile, ids.error());
+  if (hasId) {
+    if (id > 255) return bad(Status::kBadProfile, "not a valid id");
+    const int at = id ? t.indexOf(static_cast<uint8_t>(id)) : -1;
+    if (at < 0) return bad(Status::kNotFound, statusMessage(Status::kNotFound));
+    in.profile = t.at(static_cast<size_t>(at));
+  }
+  util::JsonReader r(json, len);
+  why[0] = 0;
+  if (!readProfile(r, Source::kPage, in, why, cap))
+    return why[0] ? Status::kBadProfile : bad(Status::kBadProfile, r.error());
+  if (!r.atEnd()) return bad(Status::kBadProfile, statusMessage(Status::kBadProfile));
+  return Status::kOk;
+}
+
 void writeProfile(util::JsonWriter& w, const ProfileTable& t, const Profile& p) {
   w.beginObject();
   writeKeys(w, t, p);

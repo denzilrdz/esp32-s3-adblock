@@ -48,7 +48,9 @@ enum class Status : uint8_t {
   kBadBedtime,
   kTooManyBedtimes,
   kUnknownService,
+  kBadProfile,  // not JSON, or a key of the wrong kind
   kBadDevice,
+  kSharedDevice,  // several devices have this MAC address
   kTooManyDevices,
   kBadPause,
   kNoClock,    // a pause with an end needs the time
@@ -191,6 +193,8 @@ struct Closed : Closure {
   Closure other;
   int64_t checkAt = 0;  // when to ask again
 };
+// "paused until 22:00, then bedtime until 07:00", "" for kNothing.
+void closureText(const Closure& c, char* out, size_t cap);
 // Without the time only a pause until it is ended counts. One that ends later than any can was made
 // while the clock was ahead: it is over.
 Closed closedNow(const Profile& p, const hal::IClock& clock);

@@ -350,6 +350,12 @@ void Dashboard::begin() {
   route("/api/clients/ban", HTTP_POST, [this]() { handleBan(); });
   route("/api/devices/set", HTTP_POST, [this]() { handleDevice(); });
   route("/api/devices/reset", HTTP_POST, [this]() { handleDevicesReset(); });
+  route("/api/profiles", HTTP_GET, [this]() { handleProfiles(); });
+  route("/api/profiles", HTTP_POST, [this]() { handleProfileSet(); });
+  route("/api/profiles/remove", HTTP_POST, [this]() { handleProfileRemove(); });
+  route("/api/profiles/pause", HTTP_POST, [this]() { handleProfilePause(); });
+  route("/api/profiles/device", HTTP_POST, [this]() { handleProfileDevice(); });
+  route("/api/profiles/reset", HTTP_POST, [this]() { handleProfilesReset(); });
   route("/api/blocking/pause", HTTP_POST, [this]() { handlePause(); });
   route("/api/blocking/resume", HTTP_POST, [this]() {
     if (!guard(Access::kAuth)) return;
@@ -505,9 +511,14 @@ void Dashboard::handleStats() {
     j << (first ? "" : ",") << "{\"ip\":\"" << ip << "\",\"mac\":\"" << mac
       << "\",\"blocked\":" << dev.blocked << ",\"allowed\":" << dev.allowed << ",\"banned\":" << b(dev.banned)
       << ",\"name\":" << q(dev.name) << ",\"type\":\"" << clients::deviceTypeName(dev.type) << "\",\"key\":\""
-      << (dev.key.hasMac && !dev.key.shared ? "mac" : "ip") << "\",\"seen\":" << b(dev.seen) << "}";
+      << (dev.key.hasMac && !dev.key.shared ? "mac" : "ip") << "\",\"seen\":" << b(dev.seen);
+    if (dev.profile) j << ",\"profile\":" << dev.profile;
+    j << "}";
   }
-  j << "],\"devicesIncomplete\":" << b(ctx_.clients->devices().namesIncomplete());
+  const family::ProfileStore& profiles = ctx_.profiles->store();
+  j << "],\"devicesIncomplete\":" << b(ctx_.clients->devices().namesIncomplete())
+    << ",\"family\":{\"profiles\":" << profiles.size() << ",\"incomplete\":" << b(profiles.incomplete())
+    << "}";
   if (live) j << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
@@ -606,6 +617,7 @@ void Dashboard::handleHealth() {
   const rules::RuleProblems rp = ctx_.blocklist->ruleProblems();
   in.rulesSkipped = rp.skipped;
   in.rulesIncomplete = rp.blockIncomplete || rp.allowIncomplete || rp.timedIncomplete;
+  in.profilesIncomplete = ctx_.profiles->store().incomplete();
   if (const HealthSources* h = ctx_.health) {
     in.fsKnown = h->fsKnown.load();
     in.fsUsedPct = h->fsUsedPct.load();
@@ -1044,7 +1056,9 @@ void Dashboard::handlePause() {
     return;
   }
   ctx_.clients->pause(static_cast<uint32_t>(secs));
-  sendText(200, secs ? "blocking paused" : "blocking paused until resumed");
+  String msg = secs ? "blocking paused" : "blocking paused until resumed";
+  if (ctx_.profiles->store().size()) msg += "; the limits of profiles stay on";
+  sendText(200, msg);
 }
 
 void Dashboard::handleBlocklistSettings() {
@@ -1321,10 +1335,10 @@ void Dashboard::handleFirmwareUploadDone() {
 
 namespace {
 
-// Puts the rules, bans, names and permanent rewrites into `b`. A backup with half a list would replace
-// the good one when it is imported: returns the names of those that can't be loaded completely.
-// Rewrites and names that can't be read don't count: the file goes out without that section
-// (b.rewrites or b.names is null), so an import leaves them alone.
+// Puts the rules, bans, names, permanent rewrites and profiles into `b`. A backup with half a list would
+// replace the good one when it is imported: returns the names of those that can't be loaded completely.
+// Rewrites, names and profiles that can't be read don't count: the file goes out without that
+// section (b.rewrites, b.names or b.profiles is null), so an import leaves them alone.
 String collectLists(const DashboardContext& ctx, config::Backup& b, bool& complete, bool& noMemory) {
   String missing;
   complete = true;
@@ -1343,7 +1357,11 @@ String collectLists(const DashboardContext& ctx, config::Backup& b, bool& comple
   bool noRoom = false;
   b.rewrites = ctx.rewrites->permanent(noRoom);
   need(!noRoom, "rewrites");
-  noMemory = noRoom || bans == clients::DeviceStatus::kNoMemory ||
+  family::Status profiles;
+  b.profiles = ctx.profiles->copy(&profiles);
+  need(b.profiles != nullptr, "profiles");
+  if (profiles == family::Status::kNotLoaded) b.profiles.reset();  // a part would lose limits
+  noMemory = noRoom || profiles == family::Status::kNoMemory || bans == clients::DeviceStatus::kNoMemory ||
              names == clients::DeviceStatus::kNoMemory || block == rules::RuleStatus::kNoMemory ||
              allow == rules::RuleStatus::kNoMemory;
   return missing;
@@ -1360,12 +1378,17 @@ void Dashboard::handleExport() {
   util::TextBlock text(platform::kLargeMemory);
   String missing;
   bool complete, noMemory;
-  const char* without;
+  String without;
   char file[64], looping[rules::kRewriteTextMax + 3] = "";
   {
     config::Backup b;
     missing = collectLists(ctx_, b, complete, noMemory);
-    without = b.rewrites ? (b.names ? "" : "device names") : b.names ? "rewrites" : "rewrites, device names";
+    const auto leftOut = [&](bool there, const char* what) {
+      if (!there) without += (without.length() ? ", " : "") + String(what);
+    };
+    leftOut(b.rewrites != nullptr, "rewrites");
+    leftOut(b.names != nullptr, "device names");
+    leftOut(b.profiles != nullptr, "profiles");
     b.settings = *ctx_.config;
     const app::BlocklistStatus bl = ctx_.blocklist->status();
     if (bl.url != app::BlocklistManager::defaultUrl()) b.blocklistUrl = bl.url.c_str();  // "" = default
@@ -1417,11 +1440,11 @@ void Dashboard::handleExport() {
   }
   ctx_.server->sendHeader("Content-Disposition", String("attachment; filename=\"") + file + "\"");
   ctx_.server->sendHeader("Cache-Control", "no-store");
-  if (*without) ctx_.server->sendHeader("X-Not-Exported", without);  // the page tells the owner
+  if (without.length()) ctx_.server->sendHeader("X-Not-Exported", without);  // the page tells the owner
   sendBody(text.data(), text.size(), "application/json", false);
-  ctx_.log->log(*without ? LogLevel::kWarn : LogLevel::kInfo, kTag, "settings exported (%u bytes)%s%s",
-                static_cast<unsigned>(text.size()), *without ? ", without what can't be read: " : "",
-                without);
+  ctx_.log->log(without.length() ? LogLevel::kWarn : LogLevel::kInfo, kTag,
+                "settings exported (%u bytes)%s%s", static_cast<unsigned>(text.size()),
+                without.length() ? ", without what can't be read: " : "", without.c_str());
 }
 
 // The file is collected in one PSRAM buffer (kMaxBackupBytes at most, sized from the
@@ -1572,6 +1595,12 @@ void Dashboard::handleImportDone() {
     const bool saved = ctx_.rewrites->replacePermanent(*b.rewrites, ended, noRoom);
     noMemory |= noRoom;
     part(String(n) + " rewrite" + (n == 1 ? "" : "s") + (noRoom ? ": not enough free memory" : ""), saved);
+  }
+  if (b.hasProfiles) {
+    const size_t n = b.profiles->size();
+    const family::Status st = ctx_.profiles->replaceAll(*b.profiles);
+    noMemory |= st == family::Status::kNoMemory;
+    part(String(n) + " profile" + (n == 1 ? "" : "s"), st == family::Status::kOk);
   }
   // Each part that could not be saved stays as it was, and is named first.
   String msg = failed.length() ? (noMemory ? "not saved" : kNotSaved) + (" (" + failed + ")") : String();

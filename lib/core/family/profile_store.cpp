@@ -165,6 +165,23 @@ Status ProfileStore::edit(uint8_t id, const char* was, Fn change) {
   return st == Status::kOk ? commit(next, util::SaveMode::kEdit) : st;
 }
 
+Status ProfileStore::identify(clients::DeviceStore& seen, clients::DeviceKey* devices, size_t n) const {
+  for (size_t i = 0; i < n; i++) {
+    clients::DeviceKey known;
+    const clients::DeviceStatus st = seen.identify(devices[i], known);
+    if (st == clients::DeviceStatus::kNoMemory) return Status::kNoMemory;
+    if (st == clients::DeviceStatus::kOk) {
+      devices[i] = known;
+      continue;
+    }
+    bool have = false;
+    for (size_t d = 0; table_ && !have && d < table_->devices(); d++)
+      have = !table_->device(d).byAddress() && table_->device(d).sameMac(devices[i].mac);
+    if (!have) return Status::kSharedDevice;
+  }
+  return Status::kOk;
+}
+
 Status ProfileStore::put(const Profile& p, uint8_t& id, const clients::DeviceKey* devices, size_t deviceCount,
                          const char* was) {
   return edit(p.id, was, [&](ProfileTable& t) {

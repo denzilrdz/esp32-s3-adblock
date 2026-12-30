@@ -247,6 +247,25 @@ void test_what_is_found_out_is_saved_seldom() {
   TEST_ASSERT_EQUAL(0, h.writes);
 }
 
+void test_devices_as_the_page_names_them() {
+  Home h;
+  h.ask(20, 1);
+  clients::DeviceKey d[] = {key("192.168.1.20"), key("02:00:00:00:00:01"), key("192.168.1.77")};
+  ASSERT_SAME(Status::kOk, h.profiles->identify(*h.devices, d, 3));
+  TEST_ASSERT_TRUE(d[0].hasMac && d[0].sameMac(d[1]) && d[1].ip == d[0].ip);
+  TEST_ASSERT_FALSE(d[2].hasMac);  // never seen: stays as it is
+  // Two devices behind a repeater: its MAC doesn't say which, unless a profile has it already.
+  for (int i = 0; i < 4; i++) {
+    h.ask(i % 2 ? 30 : 31, 5);
+    h.wait(3000);
+  }
+  clients::DeviceKey both = key("02:00:00:00:00:05");
+  ASSERT_SAME(Status::kSharedDevice, h.profiles->identify(*h.devices, &both, 1));
+  ASSERT_SAME(Status::kOk, h.profiles->assign(h.kids, both));
+  ASSERT_SAME(Status::kOk, h.profiles->identify(*h.devices, &both, 1));
+  TEST_ASSERT_EQUAL(0, both.ip);
+}
+
 // A restart at 23:00: the bedtime goes on as soon as the time is known, and not before.
 void test_a_restart_in_the_middle_of_a_bedtime() {
   Home h;
@@ -283,5 +302,6 @@ void runNetworkTests() {
   RUN_TEST(test_a_profile_that_is_removed_or_changed_while_devices_use_it);
   RUN_TEST(test_only_the_chosen_device_behind_a_repeater_keeps_its_limits);
   RUN_TEST(test_what_is_found_out_is_saved_seldom);
+  RUN_TEST(test_devices_as_the_page_names_them);
   RUN_TEST(test_a_restart_in_the_middle_of_a_bedtime);
 }

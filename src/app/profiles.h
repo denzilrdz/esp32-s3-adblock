@@ -3,6 +3,8 @@
 // The DNS tasks ask the store itself (short lock, no allocation), tick() runs in the Wi-Fi
 // supervisor, learn() in the maintenance task, the rest in the web task.
 
+#include <WString.h>
+
 #include <atomic>
 
 #include "app/clients.h"
@@ -23,25 +25,43 @@ class ProfileManager {
     return store_.begin(ownName);
   }
 
-  // What needs no turn: decide(), explain(), copy(), closed(), size(), incomplete().
+  // What needs no turn: decide(), explain(), closed(), size(), incomplete(); in the web task, which
+  // makes the edits, also identify().
   const family::ProfileStore& store() const { return store_; }
 
-  // Edits -----------------------------------------------------------------------
-  family::Status put(const family::Profile& p, uint8_t& id, const clients::DeviceKey* devices, size_t n) {
+  // learn() changes devices where they are: a copy needs its turn too.
+  family::ProfileTablePtr copy(family::Status* why = nullptr) {
     platform::LongLockGuard file(fileLock_);
-    return store_.put(p, id, devices, n);
+    return store_.copy(why);
   }
-  family::Status remove(uint8_t id, size_t& devices) {
-    platform::LongLockGuard file(fileLock_);
-    return store_.remove(id, devices);
+  String nameOf(uint8_t id) {  // "" if there is none
+    const family::ProfileTablePtr t = copy();
+    const int at = t ? t->indexOf(id) : -1;
+    return at < 0 ? String() : String(t->at(static_cast<size_t>(at)).name);
   }
-  family::Status assign(uint8_t id, const clients::DeviceKey& k) {
-    platform::LongLockGuard file(fileLock_);
-    return store_.assign(id, k);
+  family::Closure closedNow(uint8_t id) {
+    const family::ProfileTablePtr t = copy();
+    const int at = t ? t->indexOf(id) : -1;
+    return at < 0 ? family::Closure() : store_.closed(static_cast<size_t>(at));
   }
-  family::Status pause(uint8_t id, uint32_t minutes) {
+
+  // Edits, `was` as in the store ------------------------------------------------
+  family::Status put(const family::Profile& p, uint8_t& id, const clients::DeviceKey* devices, size_t n,
+                     const char* was) {
     platform::LongLockGuard file(fileLock_);
-    return store_.pause(id, minutes);
+    return store_.put(p, id, devices, n, was);
+  }
+  family::Status remove(uint8_t id, size_t& devices, const char* was) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.remove(id, devices, was);
+  }
+  family::Status assign(uint8_t id, const clients::DeviceKey& k, const char* was) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.assign(id, k, was);
+  }
+  family::Status pause(uint8_t id, uint32_t minutes, const char* was) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.pause(id, minutes, was);
   }
   family::Status replaceAll(const family::ProfileTable& next) {
     platform::LongLockGuard file(fileLock_);

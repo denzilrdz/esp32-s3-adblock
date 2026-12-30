@@ -287,12 +287,12 @@ void describeAfterAllow(const WhyReport& r, char* out, size_t cap) {
       snprintf(out, cap, "%s is still blocked (%s)", name, v.rule);
       break;
     case WhyLayer::kBedtime:
-    case WhyLayer::kProfilePause:
-      snprintf(out, cap, "rule set, but %s has no internet now (%s%s%s%s%s%s)", v.profile,
-               v.layer == WhyLayer::kBedtime ? "bedtime" : "paused", v.closure.untilText[0] ? " until " : "",
-               v.closure.untilText, v.closure.thenBedtime ? ", then bedtime" : "",
-               v.closure.backText[0] ? " until " : "", v.closure.backText);
+    case WhyLayer::kProfilePause: {
+      char closure[64];
+      family::closureText(v.closure, closure, sizeof(closure));
+      snprintf(out, cap, "rule set, but %s has no internet now (%s)", v.profile, closure);
       break;
+    }
     case WhyLayer::kProfileBlock:
       snprintf(out, cap, "rule set, but %s stays blocked for %s by its own rule %s", name, v.profile, v.rule);
       break;
