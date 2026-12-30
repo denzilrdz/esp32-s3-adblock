@@ -633,7 +633,7 @@ DO bit echoed, and the extended RCODE recomputed. Upstream queries carry our own
   blocker. On by default.
 - `mask.icloud.com` / `mask-h2.icloud.com` → NXDOMAIN (disables iCloud Private
   Relay on the network). **Off by default**, because it changes Apple-device
-  behaviour.
+  behaviour. For a device whose profile has limits it is always off (§5.11).
 
 ### 5.6 Optional privacy features (proposed defaults)
 
@@ -747,6 +747,7 @@ that the DNS service wouldn't answer.
   | `profile_block`        | a block rule of that profile                                   | the name in the rule   | yes    |
   | `service`              | a service that is blocked for that profile                     |                        | yes    |
   | `safe_search`          | safe search or YouTube's restricted mode of that profile       |                        | yes    |
+  | `private_relay`        | iCloud Private Relay, which a profile with limits turns off    |                        | null   |
   | `rewrite`              | a DNS rewrite (§5.7)                                           | the entry, with `*.`   | yes    |
   | `paused`               | blocking is paused                                             |                        | yes    |
   | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name in the rule   | yes    |
@@ -756,7 +757,8 @@ that the DNS service wouldn't answer.
   | `none`                 | nothing                                                        |                        | null   |
 
 - The layers of a profile also have `profileId`, `profile` (its name), `service` ("TikTok"), and
-  `until` (Unix time) with `untilText` ("07:00", a day or more away "Mon 07:00") if an end is known.
+  `until` (Unix time) with `untilText` ("07:00", a day or more away "Mon 07:00") if an end is known. A pause that ends in a bedtime also
+  has the end of that one, as `"then":{…}`.
 - `next` is what would decide without that ban, rewrite (all of them), pause or that one
   custom rule: a second rule for a parent, or the blocklist behind a custom block rule.
 - `"rulesOff":true` at the top: the last start left the custom rules on flash (§4.3). The rest
@@ -901,15 +903,23 @@ bedtimes, and a pause ("no internet until 18:00", at most 7 days, or until it is
 limits.
 
 **Order**, after the ban and before everything of §5.7 and §6 (`dns::decidePolicy()`,
-`family::judge()`):
+`family::judge()`). A limit never opens anything: only an allow rule of the profile lets a name
+through that is blocked for everyone.
 
-1. pause or bedtime: blocked, but for names that a device needs to see that the network is there
-   and to set its clock (`essentialName()`). Without them a phone leaves the Wi-Fi for mobile data;
-2. an allow rule of the profile: neither its own block rules and services nor the lists count;
-3. a block rule of the profile;
-4. a blocked service;
-5. safe search, also for a name that step 2 allows;
-6. nothing: as for everyone. A DNS rewrite also answers a name that step 2 allows.
+1. iCloud Private Relay (`dns::isPrivateRelay()`): NXDOMAIN, if the profile has anything to get
+   around (`Profile::restricts()`) or has no internet now, whatever the option in §5.5 says. An allow
+   rule doesn't change that. Other relays and VPN apps aren't recognised;
+2. pause or bedtime: blocked, but for names that a device needs to see that the network is there
+   and to set its clock, the mobile operator's calls over Wi-Fi (`.pub.3gppnetwork.org`), and the
+   blocker's own host name (`essentialName()`, `ProfileStore::begin()`). `www.google.com` stays
+   closed, so a phone may still switch to mobile data;
+3. an allow rule of the profile: neither its own block rules and services nor the lists count;
+4. a block rule of the profile;
+5. a blocked service;
+6. safe search, also for a name that step 3 allows; but if the rules or lists for everyone block the
+   name and the profile doesn't allow it, it stays blocked. It also comes before a rewrite for
+   everyone;
+7. nothing: as for everyone. A DNS rewrite also answers a name that step 3 allows.
 
 Pausing the blocker (§6) doesn't open any of these: that button is for ads. Names that the device
 answers itself (§5.5) come before all of it.
@@ -918,22 +928,32 @@ answers itself (§5.5) come before all of it.
   day, the same time is 24 hours. `bedtimeAt()` turns each into two moments, so clock changes and
   half-hour zones need no rules of their own: a time that the clock skips is the moment it jumps, a
   time that comes twice is the first one. Until the clock is set no bedtime and no timed pause
-  applies: the internet stays on.
+  applies: the internet stays on. A pause that ends more than 7 days ahead was made with a wrong clock and
+  is over.
 - **A blocked device** gets the reply of a blocked name (§5.2), in a bedtime or pause with a TTL of
   10 s (`dns::kPauseTtl`), whatever `blocked_ttl` says: devices keep that answer, and the internet
   should be back soon after the end.
+- **Answers for a device with limits live 60 s at most** (`dns::kLimitedTtl`): local, cached and
+  forwarded ones, so that a change or a bedtime applies within a minute. The cache keeps the real
+  TTL, so upstream sees no more queries; the device asks up to TTL / 60 times as often for a name
+  in use (300 s: five times). Devices without limits get what they always got.
 - **What DNS can't stop:** a device keeps addresses it has looked up until their TTL ends, open
   connections go on (a film, a game), and mobile data, a VPN, fixed addresses in an app and an app's
   own encrypted DNS never ask the board (§14).
 - **Devices** are known by MAC or, until that is seen, by IPv4 address: `learn()` turns an entry by
   address into one by MAC and notes the address where a MAC was last, which decides after a restart
-  until the MAC is known again. Several devices behind one MAC (a repeater) go by address only.
+  until the MAC is known again. Several devices behind one MAC (a repeater) go by address only,
+  with the rules of §5.9. What is learned applies at once. It is saved at once only when an address
+  gets its MAC, once per device; other moves wait for the next edit or an hour, so that a device
+  that changes its address all the time can't wear out the flash.
 - **Services** are names in flash, sorted by hash at compile time, each with the services it belongs
   to (`services.cpp`: source, date and what is left out on purpose). A name of two services
   (`fbcdn.net`) is blocked if both are; an entry without a service is an exception
-  (`accounts.youtube.com` is part of every Google sign-in).
-- **Safe search** sends the exact names that Google, Bing, DuckDuckGo, Pixabay and YouTube publish
+  (`accounts.youtube.com` is part of every Google sign-in). The most specific entry decides.
+- **Safe search** sends the exact names that Google, Bing, DuckDuckGo, Pixabay, Brave, Ecosia and YouTube publish
   to the address that they publish, as an alias (§5.7): every query type, AD clear.
+  `html.` and `lite.duckduckgo.com` have no such address and are blocked with it. Qwant and Yandex
+  publish no name to use, so they and all other search engines are not filtered.
 - **Hot path:** the profile of a client is looked up once and kept with it while
   `ProfileStore::generation()` stays the same. "Everyone" costs one comparison. For the others:
   one lock, and per parent of the name one hash and at most 7 + 7 + 8 steps of binary searches; no
@@ -941,7 +961,19 @@ answers itself (§5.5) come before all of it.
   lock and stores the result.
 - **An edit** copies the table (36 KB, PSRAM), changes the copy, saves it and then swaps a pointer,
   so a failed save changes nothing. `/profiles.txt` is a text file like the others: what can be read
-  of a damaged one applies, edits are refused until `startAgain()` or an import replaces it.
+  of a damaged one applies, and edits are refused until `POST /api/profiles/reset` or an import
+  replaces it. Meanwhile limits may be missing: `profiles_incomplete` in `/api/health`,
+  `family.incomplete` in `/api/stats`, and the settings file goes out without the profiles.
+- **API** (`src/web/dashboard_family.cpp`; the input rules and the JSON are in
+  `lib/core/family/profile_json.*`): `GET` and `POST /api/profiles`, `POST /api/profiles/remove`,
+  `/pause`, `/device`, `/reset`. An id is used again after a removal, so an edit can carry the name
+  that the page knows (`was`): another one is 409. `ProfileInput` (5.6 KB) is in PSRAM, not on the web
+  task's stack.
+- **Query log and charts** say `"by":"profile"` or `"closed"` (§4.4). A closed name counts as blocked,
+  but not among the most-blocked names. Password reset and "forget Wi-Fi" don't touch the profiles.
+- **New devices are at "Everyone".** A setting "new devices get the profile …" would need an entry for
+  every device that is at Everyone today (there is room for 96), and a TV or router that changes its
+  address would suddenly be limited.
 
 ---
 
@@ -1479,7 +1511,6 @@ metadata only and never imported):
   "bans": ["192.168.1.50"],
   "bansByMac": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "madeFor": "192.168.1.23" }],
   "devices": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "name": "Dana's phone", "type": "phone" }],
-  "rewrites": [{ "name": "nas.home", "answer": "192.168.1.20" }]
   "rewrites": [{ "name": "nas.home", "answer": "192.168.1.20" }],
   "profiles": [{ "name": "Kids", "safeSearch": true, "services": ["tiktok"], "devices": [] }]
 }
@@ -1487,9 +1518,9 @@ metadata only and never imported):
 
 - **Export** (`GET /api/settings/export`, logged in): while a rule list or the
   bans can't be read it is refused (507 `not exported: the allow rules …`), and without
-  memory for a list with `not exported: not enough free memory …`. Rewrites and device
-  names that can't be read don't stop it: the file has no such section then, so an import leaves
-  them alone, and the reply says so (`X-Not-Exported: rewrites, device names`, shown by the page).
+  memory for a list with `not exported: not enough free memory …`. Rewrites, device
+  names and profiles that can't be read don't stop it: the file has no such section then, so an import leaves
+  them alone, and the reply says so (`X-Not-Exported: rewrites, device names, profiles`, shown by the page).
   `bans` has the last known addresses, all that v0.10.0 imports, and `bansByMac` the rest (in any order;
   a MAC in `bans` works too). In both lists `ip` is the last known
   address and `madeFor` the one the entry was made for, if another; `"shared": true` as in §5.9. Bans for
@@ -1991,7 +2022,7 @@ BOOT button that is a press of it (§8.4).
 | **Start hangs before Wi-Fi runs**                                | After 2 min one restart without the custom rules (§4.3), which stay on flash; the dashboard and `/api/health` say so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **No memory for a rule edit, import or export**                  | Refused (507 "… not enough free memory"); the lists stay as they were.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | **Storage can't be mounted**                                     | Tried three times, never formatted unasked (§8.5): DNS without lists, `storage_unreadable`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| **Rule, ban, name or rewrite file unreadable at boot**           | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it, for rewrites also `POST /api/rewrites/reset` (§8.1), for device names `POST /api/devices/reset`. The timed allow rules are in no export: _Try again_ on the allowlist card gives up what can't be read of them (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| **Rule, ban, name, rewrite or profile file unreadable at boot**  | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it, for rewrites also `POST /api/rewrites/reset` (§8.1), for device names `POST /api/devices/reset`, for profiles `POST /api/profiles/reset` (§5.11). The timed allow rules are in no export: _Try again_ on the allowlist card gives up what can't be read of them (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **Hourly totals unreadable, damaged or not saved** (§4.5)        | Logged; counting starts from zero, or is tried again an hour later. Nothing else depends on them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **DNS can't start** (port 53 closed)                             | Tried again every 10 s. `/api/stats` has `"dnsRunning":false`, `/api/health` lists `dns_down`; the dashboard keeps working.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | **PSRAM missing / wrong memory_type**                            | The boot log prints an error (check `qio_opi`); the DNS service can't allocate its cache and does not start. The firmware requires the N16R8's PSRAM.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

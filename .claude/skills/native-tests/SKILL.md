@@ -50,6 +50,8 @@ test/
   test_clients/test_main.cpp     pause timer, per-client in-flight limiter
   test_devices/test_main.cpp     names and bans on a simulated network: new addresses, take-over,
                                  swap, repeater, old and damaged files, random networks vs a model
+  test_family/                   profiles: bedtimes over clock changes, services, safe search, the
+                                 file, the JSON, devices on a simulated network (a file each)
   test_timed_allow/test_main.cpp allow rules with an end: restarts, unsynced clock, clock
                                  steps, last moment, limit, failed saves
   test_why/test_main.cpp         GET /api/why on every layer; report vs real queries over

@@ -243,6 +243,9 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
   24 hours. Handy for testing a server before its DNS changes, reaching a LAN device by
   name, or pointing a site somewhere else for a while. They survive a reboot and end on
   their own.
+- **Profiles for some devices**: put the children's devices in a profile with bedtimes, blocked
+  services (YouTube, TikTok, Roblox and 20 more), safe search and rules of its own, or pause their
+  internet. See [what it can and can't do](#profiles-for-some-devices).
 - **Encrypted upstream DNS**: DNS-over-TLS to Cloudflare (1.1.1.1) and Quad9
   (9.9.9.9) by fixed IP, certificates verified, TLS sessions resumed; DNS-over-HTTPS
   fallback; plain DNS only as a last resort (and you can switch that off).
@@ -253,7 +256,7 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
   lists aren't downloaded again (ETag); a bad download never replaces the working list.
   A list you upload yourself stays until you go back to the URL.
 - **Backup and restore**: export every setting, the reboot schedule, the blocklist
-  URL and time, your block/allow rules, banned clients and device names to one JSON file, and import
+  URL and time, your block/allow rules, banned clients, device names and profiles to one JSON file, and import
   it on the same or a new board. A file with an error changes nothing.
 - **Scheduled reboot** (optional): every day or once a week at a time you pick, in
   the device's time zone, never twice in a day and never right after a start.
@@ -399,13 +402,13 @@ to avoid name collisions when copying settings to a second board.
 
 _Device → Backup & restore → Export settings_ downloads one JSON file
 (`s3adblock-settings-<date>-<time>.json`) with everything in the table above except
-rewrites and allow rules that end by themselves, plus your block/allow rules, banned clients and
-device names. **Passwords and Wi-Fi are never in it**, so it is safe to keep with your notes. _Import settings_ takes that
+rewrites and allow rules that end by themselves, plus your block/allow rules, banned clients,
+device names and profiles. **Passwords and Wi-Fi are never in it**, so it is safe to keep with your notes. _Import settings_ takes that
 file back, on the same board after an erase or on a second board:
 
 - The whole file is checked first; one bad value (named in the error, e.g.
   `rules.block: invalid domain "ads..com"`) and nothing changes.
-- Each section in the file replaces that part of the device (rules, bans, device names and rewrites as whole
+- Each section in the file replaces that part of the device (rules, bans, device names, rewrites and profiles as whole
   lists); a section you delete from the file leaves that part as it is. You can edit
   the file by hand.
 - Changing the upstream DNS restarts the device; everything else applies at once.
@@ -534,6 +537,46 @@ The device can tell a browser whether its lookups arrive (`POST /api/check/start
 `GET /api/check?id=…`; there is no dashboard page for this yet). The browser asks for six names that
 are used only once. If its lookups bypass the blocker, it asks GitHub Pages for these random
 names instead; they contain nothing about you or your network.
+
+### Profiles for some devices
+
+A profile limits the devices you put in it; all others are at _Everyone_, without limits. There are up
+to 8 profiles for 96 devices. A profile can have:
+
+- **Bedtimes**: no internet on the days and between the times you choose. They start once the blocker
+  knows the time, so after a power cut the internet can be open for a moment.
+- **Blocked services**: YouTube, TikTok, Roblox, ChatGPT and others.
+- **Safe search** for Google, Bing, DuckDuckGo, Brave, Ecosia and Pixabay, and YouTube's restricted mode.
+- **Rules of its own**: allow or block a domain for these devices only.
+- **A pause**: no internet for a while, or until you end it.
+
+Pausing ad blocking doesn't lift these limits. A change applies to new lookups at once, but devices keep
+answers for up to a minute, and films, games and calls that are running can go on for a while.
+
+**What this can't do.** It makes breaking the rules harder, not impossible. Use it together with the
+parental controls of the phone or tablet.
+
+- **Mobile data**: the limits hold in your Wi-Fi only. During a bedtime a phone may switch to mobile data
+  by itself. Limit that on the phone or with the operator.
+- **Ways around it**: a VPN, secure DNS in a browser, or an app that brings its own addresses (Telegram,
+  for example) gets past the blocker.
+- **Private Wi-Fi address**: if a phone changes its address, it is back at _Everyone_. Turn that off for
+  your Wi-Fi in the phone's settings.
+- **iCloud Private Relay** is off for devices with limits, because it would get past them. Other relays
+  are not recognised.
+- **Other search engines** (Yahoo, Qwant, Yandex and more) are not filtered. Block them with a rule.
+- **Calls over Wi-Fi** of the mobile operator stay open in a bedtime, but not every operator uses the
+  standard names. Try a call yourself, and don't rely on Wi-Fi for emergency calls.
+- **Alarms and messages**: in a bedtime or pause apps get no messages, and alarm or health apps that need
+  the internet stop too. Leave such devices at _Everyone_.
+- **School**: blocking Xbox also stops signing in to Minecraft and Minecraft Education. Blocking YouTube
+  also stops school videos that come from there. Blocking Facebook stops "Log in with Facebook".
+- **Power**: unplugging the blocker stops the internet for everyone; after it is back, bedtimes only
+  start again once it knows the time.
+
+If the saved profiles can't be read (`"family":{"incomplete":true}` in `/api/stats`), limits may be
+missing. Restart the board first. `POST /api/profiles/reset` starts again with those that could be read;
+the others are lost.
 
 ### Why is this blocked?
 
@@ -709,6 +752,7 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 | `rules_incomplete`        | Custom rules, or allow rules with an end, could not be read completely                     |
 | `storage_unreadable`      | The flash storage can't be read, so there are no lists (see below)                         |
 | `dns_down`                | The blocker doesn't answer lookups at all; it tries to start again every 10 seconds        |
+| `profiles_incomplete`     | The saved profiles could not be read completely: limits of devices may be missing          |
 
 With `storage_unreadable`, `storage` in `/api/stats` says more. `unreadable`: nothing on it was erased.
 `broken`: erasing it, at the first start or because you asked for it, failed too; the flash is

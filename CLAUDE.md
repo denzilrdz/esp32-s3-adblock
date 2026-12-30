@@ -56,7 +56,7 @@ on. Flashing and ports: skill `build-flash`; tests on a real board: skill `board
 
 ```
 lib/core/      portable C++17 logic, NO Arduino/IDF headers (tested natively)
-  dns/ blocklist/ rules/ cache/ upstream/ sched/ update/ config/ auth/ clients/ diag/ portal/
+  dns/ blocklist/ rules/ cache/ upstream/ sched/ update/ config/ auth/ clients/ family/ diag/ portal/
   hal/ util/     (portal/ = the Wi-Fi setup pages, ARCHITECTURE.md §9.1)
 src/           ESP32-only: main.cpp (composition root), platform/ (HAL impls: TLS,
                transports, LittleFS, NVS, HTTP), tasks/ (DNS service tasks),
@@ -256,6 +256,10 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **DNS rewrites** (ARCHITECTURE.md §5.7) run before the blocklist and skip the
   device's own lookups (127.0.0.1): test them from another LAN host. Replies they build must
   keep AD clear and answer the client's question, not the alias target's.
+- **Profiles** (`lib/core/family`, ARCHITECTURE.md §5.11): a limit never opens a name that is blocked for
+  everyone, and `/profiles.txt` that can't be read means "limits may be missing", never "no limits".
+  Service names are checked by hand: change `kServicesChecked` with them, and the ids and names in
+  `installer/demo/api.js` (a tools test compares).
 - **Workflows and Pages deploys:** rules in the skill `security-checklist` §8; zizmor (auditor) +
   actionlint must be clean (CI and pre-commit).
 - **Names:** no test globals called `clock`/`time` (libc clash on macOS), nor any identifier `unix`
