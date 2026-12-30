@@ -45,7 +45,7 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 | **Maintenance-free**                   | The blocklist updates itself daily; firmware updates are one button on the dashboard, with rollback.          |
 | **Fast**                               | Blocklist and answer cache live in RAM: repeat lookups are answered in milliseconds.                          |
 | **Dashboard**                          | `http://s3adblock.local`: live stats, clients, your own block/allow rules, pause blocking, settings.          |
-| **DNS rewrites**                       | Point a name at your own IP or another domain, for good or for 15 min to 24 h (`nas.home → 192.168.1.20`).    |
+| **DNS rewrites**                       | Point a name at your own IP or another domain, _Always_ or for 15 min to 24 h (`nas.home → 192.168.1.20`).    |
 | **Backup and scheduled reboot**        | Export all settings and rules to one file and import them on any board; optional daily or weekly reboot.      |
 | **Secure by default**                  | Password chosen during Wi-Fi setup, login lockout, CSRF and DNS-rebinding guards.                             |
 | **Tiny and low-power**                 | Runs from any stable 5 V USB supply; no computer to keep running.                                             |
@@ -497,7 +497,7 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
 ```
 
 - `ip` or `mac` says which device; it must have asked the board for a name before. `name` has up
-  to 32 characters; an empty one without `type` removes it. `type` is optional: `phone`,
+  to 32 characters, all of which can be seen; an empty one without `type` removes it. `type` is optional: `phone`,
   `tablet`, `laptop`, `tv`, `speaker`, `console`, `camera`, `printer`, `watch` or `other`. Up to
   96 devices.
 - Names and bans belong to the device's hardware (MAC) address, so they stay when your router
@@ -550,7 +550,8 @@ what else is in the way: a pause, no blocklist, or a second DNS server. It is th
 steps too. It says what arrived just now, for this browser only, and nothing about why.
 (Scripts: `POST /api/check/start`, then `GET /api/check?id=…`.) The browser asks for six names that
 are used only once. If its lookups bypass the blocker, it asks GitHub Pages for these random
-names instead; they contain nothing about you or your network.
+names instead. The names contain nothing about you or your network; as with any request, GitHub sees your public
+address and the type of browser.
 
 ### Profiles for some devices
 
@@ -857,7 +858,7 @@ Tell the people in your home that lookups are logged.
   when it opens (since v0.2.0; older versions: _Device → Check for
   updates_). _Settings → Update → Install_ fetches it into the
   browser from this project's GitHub Pages site, checks it against its
-  published SHA-256 and installs it through the normal upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`. With a domain of your own, also add a DNS record for `*.check.<your domain>` ([why](docs/ARCHITECTURE.md#510-is-it-working-post-apicheckstart-get-apicheck)).
+  published SHA-256 and installs it through the normal upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`. With a domain of your own, also add a DNS record for `*.check.<your domain>` that points at a web server of your own, not at GitHub, where others could take over such names ([why](docs/ARCHITECTURE.md#510-is-it-working-post-apicheckstart-get-apicheck)).
 - **Manual file:** _Settings → Update → Use a file_ with
   **`firmware-esp32s3-vX.Y.Z.bin`** from a [release](https://github.com/denzilrdz/esp32-s3-adblock/releases) (not the larger
   `factory-…` image, which is for first installs; the board rejects it). Settings, Wi-Fi

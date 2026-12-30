@@ -849,7 +849,9 @@ one. Nothing a device does removes an entry.
   writes addresses only; those apply here again and move to the MACs. If another device behind a
   repeater holds a ban at that moment (above), such a change makes it that device's for good.
 - **Limits:** 32 bans, 96 names of up to 32 characters (UTF-8, no control characters or line
-  breaks), 96 devices seen since boot.
+  breaks), 96 devices seen since boot. A name can't have characters without width or that turn the
+  writing direction, and needs one that can be seen, or it could pass for another device's. A name saved by
+  firmware that allowed them, also in a settings file, is read without them (`parseSavedDeviceName()`).
 
 ### 5.10 "Is it working?" (`POST /api/check/start`, `GET /api/check`)
 
@@ -881,7 +883,10 @@ which address.
   - The price: when lookups bypass the blocker, the browser asks GitHub Pages for a random name.
   - If GitHub ever stops answering for such names, Firefox could show "works" wrongly. The daily
     workflow looks one up and turns red (`check-names` in `blocklist.yml`). A fork with its own
-    domain needs a wildcard DNS record `*.check.<host>`, and its own look at it.
+    domain needs a wildcard DNS record `*.check.<host>`, and its own look at it. It has to point at a
+    web server of the fork's owner, never at GitHub: others could claim names below it for their Pages,
+    [also if the domain is
+    verified](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/verifying-your-custom-domain-for-github-pages).
 - **Before the policy and every counter** (`DnsService::processQuery()`): a check works while
   blocking is paused and for a banned device (the answer says both), and it is in no
   statistics, chart, client entry or log. Never cached or forwarded.

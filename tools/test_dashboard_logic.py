@@ -536,7 +536,7 @@ class DashboardLogicTest(unittest.TestCase):
         self.run_page(self.CHECK + r"""
         at('home'); draw(); await press(document.body, 'Check this device'); const d = dialog();
         // What it asks others for is said before the first check.
-        assert.match(text(d), /asks GitHub Pages for a few random names/); assert.deepEqual(SENT, []);
+        assert.match(text(d), /asks the project’s website for a few random names/); assert.deepEqual(SENT, []);
         await run({}, () => press(d, 'Check this device')); assert.match(text(d.querySelector('[role=status]')), /Lookups reach the blocker/); assert.ok(button(d, 'Check again')); d.close();
         // Opened again it starts empty; closed during a check, that one is forgotten.
         press(document.body, 'Check this device'); assert.equal(TR, null); dialog().close();

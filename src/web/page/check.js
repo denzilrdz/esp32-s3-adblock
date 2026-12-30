@@ -141,7 +141,7 @@ function verdict(r, all, elsewhere, open) {
   };
 }
 const ABOUT =
-  "Checks whether this browser’s lookups reach the blocker. If they don’t, the browser asks GitHub Pages for a few random names.";
+  "Checks whether this browser’s lookups reach the blocker. If they don’t, the browser asks the project’s website for a few random names.";
 // What came out, and the button. ABOUT has to stand above it: where names go to is said before.
 const checkBox = (job = checkMe) =>
   st.nochk
