@@ -53,12 +53,11 @@ struct Backup {
   bool hasBans = false, hasNames = false;
   clients::DeviceListPtr bans, names;
 
-  // Permanent entries only. Null counts as empty; never null after an import that has it.
+  // Permanent rewrites only, and profiles without their pauses. Null counts as empty; never null
+  // after an import that has them. Firmware up to v0.10.0 skips the profiles in a file.
   bool hasRewrites = false;
-  rules::RewriteTablePtr rewrites;
-
-  // As the rewrites. Firmware before v1.0 skips this key of a file.
   bool hasProfiles = false;
+  rules::RewriteTablePtr rewrites;
   family::ProfileTablePtr profiles;
 
   uint32_t ignoredKeys = 0;  // unknown keys skipped (a file from newer firmware)
