@@ -97,9 +97,11 @@ function hero() {
       T.b,
       off
         ? pill("y", "pause", S.resumeIn ? "Paused until " + until() : "Paused")
-        : x
-          ? pill("c-or", "warn", "Blocking too much")
-          : pill("g", "ok", "Blocking is on"),
+        : mute() || noStore()
+          ? pill("c-or", "warn", mute() ? "Not answering" : "Nothing is blocked")
+          : x
+            ? pill("c-or", "warn", "Blocking too much")
+            : pill("g", "ok", "Blocking is on"),
     ),
     say(line),
     acts(

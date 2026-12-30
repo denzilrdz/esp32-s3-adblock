@@ -71,8 +71,9 @@ function plain(t) {
     .replace("unban a client", "resume a device")
     .replace("is banned: every name stays blocked for it", "is paused, so it gets no answers")
     .replace(/firmware/g, "update");
-  return t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
+  return sentence(t);
 }
+const sentence = (t) => t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
 // A change: sends it, shows what went wrong, and reads everything again.
 const act = async (path, data, good) => settle(await post(path, data), good);
 async function settle(r, good) {
@@ -539,6 +540,20 @@ function group(rows) {
 // ---- what needs attention: words by code, the most important first. The codes come from the blocker,
 // clock_zone from this page.
 const ISS = {
+  dns_down: [
+    "The blocker isn’t answering lookups.",
+    "Devices that use it have no internet right now. It tries again every 10 seconds. If this stays, restart it or set your router’s DNS back to automatic.",
+    "Restart",
+  ],
+  storage_unreadable: [
+    "The blocker can’t read its storage.",
+    () =>
+      "Nothing is blocked, and your own sites, pauses and redirects are off. " +
+      (S.storage === "broken"
+        ? "Erasing it failed too, so its memory is probably defective."
+        : "Nothing was erased. Unplug the blocker for a few seconds first."),
+    "Start empty",
+  ],
   upstream_down: ["The blocker can’t reach its DNS providers.", "Check that your internet works."],
   rules_off: ["Your own sites are switched off after a failed start.", "They are still stored.", "Try again"],
   blocklist_empty: ["No blocklist loaded.", "Almost nothing is blocked.", "Update now"],
@@ -570,11 +585,16 @@ const ISS = {
   heap_low: ["The blocker is very busy.", "If this stays for an hour, restart it."],
 };
 ISS.socket_pressure = ISS.heap_low;
+// These two decide what every page shows.
+const FAIL = /^(dns_down|storage_unreadable)$/;
 const zoneGap = () => (S && S.timeSynced && HI && HI.now ? mine(nowMs()) - zoneMs() : 0);
 function ahead() {
   const g = zoneGap() / 36e5;
   return `Yours is ${n1.format(Math.abs(g))} ${Math.abs(g) === 1 ? "hour" : "hours"} ${g > 0 ? "ahead" : "behind"}.`;
 }
+// Lists, rules, pauses and redirects are all missing then. Older firmware doesn't say.
+const noStore = () => (S.storage || "ok") !== "ok",
+  mute = () => S.dnsRunning === false;
 // Known problems in the order above. Pausing is not one: it has its own notice.
 function issues() {
   const c = new Set((HL && HL.issues) || []);
@@ -585,6 +605,11 @@ function issues() {
   if (S.devicesIncomplete) c.add("devices_incomplete");
   if (zoneGap()) c.add("clock_zone");
   if (c.has("heap_low")) c.delete("socket_pressure");
+  // The statistics are newer than the list of problems.
+  c[mute() ? "add" : "delete"]("dns_down");
+  c[noStore() ? "add" : "delete"]("storage_unreadable");
+  // One cause, one message.
+  if (noStore()) for (const k of c) if (/^(blocklist|rules|devices|fs)_/.test(k)) c.delete(k);
   return Object.keys(ISS).filter((k) => c.has(k));
 }
 const issWords = (c) => [ISS[c][0], typeof ISS[c][1] === "function" ? ISS[c][1]() : ISS[c][1], ISS[c][2]];

@@ -1003,6 +1003,7 @@ class RouteAccessTest(unittest.TestCase):
         "POST /api/wifi/forget": "kAuth",
         "POST /api/selftest": "kAuth",  # not in released firmware
         "POST /api/reboot": "kAuth",
+        "POST /api/storage/reset": "kAuth",
         "POST /api/settings/import": "kAuth",
         "POST /api/firmware": "kAuth",
     }

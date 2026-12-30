@@ -804,8 +804,10 @@ class DashboardScriptTest(unittest.TestCase):
             f"const codes = {json.dumps([c for c in codes if c != 'blocking_off'])};",
             r"""
         for (const c of codes) assert.ok(ISS[c] && ISS[c][0], c);
-        S = {rulesState: {}, version: '1'}; HL = {issues: codes};
-        assert.ok(issues().length >= codes.length - 1);
+        for (const c of codes) {
+          S = {rulesState: {}, version: '1', dnsRunning: c !== 'dns_down', storage: c === 'storage_unreadable' ? 'unreadable' : 'ok'}; HL = {issues: [c]};
+          assert.deepEqual(issues(), [c]);
+        }
         """,
         )
 

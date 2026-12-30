@@ -624,7 +624,7 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(text(d), /Locked out\? Hold BOOT .*10 seconds.*Wi-Fi and password again; at the end, press BOOT once.*fixed address goes too/);
         field(d, 'ig').value = '192.168.1.300'; await save1(d); assert.deepEqual(SENT, []);
         field(d, 'ig').value = '192.168.1.1';
-        for (const [t, k] of [['static IP: no router answers at 192.168.1.1', 'ig'], ['static IP: the gateway must be in the same subnet', 'ig'],
+        for (const [t, k] of [['Router address: enter numbers like 192.168.1.1.', 'ig'], ['Subnet mask: enter numbers like 255.255.255.0.', 'is'], ['static IP: no router answers at 192.168.1.1', 'ig'], ['static IP: the gateway must be in the same subnet', 'ig'],
           ['static IP: the subnet mask is not valid', 'is'], ['static IP: use a private address', 'ia']]) {
           reply = () => [400, t]; await save1(d); assert.equal(document.activeElement.id, k, t);
         }
@@ -660,6 +660,50 @@ class DashboardLogicTest(unittest.TestCase):
         await pick1(file('firmware.bin')); assert.match(text(dialog()), /Install this file\?.*doesn’t say which version/);
         press(dialog(), 'Install'); await flush(); assert.deepEqual(SENT, [['/api/firmware', 'file']]); assert.equal(st.ph, 'rst');
         await pick1(file('factory.bin', new Uint8Array(40))); assert.deepEqual(SENT, []); assert.ok(!dialog()); assert.equal(st.ph, 'refused');
+        """)
+
+    def test_storage_that_cannot_be_read_is_one_message(self):
+        self.run_page(r"""
+        const all = {skipped: true, blockIncomplete: true, allowIncomplete: true, timedIncomplete: true}, codes = ['blocklist_empty', 'blocklist_stale', 'rules_off', 'rules_incomplete', 'storage_unreadable', 'wifi_weak'];
+        const to = (v, storage) => { quiet(); if (dialog()) dialog().close(); at(v); S = {...aStats(), _at: NOW, storage, rulesState: all, devicesIncomplete: true, rewrites: {max: 64, items: [], incomplete: true}}; HL = {issues: codes}; draw(); return text(document.querySelector('#app')) };
+        for (const [storage, words, not] of [['unreadable', /Nothing was erased\. Unplug the blocker for a few seconds first/, /defective/], ['broken', /Erasing it failed too, so its memory is probably defective/, /Nothing was erased/]]) {
+          for (const v of ['home', 'activity', 'devices', 'blocking', 'settings']) {
+            const t = to(v, storage); assert.equal(t.split('can’t read its storage').length, 2, v); assert.match(t, words); assert.doesNotMatch(t, not);
+            assert.doesNotMatch(t, /couldn’t be read|switched off after|No blocklist loaded|Blocking is on/, v); assert.deepEqual(issues(), ['storage_unreadable', 'wifi_weak']);
+          }
+        }
+        assert.match(to('home', 'broken'), /Nothing is blocked/);
+        // Fine, and firmware that doesn't say: as before, whatever the older list of problems has.
+        for (const ok of ['ok', undefined]) { assert.doesNotMatch(to('blocking', ok), /can’t read its storage/); assert.match(to('blocking', ok), /switched off after/); assert.ok(!issues().includes('storage_unreadable')); assert.ok(issues().includes('blocklist_empty')) }
+        // Erasing is only asked for after a question that names what is lost.
+        const go = async (...a) => { to('blocking', 'unreadable'); reply = () => a; press(document.body, 'Start empty'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Unplug the blocker for a few seconds first\..*still can’t be read.*blocklist, own sites, pauses, redirects, device names and history are lost/); await press(dialog(), 'Restart'); await flush(); assert.deepEqual(SENT, [['/api/storage/reset', undefined]]) };
+        await go(200, 'restarting; if the storage still can\'t be read, it starts empty'); assert.equal(st.ph, 'rst'); assert.ok(!dialog());
+        await go(409, 'the storage works; nothing was erased'); assert.equal(st.ph, 'in'); assert.ok(!dialog()); assert.match(said(), /The storage works; nothing was erased\./);
+        await go(500, 'could not save the request; nothing changed'); assert.ok(dialog()); assert.match(said(), /Could not save the request/);
+        """)
+
+    def test_a_blocker_that_does_not_answer_lookups_says_so_everywhere(self):
+        self.run_page(r"""
+        const to = (v, o) => { quiet(); at(v); S = {...aStats(), _at: NOW, ...o}; HL = {issues: ['dns_down']}; draw(); return text(document.querySelector('#app')) };
+        for (const v of ['home', 'activity', 'devices', 'blocking', 'settings']) assert.equal(to(v, {dnsRunning: false}).split('isn’t answering lookups').length, 2, v);
+        assert.match(to('home', {dnsRunning: false}), /Not answering/); assert.doesNotMatch(to('home', {dnsRunning: false}), /Blocking is on/);
+        // It runs again: the statistics know first. Older firmware says nothing.
+        for (const o of [{dnsRunning: true}, {}]) assert.doesNotMatch(to('home', o), /isn’t answering/);
+        // Both at once: Home shows the worse one, the other pages both.
+        const two = {dnsRunning: false, storage: 'unreadable'}; assert.match(to('home', two), /isn’t answering.*1 more in Settings/); assert.match(to('devices', two), /isn’t answering.*can’t read its storage/);
+        to('home', two); press(document.body, 'Restart'); assert.match(text(dialog()), /Restart the blocker\?/); assert.deepEqual(SENT, []);
+        """)
+
+    def test_a_refused_update_is_said_as_the_blocker_says_it(self):
+        self.run_page(r"""
+        const image = new Uint8Array(40); image[0] = 0xe9; image.set([0x32, 0x54, 0xcd, 0xab], 32);
+        for (const [code, answer, words] of [
+          [400, 'This file isn\'t an update for this board. Choose firmware-esp32s3-….bin. Nothing changed.', 'Choose firmware-esp32s3-….bin. Nothing changed.'],
+          [400, 'Send one file at a time. Nothing changed.', 'Send one file at a time.'], [507, 'Couldn\'t write the update. Your current version keeps running.', 'Your current version keeps running.'],
+          [408, 'the upload took longer than 5 minutes; nothing changed', 'The upload took longer than 5 minutes; nothing changed.']]) {
+          at('settings'); reply = (p, d, progress) => { progress(100, 100); return [code, answer] };
+          await sendUpdate(new File([image], 'firmware-esp32s3-v1.3.0.bin')); assert.equal(st.ph, 'refused'); assert.ok(text(G.refused()).includes(words), words);
+        }
         """)
 
     def test_an_upload_that_breaks_off_is_no_restart(self):

@@ -392,6 +392,24 @@ const until = () => clk(S._at + S.resumeIn * 1000),
       { k, i: "play" },
     );
 const FIX = {
+  dns_down: () => restart("idns_down"),
+  storage_unreadable: () =>
+    ask(
+      "Start with empty storage?",
+      [
+        B("Unplug the blocker for a few seconds first."),
+        " Often everything is back then. If the storage still can’t be read after this restart, it is erased: your blocklist, own sites, pauses, redirects, device names and history are lost. Settings stay, and the blocklist loads again.",
+      ],
+      "Restart",
+      async () => {
+        const r = await post("/api/storage/reset");
+        if (r.ok && went(r.text)) return;
+        await settle(r);
+        // 409: it works by now, so there is nothing left to ask.
+        return r.status === 409;
+      },
+      "istorage_unreadable",
+    ),
   rules_off: work("Loading", () => act("/api/rules/load", {}, "Your own sites are active again")),
   blocklist_empty: work("Starting", async () => {
     await updateList();
@@ -446,16 +464,14 @@ function notices() {
     paused = !S.blocking && !home ? note("p", 0, "pause", offText(), resume("on")) : null,
     I = issues(),
     c = I[0];
-  if (!home) return paused;
-  const more = I.length > 1 ? [" ", link(`${I.length - 1} more in Settings`, "settings")] : null,
-    words = c && issWords(c);
-  return [
-    updateNote(),
-    c && c !== "ota_rolled_back"
-      ? note("i", 0, "warn", [B(words[0]), " " + words[1], more], fixBtn(c, words[2]))
-      : null,
-    setupNote(),
-  ];
+  const issue = (k, more) => {
+    const w = issWords(k);
+    return note("i" + k, 0, "warn", [B(w[0]), " " + w[1], more], fixBtn(k, w[2]));
+  };
+  // Settings has its own list.
+  if (!home) return [paused, st.v === "settings" ? null : I.filter((k) => FAIL.test(k)).map((k) => issue(k))];
+  const more = I.length > 1 ? [" ", link(`${I.length - 1} more in Settings`, "settings")] : null;
+  return [updateNote(), c && c !== "ota_rolled_back" ? issue(c, more) : null, setupNote()];
 }
 
 // ---- settings that are changed but not saved. Only what was changed here is ever sent, so a page that

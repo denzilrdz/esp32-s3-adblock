@@ -85,6 +85,7 @@ function ruleNotes() {
       ),
     box = (k, t, b) => note("r" + k, 0, "warn", t, b),
     part = "couldn’t be read completely. Only the ones shown here apply.";
+  if (noStore()) return null; // said at the top of the page
   if (p.skipped)
     return box(
       0,
@@ -319,7 +320,7 @@ const mendRedirects = () =>
 function redirectsCard() {
   // Their stored file can't be read: the blocker then refuses changes until the user gives it up.
   const w = S.rewrites || { items: [], max: 0 },
-    lost = w.incomplete;
+    lost = w.incomplete && !noStore();
   return card(
     "x7",
     head("Redirects"),

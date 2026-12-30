@@ -523,7 +523,7 @@ function address(k) {
             b,
             data,
             x,
-            (t) => (/gateway|router/.test(t) ? el.ig : /mask/.test(t) ? el.is : el.ia) || b,
+            (t) => (/gateway|router/i.test(t) ? el.ig : /mask/i.test(t) ? el.is : el.ia) || b,
           );
         },
         part,

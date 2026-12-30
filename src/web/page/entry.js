@@ -549,7 +549,7 @@ async function sendUpdate(file, ver) {
       : r.status === 500
         ? "The blocker couldn’t use this file. It may be damaged or incomplete."
         : r.status
-          ? plain(r.text)
+          ? sentence(r.text) // names files: not in the words of this page
           : "The connection broke off before the file was complete.",
   );
 }

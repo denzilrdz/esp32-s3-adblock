@@ -188,7 +188,7 @@ function devicesPage() {
           )
         : null,
     ),
-    S.devicesIncomplete ? damaged() : null,
+    S.devicesIncomplete && !noStore() ? damaged() : null,
     list.length > 12 || q || inUse("dq")
       ? h(
           "div",
