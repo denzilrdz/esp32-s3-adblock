@@ -1,6 +1,8 @@
 // Home. Every card is made from data that is there; what is unknown is left out, never drawn as zero.
 let M = null; // days() of this drawing: hours, today, the last 24
 const pc = (a, b) => (b ? Math.round((100 * a) / b) : 0),
+  // Something is never "0%".
+  pct = (a, b) => (a && !pc(a, b) ? "<1" : pc(a, b)) + "%",
   frac = (n) =>
     n >= 45 && n <= 55
       ? "About half"
@@ -12,7 +14,9 @@ const pc = (a, b) => (b ? Math.round((100 * a) / b) : 0),
             ? "One in five"
             : n >= 9 && n <= 11
               ? "One in ten"
-              : Math.max(1, n) + "%";
+              : n
+                ? n + "%"
+                : "Less than 1%";
 const PART = [
     "night",
     "early morning",
@@ -40,42 +44,50 @@ function hero() {
     dv = devices(),
     lead = dv.today && [...dv.list].sort((a, b) => b.b - a.b)[0],
     T = M ? M.T : { q: S.dns.queries, b: S.dns.blocked },
-    Y = M && yesterday(M),
+    y = M && yesterday(M),
+    Y = y && Math.round(y),
     d = Y ? Math.round((100 * (T.b - Y)) / Y) : 0,
     had = lead && lead.b && sinceWords() === "today" ? [B(label(lead.ip)), " had the most."] : null,
     line = off
       ? offText()
       : x
-        ? [B("Nearly every lookup is being stopped"), ", so most sites won’t open. ", wideRule()]
+        ? [
+            B("Nearly every lookup is being stopped"),
+            ", so most sites won’t open. One of your blocked sites may cover too much.",
+          ]
         : !M
           ? [
               "Counted since the last start, ",
               B(span(S.uptimeSec) + " ago"),
               !S.timeSynced
                 ? ". Days and hours follow as soon as the clock is set."
-                : HI.none === 503
+                : HI && HI.none === 503
                   ? ". The blocker is short of memory, so there are no charts right now."
-                  : HI.none
+                  : HI && HI.none
                     ? ". This version keeps no history for charts."
                     : ".",
             ]
           : !T.b
             ? [
                 B("Nothing has needed blocking"),
-                Y === 0 ? " today or yesterday." : " yet today.",
-                T.q ? " Every name asked for got an answer." : "",
+                Y === 0 ? " yet today, and none by this time yesterday." : " yet today.",
               ]
             : Y == null
               ? ["There is no full day before this one to compare with yet. ", had]
               : !Y
                 ? ["None by this time yesterday. ", had]
-                : [
-                    B(
-                      Math.abs(d) < 3 ? "About the same" : f(Math.abs(d)) + "% " + (d < 0 ? "fewer" : "more"),
-                    ),
-                    Math.abs(d) < 3 ? " as yesterday at this time. " : " than yesterday at this time. ",
-                    had,
-                  ];
+                : // A share of a handful, just after midnight, would be any number at all.
+                  Y < 20
+                  ? [B(f(Y)), " by this time yesterday. ", had]
+                  : [
+                      B(
+                        Math.abs(d) < 3
+                          ? "About the same"
+                          : f(Math.abs(d)) + "% " + (d < 0 ? "fewer" : "more"),
+                      ),
+                      Math.abs(d) < 3 ? " as yesterday at this time. " : " than yesterday at this time. ",
+                      had,
+                    ];
   return card(
     M ? "hero" : "hero flat",
     head(M ? "Blocked today" : "Blocked", M && tb("h", "blocked today and yesterday")),
@@ -97,12 +109,6 @@ function hero() {
     M ? heroChart(T, Y) : null,
   );
 }
-const wideRule = () => {
-  const r = (S.rules.block || []).find((d) => !d.includes("."));
-  return r
-    ? `One of your blocked sites covers all of .${r}.`
-    : "One of your blocked sites may cover too much.";
-};
 function toRules(e) {
   see("blocking")(e);
   setTimeout(() => {
@@ -126,6 +132,20 @@ function heroChart(T, Y) {
         q - 3 > now.h ? "" : q > now.h ? f(T.b) + " so far" : f(upTo(H[6], q)),
         yd ? f(upTo(H[5], q)) : "",
       ]),
+    );
+  // One or two points in an empty field say nothing.
+  if (!yd && t.length < 3)
+    return h(
+      "div",
+      { class: "pan swap soon" },
+      h(
+        "ul",
+        {},
+        H[6].map(
+          (x, i) => x && h("li", {}, h("span", {}, hr(i)), h("b", { class: "tn" }, `${f(x.b)} blocked`)),
+        ),
+      ),
+      h("p", {}, "The curve of the day starts here after three full hours."),
     );
   return h(
     "div",
@@ -329,6 +349,7 @@ function bars() {
             : T.b === T.q
               ? B("All of them were blocked.")
               : [B(f(T.b)), T.b === 1 ? " was blocked in all." : " were blocked in all."],
+          RATE == null ? null : ` Right now ${RATE < 1 && RATE ? "less than one" : f(RATE)} a minute.`,
         )
       : say("Nobody has asked for anything yet."),
     st.tbl.b
@@ -376,7 +397,7 @@ function arcs() {
   return card(
     "x4",
     h("div", { class: "hd hdr0" }, h("h2", {}, "Where answers come from")),
-    h("div", { class: "big" }, h("span", {}, num(p), "%")),
+    h("div", { class: "big" }, h("span", {}, T.b && !p ? "<1" : num(p), "%")),
     h(
       "p",
       { class: "say aw" },
@@ -393,7 +414,7 @@ function arcs() {
         "ul",
         {},
         v.map(([l, n, , c]) =>
-          h("li", {}, h("i", { class: "sw " + c }), l, h("b", { class: "tn" }, pc(n, T.q) + "%")),
+          h("li", {}, h("i", { class: "sw " + c }), l, h("b", { class: "tn" }, pct(n, T.q))),
         ),
       ),
       s(
@@ -567,7 +588,6 @@ function who() {
     head(day === "today" ? "Who asks most today" : "Who asks most", to("All devices", "devices")),
     big(o.length, h("small", {}, o.length === 1 ? "device" : "devices")),
     say(B(label(o[0].ip)), ` makes ${pc(o[0].q, T)}% of all lookups. Together: ${f(T)} ${day}.`),
-    fill(),
     h(
       "ul",
       { class: "rows" },
@@ -598,6 +618,7 @@ function who() {
           ),
         ),
     ),
+    fill(),
     h("div", { class: "gap" }, key(cmp)),
   );
 }

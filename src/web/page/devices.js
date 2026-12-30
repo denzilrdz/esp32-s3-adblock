@@ -60,7 +60,7 @@ function devicesPage() {
           )
         : null,
     ),
-    list.length > 12
+    list.length > 12 || q
       ? h(
           "div",
           { class: "all find" },

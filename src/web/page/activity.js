@@ -59,7 +59,11 @@ function openRow(id, r) {
   st.open = id;
   WY = id ? { id, r } : null;
   draw();
-  if (id) askWhy(WY);
+  if (!id) return;
+  askWhy(WY);
+  // Beside the list it isn't the next thing after the row, so the focus goes there.
+  const t = wide() && $(".why h2");
+  if (t) t.focus({ preventScroll: true });
 }
 async function askWhy(w) {
   try {
@@ -120,6 +124,7 @@ function whyActs(w) {
       work("Saving", async () => {
         const x = await act(path, data);
         if (x.bad || !x.ok) return;
+        if (data.list === "allow" && path === A && odd(x)) toast(odd(x), null, 1);
         Object.assign(w, { did: text, undo: back });
         await askWhy(w);
       }),
@@ -208,7 +213,7 @@ function why(w) {
         "inv",
       ),
     ),
-    h("h2", { class: "brk" }, r.n),
+    h("h2", { class: "brk", tabindex: -1 }, r.n),
     h(
       "p",
       { class: "say brk" },

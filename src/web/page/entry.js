@@ -41,6 +41,8 @@ const WHY = {
   moved: ["You were logged out", "Log in with your new password."],
   left: ["You are logged out", "Log in to see what the blocker is doing."],
 };
+const BOOT =
+  "Hold BOOT on the blocker for 10 seconds, then let go. You choose Wi-Fi and password again on its setup network; your rules and settings stay.";
 const G = {
   conn: () => gate(1, "Connecting to your blocker", "", card("", h("p", {}, "This takes a moment."))),
   unre: () =>
@@ -115,7 +117,7 @@ const G = {
               h(
                 "li",
                 {},
-                "Open the web installer on a computer, connect the blocker and choose to erase it. This removes all settings, so restore your backup afterwards.",
+                "Hold the BOOT button on the blocker for 10 seconds, then let go. It opens its setup network, where you choose your Wi-Fi and a new password. Your rules and settings stay. Until you finish, devices that use the blocker have no internet.",
               ),
               h(
                 "li",
@@ -187,6 +189,7 @@ const G = {
               B((S && S.hostname) || "s3adblock"),
               " in your router’s device list.",
             ],
+            ["Locked out? ", BOOT],
           ),
           btn("Try now", work("Trying", tryNow), { cls: "main wd" }),
         ),
@@ -307,11 +310,7 @@ async function start() {
     if (e.status === 401) {
       st.ph = "login";
       known();
-    } else if (st.ph !== "rst") {
-      st.ph = "unre";
-      st.busy = e.status ? 1 : 0;
-      retry = setTimeout(start, pause(e.status ? 60 : 20));
-    }
+    } else if (st.ph !== "rst") return away(e);
     return draw();
   }
   // Outside the try: a fault of this page must not look like a blocker that can't be reached.
@@ -323,6 +322,13 @@ const known = () =>
     (x) => st.ph === "login" && fits(x.version),
     () => {},
   );
+// No answer, or none that the page can work with, before it had anything to show.
+function away(e) {
+  Object.assign(st, { ph: "unre", busy: e.status ? 1 : 0 });
+  clearTimeout(retry);
+  retry = setTimeout(start, pause(e.status ? 60 : 20));
+  draw();
+}
 const tryNow = () => ((fails = 0), start());
 // Logged in: everything is read once before the first page is shown.
 async function begin() {
@@ -337,6 +343,13 @@ async function begin() {
   draw();
   await refresh();
   if (st.ph !== "in" || st.first) return;
+  // The dialog that was open when the session ended, with what was typed.
+  const d = st.dlg;
+  st.dlg = 0;
+  if (d) {
+    document.body.append(d);
+    d.showModal();
+  }
   if (!UP) checkUpdate();
   if (!keep("setup") && isNew()) {
     st.ph = "check";
@@ -351,14 +364,17 @@ function forget() {
 }
 function signedOut(why) {
   if (st.ph === "login") return;
-  for (const d of $$("dialog[open]")) d.close();
+  for (const d of $$("dialog[open]")) {
+    if (why !== "left" && $("form", d) && !$("[type=password]", d)) st.dlg = d;
+    d.close();
+  }
   Object.assign(st, { ph: "login", why: why || "out", err: 0 });
   forget();
   // An answer that is still on its way.
   if (running) running.finally(() => st.ph === "login" && forget());
   clearTimeout(timer);
   clearTimeout(TS);
-  $("#toast").replaceChildren();
+  for (const e of $$(".toast")) e.replaceChildren();
   draw();
   known();
 }
@@ -507,7 +523,7 @@ async function sendUpdate(file, ver) {
   if (wrong) return refused(wrong);
   const t0 = Date.now(),
     from = S.version,
-    to = ver || (/(\d+\.\d+\.\d+)/.exec(file.name) || [])[1] || "";
+    to = ver || inName(file);
   sending({ name: file.name });
   const r = await upload(
     "/api/firmware",
@@ -542,12 +558,37 @@ function refused(t) {
   scrollTo(0, 0);
   draw();
 }
+const inName = (file) => (/(\d+\.\d+\.\d+)/.exec(file.name) || [])[1] || "";
+async function askFile(file, k) {
+  const wrong = await notAnUpdate(file);
+  if (wrong) return refused(wrong);
+  const v = inName(file);
+  ask(
+    v ? `Install version ${v}?` : "Install this file?",
+    [
+      B(file.name),
+      v && newer(S.version, v)
+        ? [". ", B(`This is older than ${S.version}, which you have now.`)]
+        : v
+          ? "."
+          : ". Its name doesn’t say which version it is.",
+      ` The blocker restarts at the end, and websites won’t load at home for a short time.`,
+    ],
+    "Install",
+    () => void sendUpdate(file),
+    k,
+  );
+}
 function fileBtn(t, cls, k) {
   const i = h("input", {
     type: "file",
     accept: ".bin",
     hidden: true,
-    onchange: (e) => e.target.files[0] && sendUpdate(e.target.files[0]),
+    onchange: (e) => {
+      const file = e.target.files[0];
+      e.target.value = ""; // the same file again is a new choice
+      if (file) askFile(file, k);
+    },
   });
   return [i, btn(t, (e) => e.currentTarget.previousSibling.click(), { cls, k })];
 }
@@ -756,7 +797,9 @@ function checklist() {
       try {
         await ASK.full();
         await ASK.hist();
-      } catch {}
+      } catch {
+        return (CK.test = "err");
+      }
       const n = others().length;
       Object.assign(CK, { n, test: n ? "ok" : "no", done: n ? 2 : 1 });
     }),
@@ -824,18 +867,20 @@ function checklist() {
             B("It works."),
             ` ${CK.n === 1 ? "Another device already asks" : CK.n + " other devices already ask"} the blocker.`,
           )
-        : CK.test === "no"
-          ? tip(
-              "bad",
-              "warn",
-              B("No other device has asked yet."),
-              " Turn Wi-Fi off and on, on this device and on your phone. They keep the old setting until they reconnect, sometimes for a day.",
-            )
-          : h(
-              "p",
-              {},
-              "Turn Wi-Fi off and on, on every phone and computer. Devices keep their old setting until they reconnect.",
-            ),
+        : CK.test === "err"
+          ? tip("bad", "warn", "The blocker didn’t answer, so this isn’t known yet. Test again in a moment.")
+          : CK.test === "no"
+            ? tip(
+                "bad",
+                "warn",
+                B("No other device has asked yet."),
+                " Turn Wi-Fi off and on, on this device and on your phone. They keep the old setting until they reconnect, sometimes for a day.",
+              )
+            : h(
+                "p",
+                {},
+                "Turn Wi-Fi off and on, on every phone and computer. Devices keep their old setting until they reconnect.",
+              ),
       CK.test === "ok" ? null : btn(CK.test ? "Test again" : "Test now", test, { cls: "main wd", k: "tst" }),
     ),
     zoneGap()

@@ -268,7 +268,7 @@ class DashboardScriptTest(unittest.TestCase):
             DATA.replace("function signedOut", "function x"),
             """let WY = {id: 1}, ED = {tz: 'x'}, TS; const known = () => {};
                const box = {gone: 0, replaceChildren() { this.gone++ }};
-               document.querySelector = () => box; document.querySelectorAll = () => [];""",
+               document.querySelector = () => box; document.querySelectorAll = q => q === '.toast' ? [box] : [];""",
             part("entry.js", "function forget()", "function signedOut(")
             + part("entry.js", "function signedOut(", "async function login(").replace(
                 "function signedOut(", "function leave("
@@ -542,9 +542,9 @@ class DashboardScriptTest(unittest.TestCase):
         const both = notes({blockIncomplete: true, timedIncomplete: true});
         assert.equal(both.length, 2);
         assert.deepEqual(press(both[0]), [['/api/rules/load', {}]]);
-        [n] = notes({stale: true}); assert.match(text(n), /can’t start yet.*keeps trying/);
+        [n] = notes({stale: true}); assert.match(text(n), /last change is saved but doesn’t apply yet: .*out of memory.*keeps trying/);
         // Timed rules only allow: one notice about the allowed sites, with every reason in it.
-        for (const [name, words] of [['stale', /can’t start yet/], ['timedIncomplete', /removes what still can’t be read/]]) {
+        for (const [name, words] of [['stale', /doesn’t apply yet/], ['timedIncomplete', /removes what still can’t be read/]]) {
           const one = notes({[name]: true, allowIncomplete: true});
           assert.equal(one.length, 1);
           assert.match(text(one[0]), words); assert.match(text(one[0]), /allowed sites.*completely/);
@@ -562,7 +562,7 @@ class DashboardScriptTest(unittest.TestCase):
             """const card = (c, ...x) => h('section', {}, x), head = t => h('h2', {}, t),
                  say = (...x) => h('p', {}, x), row = (t, x, b) => h('li', {}, t, ' ', x, b),
                  btn = t => h('button', {}, t), sm = btn, rnd = (i, l) => h('button', {}, l),
-                 work = (_, fn) => fn, acts = (...x) => h('div', {}, x);""",
+                 work = (_, fn) => fn, dropRow = work, acts = (...x) => h('div', {}, x);""",
             part("blocking.js", "const FOR = [", "// ---- keeping the list up to date"),
             r"""
         S = {_at: 0, rewrites: {max: 64, items: [{d: 'nas.home', t: '192.168.1.20', k: 'ipv4', s: 0, wait: false},

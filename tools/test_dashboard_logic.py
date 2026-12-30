@@ -1,0 +1,444 @@
+"""What the pages of the dashboard say and send, with the whole script running in Node
+(tools/page_harness.js): tables of what goes in and what has to come out. Parts of it and
+polling: test_dashboard_script.py. How it is built and served: test_web_pages.py.
+"""
+
+import os
+import pathlib
+import shutil
+import subprocess
+import unittest
+
+from web_page import SCRIPT, PAGE
+
+HARNESS = pathlib.Path(__file__).with_name("page_harness.js")
+
+
+def whole_page() -> str:
+    """Every script of the page, without the lines at the end that start it."""
+    text = "\n".join((PAGE / f"{n}.js").read_text(encoding="utf-8") for n in SCRIPT)
+    end = text.index("if (POP) document.body.append(menu);")
+    return text[:end].replace("\nfunction post(", "\nfunction realPost(", 1)
+
+
+# The requests a test sees, and what they get.
+ANSWERS = r"""
+let SENT = [], reply = () => [200, 'ok'], GET = {};
+async function post(path, data) {
+  SENT.push([path, data instanceof FormData ? 'file' : data]);
+  const [status, text = '', retry = 0] = reply(path, data);
+  return {status, ok: status === 200, text, retry};
+}
+const GOT = [];
+globalThis.fetch = async path => {
+  GOT.push(path);
+  const p = path.split('?')[0], r = GET[p] ? GET[p](path) : p === '/api/stats' ? aStats() : p === '/api/config' ? aConfig()
+    : p === '/api/history' ? aHist([]) : p === '/api/health' ? {issues: [], version: '1.2.0', uptimeS: 90000}
+    : p === '/api/log' ? {records: [], reset: 1, newest: 0} : {};
+  if (r instanceof Error) throw r;
+  if (typeof r === 'number') return {ok: false, status: r, text: async () => 'no', json: async () => ({})};
+  return {ok: true, status: 200, json: async () => r, text: async () => JSON.stringify(r)};
+};
+const at = v => { Object.assign(st, {ph: 'in', v, first: 0}); S = aStats(); S._at = NOW; CF = aConfig(); HI = aHist([]); HL = {issues: []};
+  JB = []; SENT = []; reply = () => [200, 'ok']; for (const k in wants(v)) LAST[k] = NOW };
+const said = () => text(document.querySelectorAll('.toast'));
+const quiet = () => document.querySelectorAll('.toast').forEach(e => e.replaceChildren());
+const dialog = () => document.querySelector('dialog[open]');
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class DashboardLogicTest(unittest.TestCase):
+    def run_page(self, code: str, tz: str = "UTC") -> None:
+        js = "\n".join(
+            [
+                HARNESS.read_text(encoding="utf-8"),
+                whole_page(),
+                ANSWERS,
+                "(async () => {" + code + "})().then(() => process.exit(0),",
+                "e => { console.error(e); process.exit(1) });",
+            ]
+        )
+        r = subprocess.run(
+            ["node", "-"],
+            input=js,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={"TZ": tz, "LANG": "en_US.UTF-8", "PATH": os.environ.get("PATH", "")},
+        )
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+
+    def test_the_first_card_says_how_today_compares(self):
+        self.run_page(r"""
+        // It is 15:30. Yesterday: `per` blocked in every hour, today `n` in all.
+        const day = (n, per) => aHist([[0, n * 2, n], ...Array.from({length: 39 - 0}, (_, i) => i + 1)
+          .map(i => [i, 100, i > 15 ? per : 0])]);
+        const say = (hi, o = {}) => { at('home'); HI = hi; Object.assign(S, o); M = days(HI, zoneMs());
+          return text(hero()).replace(/The curve.*/, '') };
+        for (const [n, per, words] of [
+          [310, 20, /About the same as yesterday at this time/],
+          [155, 20, /50% fewer than yesterday at this time/],
+          [620, 20, /100% more than yesterday at this time/],
+          [40, 1, /16 by this time yesterday/],
+          [40, 0, /None by this time yesterday/],
+          [0, 0, /Nothing has needed blocking yet today, and none by this time yesterday\./],
+          [0, 20, /Nothing has needed blocking yet today\./],
+        ]) assert.match(say(day(n, per)), words, `${n} ${per}`);
+        assert.doesNotMatch(say(day(40, 1)), /%/);
+        assert.doesNotMatch(say(day(0, 0)), /got an answer|or yesterday/);
+        assert.match(say(day(0, 0)), /Blocking is on/);
+        assert.match(say(aHist([[0, 40, 20], [1, 9, 9]])), /no full day before this one/);
+        assert.match(say(day(99, 1), {blocking: false, resumeIn: 600}), /Paused until 3:40.PM.*Turn on/);
+        const x = aHist([[0, 200, 199]]);
+        assert.match(say(x), /Blocking too much.*Nearly every lookup.*Look at your blocked sites/);
+        // Without history: since the start, and why.
+        for (const [none, words] of [[503, /short of memory/], [404, /keeps no history/], [500, /keeps no history/]])
+          assert.match(say({now: 0, hours: [], none}), words);
+        assert.match(say(null), /Counted since the last start, 25 hours ago\./);
+        """)
+
+    def test_shares_are_never_zero_for_something(self):
+        self.run_page(r"""
+        at('home');
+        assert.deepEqual([[1, 1000], [0, 5], [5, 1000], [10, 100]].map(a => pct(...a)), ['<1%', '0%', '1%', '10%']);
+        HI = aHist([[0, 1000, 2]]); M = days(HI, zoneMs());
+        assert.match(text(arcs()), /<1%Less than 1% blocked so far.*Blocked<1%/);
+        HI = aHist([[0, 1000, 100]]); M = days(HI, zoneMs());
+        assert.match(text(arcs()), /10%One in ten blocked/);
+        for (const [n, words] of [[0, 'Less than 1%'], [1, '1%'], [8, '8%'], [9, 'One in ten'], [11, 'One in ten'], [12, '12%'],
+          [17, '17%'], [18, 'One in five'], [22, 'One in five'], [25, 'One in four'], [28, '28%'], [33, 'One in three'], [38, '38%'],
+          [44, '44%'], [45, 'About half'], [55, 'About half'], [56, '56%']]) assert.equal(frac(n), words);
+        """)
+
+    def test_the_chart_waits_for_enough_hours(self):
+        self.run_page(r"""
+        const chart = h => { at('home'); HI = aHist(h); M = days(HI, zoneMs()); return hero() };
+        assert.match(text(chart([[0, 5, 1], [1, 5, 2], [2, 5, 1]])), /2 blocked.*1 blocked.*starts here after three full hours/);
+        assert.equal(inside(chart([[0, 5, 1], [1, 5, 1]]), '.ln').length, 0);
+        assert.equal(inside(chart([[0, 5, 1], [1, 5, 1], [2, 5, 1], [3, 5, 1]]), '.ln').length, 1);
+        assert.equal(inside(chart([[0, 5, 1], [20, 5, 1]]), '.ln').length, 1);  // yesterday has a line
+        """)
+
+    def test_pausing_lasts_as_long_as_the_button_says(self):
+        self.run_page(r"""
+        for (const [words, seconds] of [['5 minutes', 300], ['30 minutes', 1800], ['2 hours', 7200],
+          ['Until morning', 15.5 * 3600], ['Until I turn it on', 0]]) {
+          at('home'); pauseBox();
+          const d = dialog();
+          await press(d, words); await flush();
+          assert.deepEqual(SENT, [['/api/blocking/pause', {s: seconds}]], words);
+          assert.ok(!dialog());
+        }
+        at('home'); pauseBox(); press(dialog(), 'Keep blocking'); assert.deepEqual(SENT, []); assert.ok(!dialog());
+        // Refused: it stays open and says why.
+        pauseBox(); reply = () => [500, 'no']; await press(dialog(), '5 minutes'); await flush();
+        assert.ok(dialog()); assert.match(said(), /No\./); dialog().close();
+        at('home'); await press(resume()); await flush(); assert.deepEqual(SENT, [['/api/blocking/resume', undefined]]);
+        """)
+
+    def test_the_reason_panel_sends_what_its_buttons_say(self):
+        self.run_page(r"""
+        const n = 'a.ads.example', ip = '192.168.1.20', add = '/api/rules/add', del = '/api/rules/remove';
+        const one = async (y, words, sent, undo) => {
+          at('activity'); GET['/api/why'] = () => y;
+          const w = {id: 'x', r: {n, ip, o: 'b', t: NOW, ms: 1, x: 1}, data: y}; WY = w;
+          await press(whyActs(w), words); await flush();
+          assert.deepEqual(SENT, sent, words);
+          if (!undo) return;
+          SENT = []; await press(whyActs(w), 'Undo'); await flush();
+          assert.deepEqual(SENT, undo, 'undo ' + words); assert.equal(w.did, '');
+        };
+        await one({by: 'blocklist', outcome: 'blocked'}, 'Allow for 1 hour', [[add, {list: 'allow', d: n, s: 3600, client: ip}]], [[del, {list: 'allow', d: n}]]);
+        await one({by: 'blocklist', outcome: 'blocked'}, 'Always allow', [[add, {list: 'allow', d: n, client: ip}]], [[del, {list: 'allow', d: n}]]);
+        await one({by: 'none', outcome: 'forwarded'}, 'Block this name', [[add, {list: 'block', d: n}]], [[del, {list: 'block', d: n}]]);
+        await one({by: 'block', rule: 'ads.example', outcome: 'blocked'}, 'Stop blocking ads.example', [[del, {list: 'block', d: 'ads.example'}]], [[add, {list: 'block', d: 'ads.example'}]]);
+        await one({by: 'allow', rule: n, outcome: 'forwarded'}, 'Stop allowing it', [[del, {list: 'allow', d: n}]], [[add, {list: 'allow', d: n}]]);
+        await one({by: 'allow_until', rule: n, secondsLeft: 900, outcome: 'forwarded'}, 'Stop allowing it', [[del, {list: 'allow', d: n}]], [[add, {list: 'allow', d: n, s: 900}]]);
+        await one({by: 'paused', outcome: 'forwarded'}, 'Turn blocking on', [['/api/blocking/resume', undefined]]);
+        reply = () => [200, 'unbanned'];
+        at('activity'); reply = () => [200, 'unbanned']; const w = {id: 'x', r: {n, ip, o: 'p'}, data: {by: 'ban', outcome: 'banned'}};
+        await press(whyActs(w), 'Resume ' + ip); assert.deepEqual(SENT, [['/api/clients/ban', {ip}]]);
+        // The blocker says that something else still decides.
+        at('activity'); reply = () => [200, `rule set, but the DNS rewrite x still answers ${n}`]; quiet();
+        const v = {id: 'x', r: {n, ip, o: 'b'}, data: {by: 'blocklist', outcome: 'blocked'}};
+        await press(whyActs(v), 'Always allow'); await flush(); assert.match(said(), /the redirect x still answers/);
+        """)
+
+    def test_allowing_a_site_says_what_the_blocker_said(self):
+        self.run_page(r"""
+        const site1 = async (list, answer, name = 'shop.example') => {
+          at('blocking'); app = document.querySelector('#app'); app.replaceChildren(); draw();
+          const F = document.querySelector('form'); F.elements.nr.value = name;
+          reply = () => [200, answer];
+          await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: inside(F, 'button').find(b => b.at.value === list)});
+          return text(inside(F, '.msg'));
+        };
+        for (const [answer, words] of [
+          ['shop.example is always allowed', /^shop.example is allowed now/], ['shop.example is not blocked', /^shop.example is allowed now/],
+          ['shop.example is still blocked (example)', /^Shop.example is still blocked \(example\)\.$/],
+          ['rule set, but the DNS rewrite shop.example still answers shop.example', /^Rule set, but the redirect/],
+          ['blocking is paused for every name; without the pause: shop.example is always allowed', /^Blocking is paused/],
+          ["shop.example is allowed for 1 h; the clock isn't set yet, so a restart ends it", /clock isn't set/],
+        ]) assert.match(await site1('allow', answer), words, answer);
+        assert.match(await site1('block', 'ok'), /^shop.example is blocked now/);
+        assert.equal(odd({text: 'shop.example is allowed for 1 h'}), '');
+        """)
+
+    def test_block_and_allow_clicked_together_send_one(self):
+        self.run_page(r"""
+        at('blocking'); draw();
+        const F = document.querySelector('form'); F.elements.nr.value = 'shop.example';
+        const go = list => F.onsubmit({preventDefault() {}, currentTarget: F, submitter: inside(F, 'button').find(b => b.at.value === list)});
+        await Promise.all([go('block'), go('allow')]);
+        assert.deepEqual(SENT, [['/api/rules/add', {list: 'block', d: 'shop.example'}]]);
+        // Any form: the second click while the first is on its way does nothing.
+        let runs = 0, end; const G1 = form(() => { runs++; return new Promise(r => end = r) });
+        const e = {preventDefault() {}, currentTarget: G1, submitter: null}; const first = G1.onsubmit(e); G1.onsubmit(e);
+        assert.equal(runs, 1); end(); await first; G1.onsubmit(e); assert.equal(runs, 2);
+        // And any button.
+        let jobs = 0; const b = h('button', {}, 'x'), slow = busy(b, '', () => { jobs++; return flush(3) });
+        busy(b, '', () => jobs++); await slow; assert.equal(jobs, 1);
+        """)
+
+    def test_removing_a_row_keeps_the_focus_nearby(self):
+        self.run_page(r"""
+        const rules = {block: ['a.example', 'b.example'], allow: [], allowUntil: []};
+        GET['/api/stats'] = () => aStats({rules: {...rules, block: [...rules.block]}});
+        at('blocking'); S = aStats({rules: {...rules, block: [...rules.block]}}); S._at = NOW; draw();
+        reply = (p, d) => { rules.block = rules.block.filter(x => x !== d.d); return [200, 'ok'] };
+        for (const [n, next] of [['a.example', 'xblockb.example'], ['b.example', 'nr']]) {
+          const b = document.querySelector(`[aria-label="Remove ${n}"]`); b.focus();
+          const gone = press(b); document.activeElement = document.body; await gone;  // a browser drops the focus with the row
+          assert.equal(document.activeElement.dataset.k, next);
+        }
+        """)
+
+    def test_pausing_a_device(self):
+        self.run_page(r"""
+        const ip = '192.168.1.20', me1 = '192.168.1.31';
+        // The blocker only toggles: a wrong direction is turned back.
+        for (const [on, answers, sent] of [[true, ['banned'], 1], [false, ['unbanned'], 1], [true, ['unbanned', 'banned'], 2], [false, ['banned', 'unbanned'], 2]]) {
+          at('devices'); reply = () => [200, answers.shift()]; await pauseDevice(ip, on); assert.equal(SENT.length, sent, on + '');
+        }
+        const click = d => { const b = h('button', {}, 'x'); return askPause(d)({currentTarget: b}) };
+        at('devices'); reply = () => [200, 'banned']; await click({ip, off: false}); assert.equal(SENT.length, 1); assert.ok(!dialog());
+        at('devices'); click({ip: me1, off: false});
+        assert.deepEqual(SENT, []); assert.match(text(dialog()), /Pause your own device/);
+        reply = () => [200, 'banned']; await press(dialog(), 'Pause it'); await flush();
+        assert.deepEqual(SENT, [['/api/clients/ban', {ip: me1}]]);
+        at('devices'); reply = () => [200, 'unbanned']; await click({ip: me1, off: true}); assert.equal(SENT.length, 1);
+        """)
+
+    def test_which_settings_restart_the_blocker(self):
+        self.run_page(r"""
+        for (const [k, v, restarts] of [['tz', 'GMT0BST', 0], ['log', 3, 0], ['rb_mode', 'daily', 0], ['blk_ttl', 60, 1], ['up_pri', 'quad9', 1],
+          ['up_plain', false, 1], ['up_doh', false, 1], ['pad', true, 1], ['ad', true, 1], ['ff_canary', false, 1], ['icloud', false, 1], ['priv_rev', false, 1]]) {
+          at('settings'); ED = {}; edit(k, v); const b = h('button', {}, 'Save');
+          reply = () => [200, 'saved']; const p = saveEdits(b); await flush();
+          assert.equal(!!dialog(), !!restarts, k);
+          if (restarts) { assert.deepEqual(SENT, [], k); await press(dialog(), 'Save and restart'); await flush() }
+          await p;
+          assert.deepEqual(SENT, [['/api/config', {[k]: typeof v === 'boolean' ? (v ? '1' : '0') : v}]], k);
+          if (dialog()) dialog().close();
+        }
+        """)
+
+    def test_the_address_dialog(self):
+        self.run_page(r"""
+        const field = (d, k) => inside(d, 'input').find(i => i.id === k), F = d => inside(d, 'form')[0];
+        const save1 = d => F(d).onsubmit({preventDefault() {}, currentTarget: F(d), submitter: button(d, 'Save and restart')});
+        at('settings'); address('ad'); let d = dialog();
+        press(d, 'Always the same');
+        field(d, 'ia').value = '192.168.1.99';
+        press(d, 'The router'); assert.ok(!field(d, 'ia')); press(d, 'Always the same');
+        assert.equal(field(d, 'ia').value, '192.168.1.99');  // still there
+        assert.match(text(d), /Locked out\? Hold BOOT .*10 seconds.*Wi-Fi and password/);
+        field(d, 'ig').value = '192.168.1.300'; await save1(d); assert.deepEqual(SENT, []);
+        field(d, 'ig').value = '192.168.1.1';
+        for (const [t, k] of [['static IP: no router answers at 192.168.1.1', 'ig'], ['static IP: the gateway must be in the same subnet', 'ig'],
+          ['static IP: the subnet mask is not valid', 'is'], ['static IP: use a private address', 'ia']]) {
+          reply = () => [400, t]; await save1(d); assert.equal(document.activeElement.id, k, t);
+        }
+        SENT = []; reply = () => [200, 'saved; restarting. Log in at http://192.168.1.99 within 10 minutes to keep the new address']; await save1(d);
+        assert.deepEqual(SENT, [['/api/config', {ip_mode: 'static', ip_addr: '192.168.1.99', ip_gw: '192.168.1.1', ip_mask: '255.255.255.0'}]]);
+        assert.ok(!dialog()); assert.deepEqual([st.ph, RB.trial, RB.to], ['rst', true, 'http://192.168.1.99']);
+        at('settings'); address('ad'); await save1(dialog()); assert.deepEqual(SENT, []);  // nothing changed
+        """)
+
+    def test_which_updates_are_offered(self):
+        self.run_page(r"""
+        const good = {version: '1.3.0', firmware: 'f.bin', size: 1500000, sha256: 'a'.repeat(64), release: 'https://x.example/'};
+        for (const [o, state] of [[{}, 'new'], [{version: '1.2.0'}, 'latest'], [{version: '1.1.9'}, 'latest'], [{version: '1.10.0'}, 'new'],
+          [{minUpdateFrom: '1.2.0'}, 'new'], [{minUpdateFrom: '1.0.0'}, 'new'], [{minUpdateFrom: '1.2.1'}, 'cable'], [{schema: 2}, 'cable'],
+          [{schema: 1}, 'new'], [{sha256: ''}, 'failed'], [{sha256: undefined}, 'failed'], [{size: 0}, 'failed'], [{size: 5e6}, 'failed'],
+          [{firmware: ''}, 'failed'], [{version: 'x'}, 'failed']]) {
+          at('settings'); GET['https://u.example/update.json'] = () => ({...good, ...o});
+          await checkUpdate(); assert.equal(UP.state, state, JSON.stringify(o));
+        }
+        GET['https://u.example/update.json'] = () => 404; await checkUpdate(); assert.equal(UP.state, 'failed');
+        GET['https://u.example/update.json'] = () => ({...good, release: 'javascript:1'}); await checkUpdate(); assert.equal(UP.release, '');
+        """)
+
+    def test_a_firmware_file_is_only_sent_after_a_question(self):
+        self.run_page(r"""
+        const image = new Uint8Array(40); image[0] = 0xe9; image.set([0x32, 0x54, 0xcd, 0xab], 32);
+        const file = (name, b = image) => new File([b], name);
+        const pick1 = async f => { at('settings'); const [i] = fileBtn('Use a file', '', 'uf'); i.onchange({target: {files: [f], value: 'x'}}); await flush() };
+        await pick1(file('firmware-esp32s3-v1.3.0.bin'));
+        assert.deepEqual(SENT, []); assert.match(text(dialog()), /Install version 1\.3\.0\?.*firmware-esp32s3-v1\.3\.0\.bin.*restarts/);
+        assert.doesNotMatch(text(dialog()), /older/); press(dialog(), 'Cancel'); assert.deepEqual(SENT, []);
+        await pick1(file('firmware-esp32s3-v1.1.0.bin')); assert.match(text(dialog()), /older than 1\.2\.0/); dialog().close();
+        await pick1(file('firmware.bin')); assert.match(text(dialog()), /Install this file\?.*doesn’t say which version/);
+        press(dialog(), 'Install'); await flush(); assert.deepEqual(SENT, [['/api/firmware', 'file']]); assert.equal(st.ph, 'rst');
+        await pick1(file('factory.bin', new Uint8Array(40))); assert.deepEqual(SENT, []); assert.ok(!dialog()); assert.equal(st.ph, 'refused');
+        """)
+
+    def test_nothing_else_is_asked_during_an_upload(self):
+        self.run_page(r"""
+        at('blocking'); let seen;
+        reply = () => { seen = hold; for (const k in LAST) LAST[k] = 0; GOT.length = 0; refresh(); return [200, 'ok'] };
+        await upload('/api/x', new File(['1'], 'a'), () => {}, {}); await flush();
+        assert.equal(seen, 1); assert.equal(hold, 0); assert.deepEqual(GOT, []);
+        """)
+
+    def test_login_answers(self):
+        self.run_page(r"""
+        const go1 = async (pass, answer) => { st.ph = 'login'; st.lock = 0; st.err = 0; app = document.querySelector('#app'); app.replaceChildren(); draw();
+          const F = document.querySelector('form'); F.elements.pass.value = pass; SENT = []; quiet();
+          reply = () => answer; await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(F, 'Log in')}); await flush() };
+        await go1('', [200, 'ok']); assert.deepEqual(SENT, []); assert.equal(st.ph, 'login');
+        await go1('wrong', [401, 'no']); assert.equal(st.ph, 'login'); assert.match(text(document.body), /That isn’t the password/);
+        assert.deepEqual(SENT, [['/api/login', {user: 'admin', pass: 'wrong'}]]);
+        await go1('wrong', [429, 'too many', 25]); assert.equal(st.lock, NOW + 25000); assert.match(text(document.body), /Too many tries.*try again in 25 seconds/);
+        await go1('x', [0, '']); assert.doesNotMatch(text(document.body), /That isn’t the password/); assert.match(text(document.body), /didn’t answer/);
+        await go1('code', [200, 'setup']); assert.equal(st.ph, 'own');
+        await go1('right', [200, 'ok']); assert.equal(st.ph, 'in');
+        assert.match(text(G.login()), /Hold the BOOT button on the blocker for 10 seconds, then let go\. It opens its setup network, where you choose your Wi-Fi and a new password\. Your rules and settings stay\./);
+        """)
+
+    def test_a_dialog_survives_a_session_that_ended(self):
+        self.run_page(r"""
+        const again = async () => { reply = () => [200, 'ok']; const F = document.querySelector('form'); F.elements.pass.value = 'p';
+          await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(F, 'Log in')}); await flush() };
+        at('blocking'); draw(); redirect(null, 'ar'); let d = dialog(); inside(d, 'input')[0].value = 'nas.home';
+        signedOut(); assert.ok(!dialog()); assert.equal(S, null); await again();
+        assert.equal(dialog(), d); assert.equal(inside(d, 'input')[0].value, 'nas.home'); d.close();
+        // Not a password.
+        password('pw'); d = dialog(); inside(d, '[type=password]')[0].value = 'secret'; signedOut(); await again(); assert.ok(!dialog());
+        """)
+
+    def test_redirects(self):
+        self.run_page(r"""
+        for (const [a, b] of [['nas', 'nas'], ['NAS ', 'nas'], ['http://nas/', 'nas'], ['nas.home', 'nas.home'], ['*.shop.example', '*.shop.example'], ['*.nas', ''],
+          ['', ''], ['a b', ''], ['192.168.1.1', '']]) assert.equal(rname(a), b, a);
+        assert.equal(site('nas'), '');
+        const back = async r => { at('blocking'); S.rewrites.items = [r]; quiet(); const li = h('li', {}, h('button', {}, 'x')); h('ul', {}, li);
+          await dropRedirect(r)({currentTarget: li.firstChild}); SENT = []; await press(document.querySelector('#toast'), 'Undo'); return SENT[0][1].m };
+        for (const [r, m] of [[{s: 20}, 1], [{s: 90}, 2], [{s: 3600}, 60], [{s: 90000}, 1440], [{wait: true}, 60], [{}, 0]])
+          assert.equal(await back({d: 'nas.home', t: '192.168.1.2', ...r}), m, JSON.stringify(r));
+        at('blocking'); S.rewrites.items = [{d: 'nas', t: '192.168.1.2'}]; assert.match(text(redirectsCard()), /1 of 64 in use/);
+        """)
+
+    def test_less_privacy_log_is_asked_first(self):
+        self.run_page(r"""
+        for (const [was, v, asks] of [['full', 'anon', 1], ['full', 'off', 1], ['anon', 'off', 1], ['off', 'full', 0], ['anon', 'full', 0], ['off', 'anon', 0], ['full', 'full', 0]]) {
+          at('settings'); CF.qlog = was; setLog(v); await flush();
+          assert.equal(!!dialog(), !!asks, was + v);
+          if (asks) { assert.deepEqual(SENT, []); assert.equal(CF.qlog, was); assert.match(text(dialog()), /removes the activity that is stored now/);
+            await press(dialog(), 'Change'); await flush() }
+          assert.deepEqual(SENT, was === v ? [] : [['/api/config', {qlog: v}]]);
+        }
+        """)
+
+    def test_a_list_update_says_how_it_went(self):
+        self.run_page(r"""
+        const run = async (status, last) => { at('home'); quiet(); reply = () => [status, status === 200 ? 'update queued' : 'no memory'];
+          const b = {...aStats().blocklist, ...last}; GET['/api/stats'] = () => aStats({blocklist: b});
+          await FIX.blocklist_empty({currentTarget: h('button', {}, 'x')}); return said() };
+        assert.match(await run(500), /No memory\./); assert.equal(LW, 0);
+        assert.match(await run(200), /Looking for a newer list/); assert.ok(LW);
+        // A result that is there at once isn't covered by "looking".
+        assert.match(await run(200, {lastAttempt: '2026-12-30 15:30', lastResult: 'network error', lastOk: false}), /couldn’t be reached/); assert.equal(LW, 0);
+        """)
+
+    def test_a_failed_answer_is_asked_again_and_grey_shapes_end(self):
+        self.run_page(r"""
+        at('settings'); let bad1 = 1; GET['/api/config'] = () => bad1 ? 503 : aConfig(); LAST.conf = 0; await refresh();
+        assert.ok(st.busy); assert.ok(rest - NOW <= 60000); bad1 = 0; NOW = rest + 1; await refresh();
+        assert.ok(LAST.conf); assert.ok(!st.busy);
+        // No connection before there was anything to show.
+        st.ph = 'x'; S = null; GET['/api/stats'] = () => new TypeError('Failed to fetch'); await begin();
+        assert.equal(st.ph, 'unre'); assert.match(text(G.unre()), /Can’t reach the blocker/);
+        GET['/api/stats'] = () => 503; S = null; await begin(); assert.equal(st.ph, 'unre'); assert.match(text(G.unre()), /busy/);
+        delete GET['/api/stats']; GET['/api/history'] = () => 500; S = null; await begin(); assert.equal(st.ph, 'in'); assert.ok(!st.first); assert.ok(HI.none);
+        // Settings that can't be read don't keep the other pages away.
+        delete GET['/api/history']; GET['/api/config'] = () => 503; S = aStats(); await begin(); assert.equal(st.ph, 'in'); assert.ok(!st.first);
+        """)
+
+    def test_back_after_hours_everything_is_read_at_once(self):
+        self.run_page(r"""
+        at('home'); NOW += 5 * 36e5; GOT.length = 0; document.on.visibilitychange(); await running;
+        for (const p of ['/api/stats', '/api/history', '/api/health', '/api/log?outcome=blocked&limit=40']) assert.ok(GOT.includes(p), p);
+        assert.ok(!GOT.includes('/api/config'));
+        """)
+
+    def test_a_burst_of_lookups_is_not_shown_twice(self):
+        self.run_page(r"""
+        at('activity'); let top = 100;
+        GET['/api/log'] = p => { const q = new URLSearchParams(p.split('?')[1]), since = +q.get('since') || 0, end = top; top += 5;
+          const all = []; for (let i = end; i > since && all.length < 100; i--) all.push({seq: i, name: 'n' + i, client: 'c', outcome: 'blocked', ageMs: 1});
+          return {records: all, reset: 1, newest: end, more: all[all.length - 1]?.seq > since + 1} };
+        await readLog(); top = 400; await readLog(); await readLog();
+        const seq = LG.rows.map(r => r.seq); assert.equal(new Set(seq).size, seq.length); assert.equal(seq[0], LG.newest);
+        for (let i = 1; i < seq.length; i++) assert.equal(seq[i], seq[i - 1] - 1);
+        """)
+
+    def test_the_blockers_own_summer_time(self):
+        self.run_page(
+            r"""
+        // Berlin, the week after 25 October 2026, seen from Tokyo.
+        NOW = RealDate.UTC(2026, 9, 27, 12); at('home'); CF.tz = 'CET-1CEST,M3.5.0,M10.5.0/3';
+        S.now = '2026-10-27 13:00'; HI = aHist([]); assert.equal(zoneMs(), 36e5);
+        assert.equal(there(RealDate.UTC(2026, 9, 24, 12), 36e5).h, 14); assert.equal(there(RealDate.UTC(2026, 9, 26, 12), 36e5).h, 13);
+        CF.tz = 'X-1'; assert.equal(there(RealDate.UTC(2026, 9, 24, 12), 36e5).h, 13);  // unknown: as it is now
+        """,
+            tz="Asia/Tokyo",
+        )
+
+    def test_small_things(self):
+        self.run_page(r"""
+        // The search field stays while it filters.
+        at('blocking'); st.rq = 'x'; assert.equal(inside(rulesCard(), '#rq').length, 1); st.rq = ''; assert.equal(inside(rulesCard(), '#rq').length, 0);
+        at('devices'); st.dq = 'x'; assert.equal(inside(devicesPage(), '#dq').length, 1);
+        // The title names the page; the current page clicked again empties its search.
+        page('activity'); assert.equal(document.title, 'Activity – S3 AdBlock'); S.blocking = false; page('home'); assert.equal(document.title, 'Paused, S3 AdBlock');
+        page('activity'); await flush(); const q = document.querySelector('#sq'); q.value = 'abc'; st.q = 'abc'; page('activity'); assert.equal(document.querySelector('#sq').value, '');
+        // "Test now" without an answer isn't "nobody has asked".
+        at('home'); st.ph = 'check'; CK = {open: 1, done: 1}; draw(); GET['/api/stats'] = () => new TypeError('x');
+        await press(document.body, 'Test now'); assert.match(text(document.body), /didn’t answer, so this isn’t known yet/); assert.doesNotMatch(text(document.body), /No other device/);
+        delete GET['/api/stats']; GET['/api/history'] = () => aHist([], {today: {since: 1, names: true, devicesOn: true, top: [], devices: [{ip: '192.168.1.20', n: 3, b: 1}]}}); await press(document.body, 'Test again'); assert.match(text(document.body), /It works\./);
+        // Lookups per minute and the way they go out.
+        at('home'); BASE = null; await ASK.full(); NOW += 30000; GET['/api/stats'] = () => aStats({dns: {...aStats().dns, queries: 1006}}); await ASK.full();
+        assert.equal(RATE, 12); HI = aHist([[0, 100, 3]]); M = days(HI, zoneMs()); assert.match(text(bars()), /Right now 12 a minute/);
+        assert.match(text(providerCard()), /Encrypted, via Cloudflare/);
+        assert.equal(topCard(), null);
+        """)
+
+    def test_messages_stay_in_places_that_never_move(self):
+        self.run_page(r"""
+        const fixed = document.querySelector('#toast'); toast('one'); assert.equal(text(fixed), 'one');
+        const d = sheet('T', 'x', () => null); toast('two'); assert.equal(fixed.parentElement, document.body);
+        assert.match(text(d), /two/); assert.equal(text(fixed), ''); d.close(); assert.equal(text(fixed), 'two');
+        """)
+
+    def test_a_lookup_opened_beside_the_list_gets_the_focus(self):
+        self.run_page(r"""
+        innerWidth = 1280; at('activity'); GET['/api/why'] = () => ({by: 'none', outcome: 'forwarded'});
+        LG.rows = [{seq: 1, name: 'a.example', client: '1.2.3.4', outcome: 'forwarded', at: NOW, ms: 1}]; Object.assign(LG, {key: logKey(), reset: 1}); draw();
+        const g = shown()[0]; openRow(g.id, g); assert.equal(document.activeElement.nodeName, 'H2'); assert.equal(text(document.activeElement), 'a.example');
+        """)
+
+
+if __name__ == "__main__":
+    unittest.main()

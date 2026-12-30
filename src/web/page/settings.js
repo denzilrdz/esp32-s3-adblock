@@ -243,7 +243,7 @@ const privacyCard = () =>
           ["off", "Nothing"],
         ],
         CF.qlog,
-        setLog,
+        (v) => setLog(v),
         "lv",
       ),
     ),
@@ -268,9 +268,18 @@ const privacyCard = () =>
           ),
         ),
   );
-async function setLog(v) {
+async function setLog(v, sure) {
   const was = CF.qlog;
   if (v === was) return;
+  const levels = ["off", "anon", "full"];
+  if (!sure && levels.indexOf(v) < levels.indexOf(was))
+    return ask(
+      v === "off" ? "Store nothing?" : "Store no devices?",
+      "This removes the activity that is stored now.",
+      "Change",
+      () => setLog(v, 1),
+      "lv" + was,
+    );
   CF.qlog = v;
   draw();
   const r = await act("/api/config", { qlog: v });
@@ -286,6 +295,22 @@ async function setLog(v) {
 
 // ---- DNS provider
 const PRO = { cloudflare: "Cloudflare", quad9: "Quad9", custom: "Your own", none: "None" };
+// "quad9-dot-2" is what the blocker calls Quad9's second address.
+const proName = (n) => PRO[n.split("-")[0]] || n;
+// The last answer times as a small line.
+const trend = (a) => {
+  if (!a || a.length < 3) return null;
+  const mx = Math.max(1, ...a);
+  return s(
+    "svg",
+    { class: "trd", viewBox: "-1 -1 82 24", "aria-hidden": "true" },
+    s("polyline", {
+      points: a
+        .map((v, i) => `${((80 * i) / (a.length - 1)).toFixed(1)},${(22 - (22 * v) / mx).toFixed(1)}`)
+        .join(" "),
+    }),
+  );
+};
 let REV = 0; // counts up when typed settings are thrown away or saved, so the fields start over
 function choosePrimary(v) {
   // The two can't be the same: the other one takes the free place.
@@ -296,6 +321,7 @@ function providerCard() {
   const p = cur("up_pri"),
     own = p === "custom" || cur("up_sec") === "custom",
     down = S.upstreams.filter((u) => u.state === "down").length,
+    via = S.upstreams.find((u) => u.state === "up"),
     text = (k, label, o) =>
       fld({ id: k, label, val: cur(k), oninput: (e) => edit(k, e.target.value.trim()), ...o });
   return card(
@@ -334,7 +360,10 @@ function providerCard() {
       sw("up_plain", "If encryption fails", "Keep the internet working, not encrypted"),
       row(
         "Connections",
-        down ? `${down} of ${S.upstreams.length} not answering` : "All fine",
+        [
+          via ? `${via.encrypted ? "Encrypted" : "Not encrypted"}, via ${proName(via.name)}` : "None works",
+          down ? `. ${down} of ${S.upstreams.length} not answering` : "",
+        ].join(""),
         sm("Show", () => connections("cn"), { k: "cn", l: "Show the connections" }),
       ),
     ),
@@ -362,7 +391,8 @@ const connections = (k) =>
               u.latencyMs ? u.latencyMs + " ms, " : "",
               `${f(u.ok)} answered, ${f(u.failed)} failed`,
               tested(u.test),
-            ].join(""),
+              trend(LAT[u.name]),
+            ],
             u.state === "up"
               ? pill("g", "ok", "Works")
               : u.state === "down"
@@ -427,11 +457,17 @@ const rename = (k) =>
   );
 function address(k) {
   let mode = CF.ip_mode;
+  // The fields stay the same ones, so what is typed survives a look at the other choice.
   const part = h("div", {}),
     mask = CF.ip_mask || "255.255.255.0",
     gw = CF.ip_gw || S.ip.replace(/\d+$/, "1"),
+    fields = [
+      fld({ id: "ia", label: "Address", val: CF.ip_addr || S.ip, max: 15 }),
+      fld({ id: "ig", label: "Router", val: gw, max: 15 }),
+      fld({ id: "is", label: "Subnet mask", val: mask, max: 15 }),
+    ],
     show = () => {
-      part.replaceChildren(
+      kids(part, [
         seg(
           "Who gives the address",
           [
@@ -445,10 +481,7 @@ function address(k) {
           },
           "im",
         ),
-      );
-      add(
-        part,
-        mode === "static"
+        ...(mode === "static"
           ? [
               tip(
                 "inf",
@@ -457,16 +490,15 @@ function address(k) {
                 B("log in at the new address within 10 minutes"),
                 ". Otherwise the blocker goes back to an address from the router.",
               ),
-              fld({ id: "ia", label: "Address", val: CF.ip_addr || S.ip, max: 15 }),
-              fld({ id: "ig", label: "Router", val: gw, max: 15 }),
-              fld({ id: "is", label: "Subnet mask", val: mask, max: 15 }),
+              ...fields,
+              sub(B("Locked out?"), " ", BOOT),
             ]
           : [
               sub(
                 "If you reserve the address in the router, it stays the same as well. That is the safer way.",
               ),
-            ],
-      );
+            ]),
+      ]);
       marks();
     };
   const d = sheet(
@@ -491,7 +523,7 @@ function address(k) {
             b,
             data,
             x,
-            (t) => (/gateway/.test(t) ? el.ig : /mask/.test(t) ? el.is : el.ia) || b,
+            (t) => (/gateway|router/.test(t) ? el.ig : /mask/.test(t) ? el.is : el.ia) || b,
           );
         },
         part,
@@ -579,7 +611,7 @@ const backup = work("Saving", async () => {
 const restore = (k) =>
   sheet(
     "Restore a backup",
-    "What is in the file replaces what is here: settings, sites, lasting redirects and paused devices. A file with an error changes nothing. The blocker may restart afterwards.",
+    "What is in the file replaces what is here: settings, sites, lasting redirects and paused devices. The blocker keeps its own name. A file with an error changes nothing. The blocker may restart afterwards.",
     (x) => [
       h(
         "div",

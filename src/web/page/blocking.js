@@ -24,10 +24,10 @@ async function addSite(F, list) {
       if (!r.bad)
         msg(
           box,
-          "ok",
+          list === "allow" && odd(r) ? "err" : "ok",
           list === "block"
             ? `${n} is blocked now.`
-            : `${n} is allowed now. If the site still fails, close and reopen the page.`,
+            : odd(r) || `${n} is allowed now. If the site still fails, close and reopen the page.`,
         );
     };
   if (!v) return bad(i, plain("invalid domain"));
@@ -50,8 +50,16 @@ async function addSite(F, list) {
     "nr",
   );
 }
+// A row that goes takes the focus with it: on to its neighbour, or to `back` after the last one.
+const dropRow = (back, job) => async (e) => {
+  const li = e.currentTarget.closest("li"),
+    n = li.nextElementSibling || li.previousElementSibling,
+    b = n && $("button", n);
+  await busy(e.currentTarget, "", job);
+  if (document.activeElement === document.body) fo(b && b.dataset.k) || fo(back);
+};
 const removeSite = (n, list, left) =>
-  work("", async () => {
+  dropRow("nr", async () => {
     const r = await rule(0, list, n);
     if (r.ok && !r.bad)
       toast(`Removed ${n}.`, () => rule(1, list, n, left ? { s: Math.max(60, Math.min(86400, left)) } : {}));
@@ -94,7 +102,7 @@ function ruleNotes() {
               : null,
             p.stale
               ? [
-                  B("A site allowed for a while can’t start yet:"),
+                  B("Your last change is saved but doesn’t apply yet:"),
                   " the blocker is out of memory. It keeps trying.",
                 ]
               : null,
@@ -118,26 +126,13 @@ function rulesCard() {
     ],
     q = st.rq || "",
     hit = all.filter(([d]) => d.includes(q)),
-    cut = st.all || hit.length <= 50 ? hit : hit.slice(0, 50),
-    wideOne = R.block.find((d) => !d.includes("."));
+    cut = st.all || hit.length <= 50 ? hit : hit.slice(0, 50);
   return card(
     "x7",
     h("span", { id: "rules" }),
     head("Allowed and blocked sites"),
     ruleNotes(),
-    wideOne
-      ? note(
-          "w",
-          0,
-          "warn",
-          [
-            B(`Blocking ${wideOne} covers every site that ends in .${wideOne}.`),
-            " Remove it to make them work again.",
-          ],
-          null,
-        )
-      : null,
-    all.length > 12
+    all.length > 12 || q
       ? fld({
           id: "rq",
           label: "Find a site",
@@ -175,12 +170,18 @@ function rulesCard() {
       {
         class: "inp",
         novalidate: true,
-        onsubmit: (e) => {
+        onsubmit: async (e) => {
           e.preventDefault();
           const b = e.submitter || $("button.main", e.currentTarget),
             F = e.currentTarget;
-          if (site(F.elements.nr.value)) busy(b, "", () => addSite(F, b.value));
-          else addSite(F, b.value);
+          // "Block" and "Allow" are one question: the second click waits for the first.
+          if (F._busy) return;
+          F._busy = 1;
+          try {
+            await (site(F.elements.nr.value) ? busy(b, "", () => addSite(F, b.value)) : addSite(F, b.value));
+          } finally {
+            F._busy = 0;
+          }
         },
       },
       fld({
@@ -220,8 +221,10 @@ const FOR = [
 const lasts = (r) => (r.wait ? "waiting for the clock" : r.s ? "until " + clk(S._at + r.s * 1000) : "always");
 // The name part may start with *. here: that covers everything under it, but not the name itself.
 const rname = (v) => {
-  const star = v.trim().startsWith("*."),
-    n = site(v);
+  v = v.trim();
+  if (/\s/.test(v)) return "";
+  const star = v.startsWith("*."),
+    n = site(v, !star);
   return n && (star ? "*." : "") + n;
 };
 function redirect(r, k) {
@@ -286,14 +289,14 @@ function redirect(r, k) {
   );
 }
 const dropRedirect = (r) =>
-  work("", async () => {
+  dropRow("ar", async () => {
     const x = await act("/api/rewrites/remove", { d: r.d, t: r.t });
     if (x.ok && !x.bad)
       toast(`Removed ${r.d}.`, () =>
         act("/api/rewrites/add", {
           d: r.d,
           t: r.t,
-          m: r.s || r.wait ? Math.max(1, Math.min(1440, Math.round(r.s / 60) || 60)) : 0,
+          m: r.s ? Math.max(1, Math.min(1440, Math.round(r.s / 60))) : r.wait ? 60 : 0,
         }),
       );
   });
@@ -316,7 +319,10 @@ function redirectsCard() {
   return card(
     "x7",
     head("Redirects"),
-    say("Short names for things at home. Experts call them DNS rewrites."),
+    say(
+      "Short names for things at home. Experts call them DNS rewrites.",
+      w.max ? ` ${w.items.length} of ${w.max} in use.` : "",
+    ),
     lost
       ? h(
           "div",
@@ -395,8 +401,11 @@ function watchList(was) {
   );
 }
 const updateList = async () => {
+  // Before the request: a quick answer is there with the statistics that follow it.
+  LW = Date.now();
   const r = await act("/api/blocklist/update");
-  if (r.ok) LW = Date.now();
+  if (!r.ok) LW = 0;
+  return LW;
 };
 const hostOf = (u) => {
   try {
@@ -503,45 +512,37 @@ function updatesCard() {
 }
 function topCard() {
   const t = HI && HI.today;
-  if (!t || !t.names || !(HI.now || t.top.length)) return null;
+  if (!t || !t.names || !t.top.length) return null;
   const N = t.top,
     day = sinceWords(),
-    mx = N.length ? N[0].n : 1;
+    mx = N[0].n;
   return card(
     "x5 tall",
     head(day === "today" ? "Turned away most today" : "Turned away most"),
-    N.length
-      ? [
-          say(
-            B(N[0].d),
-            " was asked for most",
-            N[0].ip ? [", mainly by ", label(N[0].ip)] : null,
-            day === "today" ? "." : `, counted ${day}.`,
-          ),
+
+    say(
+      B(N[0].d),
+      " was asked for most",
+      N[0].ip ? [", mainly by ", label(N[0].ip)] : null,
+      day === "today" ? "." : `, counted ${day}.`,
+    ),
+    h(
+      "ul",
+      // Spread over the height of the card, but never far apart.
+      { class: "tops", style: `max-height:${Math.min(10, N.length) * 76}px` },
+      N.slice(0, 10).map((x) =>
+        h(
+          "li",
+          { "data-id": "t" + x.d },
+          h("div", { class: "sb" }, h("span", { class: "brk" }, x.d), h("span", { class: "tn" }, f(x.n))),
           h(
-            "ul",
-            // Spread over the height of the card, but never far apart.
-            { class: "tops", style: `max-height:${Math.min(10, N.length) * 76}px` },
-            N.slice(0, 10).map((x) =>
-              h(
-                "li",
-                { "data-id": "t" + x.d },
-                h(
-                  "div",
-                  { class: "sb" },
-                  h("span", { class: "brk" }, x.d),
-                  h("span", { class: "tn" }, f(x.n)),
-                ),
-                h(
-                  "div",
-                  { class: "hb", "aria-hidden": "true" },
-                  h("i", { class: "s-or", style: `transform:translateX(-${100 - (x.n / mx) * 100}%)` }),
-                ),
-              ),
-            ),
+            "div",
+            { class: "hb", "aria-hidden": "true" },
+            h("i", { class: "s-or", style: `transform:translateX(-${100 - (x.n / mx) * 100}%)` }),
           ),
-        ]
-      : say(B(`Nothing blocked ${day}.`)),
+        ),
+      ),
+    ),
   );
 }
 const blocking = () => {

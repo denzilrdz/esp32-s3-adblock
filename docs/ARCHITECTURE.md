@@ -1839,8 +1839,8 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   is on its way. A visible page asks once every 10 s for what is most overdue on the
   open page: live statistics every 30 to 60 s, the full ones and `/api/history` every
   minute, the query log every 20 s on _Activity_ (not while a line is open or the page is
-  scrolled down) and once a minute on _Home_, `/api/health` every 1 to 3 minutes. Opening a page, coming back to the tab and
-  an action read what they need at once. A running provider test is followed every
+  scrolled down) and once a minute on _Home_, `/api/health` every 1 to 3 minutes. Opening a page and
+  an action read what they need at once, coming back to the tab everything that is overdue. A running provider test is followed every
   second. No answer: again after 5, 10, then every 20 s. An error on the long answers
   (mostly 503, no memory): only the short one goes on, and the long ones wait 5 s, twice as
   long each time up to a minute. A version other than the one the page started with makes

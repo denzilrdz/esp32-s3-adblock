@@ -270,8 +270,10 @@ const work = (text, job) => (e) => busy(e.currentTarget, text, job);
 
 // ---- messages. Errors stay until they are closed.
 let TS;
+// Everything outside an open dialog is out of reach, so each dialog has a place for them of its own. The
+// places themselves never move: a screen reader would miss what is said in one that was just moved.
 function toast(t, undo, err) {
-  const box = $("#toast");
+  const box = $("dialog[open] .toast") || $("#toast");
   clearTimeout(TS);
   const shut = () => {
       const had = e.contains(document.activeElement);
@@ -295,8 +297,8 @@ function toast(t, undo, err) {
       undo ? h("button", { type: "button", onclick: () => (shut(), undo()) }, "Undo") : null,
       h("button", { type: "button", "aria-label": "Dismiss", onclick: shut }, ic("x")),
     );
-  box.replaceChildren(e);
-  ($("dialog[open]") || document.body).append(box); // everything outside an open dialog is out of reach
+  for (const o of $$(".toast")) o.replaceChildren();
+  box.append(e);
   e.onpointerenter = () => clearTimeout(TS);
   e.onpointerleave = wait;
   e.addEventListener("focusin", () => clearTimeout(TS));
@@ -313,8 +315,8 @@ function sheet(title, text, body, back, live) {
       {
         "aria-labelledby": "dt",
         onclose: () => {
-          if (d.contains($("#toast"))) document.body.append($("#toast"));
-          setTimeout(() => d.remove(), 260);
+          $("#toast").append(...$(".toast", d).childNodes);
+          setTimeout(() => d.open || d.remove(), 260);
           fo(back);
         },
         onclick: (e) => {
@@ -323,6 +325,7 @@ function sheet(title, text, body, back, live) {
       },
       h("h2", { id: "dt", tabindex: -1 }, title),
       box,
+      h("div", { class: "toast", role: "status" }),
     );
   box.append(...fillIt());
   if (live) d._live = () => kids(box, fillIt());
@@ -388,9 +391,9 @@ const until = () => clk(S._at + S.resumeIn * 1000),
     );
 const FIX = {
   rules_off: work("Loading", () => act("/api/rules/load", {}, "Your own sites are active again")),
-  blocklist_empty: work("Starting", () =>
-    updateList().then(() => toast("Looking for a newer list. This can take a minute.")),
-  ),
+  blocklist_empty: work("Starting", async () => {
+    if (await updateList()) toast("Looking for a newer list. This can take a minute.");
+  }),
   crashed: () => support(),
   clock_zone: (e) => useMyZone(e.currentTarget),
   fs_low: (e) => see("blocking")(e),

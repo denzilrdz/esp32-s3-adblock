@@ -19,6 +19,8 @@ const page = (v, x) => {
       { v, open: "", dopen: "", q: "", dq: "", rq: "", all: 0, flt: "all", dev: "", help: 0 },
       x,
     );
+    // A field keeps what is typed in it, so it has to be emptied with its filter.
+    for (const e of $$("#sq,#rq,#dq")) e.value = "";
     // Two pages show lookups, each its own part of them.
     LAST.log = 0;
     draw();
@@ -65,18 +67,19 @@ const top1 = () =>
     h(
       "div",
       { class: "tools" },
-      h(
-        "button",
-        {
-          type: "button",
-          class: "rnd",
-          "aria-label": "Colours and theme",
-          "aria-haspopup": "menu",
-          popovertarget: "am",
-          "data-k": "ap",
-        },
-        h("span", { class: "sp" }),
-      ),
+      POP &&
+        h(
+          "button",
+          {
+            type: "button",
+            class: "rnd",
+            "aria-label": "Colours and theme",
+            "aria-haspopup": "menu",
+            popovertarget: "am",
+            "data-k": "ap",
+          },
+          h("span", { class: "sp" }),
+        ),
     ),
   );
 function draw() {
@@ -108,7 +111,11 @@ function draw() {
       st.first ? null : unsaved(),
     ];
   }
-  document.title = (inside && S && !S.blocking ? "Paused, " : "") + "S3 AdBlock";
+  document.title =
+    (inside
+      ? (S && !S.blocking ? "Paused, " : "") +
+        (st.v === "home" ? "" : NAV.find((n) => n[0] === st.v)[1] + " – ")
+      : "") + "S3 AdBlock";
   next = next.flat(9).filter(Boolean);
   const real = inside && !st.first,
     first = real && !seen[name],
@@ -167,11 +174,11 @@ addEventListener("resize", () => {
     W0 = wide();
     draw();
   } else refit();
-  if (menu.matches(":popover-open")) place();
+  if (POP && menu.matches(":popover-open")) place();
 });
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change", chrome1);
 
-document.body.append(menu);
+if (POP) document.body.append(menu);
 st.v = fromHash();
 draw();
 chrome1();

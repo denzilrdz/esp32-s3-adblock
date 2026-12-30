@@ -14,7 +14,7 @@ class Refused extends Error {
     this.status = status;
   }
 }
-async function get(path, ms = 15000) {
+async function get(path, ms = st.first ? 10000 : 15000) {
   const r = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(ms) });
   if (!r.ok) throw new Refused(r.status, await r.text());
   return r.json();
@@ -50,6 +50,9 @@ function post(path, data, progress, stop) {
     x.send(file ? data : new URLSearchParams(data || {}));
   });
 }
+// What an "allow" really did. "" = just that; otherwise something else still decides, and it has to be said.
+const odd = (r) =>
+  /^(ok|\S+ is (not blocked|always allowed|allowed for [^;,]+))$/.test(r.text) ? "" : plain(r.text);
 // Something the blocker answered with 200 but could not store or use yet: the user has to notice it.
 const isBad = (r) => !r.ok || /not (saved|applied)/.test(r.text);
 // Server texts, in the words of this page.
@@ -85,7 +88,10 @@ async function act(path, data, good) {
 // depends on what is oldest for the page that is open, so a page with more to show doesn't ask more often.
 let fails = 0, // refusals or silences in a row
   rest = 0, // until then the long answers are not asked for again
-  VER; // the version this page came with
+  VER, // the version this page came with
+  BASE, // the counter that this is measured from
+  RATE; // lookups a minute, lately
+const LAT = {}; // provider: its last answer times in ms
 // Every wait is twice as long as the one before.
 const pause = (max) => Math.min(max, 5 * 2 ** fails++) * 1000;
 const LAST = {}; // when each was answered last, 0 or nothing = needed now
@@ -123,7 +129,8 @@ const ASK = {
       HI = await get("/api/history");
     } catch (e) {
       // 503: no memory for the counters. 404: a version without them. The cards that need them stay out.
-      if (e.status !== 404 && e.status !== 503) throw e;
+      if (e.status !== 404 && e.status !== 503)
+        throw ((HI ||= { now: 0, hours: [], none: e.status, _at: 1 }), e);
       HI = { now: 0, hours: [], none: e.status };
     }
     HI._at = Date.now();
@@ -143,6 +150,15 @@ async function stats(path) {
   S = merge(was, now);
   S._at = Date.now();
   LAST.live = S._at;
+  const q = S.dns && S.dns.queries;
+  if (!BASE || q < BASE.q) BASE = { q, at: S._at };
+  else if (S._at - BASE.at > 9000) {
+    RATE = ((q - BASE.q) * 6e4) / (S._at - BASE.at);
+    BASE = { q, at: S._at };
+  }
+  for (const u of S.upstreams || [])
+    if (u.ok || u.failed)
+      (LAT[u.name] = [...(LAT[u.name] || []), u.latencyMs]).splice(0, LAT[u.name].length - 40);
   if (was) watchList(was.blocklist);
   // Someone changed the rules, or it restarted: the parts that the short answer leaves out are old.
   if (path !== "/api/stats" && changed(was, now)) LAST.full = LAST.conf = LAST.hist = 0;
@@ -205,20 +221,19 @@ async function round() {
         LAST[k] = Date.now(); // it answers, just not this one
       else {
         LAST[k] = 0;
+        // Nothing to show yet: the screen that says what is wrong, not grey shapes for ever.
+        if (st.first && !(e.status && S)) return away(e);
         rest = Date.now() + pause(e.status ? 60 : 20);
         // It answers with an error, mostly for lack of memory. The short answer needs much less.
         if (e.status) st.busy = long ? 1 : 2;
         else st.lost ||= (S && S._at) || Date.now();
-        if (!e.status || !long || st.first) {
-          if (e.status) st.busy = 2;
-          return draw();
-        }
+        if (!e.status || !long) return draw();
         LAST.live = 0;
         continue;
       }
     }
     // With the page of that moment complete: no half filled screens on the first view.
-    if (v === st.v && !(st.first && !(LAST.full && LAST.hist && LAST.conf))) {
+    if (v === st.v && !(st.first && !(LAST.full && LAST.hist && (LAST.conf || st.busy)))) {
       st.first = 0;
       draw();
     }
@@ -249,8 +264,11 @@ async function fresh(...what) {
 }
 document.addEventListener("visibilitychange", () => {
   if (st.ph !== "in") return;
-  if (!document.hidden) refresh();
-  else schedule();
+  if (document.hidden) return schedule();
+  // Back after a while: everything that is overdue at once, not one part every ten seconds.
+  const w = wants(st.v);
+  for (const k in w) if (w[k] && Date.now() - LAST[k] > w[k] * 1000) LAST[k] = 0;
+  refresh();
 });
 
 // ---- time. The blocker counts days in its own time zone.
@@ -267,9 +285,23 @@ function zoneMs() {
   if (!t) return mine(Date.now());
   return Math.round((t + 30000 - (nowMs() - Date.now() + S._at)) / 9e5) * 9e5;
 }
-// Day number, hour and minute there. In the browser's own zone its rules for summer time count too.
+// How far a named zone is ahead of UTC at that time.
+const off1 = (z, ms) => {
+  const t = new Intl.DateTimeFormat("sv", { timeZone: z, dateStyle: "short", timeStyle: "short" }).format(ms);
+  return Math.round((Date.parse(t.replace(" ", "T") + "Z") - ms) / 9e5) * 9e5;
+};
+// The blocker's zone at another time than now, with its own rules for summer time. A zone that isn't in
+// the table follows the browser's if they agree now, or stays as it is.
+function zoneAt(ms, zone) {
+  try {
+    const z = CF && TZ.find((x) => x[1] === CF.tz)[2].split(" ")[0];
+    if (z && off1(z, nowMs()) === zone) return off1(z, ms);
+  } catch {}
+  return zone === mine(nowMs()) ? mine(ms) : zone;
+}
+// Day number, hour and minute there.
 function there(ms, zone) {
-  const x = ms + (zone === mine(nowMs()) ? mine(ms) : zone);
+  const x = ms + zoneAt(ms, zone);
   return { n: Math.floor(x / 864e5), h: Math.floor(x / 36e5) % 24, m: Math.floor(x / 6e4) % 60 };
 }
 const span = (s) =>
@@ -370,7 +402,8 @@ const ipn = (ip) => ip.split(".").reduce((a, x) => a * 256 + +x, 0),
   isMe = (ip) => !!ip && ip === me();
 
 // ---- a site from anything pasted: a full address, a port, a trailing dot. "" if there is none in it.
-function site(v) {
+// `one`: a single word like "nas" will do.
+function site(v, one) {
   v = v
     .trim()
     .toLowerCase()
@@ -385,7 +418,10 @@ function site(v) {
   } catch {
     return "";
   }
-  return v.length < 254 && /^([a-z0-9_-]{1,63}\.)+[a-z][a-z0-9-]+$/.test(v) ? v : "";
+  return v.length < 254 &&
+    (/^([a-z0-9_-]{1,63}\.)+[a-z][a-z0-9-]+$/.test(v) || (one && /^[a-z0-9_-]{1,63}$/.test(v)))
+    ? v
+    : "";
 }
 
 // ---- the lookups page: newest first, kept while the page is open
@@ -409,6 +445,11 @@ async function readLog(older) {
   const key = logKey(),
     again = LG.key !== key || LG.reset == null;
   let j;
+  // Erased, too much new, or another filter: from the start.
+  const all = async () => {
+    j = await get(logPath({ limit: 100 }));
+    if (key === logKey()) Object.assign(LG, { rows: stamped(j), more: j.more });
+  };
   if (older && !again) {
     j = await get(
       logPath({ limit: 100, before: LG.rows.length ? LG.rows[LG.rows.length - 1].seq : LG.newest }),
@@ -419,12 +460,15 @@ async function readLog(older) {
       LG.more = j.more;
       return;
     }
-  } else j = await get(logPath(again ? { limit: 100 } : { limit: 100, since: LG.newest }));
+    await all();
+  } else if (again) await all();
+  else {
+    j = await get(logPath({ limit: 100, since: LG.newest }));
+    if (j.reset === LG.reset && !j.more) {
+      if (key === logKey()) LG.rows = [...stamped(j), ...LG.rows].slice(0, LOGMAX);
+    } else await all();
+  }
   if (key !== logKey()) return; // typed on: the next answer is on its way
-  if (!again && !older && j.reset === LG.reset && !j.more)
-    LG.rows = [...stamped(j), ...LG.rows].slice(0, LOGMAX);
-  else if (again || older) Object.assign(LG, { rows: stamped(j), more: j.more });
-  else Object.assign(LG, { rows: stamped(await get(logPath({ limit: 100 }))), more: true }); // erased, or too much new
   Object.assign(LG, { key, reset: j.reset, newest: j.newest, level: j.level, available: j.available });
 }
 // Outcomes as the page shows them: colour, icon, word.
