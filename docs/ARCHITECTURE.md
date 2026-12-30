@@ -769,12 +769,12 @@ which address.
 - **Only type A counts.** A browser that has an IPv4 address (it opened the dashboard with it) always
   asks for A, and mostly for AAAA and HTTPS too. With two DNS servers in turn, "any lookup of the name
   arrived" gives a false 6 of 6 in 18 % of the checks, and in 45 % with HTTPS; A alone in 1.6 %. The other types get the same reply as ever.
-- **A fetch that succeeds proves another DNS server.** The blocker never gives a real address, so an
-  answer means the browser got one elsewhere, even if all six lookups arrived too (systems that ask
-  two servers at once and take the first answer). The page counts these; the board can't see them. In
-  Chrome 159, 42 of 42 fetches that got GitHub's address succeeded (an opaque 404, after 0.34 to 0.53 s).
-  A fetch that fails proves nothing. Exception: some browsers on macOS and Linux connect to 0.0.0.0,
-  so with a web server of its own on port 80 a computer looks as if it had a second DNS server.
+- **A fetch that succeeds is strong evidence of another DNS server.** The blocker never gives a real
+  address, so an answer means the browser probably got one elsewhere, even if all six lookups arrived too
+  (systems that ask two servers at once and take the first answer). The page counts these; the board
+  can't see them. In Chrome 159, 42 of 42 fetches that got GitHub's address succeeded (an opaque 404,
+  after 0.34 to 0.53 s). It is no proof: some browsers connect to 0.0.0.0, where a computer's own web
+  server on port 80 answers, and an HTTP proxy looks names up itself. A fetch that fails proves nothing.
 - **The zone is `check.<host of UPDATE_BASE_URL>`**, so a fork uses its own. Only names below it
   are special; the host itself (updates, blocklists) resolves as ever. An IP address as the
   host (local test builds) means no check: 503.
