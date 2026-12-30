@@ -774,16 +774,28 @@ one. Nothing a device does removes an entry.
   absent device's entry.
 - **Behind another router** the MAC is never seen: everything goes by address there, as in v0.10.0.
 - **Several devices behind one MAC** (a repeater, a second router). They look like one device that
-  changes its address: the second one inherits the ban at first. The MAC counts as `shared` once two
-  addresses are in use at the same time: both were left and came back within 10 minutes (A, B, A, B).
-  Then a name or ban is for the address it was made for, as in v0.10.0, whatever MAC is there. A
-  device that only changes its address, also a few times and back, stays one device. `mac=` is
-  refused for a shared MAC (400), and `key` is `ip` in `/api/stats`.
-- **`shared` ends** after 24 h in which only one address was used, if every name and ban on that MAC
-  was made for that address. Else the device still there would inherit the ban of one that is
-  switched off. The cost: a single device taken for a repeater that stays at another address is
+  changes its address: the second one inherits the ban at first. The MAC counts as `shared` when
+  - two addresses were both left and came back within 10 minutes (A, B, A, B), or
+  - the same short round trip (A, B, A: back within 10 minutes) is made twice in 24 h. That finds a
+    device that asks seldom while the other asks often. A fifth one to the same address from other
+    addresses counts too: several devices that ask seldom.
+
+  Then a name or ban is for the address it was made for, as in v0.10.0, whatever device is there: a
+  stranger who gets that address is blocked as long as the ban stands. A device that only changes its
+  address, also a few times and back, stays one device. `mac=` is refused for a shared MAC (400), and
+  `key` is `ip` in `/api/stats`. If all devices behind the MAC ask less often than every 10 minutes,
+  it can take long or never be noticed.
+
+- **`shared` ends** after 24 h in which only one address was used, if every ban on that MAC was made
+  for that address (every name, if there is no ban). Else the device still there would inherit the
+  ban of one that is switched off. The 24 h start again at every boot, so with a daily restart it
+  never ends. The cost: a single device taken for a repeater that stays at another address is
   free there until it uses the old one again or the owner bans it there. That includes somebody
   who switches addresses back and forth on purpose.
+- **Banned behind a repeater, then moved to the main access point** before the MAC is known to be
+  shared: the banned device is free there, and the next one behind the repeater inherits the ban. With
+  only one left there that is **for good**: it can't be told from one device with a new address. The
+  owner unbans the wrongly blocked device and bans the right one at its current address.
 - **From the main access point to a repeater with its own MAC** and back: a ban made at the main one
   belongs to the device's MAC, so the device is **free behind the repeater**, where v0.10.0 blocked the
   address. The repeater's MAC at that address can't be told from another device that got it. A
@@ -804,7 +816,8 @@ one. Nothing a device does removes an entry.
 - **Going back to v0.10.0:** it bans by the last known address of each device (a new
   one counts after an hour and is saved within 10 min). A device without a known address, because
   another one has it now, is **not banned there**. Names are ignored. When it changes a ban it
-  writes addresses only; those apply here again and move to the MACs.
+  writes addresses only; those apply here again and move to the MACs. If another device behind a
+  repeater holds a ban at that moment (above), such a change makes it that device's for good.
 - **Limits:** 32 bans, 96 names of up to 32 characters (UTF-8, no control characters or line
   breaks), 96 devices seen since boot.
 

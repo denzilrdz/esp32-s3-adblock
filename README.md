@@ -490,13 +490,17 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
   If the board doesn't know its hardware address yet, the first lookups pass: usually for 0.2 s, in
   bad cases for 2 s or more. A device that gets the old address is free within 2 seconds.
 - **Repeaters and second routers** can show all devices behind them with one hardware address. The
-  board notices this once two of them have both come back in turn within about 10 minutes. From
-  then on a ban or name counts for the IP address you made it for. Until then the wrong one of them
-  can be blocked: for as long as the banned one is switched off, that can be days.
-- **A single device that switches between two addresses** and back twice within 10 minutes looks the
-  same, also when somebody does it on purpose. Its ban then counts only for the address you made it
-  for: at another one the device is free until it uses the old one again, or until you ban it
-  there. After a day in which only the old address was used, the ban follows the device again.
+  board notices this once they have asked in turn a few times, normally within minutes. From then
+  on a ban or name counts for the IP address you made it for, whichever device has it: give the
+  banned device a fixed address in your router, or another one that gets its address is blocked.
+- **Until the board notices**, the wrong device behind a repeater can be blocked: for days while the
+  banned one is switched off, and for good if the banned one has moved to your main Wi-Fi and only
+  one other device is left behind the repeater. The way out: unban the wrongly blocked device, and
+  ban the right one at the address it has now.
+- **A single device that switches to another address and back** within 10 minutes, twice in a day,
+  looks like a repeater too, also when somebody does it on purpose. Its ban then counts only for the address you made it for: at another one the device is free until it
+  uses the old one again, or until you ban it there. After a day in which only the old address was
+  used, the ban follows the device again.
 - **A banned device that moves** from your main Wi-Fi to a repeater that puts in its own hardware
   address is free there: it looks like another device. Ban it there too. Once the board knows that
   the repeater stands for several devices, a ban made there also holds for that IP address when the
@@ -508,7 +512,9 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
 - A ban isn't a lock: who changes the hardware address of a device escapes it. Phones can do that
   in their Wi-Fi settings (_private address_).
 - If you go back to v0.10.0, names are ignored and bans apply to the last known IP address. A
-  banned device whose address has gone to another one is not banned there. Check your bans.
+  banned device whose address has gone to another one is not banned there. Behind a repeater the
+  ban can be on the wrong device at that moment, and v0.10.0 keeps it there if you change any ban.
+  Check your bans, also after coming back.
 - If the saved names can't be read (`devicesIncomplete` in `/api/stats`), restart the board first.
   `POST /api/devices/reset` starts again with those that could be read; the others are lost.
 

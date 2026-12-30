@@ -79,14 +79,17 @@ class DeviceList {
   int matchBan(const DeviceKey& k) const;
   int matchName(const DeviceKey& k) const;
   bool banned(const DeviceKey& k) const { return matchBan(k) >= 0; }
-  bool shared(const uint8_t* mac) const;                // an entry says so
-  bool onlyFor(const uint8_t* mac, uint32_t ip) const;  // no entry of `mac` was made for another address
+  bool shared(const uint8_t* mac) const;  // an entry says so
+  // Every ban of `mac` was made for `ip`; without bans: every name.
+  bool onlyFor(const uint8_t* mac, uint32_t ip) const;
 
   // The owner's edits. An entry whose device was only last seen at `k.ip` is not touched, except by
   // unban() if there is no other. False: the list is full, nothing changed.
   bool addBan(const DeviceKey& k);
   void unban(const DeviceKey& k);
   bool setName(const DeviceKey& k, const char* name, size_t len, DeviceType type);  // none of both: removes
+
+  int nameToChange(const DeviceKey& k) const;  // the one setName() would change, -1 = a new one
 
   // Reading a file or an import: entries as they were, in any order, then finishBans(). False:
   // too many. Addresses that no device has (0.x, 127.x) are left out: `*skipped`.

@@ -63,21 +63,34 @@ bool ClientDirectory::endSharing(ClientEntry& e, uint64_t nowMs) {
     if (&o != &e) o.key.hasMac = false;  // found out again when it asks
     o.listRevision = 0;
   }
-  e.returnedTo = 0;
   return true;
 }
 
 // `d` turns up at `ip`: does it take turns between two addresses?
 bool ClientDirectory::inTurns(ClientEntry& d, uint32_t ip, uint64_t nowMs) {
+  if (!d.hasAddress()) return false;  // another device had taken its address: it wasn't elsewhere
   for (size_t i = d.pastCount; i-- > 0;) {
     const ClientEntry::Past& p = d.past[i];
     if (p.ip != ip) continue;
-    if (nowMs - p.untilMs > kSharedWindowMs) return false;
-    if (d.returnedTo && d.returnedTo != ip && nowMs - d.leftMs <= kSharedWindowMs) return true;
-    d.returnedTo = ip;
-    d.leftMs = p.untilMs;
-    return false;
+    return nowMs - p.untilMs <= kSharedWindowMs && repeats(d, {ip, d.key.ip, p.untilMs}, nowMs);
   }
+  return false;
+}
+
+// Is this round trip one too many for a single device? Else it is noted.
+bool ClientDirectory::repeats(ClientEntry& d, const ClientEntry::Trip& trip, uint64_t nowMs) {
+  ClientEntry::Trip* oldest = &d.trips[0];
+  size_t here = 0;
+  for (ClientEntry::Trip& t : d.trips) {
+    if (t.to && t.to != trip.to && nowMs - t.leftMs <= kSharedWindowMs) return true;  // both are back
+    if (t.to == trip.to && nowMs - t.leftMs <= kTripsMs) {
+      if (t.via == trip.via) return true;  // one of the two asks seldom
+      here++;
+    }
+    if (t.leftMs < oldest->leftMs) oldest = &t;
+  }
+  if (here == ClientEntry::kTrips) return true;  // many that ask seldom
+  *oldest = trip;
   return false;
 }
 

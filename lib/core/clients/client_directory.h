@@ -8,9 +8,11 @@
 //
 // Several devices behind one MAC (a repeater, a second router) look like one that changes its
 // address all the time. They are `shared`, with one entry per address, once two addresses are in
-// use at the same time: both were left and came back within kSharedWindowMs (A, B, A, B). A
-// device that only changes its address, even a few times and back again, doesn't do that. It can
-// end when only one of the addresses was used for kSharedEndsMs (the owner decides).
+// use at the same time: both were left and came back within kSharedWindowMs (A, B, A, B). If one
+// of them asks seldom, by the time it is back the other has been there for longer than that. So
+// the same short round trip (A, B, A) twice within kTripsMs counts too, or more than kTrips to
+// one address. A device that only changes its address, even a few times and back again, doesn't
+// do that. It can end when only one of the addresses was used for kSharedEndsMs (the owner decides).
 //
 // Fixed memory; when full the device not seen for longest is forgotten. Not thread-safe
 // (DeviceStore locks).
@@ -39,9 +41,13 @@ struct ClientEntry {
   uint64_t heldMs = 0;   // the first lookup from the address it has now
   bool settled = false;  // for the owner: it had it for kSettledMs, and the device list knows
 
-  // The address it came back to last, and when it had left that one.
-  uint32_t returnedTo = 0;
-  uint64_t leftMs = 0;
+  // Short round trips: left `to` at `leftMs`, and came back to it from `via` soon.
+  struct Trip {
+    uint32_t to = 0, via = 0;
+    uint64_t leftMs = 0;
+  };
+  static constexpr size_t kTrips = 4;
+  Trip trips[kTrips];
   uint64_t sharedMs = 0;  // `key.shared` since
 
   // When it had which address, for the query log.
@@ -63,6 +69,7 @@ class ClientDirectory {
   static constexpr size_t kMax = 96;
   static constexpr uint64_t kSharedWindowMs = 10 * 60 * 1000;
   static constexpr uint64_t kSharedEndsMs = 24 * 60 * 60 * 1000;
+  static constexpr uint64_t kTripsMs = 24 * 60 * 60 * 1000;
   static constexpr uint64_t kSettledMs = 60 * 60 * 1000;
 
   // Counters elsewhere that go by address follow: first `from`, then `to`.
@@ -91,6 +98,7 @@ class ClientDirectory {
  private:
   static void leave(ClientEntry& e, uint64_t nowMs);  // notes the address it had
   static bool inTurns(ClientEntry& d, uint32_t ip, uint64_t nowMs);
+  static bool repeats(ClientEntry& d, const ClientEntry::Trip& trip, uint64_t nowMs);
   void erase(size_t i);
   void setIp(ClientEntry& e, uint32_t ip) { e.key.ip = ips_[&e - entries_] = ip; }
 

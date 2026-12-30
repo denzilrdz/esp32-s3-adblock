@@ -355,7 +355,8 @@ DeviceStatus DeviceStore::toggleBan(const DeviceKey& who, bool& banned) {
     if (st != DeviceStatus::kOk) return st;
     next = copy();
     if (!next) return DeviceStatus::kNoMemory;
-    if (next->banned(key) == banned) return DeviceStatus::kOk;
+    Guard g(lock_);
+    if ((banOf(key) != nullptr) == banned) return DeviceStatus::kOk;
   }
   if (!banned)
     next->unban(key);
@@ -378,7 +379,7 @@ DeviceStatus DeviceStore::setName(const DeviceKey& who, const char* name, size_t
   if (!known) return DeviceStatus::kUnknown;
   const DeviceListPtr next = copy();
   if (!next) return DeviceStatus::kNoMemory;
-  const int i = next->matchName(key);
+  const int i = next->nameToChange(key);
   const DeviceType keep = len && i >= 0 ? next->name(static_cast<size_t>(i)).type : DeviceType::kNone;
   if (!next->setName(key, name, len, type ? *type : keep)) return DeviceStatus::kFull;
   st = save(*next, false, util::SaveMode::kEdit);

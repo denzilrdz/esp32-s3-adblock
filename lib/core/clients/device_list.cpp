@@ -219,9 +219,13 @@ bool DeviceList::shared(const uint8_t* mac) const {
 }
 
 bool DeviceList::onlyFor(const uint8_t* mac, uint32_t ip) const {
-  for (size_t i = 0; i < banCount_; i++)
-    if (bans_[i].sameMac(mac) && bans_[i].madeFor != ip) return false;
-  for (size_t i = 0; i < nameCount_; i++)
+  bool any = false;
+  for (size_t i = 0; i < banCount_; i++) {
+    if (!bans_[i].sameMac(mac)) continue;
+    if (bans_[i].madeFor != ip) return false;
+    any = true;
+  }
+  for (size_t i = 0; i < nameCount_ && !any; i++)
     if (names_[i].sameMac(mac) && names_[i].madeFor != ip) return false;
   return true;
 }
@@ -247,6 +251,13 @@ void DeviceList::unban(const DeviceKey& k) {
   }
 }
 
+int DeviceList::nameToChange(const DeviceKey& k) const {
+  const Match m = find(names_, nameCount_, k);
+  if (m.own >= 0 || m.address < 0) return m.own;
+  // One that goes by address and has another MAC stays for that device.
+  return k.hasMac && names_[m.address].hasMac ? -1 : m.address;
+}
+
 bool DeviceList::setName(const DeviceKey& k, const char* name, size_t len, DeviceType type) {
   if (len > kMaxNameBytes) len = 0;  // callers pass what parseDeviceName() made
   const bool remove = !len && type == DeviceType::kNone;
@@ -256,16 +267,12 @@ bool DeviceList::setName(const DeviceKey& k, const char* name, size_t len, Devic
     m = find(names_, nameCount_, k);
   }
   if (remove) return true;
-  // One that goes by address and has another MAC stays for that device.
-  int i = m.own;
-  if (i < 0 && m.address >= 0 && !(k.hasMac && names_[m.address].hasMac)) i = m.address;
+  int i = nameToChange(k);
   if (i < 0) {
     if (nameCount_ >= kMaxNamed) return false;
     i = static_cast<int>(nameCount_++);
     names_[i] = NameEntry{};
     tieTo(names_[i], k);
-  } else if (k.ip && !(names_[i].hasMac && !k.hasMac)) {
-    tieTo(names_[i], k);  // it is for the device as it is now
   }
   NameEntry& e = names_[i];
   memcpy(e.name, name, len);
