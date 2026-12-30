@@ -194,7 +194,7 @@ const changed = (a, b) =>
 
 let timer,
   running = null,
-  hold = 0; // uploads: the blocker serves one request at a time, so nothing else may wait in line
+  hold = 0; // +1 for an upload, +2 for a check: the blocker serves one request at a time, so nothing else may wait in line
 function refresh() {
   clearTimeout(timer);
   if (hold || st.ph !== "in") return Promise.resolve();

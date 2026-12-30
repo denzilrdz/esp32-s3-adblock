@@ -525,7 +525,7 @@ function went(text) {
   return true;
 }
 addEventListener("beforeunload", (e) => {
-  if (dirty() || hold) e.preventDefault();
+  if (dirty() || hold & 1) e.preventDefault();
 });
 
 // ---- choosing and sending a file
@@ -611,13 +611,13 @@ function drop(o) {
 async function upload(path, file, progress, stop) {
   const d = new FormData();
   d.append("f", file, file.name);
-  hold = 1;
+  hold++;
   clearTimeout(timer);
   if (running) await running;
   try {
     return await post(path, d, progress, stop);
   } finally {
-    hold = 0;
+    hold--;
     schedule();
   }
 }

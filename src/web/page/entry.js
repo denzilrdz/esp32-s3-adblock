@@ -763,7 +763,8 @@ function updateNote() {
 }
 
 // ---- first steps. Which are done is kept in this browser.
-let CK = { open: 0, done: 0 };
+// open: the step that is shown, a: the router is told, b: this browser uses the blocker, n: others that do.
+let CK = { open: 0 };
 const others = () => devices().list.filter((d) => !isMe(d.ip) && d.q > 0);
 // Nothing has ever asked it: the router doesn't know it yet.
 const isNew = () => !S.clients.some((c) => c.seen) && !((HI && HI.hours) || []).some((x) => x[1] > 20);
@@ -778,37 +779,41 @@ const setupNote = () =>
       )
     : null;
 function openSetup() {
-  CK = { open: 0, done: 0 };
+  CK = { open: 0 };
   TR = null;
   st.ph = "check";
   scrollTo(0, 0);
   draw();
 }
 function checklist() {
-  const go = (o) => () => {
+  const all = CK.a && CK.b,
+    go = (o) => () => {
       Object.assign(CK, o);
       draw();
     },
     leave = () => {
-      keep("setup", CK.done > 1 ? "done" : "later");
+      keep("setup", all ? "done" : "later");
       st.ph = "in";
       page("home");
       refresh();
     },
     // This browser first; the others show whether the router tells everyone.
     test = async () => {
-      CK.n = null;
       await checkMe();
       if (!S) return;
       try {
         await ASK.full();
         await ASK.hist();
         CK.n = others().length;
+        // Nobody else asks unless the router tells them to.
+        if (CK.n) CK.a = 1;
       } catch {}
-      if (st.nochk ? CK.n : TR && TR.ok) CK.done = 2;
+      if (st.nochk) CK.b = CK.n;
+      // A check that ended without a result changes nothing.
+      else if (TR && TR.v) CK.b = TR.ok;
     },
     part = (i, t, ...x) => {
-      const on = CK.done > i,
+      const on = i ? CK.b : CK.a,
         open = CK.open === i;
       return h(
         "section",
@@ -830,11 +835,13 @@ function checklist() {
       );
     };
   return gate(
-    CK.done + 1,
-    CK.done > 1 ? "All set" : CK.done ? "1 of 2 done" : "Two steps left",
-    CK.done > 1
+    all ? 3 : CK.a || CK.b ? 2 : 1,
+    all ? "All set" : CK.b ? "This device uses the blocker" : CK.a ? "1 of 2 done" : "Two steps left",
+    all
       ? "Ads are being turned away for every device that uses the blocker."
-      : "You can do them later. Find them again under Settings, “Finish setup”.",
+      : CK.b
+        ? "One step is left: tell your router, so that the other devices use it too. You can do that later. Find it again under Settings, “Finish setup”."
+        : "You can do them later. Find them again under Settings, “Finish setup”.",
     part(
       0,
       "Tell your router to use the blocker",
@@ -859,7 +866,7 @@ function checklist() {
       sub(
         "Leave the second DNS empty, or devices go around the blocker. Reserve this address for the blocker too, so that it stays the same.",
       ),
-      btn("Done, next step", go({ done: Math.max(1, CK.done), open: 1 }), { cls: "main wd" }),
+      btn("Done, next step", go({ a: 1, open: 1 }), { cls: "main wd" }),
     ),
     part(
       1,
@@ -896,8 +903,8 @@ function checklist() {
           sm("Use my time zone", (e) => useMyZone(e.currentTarget), { k: "cz" }),
         )
       : null,
-    btn(CK.done > 1 ? "Open the dashboard" : "Skip for now", leave, {
-      cls: "wd" + (CK.done > 1 ? " main" : ""),
+    btn(all ? "Open the dashboard" : "Skip for now", leave, {
+      cls: "wd" + (all ? " main" : ""),
       k: "sk",
     }),
   );

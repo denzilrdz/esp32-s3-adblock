@@ -482,6 +482,7 @@ class DashboardLogicTest(unittest.TestCase):
           ['also elsewhere', {answer: () => six, reach: i => i === 3}, 'Another DNS server probably answers too', /probably also uses.*own web server/, 'bad'],
           ['also elsewhere, one hangs', {answer: () => six, reach: i => i === 3 || (i ? false : null)}, 'Another DNS server probably answers too', /ads can get through/, 'bad'],
           ['some', {answer: () => ({seen: 4})}, 'Only some lookups reach the blocker', /^4 of 6 arrived\. Often a second/, 'bad'],
+          ['one missing', {answer: () => ({seen: 5})}, 'Only some lookups reach the blocker', /^5 of 6 arrived/, 'bad'],
           ['some, others answer', {answer: () => ({seen: 4}), reach: yes}, 'Only some lookups reach the blocker', /^4 of 6/, 'bad'],
           ['none', {answer: () => ({seen: 0}), reach: yes}, 'No lookups arrived', /probably uses another DNS server/, 'bad'],
           ['none, and paused', {answer: () => ({seen: 0, blocking: false, banned: true})}, 'No lookups arrived', /iCloud Private Relay/, 'bad'],
@@ -545,6 +546,11 @@ class DashboardLogicTest(unittest.TestCase):
         assert.deepEqual(polls, [1000, 2000]); assert.equal(starts(), 2);
         // Nor is a result left for the next person.
         TR = {ok: 1, t: 'x', x: 'y'}; forget(); assert.equal(TR, null);
+        // The blocker does one thing at a time: nothing else is asked until it is over, then what is due.
+        at('home'); GOT.length = 0; let during = 1; await run({answer: t => { LAST.full = 0; refresh(); during &&= !GOT.some(p => !p.startsWith('/api/check')); return {seen: t < 3000 ? 0 : 6} }}); await flush(); assert.ok(during); assert.equal(hold, 0); assert.ok(GOT.includes('/api/stats'));
+        at('home'); await run({answer: () => new TypeError('x')}); assert.equal(hold, 0);
+        // Leaving the page meanwhile loses nothing: no question. An upload would be lost.
+        const leave = () => { let asked = 0; listeners.beforeunload({preventDefault: () => asked = 1}); return asked }; hold = 2; assert.equal(leave(), 0); hold = 3; assert.equal(leave(), 1); hold = 0;
         // Older firmware: no button any more. A session that ended leads to the login.
         at('home'); await run({start: [404, 'not found']}); assert.equal(TR, null); draw(); assert.ok(!button(document.querySelector('#app'), 'Check this device')); st.nochk = 0;
         at('home'); await run({start: [401, '']}); assert.equal(st.ph, 'login'); assert.equal(TR, null);
@@ -554,7 +560,7 @@ class DashboardLogicTest(unittest.TestCase):
     def test_the_first_steps_end_with_the_check(self):
         self.run_page(self.CHECK + r"""
         const today = ips => () => aHist([], {today: {since: 1, names: true, devicesOn: true, top: [], devices: ips.map(ip => ({ip, n: 3, b: 1}))}});
-        const open = () => { at('home'); st.ph = 'check'; CK = {open: 1, done: 1}; TR = null; draw() }, page = () => text(document.body), go = (o, words = 'Check this device') => run(o, () => press(document.body, words));
+        const open = () => { at('home'); st.ph = 'check'; CK = {open: 1, a: 1}; TR = null; draw() }, page = () => text(document.body), go = (o, words = 'Check this device') => run(o, () => press(document.body, words));
         GET['/api/stats'] = () => aStats({clients: []}); GET['/api/history'] = today(['192.168.1.31']);
         open(); await go({answer: () => ({seen: 0})}); assert.match(page(), /No lookups arrived/); assert.match(page(), /No other device has asked the blocker yet/); assert.match(page(), /1 of 2 done/);
         // Others do, this browser doesn't: the router is fine, this device isn't.
@@ -564,6 +570,12 @@ class DashboardLogicTest(unittest.TestCase):
         GET['/api/history'] = () => new TypeError('x'); open(); await go({}); assert.doesNotMatch(page(), /other device/);
         // Without the check in the firmware the others are all there is to go by.
         GET['/api/history'] = today(['192.168.1.20']); open(); await go({start: [404, 'not found']}); assert.match(page(), /Another device already asks/); assert.match(page(), /All set/); st.nochk = 0;
+        // Good, then none: that step is open again. Without a result everything stays as it was.
+        GET['/api/history'] = today([]); open(); await go({}); assert.match(page(), /All set/); await go({answer: () => 404}, 'Check again'); assert.match(page(), /All set/); await go({start: [0, '']}, 'Check again'); assert.match(page(), /All set/);
+        for (const o of [{answer: () => ({seen: 0})}, {answer: () => ({seen: 5})}, {reach: () => null}]) { await go({}, 'Check again'); assert.match(page(), /All set/); await go(o, 'Check again'); assert.match(page(), /1 of 2 done/); assert.ok(button(document.body, 'Skip for now')) }
+        // Only this browser uses it (its own DNS setting): the router is still to be told, until another device asks.
+        open(); CK.a = 0; await go({}); assert.match(page(), /This device uses the blocker/); assert.match(page(), /One step is left: tell your router/); assert.doesNotMatch(page(), /All set/); await press(document.body, 'Skip for now'); assert.equal(keep('setup'), 'later');
+        GET['/api/history'] = today(['192.168.1.20']); open(); CK.a = 0; await go({}); assert.match(page(), /All set/); await press(document.body, 'Open the dashboard'); assert.equal(keep('setup'), 'done');
         // Paused is not "all set".
         open(); await go({answer: () => ({blocking: false})}); assert.doesNotMatch(page(), /All set/);
         """)
