@@ -4,6 +4,7 @@
 #include <unity.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -643,30 +644,42 @@ static bool derivedIntact(const QueryRecord& r) {
 static void test_no_torn_record_with_three_writers_and_a_reader() {
   Fixture f(2048);
   constexpr uint32_t kPerWriter = 40000;
+  // On a busy machine the writers could be done before the reader had its first turn. So they go on
+  // until it has been through the ring once while they write; a broken reader must not hang the test.
+  const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  std::atomic<bool> readOnce{false};
+  std::atomic<uint32_t> written{0};
   std::vector<std::thread> writers;
   std::atomic<int> running{3};
   for (uint32_t w = 0; w < 3; w++)
     writers.emplace_back([&, w] {
-      for (uint32_t i = 0; i < kPerWriter; i++) writeDerived(f.log, i * 3 + w);
+      uint32_t i = 0;
+      while (i < kPerWriter || (!readOnce.load() && std::chrono::steady_clock::now() < giveUp))
+        writeDerived(f.log, i++ * 3 + w);
+      written += i;
       running--;
     });
-  uint32_t torn = 0, outOfOrder = 0, read = 0;
+  uint32_t torn = 0, outOfOrder = 0, read = 0, longest = 0;
   while (running.load() > 0) {
     QueryLog::Cursor c;
     const QueryLogInfo info = f.log.open(c);
     QueryRecord r;
-    uint32_t next = info.newest;
-    while (f.log.older(c, r)) {
+    uint32_t next = info.newest, pass = 0;
+    while (pass <= 2048 && f.log.older(c, r)) {  // more than fit: it would never end
       if (!derivedIntact(r)) torn++;
       if (r.seq != next--) outOfOrder++;
-      read++;
+      pass++;
     }
+    read += pass;
+    if (pass > longest) longest = pass;
+    if (pass) readOnce = true;
   }
   for (auto& t : writers) t.join();
   TEST_ASSERT_EQUAL_UINT32(0, torn);
   TEST_ASSERT_EQUAL_UINT32(0, outOfOrder);
   TEST_ASSERT_TRUE(read > 0);
-  TEST_ASSERT_EQUAL_UINT32(3 * kPerWriter, get(f.log).newest);  // exactly one each
+  TEST_ASSERT_TRUE(longest <= 2048 / QueryLog::recordBytes(0));
+  TEST_ASSERT_EQUAL_UINT32(written.load(), get(f.log).newest);  // exactly one each
 }
 
 // The switch to a stricter level is atomic with the erase: whatever order the threads
