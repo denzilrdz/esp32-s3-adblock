@@ -116,6 +116,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               reboot_schedule.{h,cpp}  optional daily/weekly reboot (§8.2)
   update/     updater.{h,cpp}     download -> validate -> swap, boot recovery
               list_source.{h,cpp} list from the URL or uploaded, order of requests (§6.3)
+              list_origin.{h,cpp} which URL the loaded list was downloaded from (§6.3)
   config/     config.{h,cpp}      settings, validation, NVS, upstream chain builder
               backup.{h,cpp}      settings file export/import and validation (§8.1)
   auth/       auth.{h,cpp}        password hashing, setup code, lockout, Host/Origin,
@@ -968,6 +969,16 @@ stateDiagram-v2
   and next scheduled run.
 - **A requested run that fails** ("Update now", a new URL) is retried hourly like a
   scheduled one, even if today's run had already succeeded.
+- **Following a change of list:** two fields of `blocklist` in `GET /api/stats` (the live view
+  too). `downloading` is true from the request ("Update now", a different URL) or the start of a
+  scheduled run until the result is recorded, checks and swap included, and false while waiting
+  for an hourly retry. It lives in RAM, so a restart can't leave it on. `from` is the URL that the
+  **loaded** list came from, `""` for an uploaded or unknown one. The URL setting can't tell: it is
+  saved before the download, and stays if that fails. `from` is one NVS value, `bl_from`: the
+  list's CRC and the URL (`update::ListOrigin`), written after "updated" or "unchanged" if it
+  differs. It counts only while the list with that CRC is live, so a restored `.old` has its own
+  URL again, and after a power cut between swap and write it is `""` until the next check, as
+  after an update from firmware without it.
 - **Uploaded list** (`update::ListSourceState`): a list uploaded on the dashboard stays
   until the user goes back to the URL. One 64-bit NVS value, `bl_src`: missing or 0 =
   URL; uploaded (no scheduled updates) plus the CRC of that list; or URL with a requested

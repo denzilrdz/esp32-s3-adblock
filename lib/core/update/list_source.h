@@ -44,13 +44,22 @@ class ListSourceState {
   bool requested() const { return requests_ != served_; }  // a download should start now
   uint32_t ticket() const { return requests_; }
 
+  // A download is running or about to start: from requestUpdate() or downloadStarted() to
+  // downloadFinished(). Not while waiting for an hourly retry.
+  bool downloading() const { return running_ || requested(); }
+  // Returns the ticket for downloadFinished(), which must follow on every way out.
+  uint32_t downloadStarted() {
+    running_ = true;
+    return requests_;
+  }
+
   // When the user left an uploaded list, until the URL's list has arrived; otherwise 0.
   int64_t leftUploadAt() const { return leftUploadAt_; }
 
   // begin() and the four calls below return false if NVS couldn't be written (the change
   // then lasts until the next restart). This one: back to the URL at once, and download.
   bool requestUpdate();
-  // `ticket` from when the download started. After a failure the scheduler retries.
+  // `ticket` from downloadStarted(). After a failure the scheduler retries.
   bool downloadFinished(uint32_t ticket, bool ok);
   // `ticket` from when the file had arrived; setLiveCrc() has its CRC. Not called for a failed upload.
   bool uploadInstalled(uint32_t ticket);
@@ -71,6 +80,7 @@ class ListSourceState {
   uint32_t requests_ = 0;     // number of the latest request
   uint32_t served_ = 0;       // requests up to this one are done
   bool uploaded_ = false;
+  bool running_ = false;
 };
 
 }  // namespace update

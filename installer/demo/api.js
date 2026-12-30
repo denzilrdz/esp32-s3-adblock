@@ -606,6 +606,8 @@
         lastOk: st.bl.lastOk,
         lastResult: st.bl.lastResult,
         source: st.bl.source,
+        downloading: false, // the demo loads at once
+        from: st.bl.source === "url" ? st.bl.url : "",
         url: st.bl.url,
         time: st.bl.time,
       },

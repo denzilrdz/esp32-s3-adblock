@@ -735,6 +735,9 @@ class DashboardServerTest(unittest.TestCase):
             self.assertIn(
                 '\\"source\\":" << q(update::listSourceName(bl.source))', part
             )
+        # The page follows a change of list with these two.
+        self.assertIn('\\"downloading\\":" << b(bl.downloading)', live)
+        self.assertIn('\\"from\\":" << q(bl.from)', live)
 
     def test_upload_that_is_not_saved_is_shown_as_a_problem(self):
         # The page shows a reply in red only if its status isn't 2xx.
@@ -1020,6 +1023,7 @@ class BlocklistSourceTest(unittest.TestCase):
             "updater_.installFile(",
             "if (!r.success()) return r;",
             "source_.uploadInstalled(ticket)",
+            "origin_.uploaded()",
             "record(r)",
         )
         self.assert_order(
@@ -1048,11 +1052,16 @@ class BlocklistSourceTest(unittest.TestCase):
             "updating(updateLock_)",
             "if (source_.uploaded()) return 0;",
             "scheduler_.due()",
-            "ticket = source_.ticket()",
+            "ticket = source_.downloadStarted()",
             "updater_.update(",
+            "origin_.downloaded(url.c_str())",
             "scheduler_.markSuccess()",
             "source_.downloadFinished(ticket",
         )
+        # No way out in between, or "downloading" would stay on.
+        run = self.body("runDueUpdate")
+        run = run[run.index("downloadStarted()") : run.index("downloadFinished(")]
+        self.assertNotIn("return", run)
 
 
 class SchedulingTest(unittest.TestCase):

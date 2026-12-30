@@ -19,6 +19,7 @@
 #include "platform/watchdog.h"
 #include "rules/rule_store.h"
 #include "sched/daily_scheduler.h"
+#include "update/list_origin.h"
 #include "update/list_source.h"
 #include "update/updater.h"
 #include "util/held_lock.h"
@@ -37,6 +38,8 @@ struct BlocklistStatus {
   uint8_t hour = 2;
   uint8_t minute = 0;
   update::ListSource source = update::ListSource::kUrl;
+  bool downloading = false;  // or about to
+  String from;               // the URL the loaded list came from, "" = uploaded or unknown
   String url;
 };
 
@@ -151,6 +154,7 @@ class BlocklistManager final : public update::IListInstaller {
   uint32_t activeCrc_ = 0;
   uint32_t urlRevision_ = 0;
   update::ListSourceState source_;
+  update::ListOrigin origin_;
 
   platform::LongLock updateLock_;                               // one update/upload at a time
   util::HeldLock<platform::LongLock> uploadLock_{updateLock_};  // web task: a whole upload

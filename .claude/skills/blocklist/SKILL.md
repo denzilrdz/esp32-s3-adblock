@@ -113,7 +113,7 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 
 Code: `lib/core/sched/daily_scheduler.*`, `lib/core/update/updater.*`, wired up in
 `src/app/blocklist_manager.*` (PSRAM/file index install, custom rules, NVS settings
-`bl_url`, `bl_hour`, `bl_min`, `bl_etag`, `bl_src`, `sch_last`). HTTPS client:
+`bl_url`, `bl_hour`, `bl_min`, `bl_etag`, `bl_src`, `bl_from`, `sch_last`). HTTPS client:
 `src/platform/esp_http.*` (esp_http_client + CA bundle, manual redirects, ETag).
 
 The custom sets are made by `RuleStore::publish()` whenever a rule changes, and when an allow
@@ -154,7 +154,8 @@ power after each create, remove and rename (`MemFileSystem::onChange`).
 **Uploaded list:** `lib/core/update/list_source.*` (`bl_src`). After an upload nothing is
 scheduled until "Update now" or a different URL. Every new way to start a download goes
 through `BlocklistManager::requestUpdate()`, never straight to the scheduler. Event table,
-request/upload order and power loss: ARCHITECTURE.md §6.3.
+request/upload order and power loss: ARCHITECTURE.md §6.3. Which URL the loaded list came from
+(`blocklist.from` in `/api/stats`): `list_origin.*`, tied to the list's CRC.
 
 ## Tests to keep green (`test/test_blocklist`, `test_scheduler`, `test_updater`, `test_list_source`)
 

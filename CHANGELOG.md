@@ -39,6 +39,8 @@ All notable changes to this project are documented here. The format follows
 - `/api/stats` says whether the blocklist was uploaded (`blocklist.source`) and whether custom
   rules are not in use (`rulesState`); `/api/health` has the new issues `rules_off` and
   `rules_incomplete`.
+- `/api/stats` also says whether a blocklist is being downloaded (`blocklist.downloading`) and
+  which URL the loaded one came from (`blocklist.from`).
 
 ### Fixed
 

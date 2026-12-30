@@ -9,8 +9,10 @@
 #include "config/backup.h"
 #include "fakes/fake_clock.h"
 #include "fakes/mem_kv_store.h"
+#include "update/list_origin.h"
 #include "update/list_source.h"
 
+using update::ListOrigin;
 using update::ListSource;
 using update::ListSourceState;
 
@@ -382,6 +384,156 @@ static void test_power_loss_while_saving_a_new_url() {
   }
 }
 
+// ---- "downloading"
+
+static void test_downloading_from_the_request_to_the_end() {
+  ListSourceState s = rebooted();
+  TEST_ASSERT_FALSE(s.downloading());
+  s.requestUpdate();
+  TEST_ASSERT_TRUE(s.downloading());  // asked for: it starts within a moment
+  const uint32_t t = s.downloadStarted();
+  TEST_ASSERT_TRUE(s.downloading());
+  swapIn(s, kUrlList);
+  TEST_ASSERT_TRUE(s.downloading());  // until the result is known
+  s.downloadFinished(t, true);
+  TEST_ASSERT_FALSE(s.downloading());
+}
+
+static void test_downloading_does_not_stick() {
+  ListSourceState s = rebooted();
+  s.downloadFinished(s.downloadStarted(), false);  // a scheduled one
+  TEST_ASSERT_FALSE(s.downloading());
+  s.requestUpdate();
+  s.downloadFinished(s.downloadStarted(), false);
+  TEST_ASSERT_FALSE(s.downloading());  // the retry is an hour away
+  // The watchdog restarted the board in the middle: a scheduled download is forgotten, a
+  // requested one starts again and ends like any other.
+  s.downloadFinished(s.downloadStarted(), true);
+  s.downloadStarted();
+  TEST_ASSERT_FALSE(rebooted().downloading());
+  s.requestUpdate();
+  s.downloadStarted();
+  ListSourceState b = rebooted();
+  TEST_ASSERT_TRUE(b.downloading());
+  b.downloadFinished(b.downloadStarted(), false);
+  TEST_ASSERT_FALSE(b.downloading());
+}
+
+static void test_downloading_goes_on_for_a_newer_request() {
+  ListSourceState s = rebooted();
+  const uint32_t t = s.downloadStarted();
+  s.requestUpdate();  // another URL while it runs
+  s.downloadFinished(t, true);
+  TEST_ASSERT_TRUE(s.downloading());
+  s.downloadFinished(s.downloadStarted(), true);
+  TEST_ASSERT_FALSE(s.downloading());
+}
+
+static void test_an_upload_is_no_download() {
+  ListSourceState s = rebooted();
+  s.requestUpdate();
+  upload(s);  // it replaces the request
+  TEST_ASSERT_FALSE(s.downloading());
+}
+
+// ---- where the loaded list came from
+
+constexpr const char* kLight = "https://lists.example/blocklist.bin";
+constexpr const char* kStrong = "https://lists.example/blocklist-strong.bin";
+
+// After a restart, with the list of this CRC on flash.
+static ListOrigin originAfterBoot(uint32_t crc) {
+  ListOrigin o(kv);
+  o.setLiveCrc(crc);
+  o.begin();
+  return o;
+}
+
+static void test_origin_of_a_downloaded_list() {
+  ListOrigin o = originAfterBoot(kUrlList);  // updated from a firmware that didn't keep it
+  TEST_ASSERT_EQUAL_STRING("", o.url());
+  TEST_ASSERT_EQUAL(0, kv.writes);
+  TEST_ASSERT_TRUE(o.downloaded(kLight));  // the next check, even if it says "unchanged"
+  TEST_ASSERT_EQUAL_STRING(kLight, o.url());
+  TEST_ASSERT_EQUAL_STRING(kLight, originAfterBoot(kUrlList).url());
+}
+
+static void test_origin_writes_only_changes() {
+  ListOrigin o = originAfterBoot(kUrlList);
+  o.downloaded(kLight);
+  const size_t writes = kv.writes;
+  o.downloaded(kLight);
+  ListOrigin b = originAfterBoot(kUrlList);
+  b.downloaded(kLight);
+  TEST_ASSERT_EQUAL(writes, kv.writes);
+  b.downloaded(kStrong);  // the same content at another address
+  TEST_ASSERT_EQUAL(writes + 1, kv.writes);
+  TEST_ASSERT_EQUAL_STRING(kStrong, originAfterBoot(kUrlList).url());
+}
+
+static void test_origin_follows_the_list_not_the_setting() {
+  ListOrigin o = originAfterBoot(kUrlList);
+  o.downloaded(kLight);
+  // A new list goes live, but it can't be loaded for good and the old one comes back.
+  o.setLiveCrc(kOtherList);
+  TEST_ASSERT_EQUAL_STRING("", o.url());  // not known before the download is recorded
+  o.setLiveCrc(0);
+  TEST_ASSERT_EQUAL_STRING("", o.url());
+  o.setLiveCrc(kUrlList);
+  TEST_ASSERT_EQUAL_STRING(kLight, o.url());
+  // Power cut after the swap, before the record: with the new file, and with .old restored.
+  TEST_ASSERT_EQUAL_STRING("", originAfterBoot(kOtherList).url());
+  TEST_ASSERT_EQUAL_STRING(kLight, originAfterBoot(kUrlList).url());
+  TEST_ASSERT_EQUAL_STRING("", originAfterBoot(0).url());  // no list at all
+}
+
+static void test_origin_of_an_uploaded_list_is_unknown() {
+  ListOrigin o = originAfterBoot(kUrlList);
+  TEST_ASSERT_TRUE(o.uploaded());
+  TEST_ASSERT_EQUAL(0, kv.writes);  // nothing to forget
+  o.downloaded(kLight);
+  TEST_ASSERT_TRUE(o.uploaded());  // the very same list, as a file
+  TEST_ASSERT_EQUAL_STRING("", o.url());
+  TEST_ASSERT_EQUAL_STRING("", originAfterBoot(kUrlList).url());
+  o.downloaded(kLight);
+  TEST_ASSERT_EQUAL_STRING(kLight, o.url());
+}
+
+static void test_origin_when_nvs_fails() {
+  ListOrigin o = originAfterBoot(kUrlList);
+  o.downloaded(kLight);
+  o.setLiveCrc(kOtherList);
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(o.downloaded(kStrong));
+  TEST_ASSERT_EQUAL_STRING(kStrong, o.url());                       // right until a restart
+  TEST_ASSERT_EQUAL_STRING("", originAfterBoot(kOtherList).url());  // then unknown, not wrong
+  kv.failWrites = false;
+  TEST_ASSERT_TRUE(o.downloaded(kStrong));  // the next check tries again
+  TEST_ASSERT_EQUAL_STRING(kStrong, originAfterBoot(kOtherList).url());
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(o.uploaded());
+  TEST_ASSERT_EQUAL_STRING("", o.url());
+}
+
+static void test_origin_with_odd_values() {
+  for (const char* v :
+       {"", "D0000001", "D0000001 ", "xyz https://a.example/", "D0000001https://a.example/"}) {
+    kv.setString(ListOrigin::kKey, v);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("", originAfterBoot(kUrlList).url(), v);
+  }
+  // The longest address that can be set, and one more.
+  char url[config::kMaxBlocklistUrl + 2];
+  memset(url, 'a', sizeof(url));
+  memcpy(url, "https://", 8);
+  url[config::kMaxBlocklistUrl + 1] = 0;
+  ListOrigin o = originAfterBoot(kUrlList);
+  TEST_ASSERT_FALSE(o.downloaded(url));
+  TEST_ASSERT_EQUAL_STRING("", o.url());
+  url[config::kMaxBlocklistUrl] = 0;
+  TEST_ASSERT_TRUE(o.downloaded(url));
+  TEST_ASSERT_EQUAL_STRING(url, originAfterBoot(kUrlList).url());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_missing_or_unknown_key_means_url);
@@ -409,5 +561,15 @@ int main(int, char**) {
   RUN_TEST(test_time_of_leaving_an_uploaded_list);
   RUN_TEST(test_scheduled_downloads_do_not_write_the_source);
   RUN_TEST(test_power_loss_while_saving_a_new_url);
+  RUN_TEST(test_downloading_from_the_request_to_the_end);
+  RUN_TEST(test_downloading_does_not_stick);
+  RUN_TEST(test_downloading_goes_on_for_a_newer_request);
+  RUN_TEST(test_an_upload_is_no_download);
+  RUN_TEST(test_origin_of_a_downloaded_list);
+  RUN_TEST(test_origin_writes_only_changes);
+  RUN_TEST(test_origin_follows_the_list_not_the_setting);
+  RUN_TEST(test_origin_of_an_uploaded_list_is_unknown);
+  RUN_TEST(test_origin_when_nvs_fails);
+  RUN_TEST(test_origin_with_odd_values);
   return UNITY_END();
 }

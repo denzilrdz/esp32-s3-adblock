@@ -63,6 +63,7 @@ BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http,
       scheduler_(sched::ScheduleConfig{}, clock, kv, random),
       updater_(limits_, fs, http, kv, *this, log),
       source_(kv, clock),
+      origin_(kv),
       rules_(fs, platform::flashPacing(clock), platform::kLargeMemory, matcher_, listsLock_, log, clock) {
   setProgress(tick);
   updater_.setWritePacing(clock, sleepMs);
@@ -99,6 +100,7 @@ void BlocklistManager::begin(bool withRules) {
   if (!rec.haveList)
     log_.log(LogLevel::kWarn, kTag, "no valid blocklist (%s): blocking only custom rules until the download",
              blocklist::formatErrorName(rec.liveError));
+  origin_.begin();
   // Without a list: from the URL (also after an upload), as soon as the network is up.
   warnUnlessSaved(source_.begin(rec.haveList && install(kLivePath, rec.header)));
   platform::LongLockGuard r(rulesLock_);
@@ -159,6 +161,7 @@ void BlocklistManager::publish(std::unique_ptr<blocklist::IIndex> index, bool in
   buildTime_ = buildTime;
   activeCrc_ = crc;
   source_.setLiveCrc(crc);
+  origin_.setLiveCrc(crc);
 }
 
 bool BlocklistManager::hasActiveList() {
@@ -205,7 +208,7 @@ uint32_t BlocklistManager::runDueUpdate() {
     if (!due) return 0;
     url = url_;
     revision = urlRevision_;
-    ticket = source_.ticket();
+    ticket = source_.downloadStarted();
   }
   log_.log(LogLevel::kInfo, kTag, "updating blocklist from %s", url.c_str());
   const update::UpdateReport r = updater_.update(url.c_str());
@@ -213,6 +216,8 @@ uint32_t BlocklistManager::runDueUpdate() {
   {
     platform::LockGuard g(stateMutex_);
     record(r);
+    // `url`, not url_: that one may have changed meanwhile.
+    const bool originSaved = !r.success() || origin_.downloaded(url.c_str());
     // setUrl() can run during the download. Never retain the previous URL's
     // ETag or mark the new URL as already updated today (it has requested its own run).
     if (revision != urlRevision_) {
@@ -223,7 +228,7 @@ uint32_t BlocklistManager::runDueUpdate() {
       scheduler_.markFailure();
     }
     // Last: a restart before this downloads again.
-    saved = source_.downloadFinished(ticket, r.success());
+    saved = source_.downloadFinished(ticket, r.success()) && originSaved;
     nextRunInMin_.store(scheduler_.minutesUntilNext());
   }
   warnUnlessSaved(saved);
@@ -275,6 +280,7 @@ update::UpdateReport BlocklistManager::installUpload(const char* path, bool& sou
   {
     platform::LockGuard g(stateMutex_);
     sourceSaved = source_.uploadInstalled(ticket);
+    origin_.uploaded();  // if that can't be saved, status() still says ""
     record(r);
   }
   warnUnlessSaved(sourceSaved);
@@ -417,6 +423,8 @@ BlocklistStatus BlocklistManager::status(bool includeSettings) {
   s.hour = hour_;
   s.minute = minute_;
   s.source = source_.source();
+  s.downloading = updateLock_.valid() && source_.downloading();  // without the lock none ever runs
+  if (!source_.uploaded()) s.from = origin_.url();
   if (includeSettings) s.url = url_;
   return s;
 }

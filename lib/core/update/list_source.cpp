@@ -41,6 +41,7 @@ bool ListSourceState::requestUpdate() {
 }
 
 bool ListSourceState::downloadFinished(uint32_t ticket, bool ok) {
+  running_ = false;
   served_ = ticket;
   // After a failure a stored request stays, so that a restart downloads again.
   if (!ok || requested()) return true;

@@ -457,7 +457,8 @@ void Dashboard::handleStats() {
   j << "],\"blocklist\":{\"entries\":" << bl.entries << ",\"inMemory\":" << b(bl.inMemory)
     << ",\"built\":" << q(formatTime(bl.buildTime)) << ",\"lastAttempt\":" << q(formatTime(bl.lastAttempt))
     << ",\"lastOk\":" << b(bl.lastOk) << ",\"lastResult\":" << q(bl.lastResult)
-    << ",\"source\":" << q(update::listSourceName(bl.source));
+    << ",\"source\":" << q(update::listSourceName(bl.source)) << ",\"downloading\":" << b(bl.downloading)
+    << ",\"from\":" << q(bl.from);
   if (!live) {
     j << ",";
     writeBlocklistSettings(j, bl);
