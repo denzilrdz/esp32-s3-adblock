@@ -840,8 +840,10 @@ void Dashboard::handleRule(bool add) {
                         " rules): remove one first");
       break;
     case rules::RuleStatus::kNotSaved: sendText(507, kNotSaved); break;
-    case rules::RuleStatus::kNotLoaded: sendText(507, kNotLoaded); break;
-    case rules::RuleStatus::kTimedNotLoaded: sendText(507, add ? kTimedNotAdded : kTimedNotRemoved); break;
+    case rules::RuleStatus::kNotLoaded: sendText(507, storageOk() ? kNotLoaded : kNoStorage); break;
+    case rules::RuleStatus::kTimedNotLoaded:
+      sendText(507, !storageOk() ? kNoStorage : add ? kTimedNotAdded : kTimedNotRemoved);
+      break;
     case rules::RuleStatus::kNoMemory: sendText(507, "not saved: not enough free memory"); break;
   }
 }
@@ -941,14 +943,14 @@ bool Dashboard::readDevice(clients::DeviceKey& who) {
 namespace {
 
 // What went wrong, for both routes; kFull has its own text there.
-int deviceError(clients::DeviceStatus st, const char*& text) {
+int deviceError(clients::DeviceStatus st, bool storage, const char*& text) {
   using clients::DeviceStatus;
   switch (st) {
     case DeviceStatus::kUnknown: text = "unknown device: it has not asked for a name yet"; return 404;
     case DeviceStatus::kShared:
       text = "several devices share this hardware address (a repeater?): use the IP address";
       return 400;
-    case DeviceStatus::kNotLoaded: text = kNotLoaded; return 507;
+    case DeviceStatus::kNotLoaded: text = storage ? kNotLoaded : kNoStorage; return 507;
     case DeviceStatus::kNoMemory: text = "not saved: not enough free memory"; return 507;
     default: text = kNotSaved; return 507;
   }
@@ -968,7 +970,7 @@ void Dashboard::handleBan() {
     sendText(409, "ban list full (" + String(clients::DeviceList::kMaxBans) + "): unban a client first");
   } else {
     const char* text;
-    const int code = deviceError(st, text);
+    const int code = deviceError(st, storageOk(), text);
     if (code == 507) ctx_.log->log(LogLevel::kError, kTag, "ban: %s", text);
     sendText(code, text);
   }
@@ -1002,7 +1004,7 @@ void Dashboard::handleDevice() {
     sendText(409, "device list full (" + String(clients::DeviceList::kMaxNamed) + "): remove a name first");
   } else {
     const char* text;
-    const int code = deviceError(st, text);
+    const int code = deviceError(st, storageOk(), text);
     if (code == 507) ctx_.log->log(LogLevel::kError, kTag, "device name: %s", text);
     sendText(code, text);
   }
@@ -1020,7 +1022,7 @@ void Dashboard::handleDevicesReset() {
                            : "started again with the device names that could be read; the rest is lost");
   } else {
     const char* text;
-    const int code = deviceError(st, text);
+    const int code = deviceError(st, storageOk(), text);
     sendText(code, text);
   }
 }

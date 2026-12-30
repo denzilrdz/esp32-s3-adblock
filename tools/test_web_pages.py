@@ -929,7 +929,7 @@ class DashboardServerTest(unittest.TestCase):
             body = self.src[self.src.index(f"void Dashboard::{fn}()") :]
             body = body[: body.index("\n}\n")]
             self.assertTrue(body.split("{\n")[1].startswith("  if (!guard("), fn)
-            self.assertIn("deviceError(st, text)", body, fn)
+            self.assertIn("deviceError(st, storageOk(), text)", body, fn)
 
     def test_bans_are_written_without_the_dns_lock_and_applied_after(self):
         # What DeviceStore does under its lock: test/test_devices.
@@ -1004,6 +1004,12 @@ class DashboardServerTest(unittest.TestCase):
         # Refused before anything is parsed or saved.
         done = body("handleImportDone")
         self.assertLess(done.index("if (importError_)"), done.index("parseBackup("))
+        # So no other answer may advise an import then.
+        for m in re.finditer(r"\bkNotLoaded\b(?! =)", self.src):
+            if "Status::" in self.src[m.start() - 8 : m.start()]:
+                continue
+            self.assertIn("? ", self.src[m.start() - 2 : m.start()])
+            self.assertIn(" : kNoStorage", self.src[m.end() : m.end() + 14])
 
     def test_a_file_that_cannot_be_opened_is_not_missing(self):
         # LittleFS.exists() opens the file: a damaged one looked missing and the next
@@ -1418,7 +1424,7 @@ class WhyAndTimedAllowTest(unittest.TestCase):
         body = self.body(self.dash, "void Dashboard::handleRule(bool add)")
         self.assertRegex(
             body,
-            r"kTimedNotLoaded:\s+sendText\(507, add \? kTimedNotAdded : kTimedNotRemoved\)",
+            r"kTimedNotLoaded:\s+sendText\(507, !storageOk\(\) \? kNoStorage : add \? kTimedNotAdded : kTimedNotRemoved\)",
         )
         for name in ("kTimedNotAdded", "kTimedNotRemoved"):
             text = self.dash[self.dash.index(f"constexpr const char* {name}") :]
