@@ -83,7 +83,8 @@ bool sameAddressing(const StaticIp& a, const StaticIp& b) {
 
 bool useDhcp(hal::IKeyValueStore& kv) {
   char mode[8];
-  if (!kv.getString("ip_mode", mode, sizeof(mode)) || !strcmp(mode, "dhcp")) return true;
+  // Missing and unreadable look the same here, so both are written.
+  if (kv.getString("ip_mode", mode, sizeof(mode)) && !strcmp(mode, "dhcp")) return true;
   return kv.setString("ip_mode", "dhcp");
 }
 

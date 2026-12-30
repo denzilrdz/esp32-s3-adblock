@@ -1449,7 +1449,11 @@ class PortalPageTest(unittest.TestCase):
             r"if \(portal::formAllowed\(view\(origin\), view\(host\)\)\)\s+send\(fn\(\)\);"
             r"\s+else\s+server\.send\(403,",
         )
-        self.assertIn('headers[] = {"Origin"}', self.src)
+        # Without this the header reads as missing, which is allowed.
+        self.assertRegex(
+            self.src,
+            r'headers\[\] = \{"Origin"\};\s+server\.collectHeaders\(headers, 1\);',
+        )
         self.assertIn('server.sendHeader("X-Frame-Options", "DENY");', self.src)
 
     def test_uses_the_saved_details_as_they_are(self):
@@ -1461,6 +1465,12 @@ class PortalPageTest(unittest.TestCase):
         self.assertRegex(
             self.src,
             r"joinWatch\.start\(\);\s*WiFi\.begin\(saved\.ssid, saved\.password\);",
+        )
+        # Without the mark a router outage at start would open the setup network.
+        self.assertRegex(
+            self.src,
+            r"if \(WiFi\.status\(\) == WL_CONNECTED\) \{[^}]*"
+            r"\n      if \(!saved\.joined\) portal::markJoined\(wifiKv\(\)\);\s+return true;",
         )
         self.assertIn("portal::startFrom(saved, joinProblem);", self.src)
         self.assertNotRegex(self.src, r"start\.(saved|problem)")
@@ -1496,6 +1506,14 @@ class PortalPageTest(unittest.TestCase):
         loop = self.src[self.src.index("while (true) {") :]
         self.assertRegex(loop, r"\n    resetIfBootHeld\(kv\);")
         self.assertIn("!platform::bootButton().inProgress(millis())", loop)
+        # The restart after "Saved" waits for the button too: the chip would start in its
+        # flashing mode.
+        self.assertRegex(
+            self.src,
+            r"waitOrReset\(900, kv\);[^\n]*\n\s+"
+            r"while \(platform::bootButton\(\)\.inProgress\(millis\(\)\)\) waitOrReset\(50, kv\);"
+            r'\s+platform::restart\("Wi-Fi setup saved"\);',
+        )
         self.assertRegex(
             self.src,
             r"if \(!platform::bootButtonHeld\(\)\) return;\s+resetNetwork\(kv\);\s+"
@@ -1515,6 +1533,13 @@ class PortalPageTest(unittest.TestCase):
         page = page[: page.index("\n}\n")]
         self.assertNotIn("server.sendContent", page)
         self.assertIn("MSG_DONTWAIT", page)
+        # A full buffer isn't the end of the page, and a slow client must not spoil a hold
+        # of the BOOT button (samples more than 1 s apart don't count).
+        self.assertIn("if (errno != EAGAIN) return -1;", page)
+        self.assertRegex(
+            page, r"while \(const uint32_t ms = left\(\)\) \{\s+resetIfBootHeld\(kv\);"
+        )
+        self.assertIn("std::min<uint32_t>(ms, 100)", page)
 
     def test_names_in_the_log_have_no_control_bytes(self):
         for call in re.findall(r"Serial\.printf\((.*?)\);", self.src, re.S):

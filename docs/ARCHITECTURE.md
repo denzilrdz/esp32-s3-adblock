@@ -1595,6 +1595,7 @@ moves bytes and drives the radio. Nothing is saved before the last step.
     (`portal/saved_wifi.*`).
   - A password saved for a network that really has none is a dead end on purpose: holding BOOT
     for 10 s, also while the setup pages run, clears the details (§8), and the page says so.
+    A client that sends its request slowly can interrupt the hold: hold again.
 - **Anyone nearby can listen.** The network is open and the pages are plain HTTP, so the Wi-Fi
   password and the blocker's password can be read from the air while they are sent. The
   board can't avoid it: a phone would warn about its certificate, and a password for the
@@ -1619,7 +1620,7 @@ moves bytes and drives the radio. Nothing is saved before the last step.
   | Probably the wrong password         | the key handshake failed (15, 204) at least twice and more often than anything else, never "not found" or joined |
   | Couldn't find it                    | only `NO_AP_FOUND` (201)                                                                                         |
   | Joined, but no address              | still joined at the end, for 10 s or more, without an address                                                    |
-  | Found, but its security doesn't fit | only 210 and 211: the network is there, but below WPA2, or not the kind that was saved                           |
+  | Found, but its security doesn't fit | only 210 and 211: below WPA2, not the kind that was saved, or a mesh router that is still starting               |
   | Couldn't join, cause isn't clear    | everything else, `AUTH_FAIL` (202) included: a router that refuses new devices sends it too                      |
 
   No event proves a wrong password: lost frames end a handshake the same way, hence "probably".

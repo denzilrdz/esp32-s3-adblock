@@ -5,7 +5,9 @@
 #include <esp_wifi.h>
 #include <lwip/sockets.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <functional>
 #include <memory>
 #include <string_view>
@@ -156,8 +158,10 @@ constexpr size_t kMaxScanResults = 64;
 
 // Sends the page the flow has chosen, in pieces under one deadline: a phone that reads a
 // trickle at a time must not hold the setup page for the others.
-// Not sendContent(): with a client that has stopped reading, one call may take 10 s.
-void sendPage(WebServer& server, const portal::Flow& flow, int status, char* buffer) {
+// Not sendContent(): with a client that has stopped reading, one call may take 10 s,
+// which would also spoil a hold of the BOOT button.
+void sendPage(WebServer& server, const portal::Flow& flow, int status, char* buffer,
+              hal::IKeyValueStore& kv) {
   portal::HtmlCounter length;
   flow.render(length);
   server.sendHeader("Cache-Control", "no-store");  // the list and the reason change
@@ -172,16 +176,23 @@ void sendPage(WebServer& server, const portal::Flow& flow, int status, char* buf
     return now < end ? static_cast<uint32_t>(end - now) : 0;
   };
   const auto send = [&](const char* data, size_t n) {
-    return fd >= 0 &&
-           util::sendAllWithDeadline(n, left(), clock, [&](size_t off, size_t len) -> int {
-             const uint32_t ms = left();
-             fd_set writable;
-             FD_ZERO(&writable);
-             FD_SET(fd, &writable);
-             timeval wait = {static_cast<time_t>(ms / 1000), static_cast<suseconds_t>(ms % 1000 * 1000)};
-             if (lwip_select(fd + 1, nullptr, &writable, nullptr, &wait) <= 0) return -1;
-             return lwip_send(fd, data + off, len, MSG_DONTWAIT);
-           }).complete;
+    return fd >= 0 && util::sendAllWithDeadline(n, left(), clock, [&](size_t off, size_t len) -> int {
+                        while (const uint32_t ms = left()) {
+                          resetIfBootHeld(kv);
+                          fd_set writable;
+                          FD_ZERO(&writable);
+                          FD_SET(fd, &writable);
+                          timeval wait = {0, static_cast<suseconds_t>(std::min<uint32_t>(ms, 100) * 1000)};
+                          const int ready = lwip_select(fd + 1, nullptr, &writable, nullptr, &wait);
+                          if (ready < 0) return -1;
+                          if (ready == 0) continue;
+                          const int sent = lwip_send(fd, data + off, len, MSG_DONTWAIT);
+                          if (sent > 0) return sent;
+                          if (errno != EAGAIN) return -1;  // the same as EWOULDBLOCK
+                          delay(5);
+                        }
+                        return -1;
+                      }).complete;
   };
   portal::HtmlPieces<decltype(send)> pieces(buffer, kPiece, send);
   flow.render(pieces);
@@ -287,9 +298,10 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
   const auto arg = [&server](const char* name) { return server.arg(name); };
   const auto view = [](const String& s) { return std::string_view(s.c_str(), s.length()); };
   const auto send = [&](int status) {
-    sendPage(server, *flow, status, buffer.get());
+    sendPage(server, *flow, status, buffer.get(), kv);
     if (!flow->finished()) return;
-    delay(900);  // the page has to arrive
+    waitOrReset(900, kv);  // the page has to arrive
+    while (platform::bootButton().inProgress(millis())) waitOrReset(50, kv);
     platform::restart("Wi-Fi setup saved");
   };
   const auto route = [&server](const char* uri, HTTPMethod method, std::function<void()> fn) {

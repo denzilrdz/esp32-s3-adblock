@@ -440,9 +440,19 @@ static void test_use_dhcp_drops_static_ip_and_trial() {
   TEST_ASSERT_TRUE(config::useDhcp(kv));
   config::StaticIpTrial t(kv);
   TEST_ASSERT_FALSE(bootWith(kv, t).ip.enabled);
-  MemKvStore fresh;  // nothing saved: still fine, and writes nothing
-  TEST_ASSERT_TRUE(config::useDhcp(fresh));
-  TEST_ASSERT_EQUAL_UINT32(0, fresh.writes);
+  const size_t before = kv.writes;
+  TEST_ASSERT_TRUE(config::useDhcp(kv));  // already DHCP: no write
+  TEST_ASSERT_EQUAL_UINT32(before, kv.writes);
+  // A mode that can't be read may still say "static" at the next start.
+  MemKvStore unreadable;
+  unreadable.setString("ip_mode", "static, but too long");
+  TEST_ASSERT_TRUE(config::useDhcp(unreadable));
+  char mode[8] = "";
+  TEST_ASSERT_TRUE(unreadable.getString("ip_mode", mode, sizeof(mode)));
+  TEST_ASSERT_EQUAL_STRING("dhcp", mode);
+  unreadable.setString("ip_mode", "static, but too long");
+  unreadable.failWrites = true;
+  TEST_ASSERT_FALSE(config::useDhcp(unreadable));  // and the caller hears if that fails
 }
 
 static void test_query_log_level() {

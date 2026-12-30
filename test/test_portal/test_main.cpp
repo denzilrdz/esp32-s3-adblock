@@ -416,7 +416,7 @@ static void test_security_that_does_not_fit() {
   b.add("Home", -40, WifiSecurity::kOldPsk);
   b.flow.home();
   std::string p = b.body();
-  ASSERT_HAS(p, "Found Home, but its security is too old or doesn’t fit.");
+  ASSERT_HAS(p, "Found Home, but its security is too old or doesn’t fit, or the router is still starting.");
   ASSERT_HAS(p, "WPA2 or WPA3");
   ASSERT_NOT(p, "Enter the password");  // not the password's fault
   TEST_ASSERT_EQUAL(1, count(p, "action=/retry"));

@@ -277,7 +277,7 @@ void Flow::renderFailed(Html& out) const {
       out.raw("<b>Found ");
       name(out, saved);
       if (twin) break;
-      out.raw(", but its security is too old or doesn’t fit.</b> ");
+      out.raw(", but its security is too old or doesn’t fit, or the router is still starting.</b> ");
       out.raw(start_.savedHasPassword ? "The blocker needs WPA2 or WPA3. You can change that in the router."
                                       : "It may have a password now.");
       break;
