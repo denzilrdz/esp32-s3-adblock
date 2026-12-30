@@ -8,10 +8,10 @@ lib/core/blocklist/{hash,format}.h.
 
 Usage: build_blocklist.py [--allow-missing] [--previous old.bin] [out.bin] [src ...]
   src = local file or URL. With none given, downloads a balanced daily-driver set
-  (StevenBlack base + Hagezi Light) ~= 100k entries: blocks ads/trackers/malware
+  (StevenBlack base + Hagezi Light) ~= 180k entries: blocks ads/trackers/malware
   but leaves WhatsApp/Instagram/social/messaging working.
 
-  For the aggressive "test the limits" build (~500k, also blocks social/messaging):
+  For the aggressive "test the limits" build (also blocks social/messaging):
     build_blocklist.py blocklist.bin \\
       https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews-gambling-porn-social/hosts \\
       https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/ultimate-onlydomains.txt
@@ -41,9 +41,8 @@ V2_MASK = (1 << V2_HASH_BITS) - 1
 V2_BUCKETS = 1 << V2_PREFIX_BITS
 
 # Default daily-driver list: ads + trackers + malware, WhatsApp/social keep working.
-# ~100k entries (~0.65 MB in format v2). Hagezi's wildcard lists drop subdomains the
-# firmware's parent matching already covers. Want more? pro-onlydomains.txt (~370k)
-# fits easily (the firmware accepts up to 900k entries).
+# ~180k entries (~1 MB in format v2). Hagezi's wildcard lists drop subdomains the
+# firmware's parent matching already covers. The stricter published lists: site_lists.py.
 DEFAULT_SOURCES = [
     "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",  # base: ads + malware
     "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt",  # Hagezi Light (wildcard = domain + subdomains)
@@ -165,9 +164,9 @@ def is_public_suffix(d: str) -> bool:
     return "." not in d or d in PUBLIC_SUFFIXES
 
 
-def blocks_protected(d: str) -> bool:
+def blocks_protected(d: str, more=()) -> bool:
     """True if listing d would block a protected name (d is it, or a parent of it)."""
-    return any(p == d or p.endswith("." + d) for p in PROTECTED)
+    return any(p == d or p.endswith("." + d) for p in (*PROTECTED, *more))
 
 
 def warn(msg: str) -> None:
@@ -233,6 +232,75 @@ def read_source(src: str) -> str:
     return urllib.request.urlopen(src, timeout=180).read().decode("utf-8", "ignore")
 
 
+class BuildError(Exception):
+    """A list that must not be published. The text says why."""
+
+
+def parse_source(text: str):
+    """(blocked names, allowed names, rules a DNS hash list cannot express) of one source."""
+    domains, allow = set(), set()
+    skipped = 0
+    for line in text.splitlines():
+        line = (
+            line.split("#", 1)[0].strip()
+            if not line.lstrip().startswith(("||", "@@"))
+            else line.strip()
+        )
+        if not line or line[0] in "!/[":
+            continue
+        # AdGuard / ABP basic rules: ||example.com^  and allow rules @@||example.com^
+        m = ADG.match(line)
+        if m:
+            if m.group(
+                3
+            ):  # has $modifiers (client/dnstype/etc.) -> can't express, skip
+                skipped += 1
+                continue
+            (allow if m.group(1) else domains).add(norm(m.group(2)))
+            continue
+        if line.startswith(("||", "@@", "|")) or any(c in line for c in "^$*"):
+            skipped += 1
+            continue  # other adblock syntax (regex, wildcards, cosmetic) -> skip
+        parts = line.split()
+        if parts[0] in ("0.0.0.0", "127.0.0.1", "::1", "::"):
+            entries = parts[1:]
+        else:
+            entries = parts if len(parts) == 1 else []
+        for d in entries:
+            d = norm(d)
+            if "." in d and " " not in d:
+                domains.add(d)
+    return domains, allow, skipped
+
+
+def drop_unsafe(domains, protected=()) -> set:
+    """`domains` without those that would block a TLD, a public suffix, a PROTECTED name or
+    one of `protected`. A warning for each."""
+    suffixes = sorted(d for d in domains if is_public_suffix(d))
+    unsafe = sorted(d for d in domains if blocks_protected(d, protected))
+    for d in suffixes:
+        warn(f"dropped {d}: a TLD or public suffix would block every site under it")
+    for d in unsafe:
+        warn(
+            f"dropped {d}: it would block a protected name (update site, DNS, NTP, hosting)"
+        )
+    return domains - set(suffixes) - set(unsafe)
+
+
+def check_count(n: int, old: int = 0, old_name: str = "the previous list") -> None:
+    """Raises BuildError if the firmware refuses `n` names, or if `n` is too far from the
+    `old` count (0 = no previous list)."""
+    if n > MAX_ENTRIES:
+        raise BuildError(
+            f"{n:,} entries: more than the firmware accepts ({MAX_ENTRIES:,})"
+        )
+    if old and not (old / 2 <= n <= old * 2):
+        raise BuildError(
+            f"{n:,} entries vs {old:,} in {old_name}: a change that large looks like a "
+            "broken or tampered source; not replacing the list"
+        )
+
+
 def main():
     global ALLOW_MISSING
     argv = sys.argv[1:]
@@ -258,36 +326,10 @@ def main():
             if not ALLOW_MISSING:
                 sys.exit(1)
             continue
-        for line in data.splitlines():
-            line = (
-                line.split("#", 1)[0].strip()
-                if not line.lstrip().startswith(("||", "@@"))
-                else line.strip()
-            )
-            if not line or line[0] in "!/[":
-                continue
-            # AdGuard / ABP basic rules: ||example.com^  and allow rules @@||example.com^
-            m = ADG.match(line)
-            if m:
-                if m.group(
-                    3
-                ):  # has $modifiers (client/dnstype/etc.) -> can't express, skip
-                    skipped += 1
-                    continue
-                (allow if m.group(1) else domains).add(norm(m.group(2)))
-                continue
-            if line.startswith(("||", "@@", "|")) or any(c in line for c in "^$*"):
-                skipped += 1
-                continue  # other adblock syntax (regex, wildcards, cosmetic) -> skip
-            parts = line.split()
-            if parts[0] in ("0.0.0.0", "127.0.0.1", "::1", "::"):
-                entries = parts[1:]
-            else:
-                entries = parts if len(parts) == 1 else []
-            for d in entries:
-                d = norm(d)
-                if "." in d and " " not in d:
-                    domains.add(d)
+        names, allowed, unusable = parse_source(data)
+        domains |= names
+        allow |= allowed
+        skipped += unusable
     if allow:
         before = len(domains)
         domains -= allow
@@ -300,33 +342,15 @@ def main():
             f"skipped rules    : {skipped:,} (adblock syntax that a DNS hash list cannot express)",
             file=sys.stderr,
         )
-    suffixes = sorted(d for d in domains if is_public_suffix(d))
-    unsafe = sorted(d for d in domains if blocks_protected(d))
-    for d in suffixes:
-        warn(f"dropped {d}: a TLD or public suffix would block every site under it")
-    for d in unsafe:
-        warn(
-            f"dropped {d}: it would block a protected name (update site, DNS, NTP, hosting)"
-        )
-    domains -= set(suffixes) | set(unsafe)
+    domains = drop_unsafe(domains)
 
     hashes = [hash48(d) for d in domains]
     n = len(set(hashes))
-    if n > MAX_ENTRIES:
-        print(
-            f"  !! {n:,} entries: more than the firmware accepts ({MAX_ENTRIES:,})",
-            file=sys.stderr,
-        )
+    try:
+        check_count(n, count_of(previous) if previous else 0, previous)
+    except BuildError as e:
+        print(f"  !! {e}", file=sys.stderr)
         sys.exit(1)
-    if previous:
-        old = count_of(previous)
-        if old and not (old / 2 <= n <= old * 2):
-            print(
-                f"  !! {n:,} entries vs {old:,} in {previous}: a change that large looks like a "
-                "broken or tampered source; not replacing the list",
-                file=sys.stderr,
-            )
-            sys.exit(1)
     blob = encode_v2(domains)
     collisions = len(hashes) - len(set(hashes))
     with open(out, "wb") as f:
