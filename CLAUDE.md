@@ -205,9 +205,9 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   each build (`tools/make_factory.sh` checks and copies it). First build downloads
   ~4 GB of packages.
 - **Dashboard update check:** the browser fetches `update.json` + firmware from `UPDATE_BASE_URL`
-  (GitHub Pages), the only other origin in the page's CSP. Boards jump straight to the latest
-  release, so one that older versions can't install over the air must raise
-  `installer/min-update-from`. Trying it without a release: skill `board-test`.
+  (GitHub Pages). The page's CSP allows only it and the check's names (ARCHITECTURE.md §5.10).
+  Boards jump straight to the latest release, so one that older versions can't install over the
+  air must raise `installer/min-update-from`. Trying it without a release: skill `board-test`.
 - **A web install always clears NVS:** the factory image starts at 0x0 and fills the gap at
   0x9000 (NVS) with 0xFF, so Wi-Fi, password and settings go even without _Erase device_.
   LittleFS (rules, bans, rewrites, list) lies beyond the image and stays unless erased.
