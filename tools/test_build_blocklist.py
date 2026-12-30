@@ -151,69 +151,6 @@ class BuildBlocklistTests(unittest.TestCase):
         self.assertIn('"cloudflare-dns.com"', config)
         self.assertIn('"dns.quad9.net"', config)
 
-    def test_default_list_is_published_where_the_firmware_fetches_it(self):
-        # The firmware's default Blocklist URL is the Pages site's blocklist.bin (release
-        # assets can't be replaced once releases are immutable), on a PROTECTED host.
-        root = pathlib.Path(__file__).resolve().parent.parent
-        manager = (root / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
-        self.assertIn(
-            '"https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin"', manager
-        )
-        self.assertTrue(build_blocklist.blocks_protected("denzilrdz.github.io"))
-        wf = root / ".github/workflows"
-        daily = (wf / "blocklist.yml").read_text(encoding="utf-8")
-        self.assertIn("uses: ./.github/workflows/pages.yml", daily)
-        self.assertIn("rebuild-blocklist: true", daily)
-        # Every Pages deploy replaces the whole site, so each one carries the list.
-        pages = (wf / "pages.yml").read_text(encoding="utf-8")
-        self.assertIn("tools/site_blocklist.sh blocklist.bin --rebuild", pages)
-        self.assertIn("tools/site_blocklist.sh site/blocklist.bin", pages)
-        release = (wf / "release.yml").read_text(encoding="utf-8")
-        self.assertIn("tools/site_blocklist.sh site/blocklist.bin", release)
-        # Before the first deploy the script falls back to the old release asset, the
-        # one the firmware maps to the default (config::kLegacyBlocklistUrl).
-        script = (root / "tools/site_blocklist.sh").read_text(encoding="utf-8")
-        self.assertIn(
-            'pages_url="https://${owner}.github.io/${repo#*/}/blocklist.bin"', script
-        )
-        # ...and only on a 404 from Pages: never carry the frozen list over a Pages outage.
-        self.assertIn('if [ "$code" != 404 ] && [ -z "$rebuild" ]; then', script)
-        self.assertIn("releases/download/blocklist/blocklist.bin", script)
-        backup = (root / "lib/core/config/backup.h").read_text(encoding="utf-8")
-        self.assertIn(
-            '"https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin"',
-            backup,
-        )
-
-    def test_carrying_the_list_over_creates_the_output_folder(self):
-        # A manual pages.yml run carries the list over before tools/build_site.sh has
-        # made site/ (failed with "cp: cannot create regular file", Dec 2026). A stand-in
-        # curl serves a valid published list.
-        root = pathlib.Path(__file__).resolve().parent.parent
-        listing = b"ADBL" + bytes(28 + 4 * 65537 + 4 * 60000)
-        with tempfile.TemporaryDirectory() as directory:
-            tmp = pathlib.Path(directory)
-            (tmp / "list.bin").write_bytes(listing)
-            curl = tmp / "bin/curl"
-            curl.parent.mkdir()
-            curl.write_text(
-                '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && cp "%s" "$2"; shift; done\n'
-                "printf 200\n" % (tmp / "list.bin")
-            )
-            curl.chmod(0o755)
-            out = tmp / "site/blocklist.bin"
-            env = {
-                "PATH": "%s:/usr/bin:/bin" % curl.parent,
-                "GITHUB_OUTPUT": "/dev/null",
-            }
-            subprocess.run(
-                [str(root / "tools/site_blocklist.sh"), str(out)],
-                check=True,
-                capture_output=True,
-                env=env,
-            )
-            self.assertEqual(out.read_bytes(), listing)
-
     def test_pages_deploys_wait_for_the_artifact(self):
         # deploy-pages looks the artifact up once; the run's artifact list can lag. It also
         # refuses two of the same name, which a re-run would leave without the attempt.

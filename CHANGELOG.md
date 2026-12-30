@@ -21,6 +21,9 @@ All notable changes to this project are documented here. The format follows
   (`GET /api/log`, login needed). It is kept in memory only and a restart clears it. It is on by
   default, also after an update; the setting `qlog` leaves out the devices (`anon`) or turns it
   off (`off`), and `POST /api/log/clear` erases it.
+- Two stricter blocklists, built daily next to the default one: Balanced (about 261,000 names)
+  and Strong (about 398,000, with malware and phishing sites; it may break a site now and then).
+  Set their address as the list URL, see the README. The default list stays as it is.
 
 ### Changed
 

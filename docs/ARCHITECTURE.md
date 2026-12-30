@@ -172,7 +172,7 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
 test/                         Unity tests, one folder per area (test_dns, ...)
   fakes/                      FakeClock, FakeRandom, FakeTransport, FakeHttpClient,
                               MemFileSystem, MemKvStore, packet/list builders
-tools/                        build_blocklist.py (+ tests), make_factory.sh,
+tools/                        build_blocklist.py, site_lists.py (+ tests), make_factory.sh,
                               setup-dev.sh, format.sh, lint.sh, coverage.sh
 installer/                    browser installer page (deployed by release CI)
 ```
@@ -901,6 +901,12 @@ stateDiagram-v2
   not, the CRC in the
   downloaded header is compared with the live list's, so an identical list is still
   not swapped.
+- **Published lists** (`tools/site_lists.py`): the daily CI run builds three, `blocklist.bin`
+  (the default), `blocklist-balanced.bin` and `blocklist-strong.bin`, plus `lists.json` (schema,
+  and per list id, file, count, size, build time). To the firmware each is just a list URL. A
+  Pages deploy gives every file a new ETag, so as soon as one list changed, all boards download
+  theirs again; the CRC check above then skips the swap. Two copies of Strong (1.77 MiB each)
+  should fit in PSRAM together (budget: §11), so its update needs no file-backed bridge.
 - **Flash space:** the temp file and the live file coexist. With about 7.9 MB of
   LittleFS, each may be up to about 3.9 MB (≈ 900k names). The updater checks free
   space before downloading. A failed install can leave the live file and `.old` behind,

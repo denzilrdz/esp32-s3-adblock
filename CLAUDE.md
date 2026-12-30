@@ -40,6 +40,7 @@ tools/fuzz.sh [target|all] [seconds]     # libFuzzer targets in fuzz/ (Linux cla
 .venv/bin/zizmor --persona=auditor .github/ && .venv/bin/actionlint   # workflow lint
 tools/make_factory.sh                    # merged image flashable at 0x0 (after a build)
 python3 tools/build_blocklist.py out.bin # build a format-v2 blocklist (stdlib only)
+python3 tools/site_lists.py out/ --rebuild   # the three published lists + lists.json (downloads the sources)
 python3 tools/make_update_json.py fw.bin vX.Y.Z update.json   # dashboard update manifest
 python3 tools/build_demo.py out/demo 0.5.0   # Pages dashboard demo (page.h + installer/demo/api.js)
 gh workflow run pages.yml                # redeploy the Pages site (installer/ on main + latest release)

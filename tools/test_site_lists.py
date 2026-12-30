@@ -1,0 +1,426 @@
+"""The three lists of the Pages site (site_lists.py), against a pretend web."""
+
+import contextlib
+import io
+import json
+import pathlib
+import struct
+import tempfile
+import unittest
+from unittest import mock
+
+import build_blocklist
+import site_lists
+from build_blocklist import encode_v2
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PAGES = "https://denzilrdz.github.io/esp32-s3-adblock/"
+LEGACY = "https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin"
+STEVENBLACK, LIGHT = build_blocklist.DEFAULT_SOURCES
+HAGEZI = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/"
+PRO = HAGEZI + "pro-onlydomains.txt"
+STRONGER = HAGEZI + "pro.plus-onlydomains.txt"
+THREATS = HAGEZI + "tif.mini-onlydomains.txt"
+FILES = ["blocklist.bin", "blocklist-balanced.bin", "blocklist-strong.bin"]
+
+
+def names(prefix, n):
+    return {"%s%d.example" % (prefix, i) for i in range(n)}
+
+
+def text(domains):
+    return "\n".join(sorted(domains)).encode()
+
+
+def hosts(domains):
+    return "\n".join("0.0.0.0 " + d for d in sorted(domains)).encode()
+
+
+class FakeWeb:
+    """URL -> body, or an HTTP status. Everything else is a 404. Counts the requests."""
+
+    def __init__(self):
+        self.pages = {
+            STEVENBLACK: hosts(names("sb", 40)),
+            LIGHT: text(names("light", 60)),
+            PRO: text(names("pro", 80)),
+            STRONGER: text(names("plus", 40)),
+            THREATS: text(names("threat", 50)),
+        }
+        self.asked = []
+
+    def __call__(self, url):
+        plain = url.split("?")[0]
+        self.asked.append(plain)
+        page = self.pages.get(plain, 404)
+        return (page, b"") if isinstance(page, int) else (200, page)
+
+    def publish(self, site):
+        """What a Pages deploy does: the whole site is replaced."""
+        for url in [u for u in self.pages if u.startswith(PAGES)]:
+            del self.pages[url]
+        for f in site.iterdir():
+            self.pages[PAGES + f.name] = f.read_bytes()
+
+
+class SiteListsTest(unittest.TestCase):
+    def setUp(self):
+        self.web = FakeWeb()
+        self.now = 1_800_000_000
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = pathlib.Path(folder.name)
+        # The real limit is 50,000 names, slow to make up here.
+        patch = mock.patch.object(site_lists, "MIN_ENTRIES", 50)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_tool(self, rebuild=True, fails=False):
+        """(folder, changed, what it printed) of one run."""
+        site = pathlib.Path(tempfile.mkdtemp(dir=self.tmp)) / "site"
+        output = self.tmp / "github_output"
+        output.write_text("")
+        env = {
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_REPOSITORY": "",
+            "GITHUB_ACTIONS": "1",
+        }
+        said = io.StringIO()
+        args = [str(site)] + (["--rebuild"] if rebuild else [])
+        with (
+            mock.patch.dict("os.environ", env),
+            contextlib.redirect_stderr(said),
+            contextlib.redirect_stdout(said),
+        ):
+            code = site_lists.main(args, web=self.web, now=self.now)
+        self.assertEqual(code != 0, fails, said.getvalue())
+        self.assertEqual(site.exists(), not fails)  # a failed run leaves nothing
+        changed = output.read_text().strip()
+        return site, changed.removeprefix("changed="), said.getvalue()
+
+    def publish(self):
+        site, changed, _ = self.run_tool()
+        self.assertEqual(changed, "true")
+        self.web.publish(site)
+        self.web.asked.clear()
+        return {f: self.web.pages[PAGES + f] for f in FILES}
+
+    def index(self, site):
+        return json.loads((site / "lists.json").read_text())
+
+    # ---- what is built ----
+
+    def test_three_lists_and_their_index(self):
+        site, _, _ = self.run_tool()
+        self.assertEqual(
+            sorted(f.name for f in site.iterdir()), sorted(FILES + ["lists.json"])
+        )
+        index = self.index(site)
+        self.assertEqual(index["schema"], 1)
+        self.assertEqual(
+            [x["id"] for x in index["lists"]], ["light", "balanced", "strong"]
+        )
+        self.assertEqual([x["file"] for x in index["lists"]], FILES)
+        for entry in index["lists"]:
+            data = (site / entry["file"]).read_bytes()
+            self.assertEqual(set(entry), {"id", "file", "count", "size", "built"})
+            self.assertEqual(entry["size"], len(data))
+            self.assertEqual(entry["count"], struct.unpack_from("<I", data, 8)[0])
+            self.assertEqual(entry["built"], self.now)
+        self.assertEqual([x["count"] for x in index["lists"]], [100, 180, 270])
+
+    def test_the_default_list_is_the_one_of_today(self):
+        # Same sources, same names, nothing left out: every board out there uses it.
+        site, _, _ = self.run_tool()
+        want = encode_v2(names("sb", 40) | names("light", 60), self.now)
+        self.assertEqual((site / "blocklist.bin").read_bytes(), want)
+
+    def test_every_list_has_all_names_of_the_one_before(self):
+        sources = [set(x.sources) for x in site_lists.LISTS]
+        self.assertLess(sources[0], sources[1])
+        self.assertLess(sources[1], sources[2])
+
+    def test_covered_names_are_left_out_of_the_new_lists(self):
+        # The firmware blocks everything under a listed name anyway.
+        more = {"ads.example", "a.ads.example", "x.y.ads.example", "bads.example"}
+        self.web.pages[LIGHT] = text(names("light", 60) | more)
+        site, _, _ = self.run_tool()
+        self.assertEqual(
+            [x["count"] for x in self.index(site)["lists"]], [104, 182, 272]
+        )
+        want = encode_v2(
+            names("sb", 40)
+            | names("light", 60)
+            | names("pro", 80)
+            | {"ads.example", "bads.example"},
+            self.now,
+        )
+        self.assertEqual((site / "blocklist-balanced.bin").read_bytes(), want)
+
+    def test_each_source_is_downloaded_once(self):
+        self.publish()
+        self.run_tool()
+        for url in (STEVENBLACK, LIGHT, PRO, STRONGER, THREATS):
+            self.assertEqual(self.web.asked.count(url), 1, url)
+        # A source that fails isn't asked again for the next list either.
+        self.web.pages[PRO] = 503
+        self.web.asked.clear()
+        self.run_tool()
+        self.assertEqual(self.web.asked.count(PRO), 1)
+
+    def test_every_list_is_checked_for_protected_names(self):
+        bad = {"github.io", "co.uk", "whatsapp.net", "paypal.com"}
+        fine = {"ads.co.uk", "dit.whatsapp.net"}
+        self.web.pages[PRO] = text(names("pro", 80) | bad | fine)
+        site, _, said = self.run_tool()
+        for name in bad:
+            self.assertIn("::warning::dropped %s:" % name, said)
+        self.assertEqual(
+            [x["count"] for x in self.index(site)["lists"]], [100, 182, 272]
+        )
+
+    def test_names_that_must_work_in_the_first_lists(self):
+        for name in (
+            "web.whatsapp.com",
+            "signal.org",
+            "www.amazon.com",
+            "www.paypal.com",
+        ):
+            for parent in (name, name.split(".", 1)[1]):
+                if "." in parent:
+                    self.assertTrue(
+                        build_blocklist.blocks_protected(
+                            parent, site_lists.KEEP_WORKING
+                        ),
+                        parent,
+                    )
+
+    # ---- nothing changed, or only one ----
+
+    def test_unchanged_lists_keep_their_bytes_and_nothing_is_deployed(self):
+        old = self.publish()
+        index = self.web.pages[PAGES + "lists.json"]
+        self.now += 86400
+        site, changed, _ = self.run_tool()
+        self.assertEqual(changed, "false")
+        for f in FILES:
+            self.assertEqual((site / f).read_bytes(), old[f], f)  # the build time too
+        self.assertEqual((site / "lists.json").read_bytes(), index)
+
+    def test_one_changed_list_leaves_the_others_as_they_are(self):
+        old = self.publish()
+        self.now += 86400
+        self.web.pages[THREATS] = text(names("threat", 51))
+        site, changed, _ = self.run_tool()
+        self.assertEqual(changed, "true")
+        self.assertEqual((site / FILES[0]).read_bytes(), old[FILES[0]])
+        self.assertEqual((site / FILES[1]).read_bytes(), old[FILES[1]])
+        self.assertEqual(
+            [x["built"] for x in self.index(site)["lists"]],
+            [self.now - 86400, self.now - 86400, self.now],
+        )
+
+    def test_the_index_is_published_again_if_it_is_missing(self):
+        self.publish()
+        del self.web.pages[PAGES + "lists.json"]
+        self.assertEqual(self.run_tool()[1], "true")
+        # An outage is no reason to deploy.
+        self.web.pages[PAGES + "lists.json"] = 503
+        self.assertEqual(self.run_tool()[1], "false")
+
+    # ---- failures ----
+
+    def test_a_failing_list_keeps_its_last_version_and_the_others_go_on(self):
+        for broken in (404, text(names("threat", 4000)), b"<html>oops</html>"):
+            with self.subTest(broken=str(broken)[:20]):
+                self.setUp()
+                old = self.publish()
+                self.now += 86400
+                self.web.pages[THREATS] = broken
+                self.web.pages[LIGHT] = text(names("light", 61))
+                if broken == b"<html>oops</html>":  # the list would be far smaller
+                    self.web.pages[STRONGER] = broken
+                    self.web.pages[PAGES + FILES[2]] = old[FILES[2]] = encode_v2(
+                        names("many", 900), self.now - 86400
+                    )
+                site, changed, said = self.run_tool()
+                self.assertEqual(changed, "true")
+                self.assertEqual((site / FILES[2]).read_bytes(), old[FILES[2]])
+                self.assertEqual(
+                    [x["built"] for x in self.index(site)["lists"]],
+                    [self.now, self.now, self.now - 86400],
+                )
+                self.assertIn("::warning::strong", said)
+
+    def test_a_list_that_was_never_published_is_left_out(self):
+        self.web.pages[PRO] = 404
+        site, changed, said = self.run_tool()
+        self.assertEqual(changed, "true")
+        self.assertEqual([x["id"] for x in self.index(site)["lists"]], ["light"])
+        self.assertFalse((site / FILES[1]).exists())
+        self.assertIn("::warning::balanced", said)
+
+    def test_the_default_list_fails_as_before(self):
+        # Nothing is deployed: the site stays as it is, all three lists included.
+        self.publish()
+        for source in (STEVENBLACK, LIGHT):
+            keep = self.web.pages[source]
+            self.web.pages[source] = 503
+            self.run_tool(fails=True)
+            self.web.pages[source] = keep
+        self.web.pages[LIGHT] = text(names("light", 1000))
+        self.assertIn("not replacing the list", self.run_tool(fails=True)[2])
+
+    def test_too_many_or_too_few_names(self):
+        with mock.patch.object(build_blocklist, "MAX_ENTRIES", 200):
+            site, _, said = self.run_tool()
+        self.assertEqual(
+            [x["id"] for x in self.index(site)["lists"]], ["light", "balanced"]
+        )
+        self.assertIn("more than the firmware accepts", said)
+        with mock.patch.object(site_lists, "MIN_ENTRIES", 120):
+            self.run_tool(fails=True)
+
+    def test_a_pages_outage_deploys_nothing_rather_than_lose_a_list(self):
+        # A deploy replaces the whole site, so a list that may be there can't be left out.
+        self.publish()
+        for f in FILES[1:]:
+            keep = self.web.pages[PAGES + f]
+            for status in (0, 500, 503):
+                self.web.pages[PAGES + f] = status
+                self.run_tool(fails=True)
+                self.run_tool(rebuild=False, fails=True)
+            self.web.pages[PAGES + f] = keep
+
+    def test_the_default_list_is_rebuilt_during_a_pages_error(self):
+        # As before: the frozen release list then only serves for the size check.
+        self.publish()
+        self.web.pages[PAGES + FILES[0]] = 503
+        self.web.pages[LEGACY] = encode_v2(names("old", 90), 1)
+        self.assertEqual(self.run_tool()[1], "true")
+        self.web.pages[LEGACY] = encode_v2(names("old", 900), 1)
+        self.run_tool(fails=True)
+
+    def test_a_damaged_published_list_is_replaced(self):
+        old = self.publish()
+        damaged = bytearray(old[FILES[1]])
+        damaged[-1] ^= 1
+        self.web.pages[PAGES + FILES[1]] = bytes(damaged)
+        site, changed, _ = self.run_tool()
+        self.assertEqual(changed, "true")
+        self.assertEqual((site / FILES[1]).read_bytes(), old[FILES[1]])
+        # Boards would refuse it, so it isn't carried over either.
+        site, _, _ = self.run_tool(rebuild=False)
+        self.assertFalse((site / FILES[1]).exists())
+        self.assertEqual(
+            [x["id"] for x in self.index(site)["lists"]], ["light", "strong"]
+        )
+
+    # ---- deploys that don't build lists (release.yml, a manual pages.yml run) ----
+
+    def test_other_deploys_carry_all_lists_over(self):
+        old = self.publish()
+        index = self.web.pages[PAGES + "lists.json"]
+        self.now += 5
+        site, _, _ = self.run_tool(rebuild=False)
+        for f in FILES:
+            self.assertEqual((site / f).read_bytes(), old[f])
+        self.assertEqual((site / "lists.json").read_bytes(), index)
+        self.assertNotIn(LIGHT, self.web.asked)
+
+    def test_carrying_over_before_the_first_daily_build(self):
+        # Today's site: only blocklist.bin. The two others come with the next daily run.
+        self.web.pages[PAGES + FILES[0]] = encode_v2(names("old", 90), 7)
+        site, _, _ = self.run_tool(rebuild=False)
+        self.assertEqual([x["id"] for x in self.index(site)["lists"]], ["light"])
+        self.assertEqual(self.index(site)["lists"][0]["built"], 7)
+
+    def test_the_frozen_list_stands_in_only_for_a_404(self):
+        self.web.pages[LEGACY] = encode_v2(names("old", 90), 7)
+        site, _, _ = self.run_tool(rebuild=False)
+        self.assertEqual((site / FILES[0]).read_bytes(), self.web.pages[LEGACY])
+        self.web.pages[PAGES + FILES[0]] = 503
+        self.run_tool(rebuild=False, fails=True)
+        del self.web.pages[PAGES + FILES[0]], self.web.pages[LEGACY]
+        self.run_tool(rebuild=False, fails=True)
+
+    # ---- where it is used ----
+
+    def test_urls_and_workflows(self):
+        self.assertEqual(
+            site_lists.pages_url("Owner/repo"), "https://owner.github.io/repo/"
+        )
+        manager = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
+        self.assertIn('"%sblocklist.bin"' % PAGES, manager)
+        backup = (ROOT / "lib/core/config/backup.h").read_text(encoding="utf-8")
+        self.assertIn('"%s"' % LEGACY, backup)
+        # The page may fetch lists.json only from the update site (its CSP).
+        dashboard = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        self.assertIn('UPDATE_BASE_URL "%s"' % PAGES, dashboard)
+        wf = ROOT / ".github/workflows"
+        pages = (wf / "pages.yml").read_text(encoding="utf-8")
+        release = (wf / "release.yml").read_text(encoding="utf-8")
+        daily = (wf / "blocklist.yml").read_text(encoding="utf-8")
+        self.assertIn("uses: ./.github/workflows/pages.yml", daily)
+        self.assertIn("rebuild-blocklist: true", daily)
+        self.assertIn("run: python3 tools/site_lists.py lists --rebuild\n", pages)
+        # Every Pages deploy replaces the whole site, so each one carries the lists.
+        self.assertIn("run: python3 tools/site_lists.py site\n", pages)
+        self.assertIn("run: python3 tools/site_lists.py site\n", release)
+        # The licences travel with the lists.
+        self.assertIn(
+            'cp "$root/installer/lists-license.txt"',
+            (ROOT / "tools/build_site.sh").read_text(encoding="utf-8"),
+        )
+        notice = (ROOT / "installer/lists-license.txt").read_text(encoding="utf-8")
+        for source in {s for x in site_lists.LISTS for s in x.sources}:
+            self.assertIn(source, notice)
+        for needed in (
+            "GPL-3.0",
+            "MIT",
+            "Steven Black",
+            "Permission is hereby granted",
+        ):
+            self.assertIn(needed, notice)
+
+
+class DownloadTest(unittest.TestCase):
+    """The real download function, against a pretend urlopen."""
+
+    class Answer(io.BytesIO):
+        status = 200
+
+    def fetch(self, *answers):
+        calls = []
+
+        def urlopen(request, timeout):
+            calls.append(timeout)
+            answer = answers[len(calls) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return self.Answer(answer)
+
+        with mock.patch("urllib.request.urlopen", urlopen), mock.patch("time.sleep"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                return site_lists.download("https://x.example/a"), len(calls)
+
+    @staticmethod
+    def http(code):
+        from urllib.error import HTTPError
+
+        return HTTPError("https://x.example/a", code, "no", {}, None)
+
+    def test_retries(self):
+        self.assertEqual(self.fetch(b"ok"), ((200, b"ok"), 1))
+        self.assertEqual(
+            self.fetch(self.http(503), TimeoutError(), b"ok"), ((200, b"ok"), 3)
+        )
+        self.assertEqual(self.fetch(*[self.http(503)] * 3), ((503, b""), 3))
+        self.assertEqual(self.fetch(*[OSError("reset")] * 3), ((0, b""), 3))
+        self.assertEqual(
+            self.fetch(self.http(404)), ((404, b""), 1)
+        )  # an answer, not an error
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,13 +1,13 @@
 name: blocklist
 
-# Rebuilds the default blocklist daily and publishes it on GitHub Pages, at the
-# firmware's default Blocklist URL:
-#   https://<owner>.github.io/<repo>/blocklist.bin  (format v2)
-# Devices fetch it daily at 02:00 local time + 0-10 min jitter (ETag: unchanged lists
-# are not re-downloaded, and an unchanged list is not redeployed). It used to be the
+# Rebuilds the blocklists daily and publishes them on GitHub Pages (tools/site_lists.py):
+#   https://<owner>.github.io/<repo>/blocklist.bin  (format v2), the firmware's default
+#   Blocklist URL, two stricter ones next to it, and lists.json, which lists them
+# Devices fetch it daily at 02:00 local time + 0-10 min jitter (ETag: while no list
+# changed nothing is deployed, and boards download nothing). It used to be the
 # 'blocklist' release's asset, which can't be replaced since the repo's releases are
 # immutable. The build and deploy are pages.yml's, so every Pages deploy (release.yml
-# too) carries the list along.
+# too) carries the lists along.
 on:
   schedule:
     - cron: "30 18 * * *" # 18:30 UTC = 00:00 IST, 2 h before boards update at 02:00 IST
@@ -26,7 +26,7 @@ jobs:
       contents: read # checkout, download the latest release's assets
       actions: read # wait until the run lists the Pages artifact
       attestations: read # verify their build-provenance attestations
-      pages: write # deploy the site with the new list
+      pages: write # deploy the site with the new lists
       id-token: write # authenticate the Pages deployment
     # actionlint does not know the "$/" self-repository syntax yet
     uses: ./.github/workflows/pages.yml # zizmor: ignore[self-repository]

@@ -1,6 +1,6 @@
 ---
 name: blocklist
-description: Blocklist format, building and updating. Use when changing the hash/index format, tools/build_blocklist.py, the 02:00 local-time auto-update (scheduler, ETag, validation, atomic swap), custom block/allow rules, or when a list fails to load or update.
+description: Blocklist format, building and updating. Use when changing the hash/index format, tools/build_blocklist.py, the three published lists (tools/site_lists.py, lists.json), the 02:00 local-time auto-update (scheduler, ETag, validation, atomic swap), custom block/allow rules, or when a list fails to load or update.
 ---
 
 # Blocklist
@@ -41,6 +41,7 @@ Design: [ARCHITECTURE.md §6](../../../docs/ARCHITECTURE.md).
 python3 tools/build_blocklist.py out.bin                             # default sources
 python3 tools/build_blocklist.py out.bin hosts.txt https://...      # custom sources
 python3 tools/build_blocklist.py --previous old.bin out.bin          # refuse a size jump
+python3 tools/site_lists.py out/ --rebuild                          # the three published lists + lists.json
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 
@@ -60,21 +61,37 @@ python3 -m unittest discover -s tools -p 'test_*.py'
   - `--previous` (the daily workflow passes the published list) fails on fewer than
     half or more than double its entries: a truncated or tampered source keeps the
     old list.
-- CI rebuilds the default list daily (18:30 UTC = 00:00 IST, 2 h before the boards'
+- **Three published lists** (`LISTS` in `tools/site_lists.py`): `light` = `blocklist.bin`
+  (content as ever: every board uses it), `balanced` = + Hagezi Pro, `strong` = + Pro++ and the
+  small threat feed (TIF mini). Rules:
+  - file names and ids never change (boards store the URL, the dashboard knows the ids);
+  - each list has all sources of the one before. Hagezi's tiers aren't supersets: they drop
+    names found through a CNAME, which this firmware doesn't check;
+  - only the two new ones leave out names a listed parent covers;
+  - all checks above apply per list, plus `KEEP_WORKING` (messaging, shops, payment) and at
+    least 50,000 names. Each source is downloaded once per run;
+  - a failing extra list keeps its published version with a `::warning::` (left out of
+    `lists.json` if there is none); a failing default, or a Pages outage that hides whether an
+    extra exists, fails the run and nothing is deployed;
+  - a new source needs its licence in `installer/lists-license.txt` (a test checks the URLs).
+- **Data volume** (Pages: soft limit 100 GB a month; sizes of Dec 2026, one full download per
+  board per day): 1,000 boards need 30 GB (Light), 39 GB (Balanced) or 56 GB (Strong) a month.
+- CI rebuilds the lists daily (18:30 UTC = 00:00 IST, 2 h before the boards'
   02:00 update; scheduled runs can start late) and publishes it on GitHub Pages at
   `https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin` (the firmware's
   `DEFAULT_BLOCKLIST_URL`): `blocklist.yml` calls `pages.yml` with
   `rebuild-blocklist: true`, whose unprivileged `blocklist` job runs
-  `tools/site_blocklist.sh --rebuild`. A list whose payload matches the published one
-  isn't redeployed (the compare skips the build-time header bytes 16–23), so its ETag
-  stays and boards skip the download.
+  `tools/site_lists.py lists --rebuild`. A list whose payload matches the published one
+  keeps its bytes (the compare skips the build-time header bytes 16–23). If that is true
+  of all three, nothing is deployed, so the ETags stay and boards skip the download.
 - **Every Pages deploy replaces the whole site**, so release.yml and a manual
-  pages.yml run carry the published list over (`tools/site_blocklist.sh` without
+  pages.yml run carry the published lists over (`tools/site_lists.py` without
   `--rebuild`), read inside the job that holds `pages-deploy` (a list read before
   waiting could be older than one deployed meanwhile). A new workflow that deploys
   Pages must do the same, or boards get 404. The frozen release asset stands in only
   while Pages answers 404, and a rebuild is "unchanged" only against the Pages copy.
-  Pages' ETag is mtime-size, so a redeploy makes boards fetch the same list once.
+  Pages' ETag is mtime-size and the mtime is that of the deploy, so any deploy makes boards
+  fetch the same list once more.
 - Not a release asset any more: the repo's releases are **immutable**, so
   `gh release upload --clobber` fails ("Cannot delete asset from an immutable
   release"). The old `blocklist` release stays frozen at the 2026-12-07 list; the

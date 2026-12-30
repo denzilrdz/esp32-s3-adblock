@@ -1,18 +1,18 @@
 name: pages
 
 # Redeploy of the GitHub Pages site (browser installer, dashboard update files and the
-# default blocklist): installer/ as on main, with the binaries of the latest release
+# blocklists): installer/ as on main, with the binaries of the latest release
 # (checksums and build provenance verified first) and that release's
 # installer/min-update-from. Manually for page-only changes that don't need a release
 # (Actions -> pages -> Run workflow, or `gh workflow run pages.yml`; keeps the published
-# blocklist), and daily from blocklist.yml with a freshly built list. Tags still deploy
+# blocklists), and daily from blocklist.yml with freshly built ones. Tags still deploy
 # through release.yml.
 on:
   workflow_dispatch:
   workflow_call:
     inputs:
       rebuild-blocklist:
-        description: Build a fresh default blocklist instead of keeping the published one
+        description: Build fresh blocklists instead of keeping the published ones
         type: boolean
         default: false
 
@@ -39,22 +39,22 @@ jobs:
           persist-credentials: false
       # The builder only needs the Python standard library (runner's python3). Entries
       # that would block the update site, DNS or NTP are dropped with a warning on the
-      # run's summary page.
-      - name: Build the default blocklist (tools/site_blocklist.sh)
+      # run's summary page, where a list that could not be updated shows up too.
+      - name: Build the blocklists (tools/site_lists.py)
         id: bl
-        run: tools/site_blocklist.sh blocklist.bin --rebuild
+        run: python3 tools/site_lists.py lists --rebuild
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: blocklist
-          path: blocklist.bin
+          path: lists/
           if-no-files-found: error
           retention-days: 1
 
   installer:
     name: installer
-    # A rebuilt list equal to the published one: nothing to deploy (boards keep its ETag).
-    # No rebuild (manual run): the blocklist job is skipped and this job carries the
-    # published list over itself.
+    # Every rebuilt list equal to its published version: nothing to deploy (boards keep the
+    # ETags). No rebuild (manual run): the blocklist job is skipped and this job carries the
+    # published lists over itself.
     needs: blocklist
     if: >-
       !cancelled() && (needs.blocklist.result == 'skipped' ||
@@ -104,9 +104,9 @@ jobs:
           path: site
       # Read only now that this job holds pages-deploy: a list fetched before waiting for
       # it could be older than one a deploy meanwhile published.
-      - name: Keep the default blocklist (tools/site_blocklist.sh, shared with release.yml)
+      - name: Keep the blocklists (tools/site_lists.py, shared with release.yml)
         if: ${{ !inputs.rebuild-blocklist }}
-        run: tools/site_blocklist.sh site/blocklist.bin
+        run: python3 tools/site_lists.py site
       - name: Assemble installer site (tools/build_site.sh, shared with release.yml)
         env:
           TAG: ${{ steps.rel.outputs.tag }}

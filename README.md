@@ -343,10 +343,11 @@ answered locally in milliseconds.
 synced over NTP, the device fetches the list over verified HTTPS. A list is only installed
 after its header, size, checksum and ordering check out; otherwise the current list
 stays and it retries hourly. The default list (StevenBlack + Hagezi Light, about
-100k domains, social and messaging apps keep working) is rebuilt daily by this
+180k domains, social and messaging apps keep working) is rebuilt daily by this
 repository's CI and published on the project's GitHub Pages site at
-`https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin`. If the sources didn't
-change, the site isn't redeployed and boards skip the download. (It used to be a
+`https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin`, with
+[two stricter ones](#stricter-blocklists) next to it. If no source
+changed, the site isn't redeployed and boards skip the download. (It used to be a
 release asset, `…/releases/download/blocklist/blocklist.bin`, which stopped updating on
 2026-12-07; boards on that default move to the new one when they update their firmware.)
 
@@ -648,6 +649,22 @@ The response never includes client addresses, names, settings, URLs or crash
 details, but anyone on your network can read it (firmware version and build
 included). Example: `curl http://s3adblock.local/api/health`.
 
+### Stricter blocklists
+
+Three lists are rebuilt every day. To use another one, set its address as the list URL under
+_Blocklist & rules_:
+
+| List     | Address: `https://denzilrdz.github.io/esp32-s3-adblock/…` | Names (Dec 2026) | Made from                                      | What may stop working                                                                              |
+| -------- | --------------------------------------------------------- | ---------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Light    | `blocklist.bin` (default)                                 | 181,000          | StevenBlack + Hagezi Light                     | Rarely anything. Some ad and "deal" links don't open                                               |
+| Balanced | `blocklist-balanced.bin`                                  | 261,000          | Light + Hagezi Pro                             | Now and then a site or a link. Also stops more tracking, crash reports of apps and fake shops      |
+| Strong   | `blocklist-strong.bin`                                    | 398,000          | Balanced + Hagezi Pro++ + Hagezi's threat list | More often a site, a link in a newsletter or part of an app, so you'll need an allow rule at times |
+
+The big messaging, shopping and payment sites themselves are kept off all three lists.
+If something breaks, allow that name, or go back one step. Hagezi's strictest list (Ultimate)
+isn't used, because it limits parts of WhatsApp, Messenger and Facebook. For scripts:
+`lists.json` at the same address has the count, size and build time of each list.
+
 ### Your own blocklist
 
 ```bash
@@ -655,8 +672,8 @@ python3 tools/build_blocklist.py my.bin                       # default sources
 python3 tools/build_blocklist.py my.bin hosts.txt https://...  # hosts files, domain lists, AdGuard ||rules^
 ```
 
-Upload `my.bin` under _Blocklist & rules → Upload list_, or host it on HTTPS and set it as the list URL. For a
-bigger list, Hagezi's `pro-onlydomains.txt` (~370k) fits easily on the S3.
+Upload `my.bin` under _Blocklist & rules → Upload list_, or host it on HTTPS and set it as the list URL. Up
+to 900,000 names fit.
 
 An uploaded list stays, also across restarts: daily updates are off, and the Blocklist card
 says so. _Update now_, or saving a different list URL (also by importing settings), goes
@@ -844,8 +861,9 @@ checks.
   the original hash-in-flash blocker this project is built on (MIT).
 - [s60sc/ESP32_AdBlocker](https://github.com/s60sc/ESP32_AdBlocker): the original
   "answer 0.0.0.0 on an ESP32" idea (ideas only; no code used).
-- Blocklists: [StevenBlack/hosts](https://github.com/StevenBlack/hosts) and
-  [Hagezi DNS blocklists](https://github.com/hagezi/dns-blocklists).
+- Blocklists: [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) and
+  [Hagezi DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0). The published
+  lists are made from them and carry [their licences](installer/lists-license.txt).
 - [ESP Web Tools](https://github.com/esphome/esp-web-tools) for the browser installer.
 
 ## License
