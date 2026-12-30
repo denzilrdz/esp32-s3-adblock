@@ -11,6 +11,7 @@
 #include <ctime>
 
 #include "diag/health.h"
+#include "page_gz.h"  // generated from web/page.h (tools/embed_page.py)
 #include "platform/arp_probe.h"
 #include "platform/restart_info.h"
 #include "platform/watchdog.h"
@@ -18,7 +19,6 @@
 #include "util/compact_json.h"
 #include "util/send_deadline.h"
 #include "web/bounded_route.h"
-#include "web/page.h"
 #include "web/portal.h"
 
 namespace web {
@@ -142,7 +142,7 @@ bool parseBasicAuth(const String& header, String& user, String& pass) {
 
 }  // namespace
 
-// The page (46 KB, several TCP send buffers) and settings exports go out in pieces under
+// The page (gzipped, still several TCP send buffers) and settings exports go out in pieces under
 // one deadline: a client reading a trickle at a time would otherwise hold the single web
 // task for hours (each byte sent resets NetworkClient's retry count). Normal clients
 // take well under a second; a cut-off page just reloads.
@@ -260,7 +260,10 @@ void Dashboard::begin() {
     static const String csp = pageCsp();
     ctx_.server->sendHeader("Content-Security-Policy", csp);
     ctx_.server->sendHeader("X-Frame-Options", "DENY");
-    sendBody(kPage, sizeof(kPage) - 1, "text/html", true);
+    // Always gzip, whatever Accept-Encoding says: every browser takes it, and the
+    // plain page isn't in the firmware (curl needs --compressed).
+    ctx_.server->sendHeader("Content-Encoding", "gzip");
+    sendBody(reinterpret_cast<const char*>(kPageGz), sizeof(kPageGz), "text/html", true);
   });
   route("/api/stats", HTTP_GET, [this]() { handleStats(); });
   route("/api/stats/settings", HTTP_GET, [this]() { handleStatsSettings(); });

@@ -59,7 +59,7 @@ lib/core/      portable C++17 logic, NO Arduino/IDF headers (tested natively)
 src/           ESP32-only: main.cpp (composition root), platform/ (HAL impls: TLS,
                transports, LittleFS, NVS, HTTP), tasks/ (DNS service tasks),
                app/ (blocklist manager, client table, DNS rewrites, DNS policy),
-               web/ (dashboard REST API, page.h, Wi-Fi setup portal; skill web-ui)
+               web/ (dashboard REST API, page.h (served gzipped), Wi-Fi setup portal; skill web-ui)
 test/          Unity tests: test/test_<area>/test_main.cpp, fakes in test/fakes/
 fuzz/          libFuzzer targets for lib/core parsers (fuzz.yml; seeds from make_seeds.py)
 tools/         blocklist builder, factory image, setup/format/lint/coverage scripts

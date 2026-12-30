@@ -322,7 +322,7 @@ void rollBack(const char* why) {
 
 // The dashboard answers a local request: the web task runs, routes and the Host/auth
 // checks work, so a later update (or a fix) can still be installed from the browser.
-// /api/stats without a login is a cheap 401 (the 60 KB page would be cut off at once
+// /api/stats without a login is a cheap 401 (the page would be cut off at once
 // and logged as a slow client every 2 s). One short-lived socket; at most ~3 s of the
 // maintenance task's 5 s watchdog.
 bool dashboardAnswers() {

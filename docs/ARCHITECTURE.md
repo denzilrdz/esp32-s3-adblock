@@ -133,7 +133,9 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
                                   and PauseTimer; bans apply even if the table is full
               app_policy.h        the DNS policy used by the tasks
   web/        dashboard.*         REST API + security checks
-              page.h              dashboard page (design rules: skill web-ui)
+              page.h              dashboard page (design rules: skill web-ui); the build
+                                  gzips it (tools/embed_page.py) and GET / always sends
+                                  Content-Encoding: gzip
               portal.*            Wi-Fi setup access point and pages
 
 test/                         Unity tests, one folder per area (test_dns, ...)
@@ -255,7 +257,7 @@ Exceptions, both found on hardware (2026-10-23):
   ~10 s; at priority 3 that starved IDLE0, so one phone's Wi-Fi hiccup mid-request
   reset the board (`tools/http_stall.py` reproduces it). Those waits are bounded by the
   library (`WEBSERVER_MAX_LINE_WAIT` 2 s, `WEBSERVER_MAX_HEADER_WAIT` 4 s in
-  `platformio.ini`), and the 46 KB page is sent in pieces under a 20 s deadline
+  `platformio.ini`), and the page (gzipped) is sent in pieces under a 20 s deadline
   (`util::sendWithDeadline`): each byte sent resets NetworkClient's retry count, so a
   client reading a trickle at a time could otherwise hold the task for hours.
 - **The blocklist download pauses the watchdog** (`platform::WatchdogPause` in

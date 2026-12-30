@@ -5,7 +5,8 @@
 //  - no external resources: the CSP only allows this device and the update site
 // Design rules (tokens, charts, components): skill `web-ui`. The charts are drawn
 // from /api/stats polls kept in this browser, so they need nothing new on the board.
-// Kept in its own header so the Arduino IDE preprocessor doesn't choke on it.
+// The firmware doesn't include this file: tools/embed_page.py gzips the page into a
+// generated header at build time (size limits: tools/test_web_pages.py).
 
 #include <pgmspace.h>
 

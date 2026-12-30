@@ -11,10 +11,15 @@ the CSPs forbid them, the setup portal has no internet, and the dashboard lives 
 
 | Page         | File                    | Constraints                                                                                                                                                                                                                                                                               |
 | ------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Dashboard    | `src/web/page.h`        | CSP `default-src 'self'` + update-site origin, inline script/style allowed. ≤ 64 KB (test). Login screen until `/api/stats` answers (session cookie); polls every 10 s while visible, 60 s while hidden (live stats).                                                                     |
+| Dashboard    | `src/web/page.h`        | CSP `default-src 'self'` + update-site origin, inline script/style allowed. Served gzipped: ≤ 40 KB compressed, ≤ 160 KB raw (tests). Login screen until `/api/stats` answers (session cookie); polls every 10 s while visible, 60 s while hidden (live stats).                           |
 | Setup portal | `src/web/portal.cpp`    | Opened by phones' captive mini-browsers (iOS CNA: little JS): **must work without JS**. Built with `String` (not the DNS hot path).                                                                                                                                                       |
 | Installer    | `installer/index.html`  | CSP `script-src 'self'`: **no inline script**. `__VERSION__` is stamped by release.yml. esp-web-tools vendored and hash-checked. `404.html`.                                                                                                                                              |
 | Demo         | `installer/demo/api.js` | The dashboard on Pages at `/demo/`, built by `tools/build_demo.py` from page.h (script moved to `app.js`, CSP `script-src 'self'`). `api.js` loads first and answers `/api/*` in the browser with simulated traffic: **a new dashboard endpoint or field needs a matching answer there**. |
+
+The build gzips the dashboard into a generated `page_gz.h` (`tools/embed_page.py`;
+`page.h` stays the only source, the plain page isn't in the firmware). `GET /` always
+answers `Content-Encoding: gzip`, even to a client that didn't ask (every browser takes
+it): scripts that read the page need `curl --compressed`.
 
 `tools/test_web_pages.py` enforces size, no `innerHTML`, no external loads, no inline
 script on Pages, and that the dashboard script parses (`node --check`).
@@ -134,7 +139,7 @@ Extract the page and serve it with mocked data (copy a real `/api/stats` from th
 `curl -u admin:<password> http://s3adblock.local/api/stats`):
 
 ```python
-import re; html = re.search(r'R"HTML\((.*)\)HTML"', open("src/web/page.h").read(), re.S).group(1)
+import sys; sys.path.insert(0, "tools"); from web_page import dashboard; html = dashboard()
 # serve html at /, the JSON at /api/stats and /api/config, POST -> 200 "ok"
 ```
 

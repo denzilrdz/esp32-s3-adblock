@@ -7,6 +7,7 @@ has no internet), and that the dashboard script at least parses.
 """
 
 import ast
+import gzip
 import json
 import os
 import pathlib
@@ -17,16 +18,18 @@ import tempfile
 import unittest
 
 from build_demo import inline_scripts
+from web_page import compress, dashboard, write_header
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAGE_BUDGET = 64 * 1024  # bytes of flash for the dashboard page
+PAGE_GZ_BUDGET = 40 * 1024  # bytes of flash: the page is stored and sent gzipped
+PAGE_RAW_BUDGET = 160 * 1024  # what the browser parses; stops unbounded growth
 
 
-def dashboard() -> str:
-    src = (ROOT / "src/web/page.h").read_text(encoding="utf-8")
-    m = re.search(r'R"HTML\((.*)\)HTML"', src, re.S)
-    assert m, "kPage raw string not found"
-    return m.group(1)
+def header_bytes(text: str) -> bytes:
+    """The byte array of the generated page_gz.h."""
+    m = re.search(r"kPageGz\[\] PROGMEM = \{(.*?)\};", text, re.S)
+    assert m, "kPageGz array not found"
+    return bytes(int(v, 16) for v in re.findall(r"0x([0-9a-f]{2})", m.group(1)))
 
 
 def portal_head() -> str:
@@ -48,12 +51,82 @@ def external_loads(html: str) -> list:
     return refs
 
 
+class GzippedPageTest(unittest.TestCase):
+    """The firmware serves the page gzipped from a header generated at build time."""
+
+    def build(self, out: pathlib.Path) -> pathlib.Path:
+        """Runs the PlatformIO pre-script with a stand-in for SCons' env."""
+
+        class Env:
+            paths: list = []
+
+            def subst(self, text):
+                return text.replace("$PROJECT_DIR", str(ROOT)).replace(
+                    "$BUILD_DIR", str(out)
+                )
+
+            def Append(self, CPPPATH):
+                self.paths += CPPPATH
+
+        env = Env()
+        script = (ROOT / "tools/embed_page.py").read_text(encoding="utf-8")
+        exec(
+            compile(script, "embed_page.py", "exec"),
+            {"Import": lambda name: None, "env": env},
+        )
+        header = pathlib.Path(env.paths[0]) / "page_gz.h"
+        self.assertTrue(header.is_file())
+        return header
+
+    def test_generated_bytes_are_the_page_and_reproducible(self):
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            first = self.build(pathlib.Path(a)).read_text(encoding="utf-8")
+            second = self.build(pathlib.Path(b)).read_text(encoding="utf-8")
+        self.assertEqual(first, second)
+        data = header_bytes(first)
+        self.assertEqual(gzip.decompress(data), dashboard().encode())
+        self.assertEqual(data[:4], b"\x1f\x8b\x08\x00")  # no file name (flags 0)
+        self.assertEqual(data[4:8], bytes(4))  # mtime 0
+        self.assertEqual(data[8], 2)  # level 9
+
+    def test_header_is_rewritten_only_when_the_page_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "page_gz.h"
+            write_header(path, "<p>one</p>")
+            os.utime(path, (1, 1))
+            write_header(path, "<p>one</p>")
+            self.assertEqual(path.stat().st_mtime, 1)
+            write_header(path, "<p>two</p>")
+            self.assertNotEqual(path.stat().st_mtime, 1)
+            data = header_bytes(path.read_text(encoding="utf-8"))
+            self.assertEqual(gzip.decompress(data), b"<p>two</p>")
+
+    def test_firmware_serves_only_the_compressed_page(self):
+        for f in (ROOT / "src").rglob("*.cpp"):
+            self.assertNotIn(
+                '#include "web/page.h"', f.read_text(encoding="utf-8"), f.name
+            )
+        cpp = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        root = cpp[cpp.index('route("/", HTTP_GET') : cpp.index('route("/api/stats"')]
+        for needed in (
+            'sendHeader("Content-Security-Policy"',
+            'sendHeader("X-Frame-Options", "DENY")',
+            'sendHeader("Content-Encoding", "gzip")',
+            "sendBody(reinterpret_cast<const char*>(kPageGz), sizeof(kPageGz)",
+        ):
+            self.assertIn(needed, root)
+        ini = (ROOT / "platformio.ini").read_text(encoding="utf-8")
+        self.assertIn("pre:tools/embed_page.py", ini)
+
+
 class DashboardPageTest(unittest.TestCase):
     def setUp(self):
         self.html = dashboard()
 
-    def test_fits_budget(self):
-        self.assertLess(len(self.html.encode()), PAGE_BUDGET)
+    def test_fits_budgets(self):
+        raw = self.html.encode()
+        self.assertLessEqual(len(raw), PAGE_RAW_BUDGET)
+        self.assertLessEqual(len(compress(raw)), PAGE_GZ_BUDGET)
 
     def test_no_innerhtml_or_external_resources(self):
         self.assertNotIn("innerHTML", self.html)

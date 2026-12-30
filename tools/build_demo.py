@@ -19,6 +19,8 @@ import pathlib
 import re
 import sys
 
+from web_page import dashboard
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 CSP = (
@@ -38,14 +40,6 @@ BANNER = (
     '<a href="https://denzilrodrigues.dev/projects/esp32-s3-adblock?ref=gh-esp32-s3-adblock">'
     "About the project</a></div>"
 )
-
-
-def dashboard() -> str:
-    src = (ROOT / "src/web/page.h").read_text(encoding="utf-8")
-    m = re.search(r'R"HTML\((.*)\)HTML"', src, re.S)
-    if not m:
-        raise SystemExit("kPage raw string not found in src/web/page.h")
-    return m.group(1)
 
 
 class _InlineScripts(html.parser.HTMLParser):
