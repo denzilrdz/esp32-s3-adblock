@@ -33,7 +33,8 @@ bool ProfileStore::begin(const char* ownName) {
   return true;
 }
 
-// What can be read applies, whatever is wrong with the rest: better some limits than none.
+// What can be read applies, whatever is wrong with the rest: better some limits than none. After
+// boot only if that is more than before.
 ProfileStore::Read ProfileStore::load(bool boot) {
   constexpr size_t kMax = ProfileTable::kMaxTextBytes;
   util::TextBlock text(memory_);
@@ -46,14 +47,13 @@ ProfileStore::Read ProfileStore::load(bool boot) {
     return !noMemory;
   });
   const bool whole = r != util::LoadResult::kFailed && len <= kMax;
+  const size_t usable = whole ? text.size() : util::wholeLines(text.data(), text.size());
   ProfileTablePtr next = makeProfileTable(memory_);
   bool ok = false;
   if (!next)
     noMemory = true;
   else
-    ok =
-        r == util::LoadResult::kMissing ||
-        (next->parse(text.data(), whole ? text.size() : util::wholeLines(text.data(), text.size())) && whole);
+    ok = r == util::LoadResult::kMissing || (next->parse(text.data(), usable) && whole);
   if (!ok) {
     file_.markIncomplete();
     log_.log(
@@ -62,7 +62,8 @@ ProfileStore::Read ProfileStore::load(bool boot) {
         kPath);
   }
   incomplete_ = !ok;
-  if (next && (ok || boot)) {
+  if (next && (ok || boot || usable > readBytes_)) {
+    readBytes_ = usable;
     use(next);
     if (next->size())
       log_.log(LogLevel::kInfo, kTag, "%u profile(s) for %u device(s)", static_cast<unsigned>(next->size()),

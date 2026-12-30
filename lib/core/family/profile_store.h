@@ -121,6 +121,7 @@ class ProfileStore final : public clients::IDeviceProfiles {
   std::atomic<bool> incomplete_{false};
   std::atomic<size_t> size_{0};
   const char* ownName_ = "";
+  size_t readBytes_ = 0;                // of an incomplete file: how much the table is made from
   bool found_ = false, moved_ = false;  // learn(): not saved yet
   uint64_t savedMs_ = 0, retryAtMs_ = 0;
   Closed nextClosed_[ProfileTable::kMaxProfiles];  // use(): not on the web task's small stack

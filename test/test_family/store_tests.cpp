@@ -434,6 +434,48 @@ void test_a_file_with_other_content() {
   }
 }
 
+// The read at boot stopped early, and the file has a line that nobody can read: the way out must
+// not write the poorer table over what can be read by now.
+void test_starting_again_keeps_the_better_read() {
+  for (const size_t atBoot : {0, 15, 45}) {
+    Board b;
+    b.add(kids());
+    b.add(profile("Guests"));
+    ASSERT_SAME(Status::kOk, b.store->assign(1, key("02:00:00:00:00:0a")));
+    const std::string whole = b.file(), damaged = whole + "z of newer firmware\n";
+    b.fs.put(kFile, MemFileSystem::Bytes(damaged.begin(), damaged.end()));
+    b.fs.shortReadPath = kFile;
+    b.fs.shortReadAt = atBoot;
+    b.restart();
+    TEST_ASSERT_LESS_THAN(2, b.store->size());
+    b.fs.shortReadPath = "";
+    ASSERT_SAME(StartAgain::kDone, b.store->startAgain());
+    TEST_ASSERT_EQUAL(2, b.store->size());
+    TEST_ASSERT_EQUAL(1, b.profileOf(kMac));
+    TEST_ASSERT_EQUAL_STRING(whole.c_str(), b.file().c_str());
+  }
+}
+
+void test_a_worse_read_takes_no_limits_away() {
+  Board b;
+  const uint8_t id = b.add(kids());
+  b.add(profile("Guests"));
+  const std::string whole = b.file();
+  b.clock.setLocal(2026, 1, 2, 23, 0);
+  b.fs.shortReadPath = kFile;
+  b.fs.shortReadAt = whole.find("Guests") + 3;
+  b.restart();
+  for (const size_t later : {size_t{0}, size_t{13}, b.fs.shortReadAt}) {
+    b.fs.shortReadAt = later;
+    uint8_t other;
+    ASSERT_SAME(Status::kNotLoaded, b.store->put(profile("New"), other));
+    ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
+  }
+  ASSERT_SAME(StartAgain::kDone, b.store->startAgain());
+  ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
+  TEST_ASSERT_EQUAL_STRING(whole.substr(0, whole.find("p 2")).c_str(), b.file().c_str());
+}
+
 void test_an_import_replaces_a_file_that_cannot_be_read() {
   Board b;
   const uint8_t id = b.add(kids());
@@ -538,6 +580,8 @@ void runStoreTests() {
   RUN_TEST(test_without_a_file_system_the_profiles_count_as_not_loaded);
   RUN_TEST(test_a_damaged_file);
   RUN_TEST(test_a_file_with_other_content);
+  RUN_TEST(test_starting_again_keeps_the_better_read);
+  RUN_TEST(test_a_worse_read_takes_no_limits_away);
   RUN_TEST(test_an_import_replaces_a_file_that_cannot_be_read);
   RUN_TEST(test_no_memory_at_boot_limits_nobody_and_keeps_the_file);
   RUN_TEST(test_which_profiles_limit_what_a_device_keeps);
