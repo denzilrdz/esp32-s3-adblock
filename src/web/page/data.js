@@ -1,0 +1,508 @@
+// What the page knows and how it asks for it. No drawing in here.
+// S: /api/stats, HI: /api/history, HL: /api/health, CF: /api/config, JB: last blocked lookups.
+let S = null,
+  HI = null,
+  HL = null,
+  CF = null,
+  JB = null;
+const st = { ph: "conn", v: "home", flt: "all", dev: "", q: "", open: "", dopen: "", sort: "q", tbl: {} };
+
+// ---- asking
+class Refused extends Error {
+  constructor(status, text) {
+    super(text);
+    this.status = status;
+  }
+}
+async function get(path, ms = 15000) {
+  const r = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(ms) });
+  if (!r.ok) throw new Refused(r.status, await r.text());
+  return r.json();
+}
+// The only place that changes something: every POST carries the header that other sites can't send.
+// XMLHttpRequest, because only it tells how much of an upload is out. Never rejects; status 0 = no answer.
+function post(path, data, progress, stop) {
+  return new Promise((done) => {
+    const x = new XMLHttpRequest(),
+      file = data instanceof FormData;
+    let idle;
+    const end = (status, text) => {
+        clearTimeout(idle);
+        done({ status, ok: status === 200, text, retry: +x.getResponseHeader("Retry-After") || 0 });
+      },
+      // A file has no total limit, but it must keep moving. The list is checked after the last byte.
+      alive = () => {
+        clearTimeout(idle);
+        idle = setTimeout(() => x.abort(), file ? 120000 : 30000);
+      };
+    x.open("POST", path);
+    x.setRequestHeader("X-Requested-With", "adblock");
+    x.onload = () => end(x.status, x.responseText);
+    x.onerror = () => end(0, "");
+    x.onabort = () => end(0, stop && stop.now ? "stopped" : "");
+    if (progress)
+      x.upload.onprogress = (e) => {
+        alive();
+        progress(e.loaded, e.total);
+      };
+    if (stop) stop.go = () => ((stop.now = 1), x.abort());
+    alive();
+    x.send(file ? data : new URLSearchParams(data || {}));
+  });
+}
+// Something the blocker answered with 200 but could not store or use yet: the user has to notice it.
+const isBad = (r) => !r.ok || /not (saved|applied)/.test(r.text);
+// Server texts, in the words of this page.
+function plain(t) {
+  if (!t) return "The blocker didn’t answer. Try again in a moment.";
+  if (/^invalid (domain|name)$/.test(t))
+    return "That doesn’t look like a web address. Try something like shop.example.";
+  t = t
+    .replace(/(the )?DNS rewrite|rewrite/g, (x) => (x.startsWith("the") ? "the redirect" : "redirect"))
+    .replace(/press "Try again" on the Allowlist card/, "choose “Try again” on the Blocking page")
+    .replace("ban list full", "too many paused devices")
+    .replace("unban a client", "resume a device")
+    .replace("is banned: every name stays blocked for it", "is paused, so it gets no answers")
+    .replace(/firmware/g, "update");
+  return t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
+}
+// A change: sends it, shows what went wrong, and reads everything again.
+async function act(path, data, good) {
+  const r = await post(path, data);
+  if (r.status === 401) {
+    signedOut();
+    return r;
+  }
+  r.bad = isBad(r);
+  if (r.bad) toast(plain(r.text), null, 1);
+  else if (good) toast(good);
+  if (r.ok) await fresh("full");
+  return r;
+}
+
+// ---- reading, one request at a time. While the page is visible one goes out every 10 s, and which one
+// depends on what is oldest for the page that is open, so a page with more to show doesn't ask more often.
+const LAST = {}; // when each was answered last, 0 or nothing = needed now
+const BEAT = 10000;
+// Seconds between two answers of a kind.
+const wants = (v) => ({
+  full: 60,
+  hist: 60,
+  conf: 1e6,
+  health: v === "home" || v === "settings" ? 60 : 180,
+  // Nothing moves under the finger: no new lines while one is open or the page is scrolled down.
+  log: v === "home" ? 60 : v !== "activity" || (LG.key === logKey() && (st.open || scrollY > 600)) ? 0 : 20,
+  live: v === "activity" ? 60 : 30,
+});
+// The most overdue kind, or "" if nothing is due. `force`: only what is needed now.
+function due(v, now, force) {
+  let best = "",
+    most = 0.95;
+  const w = wants(v);
+  for (const k in w) {
+    const late = !w[k] ? 0 : LAST[k] ? (now - LAST[k]) / w[k] / 1000 : 1e9;
+    if (late > most && (!force || late === 1e9)) {
+      most = late;
+      best = k;
+    }
+  }
+  return best;
+}
+const ASK = {
+  full: () => stats("/api/stats"),
+  live: () => stats("/api/stats?view=live"),
+  hist: async () => {
+    try {
+      HI = await get("/api/history");
+    } catch (e) {
+      // 503: no memory for the counters. 404: a version without them. The cards that need them stay out.
+      if (e.status !== 404 && e.status !== 503) throw e;
+      HI = { now: 0, hours: [], none: e.status };
+    }
+    HI._at = Date.now();
+  },
+  conf: async () => {
+    CF = await get("/api/config");
+  },
+  health: async () => {
+    HL = await get("/api/health");
+  },
+  log: () => readLog(),
+};
+async function stats(path) {
+  const was = S,
+    now = await get(path);
+  S = merge(was, now);
+  S._at = Date.now();
+  LAST.live = S._at;
+  if (was) watchList(was.blocklist);
+  // Someone changed the rules, or it restarted: the parts that the short answer leaves out are old.
+  if (path !== "/api/stats" && changed(was, now)) LAST.full = LAST.conf = LAST.hist = 0;
+}
+// The short answer has no rules, list settings, update address and restart details: keep the last ones.
+function merge(was, now) {
+  if (now.rules || !was) return now;
+  const { rules, restart, updateUrl, blocklist: b } = was;
+  return { rules, restart, updateUrl, ...now, blocklist: { url: b.url, time: b.time, ...now.blocklist } };
+}
+const changed = (a, b) =>
+  !a ||
+  !a.rules ||
+  a.version !== b.version ||
+  a.hostname !== b.hostname ||
+  b.uptimeSec < a.uptimeSec ||
+  JSON.stringify(a.rulesState) !== JSON.stringify(b.rulesState);
+
+let timer,
+  running = null,
+  hold = 0; // uploads: the blocker serves one request at a time, so nothing else may wait in line
+function refresh() {
+  clearTimeout(timer);
+  if (hold || st.ph !== "in") return Promise.resolve();
+  return (running ||= round().finally(() => {
+    running = null;
+    schedule();
+  }));
+}
+async function round() {
+  let k = document.hidden
+    ? "live"
+    : due(st.v, Date.now()) || (st.lost || (S && S.upstreamTest) ? "live" : "");
+  for (; k && !hold && st.ph === "in"; k = document.hidden ? "" : due(st.v, Date.now(), 1)) {
+    const v = st.v;
+    try {
+      LAST[k] = 1; // asked; a change that needs it again sets 0
+      await ASK[k]();
+      if (LAST[k] === 1) LAST[k] = Date.now();
+      if (st.lost) {
+        st.lost = 0;
+        toast("Connected again");
+      }
+    } catch (e) {
+      if (LAST[k] === 1) LAST[k] = 0;
+      if (e.status === 401) return signedOut();
+      if (e.status && k !== "live" && k !== "full")
+        LAST[k] = Date.now(); // it answers, just not this one
+      else {
+        st.lost ||= (S && S._at) || Date.now();
+        return draw();
+      }
+    }
+    // With the page of that moment complete: no half filled screens on the first view.
+    if (v === st.v && !(st.first && !(LAST.full && LAST.hist && LAST.conf))) {
+      st.first = 0;
+      draw();
+    }
+  }
+}
+function schedule() {
+  clearTimeout(timer);
+  if (hold || st.ph !== "in") return;
+  timer = setTimeout(
+    refresh,
+    document.hidden
+      ? 60000
+      : st.lost
+        ? 5000
+        : S && S.upstreamTest
+          ? 1000
+          : due(st.v, Date.now(), 1)
+            ? 0
+            : BEAT,
+  );
+}
+// Reads these kinds as soon as the line is free.
+async function fresh(...what) {
+  for (const k of what) LAST[k] = 0;
+  if (running) await running;
+  return refresh();
+}
+document.addEventListener("visibilitychange", () => {
+  if (st.ph !== "in") return;
+  if (!document.hidden) refresh();
+  else schedule();
+});
+
+// ---- time. The blocker counts days in its own time zone.
+const stampMs = (t) => {
+  const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(t || "");
+  return m && Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5]);
+};
+// The real time now, in ms: the blocker's if it knows it, as a browser's clock can be wrong too.
+const nowMs = () => (HI && HI.now ? HI.now * 1000 + Date.now() - HI._at : Date.now());
+const mine = (ms) => -new Date(ms).getTimezoneOffset() * 60000;
+// How far the blocker's clock is ahead of UTC, in ms, to the quarter of an hour.
+function zoneMs() {
+  const t = S && S.timeSynced && stampMs(S.now);
+  if (!t) return mine(Date.now());
+  return Math.round((t + 30000 - (nowMs() - Date.now() + S._at)) / 9e5) * 9e5;
+}
+// Day number, hour and minute there. In the browser's own zone its rules for summer time count too.
+function there(ms, zone) {
+  const x = ms + (zone === mine(nowMs()) ? mine(ms) : zone);
+  return { n: Math.floor(x / 864e5), h: Math.floor(x / 36e5) % 24, m: Math.floor(x / 6e4) % 60 };
+}
+const span = (s) =>
+  s >= 172800
+    ? many(Math.floor(s / 86400), "day", "days")
+    : s >= 7200
+      ? many(Math.floor(s / 3600), "hour", "hours")
+      : many(Math.max(1, Math.round(s / 60)), "minute", "minutes");
+// A time of the blocker's clock ("2026-12-30 02:04") in words, seen from its own now.
+function when(t) {
+  const a = stampMs(t),
+    b = stampMs(S.now);
+  if (!a || !b) return "";
+  const d = Math.floor(b / 864e5) - Math.floor(a / 864e5),
+    at = " at " + ti(t.slice(11));
+  if (d === 0) return (+t.slice(11, 13) < 5 ? "last night" : "today") + at;
+  if (d === 1) return "yesterday" + at;
+  if (d === -1) return "tomorrow" + at;
+  if (d > 1 && d < 7) return d + " days ago";
+  const [y, m, q] = t.slice(0, 10).split("-");
+  return "on " + df.format(new Date(y, m - 1, q)) + (d < 0 ? at : "");
+}
+// The next "02:00".
+function daily(q) {
+  const now = S.now.slice(11),
+    later = q > now;
+  return (
+    (+q.slice(0, 2) < 5 && (!later || now < "05") ? "tonight" : later ? "today" : "tomorrow") + " at " + ti(q)
+  );
+}
+
+// ---- the last seven days, as days of 24 hours, oldest first, today last. null = no data.
+// Two hours with the same name (the end of summer time) are added up, a skipped one stays empty.
+const ZERO = { q: 0, b: 0, m: 0, s: 0, tb: 0, tm: 0, ts: 0 };
+const sum = (a) =>
+  a.reduce(
+    (r, x) => {
+      if (x) for (const k in r) r[k] += x[k];
+      return r;
+    },
+    { ...ZERO },
+  );
+function days(hi, zone) {
+  if (!hi || !hi.now || !hi.hours.length) return null;
+  const now = there(hi.now * 1000, zone),
+    H = Array.from({ length: 7 }, () => Array(24).fill(null));
+  for (const [t, q, b, m, s, tb, tm, ts] of hi.hours) {
+    const at = there(t * 1000, zone),
+      d = 6 - (now.n - at.n);
+    if (d >= 0 && d < 7) H[d][at.h] = sum([H[d][at.h], { q, b, m, s, tb, tm, ts }]);
+  }
+  H[6][now.h] ||= { ...ZERO };
+  // The same hour yesterday and today, up to now: what the busy hours and the shares are made from.
+  const L = [
+    ...H[5].map((x, i) => [i, x]).slice(now.h + 1),
+    ...H[6].map((x, i) => [i, x]).slice(0, now.h + 1),
+  ];
+  return { H, now, L, T: sum(H[6]), D: sum(L.map((a) => a[1])) };
+}
+// Yesterday's blocked lookups up to this minute, or null if too many of those hours are missing.
+function yesterday({ H, now }) {
+  const y = H[5].slice(0, now.h + 1);
+  if (y.filter(Boolean).length < Math.max(1, 0.8 * (now.h + 1))) return null;
+  return sum(y.slice(0, now.h)).b + ((y[now.h] ? y[now.h].b : 0) * now.m) / 60;
+}
+
+// ---- devices: everything that asked since the last start, with today's numbers where they are known.
+function devices() {
+  const by = new Map();
+  for (const c of S.clients) by.set(c.ip, { ip: c.ip, mac: c.mac, off: c.banned, q: 0, b: 0 });
+  const T = HI && HI.today,
+    t = T && T.devicesOn && (HI.now || T.devices.length) ? T.devices : null;
+  if (t)
+    for (const d of t)
+      by.set(d.ip, {
+        off: false,
+        ...by.get(d.ip),
+        ip: d.ip,
+        mac: d.mac || (by.get(d.ip) || {}).mac,
+        q: d.n,
+        b: d.b,
+      });
+  else for (const c of S.clients) Object.assign(by.get(c.ip), { q: c.blocked + c.allowed, b: c.blocked });
+  return { list: [...by.values()], today: !!t };
+}
+// Since when today's names and devices are counted: a restart, clearing the log and changing what is
+// stored start over.
+function sinceWords() {
+  const t = HI && HI.today && HI.today.since;
+  if (!t) return "since the last start";
+  const a = there(t * 1000, zoneMs());
+  return a.h + a.m ? "since " + clk(t * 1000) : "today";
+}
+const ipn = (ip) => ip.split(".").reduce((a, x) => a * 256 + +x, 0),
+  me = () => (HI && HI.you) || "",
+  // The one place that turns an address into what a device is called.
+  label = (ip) => ip || "unknown device",
+  isMe = (ip) => !!ip && ip === me();
+
+// ---- a site from anything pasted: a full address, a port, a trailing dot. "" if there is none in it.
+function site(v) {
+  v = v
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .split(/[/?#\s]/)[0]
+    .replace(/^.*@/, "")
+    .replace(/:\d+$/, "")
+    .replace(/^\*?\./, "")
+    .replace(/\.$/, "");
+  try {
+    v = new URL("http://" + v).hostname;
+  } catch {
+    return "";
+  }
+  return v.length < 254 && /^([a-z0-9_-]{1,63}\.)+[a-z][a-z0-9-]+$/.test(v) ? v : "";
+}
+
+// ---- the lookups page: newest first, kept while the page is open
+const LG = { rows: [], newest: 0, reset: null, level: "", more: false, key: "", wait: 0 };
+const LOGMAX = 600;
+const logKey = () => [st.flt === "b", st.dev, st.q].join("|");
+function logPath(p) {
+  const q = new URLSearchParams(p);
+  if (st.dev) q.set("client", st.dev);
+  if (st.q) q.set("q", st.q);
+  if (st.flt === "b") q.set("outcome", "blocked");
+  return "/api/log?" + q;
+}
+const stamped = (j) => j.records.map((r) => ({ ...r, at: Date.now() - r.ageMs }));
+// The next part: what is new, or, after a change of the filter or the log, everything again.
+async function readLog(older) {
+  if (st.v !== "activity") {
+    JB = stamped(await get("/api/log?outcome=blocked&limit=40"));
+    return;
+  }
+  const key = logKey(),
+    again = LG.key !== key || LG.reset == null;
+  let j;
+  if (older && !again) {
+    j = await get(
+      logPath({ limit: 100, before: LG.rows.length ? LG.rows[LG.rows.length - 1].seq : LG.newest }),
+    );
+    if (key !== logKey()) return;
+    if (j.reset === LG.reset) {
+      LG.rows.push(...stamped(j));
+      LG.more = j.more;
+      return;
+    }
+  } else j = await get(logPath(again ? { limit: 100 } : { limit: 100, since: LG.newest }));
+  if (key !== logKey()) return; // typed on: the next answer is on its way
+  if (!again && !older && j.reset === LG.reset && !j.more)
+    LG.rows = [...stamped(j), ...LG.rows].slice(0, LOGMAX);
+  else if (again || older) Object.assign(LG, { rows: stamped(j), more: j.more });
+  else Object.assign(LG, { rows: stamped(await get(logPath({ limit: 100 }))), more: true }); // erased, or too much new
+  Object.assign(LG, { key, reset: j.reset, newest: j.newest, level: j.level, available: j.available });
+}
+// Outcomes as the page shows them: colour, icon, word.
+const OUT = {
+  b: ["s-or", "blocking", "Blocked"],
+  s: ["s-ye", "go", "Sent on"],
+  m: ["s-st", "mem", "From memory"],
+  l: ["s-in", "home", "Answered here"],
+  r: ["s-in", "next", "Redirected"],
+  p: ["s-in", "pause", "Device paused"],
+  f: ["s-in", "warn", "No answer"],
+};
+const KIND = {
+  blocked: "b",
+  forwarded: "s",
+  cached: "m",
+  local: "l",
+  rewritten: "r",
+  banned: "p",
+  failed: "f",
+};
+// A phone asks for the same name two or three times at once. Same device, same name and same result within
+// five minutes is one line. `id` stays the same while newer ones join.
+function group(rows) {
+  const by = new Map();
+  for (const r of rows) {
+    const o = KIND[r.outcome] || "f",
+      id = [r.client, r.name, o === "m" ? "s" : o, Math.floor(r.at / 3e5)].join("|"),
+      g = by.get(id);
+    if (g) g.x++;
+    else by.set(id, { id, n: r.name, ip: r.client, o, t: r.at, ms: r.ms, x: 1 });
+  }
+  return [...by.values()];
+}
+
+// ---- what needs attention: words by code, the most important first. The codes come from the blocker,
+// clock_zone from this page.
+const ISS = {
+  upstream_down: ["The blocker can’t reach its DNS providers.", "Check that your internet works."],
+  rules_off: ["Your own sites are switched off after a failed start.", "They are still stored.", "Try again"],
+  blocklist_empty: ["No blocklist loaded.", "Almost nothing is blocked.", "Update now"],
+  plain_fallback: [
+    "Lookups are not encrypted right now.",
+    "Your internet provider can see them. This ends by itself.",
+  ],
+  ota_rolled_back: ["The last update didn’t work and was undone.", () => `You are on ${S.version}.`],
+  task_stalled: ["Part of the blocker stopped.", "It restarts by itself."],
+  crashed: [
+    "The blocker restarted after an error.",
+    "If it happens again, please report it.",
+    "Copy support info",
+  ],
+  fs_low: ["Not enough storage for the next blocklist.", "Choose a smaller list.", "Choose a list"],
+  temp_high: ["The blocker is too hot.", "Give it some air."],
+  rules_incomplete: ["Some of your own sites couldn’t be read.", "The Blocking page says which.", "Show"],
+  blocklist_stale: ["The blocklist is more than 2 days old.", "Blocking still works.", "Update now"],
+  blocklist_update_failed: [
+    "The last blocklist update failed.",
+    "The old list stays active and the blocker tries again every hour.",
+  ],
+  clock_unsynced: ["The clock isn’t set.", "Schedules and updates are waiting."],
+  clock_zone: ["The blocker’s clock isn’t on your time zone.", () => ahead(), "Use my time zone"],
+  wifi_weak: ["Weak Wi-Fi.", "Move the blocker closer to the router."],
+  dns_slow: ["Lookups are slow at the moment.", ""],
+  queries_dropped: ["Some lookups were refused.", "One device may be asking far too often.", "Show devices"],
+  heap_low: ["The blocker is very busy.", "If this stays for an hour, restart it."],
+};
+ISS.socket_pressure = ISS.heap_low;
+const zoneGap = () => (S && S.timeSynced && HI && HI.now ? mine(nowMs()) - zoneMs() : 0);
+function ahead() {
+  const g = zoneGap() / 36e5;
+  return `Yours is ${n1.format(Math.abs(g))} ${Math.abs(g) === 1 ? "hour" : "hours"} ${g > 0 ? "ahead" : "behind"}.`;
+}
+// Known problems in the order above. Pausing is not one: it has its own notice.
+function issues() {
+  const c = new Set((HL && HL.issues) || []);
+  if (S.plainFallback) c.add("plain_fallback");
+  const r = S.rulesState;
+  if (r.skipped) c.add("rules_off");
+  if (r.blockIncomplete || r.allowIncomplete || r.timedIncomplete) c.add("rules_incomplete");
+  if (zoneGap()) c.add("clock_zone");
+  if (c.has("heap_low")) c.delete("socket_pressure");
+  return Object.keys(ISS).filter((k) => c.has(k));
+}
+const issWords = (c) => [ISS[c][0], typeof ISS[c][1] === "function" ? ISS[c][1]() : ISS[c][1], ISS[c][2]];
+
+// ---- blocklist results, by how they start
+function listWords(r) {
+  for (const [k, t] of [
+    ["updated", ""],
+    ["unchanged", ""],
+    ["no url", "The list has no address."],
+    ["network error", "The list’s website couldn’t be reached."],
+    ["http error: HTTP 404", "The list isn’t at its address any more."],
+    ["http error", "The list’s website answered with an error."],
+    ["invalid list", "That file isn’t a blocklist for this blocker."],
+    ["not enough flash", "The list is too big. Up to 900,000 names fit."],
+    ["filesystem error", "The blocker’s storage failed."],
+    ["install failed", "The new list couldn’t be loaded."],
+  ])
+    if ((r || "").startsWith(k)) return t;
+  return "The update failed.";
+}
+
+// ---- versions
+function newer(a, b) {
+  const x = String(a).split("."),
+    y = String(b).split(".");
+  for (let i = 0; i < 3; i++) if ((+x[i] || 0) !== (+y[i] || 0)) return (+x[i] || 0) > (+y[i] || 0);
+  return false;
+}
