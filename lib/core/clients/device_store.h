@@ -64,7 +64,7 @@ enum class DeviceStatus {
   kNotSaved,   // storage full or failing: nothing changed
   kNotLoaded,  // the file can't be read, and saving would lose what is in it
   kNoMemory,   // nothing changed
-  kNotNeeded,  // startAgain(): all names were read
+  kNotNeeded,  // startAgain(): everything was read
 };
 
 struct DeviceView {
@@ -128,7 +128,9 @@ class DeviceStore {
   size_t addresses(uint32_t ip, AddressTime (&out)[kMaxTimes]);
   uint32_t totalBlocked() const { return totalBlocked_; }
   uint32_t totalAllowed() const { return totalAllowed_; }
-  bool namesIncomplete() const { return namesIncomplete_; }
+  // The file can't be read completely: what could be read applies, and changes are refused.
+  bool namesIncomplete() const { return incomplete_[false]; }
+  bool bansIncomplete() const { return incomplete_[true]; }
 
   // The device that the owner means, as it is known now, to tie something else to it. One never
   // seen stays as it is. Only kOk, kShared, kNoMemory.
@@ -144,9 +146,9 @@ class DeviceStore {
   // Also over a file that can't be read.
   DeviceStatus replaceBans(const DeviceList& next) { return replace(next, true); }
   DeviceStatus replaceNames(const DeviceList& next) { return replace(next, false); }
-  // Gives up names that can't be read: those that could be stay. kOk: done, or (`readable`) the
-  // file could be read this time.
-  DeviceStatus startAgain(bool& readable);
+  // Gives up bans or names that can't be read: those that could be stay. kOk: done, or (`readable`)
+  // the file could be read this time.
+  DeviceStatus startAgain(bool bans, bool& readable);
 
   // Maintenance task: MACs and addresses found out since, at most every kSaveEveryMs.
   void saveLearned();
@@ -192,7 +194,7 @@ class DeviceStore {
   uint32_t learned_[2] = {0, 0}, savedLearned_[2] = {0, 0};  // names, bans
   uint64_t saveAtMs_ = 0;                                    // saveLearned() only
   std::atomic<uint32_t> totalBlocked_{0}, totalAllowed_{0};
-  std::atomic<bool> namesIncomplete_{false};
+  std::atomic<bool> incomplete_[2] = {{false}, {false}};  // names, bans
 };
 
 }  // namespace clients

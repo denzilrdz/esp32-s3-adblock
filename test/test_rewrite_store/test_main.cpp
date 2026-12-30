@@ -230,6 +230,7 @@ static void test_without_a_file_system_the_rewrites_count_as_not_loaded() {
   Rig r(kTwo);
   r.fs.unmounted = true;
   TEST_ASSERT_TRUE(r.store.begin());
+  TEST_ASSERT_TRUE(r.store.incomplete());
   bool noMemory = true;
   size_t dropped = 0;
   TEST_ASSERT_NULL(r.store.permanent(noMemory).get());

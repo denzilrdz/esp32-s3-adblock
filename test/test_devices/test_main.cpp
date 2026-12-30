@@ -1172,6 +1172,7 @@ static void test_unreadable_files_are_not_saved_over() {
     n.fs.shortReadAt = bans ? 15 : 40;
     n.boot();
     TEST_ASSERT_EQUAL(!bans, n.store->namesIncomplete());
+    TEST_ASSERT_EQUAL(bans, n.store->bansIncomplete());
     TEST_ASSERT_EQUAL_STRING(bans ? "20=a!? 21=b?" : "20=a!? 21!?", n.all().c_str());
     n.ask(ip(20), 1);
     n.store->saveLearned();
@@ -1183,24 +1184,108 @@ static void test_unreadable_files_are_not_saved_over() {
     TEST_ASSERT_EQUAL_STRING(before.c_str(), n.file(path).c_str());
     n.fs.shortReadPath.clear();  // readable again: the next change has all of it
     TEST_ASSERT_TRUE((bans ? n.toggle(at(ip(20)), false) : n.name(at(ip(20)), "new")) == DeviceStatus::kOk);
-    TEST_ASSERT_FALSE(n.store->namesIncomplete());
+    TEST_ASSERT_FALSE(n.store->namesIncomplete() || n.store->bansIncomplete());
     TEST_ASSERT_TRUE(n.all().find("21=b!") != std::string::npos);
   }
 }
 
-static void test_starting_again_without_the_names_that_cannot_be_read() {
-  Net n("", "- 192.168.1.20 192.168.1.20 - - a\n- 192.168.1.21 192.168.1.21 - - b\n");
-  bool readable;
-  TEST_ASSERT_TRUE(n.store->startAgain(readable) == DeviceStatus::kNotNeeded);
-  n.fs.shortReadPath = kNames;
-  n.fs.shortReadAt = 40;
+static void test_starting_again_without_what_cannot_be_read() {
+  for (const bool bans : {true, false}) {
+    Net n("192.168.1.20\n192.168.1.21\n",
+          "- 192.168.1.20 192.168.1.20 - - a\n- 192.168.1.21 192.168.1.21 - - b\n");
+    const char* path = bans ? kBans : kNames;
+    const std::string before = n.file(path), other = n.file(bans ? kNames : kBans);
+    bool readable;
+    TEST_ASSERT_TRUE(n.store->startAgain(bans, readable) == DeviceStatus::kNotNeeded);
+    n.fs.shortReadPath = path;
+    n.fs.shortReadAt = bans ? 15 : 40;
+    n.boot();
+    TEST_ASSERT_TRUE(n.store->startAgain(!bans, readable) == DeviceStatus::kNotNeeded);  // the other file
+    n.fs.failOpenWrite = true;
+    TEST_ASSERT_TRUE(n.store->startAgain(bans, readable) == DeviceStatus::kNotSaved);
+    TEST_ASSERT_TRUE(bans ? n.store->bansIncomplete() : n.store->namesIncomplete());
+    TEST_ASSERT_EQUAL_STRING(before.c_str(), n.file(path).c_str());
+    n.fs.failOpenWrite = false;
+    n.fs.onChange = [&] {  // the damage is in the old file only
+      if (!n.fs.files().count(path)) n.fs.shortReadPath.clear();
+    };
+    TEST_ASSERT_TRUE(n.store->startAgain(bans, readable) == DeviceStatus::kOk);
+    TEST_ASSERT_FALSE(readable || n.store->namesIncomplete() || n.store->bansIncomplete());
+    TEST_ASSERT_EQUAL_STRING(bans ? "192.168.1.20\n" : "- 192.168.1.20 192.168.1.20 - - a\n",
+                             n.file(path).c_str());
+    TEST_ASSERT_EQUAL_STRING(other.c_str(), n.file(bans ? kNames : kBans).c_str());
+    // Changes work again, and what was left stays after a restart.
+    TEST_ASSERT_TRUE((bans ? n.toggle(at(ip(21)), true) : n.name(at(ip(21)), "c")) == DeviceStatus::kOk);
+    n.boot();
+    TEST_ASSERT_EQUAL_STRING(bans ? "20=a!? 21=b!?" : "20=a!? 21=c!?", n.all().c_str());
+  }
+}
+
+static void test_starting_again_finds_a_file_that_can_be_read_after_all() {
+  Net n("192.168.1.20\n192.168.1.21\n");
+  n.fs.shortReadPath = kBans;
+  n.fs.shortReadAt = 15;
   n.boot();
+  TEST_ASSERT_FALSE(n.ask(ip(21), 2));
+  n.fs.shortReadPath.clear();
+  bool readable = false;
+  TEST_ASSERT_TRUE(n.store->startAgain(true, readable) == DeviceStatus::kOk);
+  TEST_ASSERT_TRUE(readable);
+  TEST_ASSERT_FALSE(n.store->bansIncomplete());
+  TEST_ASSERT_TRUE(n.again(ip(21)));  // at once
+}
+
+static void test_bans_that_could_be_read_hold_while_the_file_is_damaged() {
+  const std::string bans =
+      "192.168.1.20\n192.168.1.21\n#02:00:00:00:00:01 192.168.1.20 192.168.1.20 -\n"
+      "#02:00:00:00:00:02 192.168.1.21 192.168.1.21 -\n";
+  Net n(bans);
+  const std::string whole = n.file(kBans);
+  TEST_ASSERT_FALSE(n.store->bansIncomplete());
+  n.fs.shortReadPath = kBans;
+  n.fs.shortReadAt = bans.size() - 20;  // in the line of the second device
+  n.boot();
+  TEST_ASSERT_TRUE(n.store->bansIncomplete());
+  TEST_ASSERT_FALSE(n.store->namesIncomplete());
+  TEST_ASSERT_TRUE(n.ask(ip(20), 1));
+  TEST_ASSERT_TRUE(n.ask(ip(50), 1));  // it follows the device as always
+  TEST_ASSERT_FALSE(n.ask(ip(30), 9));
+  n.wait(DeviceStore::kSaveEveryMs);
+  n.store->saveLearned();
+  TEST_ASSERT_TRUE(n.toggle(at(ip(30)), true) == DeviceStatus::kNotLoaded);
+  TEST_ASSERT_FALSE(n.again(ip(30)));
+  TEST_ASSERT_TRUE(n.toggle(at(ip(50)), false) == DeviceStatus::kNotLoaded);
+  TEST_ASSERT_TRUE(n.again(ip(50)));
+  TEST_ASSERT_TRUE(n.store->bansIncomplete());
+  TEST_ASSERT_EQUAL_STRING(whole.c_str(), n.file(kBans).c_str());
+  // An import replaces it.
+  const auto next = clients::makeDeviceList(HeapMemory::get());
+  next->addBan(at(ip(30)));
   n.fs.onChange = [&n] {
-    if (!n.fs.files().count(kNames)) n.fs.shortReadPath.clear();
+    if (!n.fs.files().count(kBans)) n.fs.shortReadPath.clear();
   };
-  TEST_ASSERT_TRUE(n.store->startAgain(readable) == DeviceStatus::kOk);
-  TEST_ASSERT_FALSE(readable || n.store->namesIncomplete());
-  TEST_ASSERT_EQUAL_STRING("- 192.168.1.20 192.168.1.20 - - a\n", n.file(kNames).c_str());
+  TEST_ASSERT_TRUE(n.store->replaceBans(*next) == DeviceStatus::kOk);
+  TEST_ASSERT_FALSE(n.store->bansIncomplete());
+}
+
+static void test_a_line_cut_short_bans_nobody_else() {
+  Net n("192.168.1.20\n192.168.1.21\n");
+  n.fs.shortReadPath = kBans;
+  n.fs.shortReadAt = 24;  // "192.168.1.2"
+  n.boot();
+  TEST_ASSERT_EQUAL_STRING("20!?", n.all().c_str());
+  TEST_ASSERT_FALSE(n.ask(ip(2), 5));
+}
+
+static void test_without_memory_bans_count_as_incomplete() {
+  Net n("192.168.1.20\n", "- 192.168.1.20 192.168.1.20 - - a\n");
+  n.store.reset(new DeviceStore(n.fs, {}, HeapMemory::get(), n.lock, n.arp, n.log, n.clock));
+  HeapMemory::limit = HeapMemory::used + 100;  // not even for the table
+  TEST_ASSERT_FALSE(n.store->begin(nullptr));
+  TEST_ASSERT_TRUE(n.store->bansIncomplete() && n.store->namesIncomplete());
+  bool readable;
+  TEST_ASSERT_TRUE(n.store->startAgain(true, readable) == DeviceStatus::kNoMemory);
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n", n.file(kBans).c_str());
 }
 
 // Nothing mounted: an export must not take the lists for empty, and an import can't replace them.
@@ -1213,6 +1298,7 @@ static void test_without_a_file_system_bans_and_names_count_as_not_loaded() {
   TEST_ASSERT_TRUE(why == DeviceStatus::kNotLoaded);
   TEST_ASSERT_NULL(n.store->completeNames(why).get());
   TEST_ASSERT_TRUE(why == DeviceStatus::kNotLoaded);
+  TEST_ASSERT_TRUE(n.store->bansIncomplete() && n.store->namesIncomplete());
   const auto none = clients::makeDeviceList(HeapMemory::get());
   TEST_ASSERT_TRUE(n.store->replaceBans(*none) == DeviceStatus::kNotSaved);
   TEST_ASSERT_TRUE(n.store->replaceNames(*none) == DeviceStatus::kNotSaved);
@@ -1469,7 +1555,11 @@ int main() {
   RUN_TEST(test_a_ban_leaves_an_address_that_went_to_somebody_else);
   RUN_TEST(test_a_swap_is_in_the_file_before_it_is_settled);
   RUN_TEST(test_unreadable_files_are_not_saved_over);
-  RUN_TEST(test_starting_again_without_the_names_that_cannot_be_read);
+  RUN_TEST(test_starting_again_without_what_cannot_be_read);
+  RUN_TEST(test_starting_again_finds_a_file_that_can_be_read_after_all);
+  RUN_TEST(test_bans_that_could_be_read_hold_while_the_file_is_damaged);
+  RUN_TEST(test_a_line_cut_short_bans_nobody_else);
+  RUN_TEST(test_without_memory_bans_count_as_incomplete);
   RUN_TEST(test_without_a_file_system_bans_and_names_count_as_not_loaded);
   RUN_TEST(test_failed_saves_change_nothing);
   RUN_TEST(test_no_memory_at_boot);

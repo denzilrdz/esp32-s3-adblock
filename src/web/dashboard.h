@@ -159,7 +159,7 @@ class Dashboard {
   void handleRewritesReset();
   void handleBan();
   void handleDevice();
-  void handleDevicesReset();
+  void handleDevicesReset(bool bans);
   bool readDevice(clients::DeviceKey& who);  // ip= or mac=; false: answered
   void handlePause();
   // dashboard_family.cpp

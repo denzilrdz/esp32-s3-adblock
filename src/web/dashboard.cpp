@@ -40,6 +40,9 @@ constexpr const char* kNotExported =
     "not exported: the storage can't be read, so your rules, bans, device names, rewrites and "
     "profiles would be missing. Unplug the blocker for a few seconds, then try again";
 constexpr const char* kUploadTooSlow = "the upload took longer than 5 minutes; nothing changed";
+constexpr const char* kDevicesNotLoaded =  // bans or names, with 507
+    "not saved: the saved list can't be read completely; restart the device, or start again with what "
+    "could be read";
 constexpr const char* kNotLoaded =
     "not saved: the list on flash can't be read; restart the device, or import a settings file";  // with 507
 
@@ -376,7 +379,8 @@ void Dashboard::begin() {
   route("/api/history", HTTP_GET, [this]() { handleHistory(); });
   route("/api/clients/ban", HTTP_POST, [this]() { handleBan(); });
   route("/api/devices/set", HTTP_POST, [this]() { handleDevice(); });
-  route("/api/devices/reset", HTTP_POST, [this]() { handleDevicesReset(); });
+  route("/api/devices/reset", HTTP_POST, [this]() { handleDevicesReset(false); });
+  route("/api/bans/reset", HTTP_POST, [this]() { handleDevicesReset(true); });
   route("/api/profiles", HTTP_GET, [this]() { handleProfiles(); });
   route("/api/profiles", HTTP_POST, [this]() { handleProfileSet(); });
   route("/api/profiles/remove", HTTP_POST, [this]() { handleProfileRemove(); });
@@ -547,6 +551,7 @@ void Dashboard::handleStats() {
   }
   const family::ProfileStore& profiles = ctx_.profiles->store();
   j << "],\"devicesIncomplete\":" << b(ctx_.clients->devices().namesIncomplete())
+    << ",\"bansIncomplete\":" << b(ctx_.clients->devices().bansIncomplete())
     << ",\"family\":{\"profiles\":" << profiles.size() << ",\"incomplete\":" << b(profiles.incomplete())
     << "}";
   if (live) j << "}";
@@ -1001,7 +1006,7 @@ int deviceError(clients::DeviceStatus st, bool storage, const char*& text) {
     case DeviceStatus::kShared:
       text = "several devices share this hardware address (a repeater?): use the IP address";
       return 400;
-    case DeviceStatus::kNotLoaded: text = storage ? kNotLoaded : kNoStorage; return 507;
+    case DeviceStatus::kNotLoaded: text = storage ? kDevicesNotLoaded : kNoStorage; return 507;
     case DeviceStatus::kNoMemory: text = "not saved: not enough free memory"; return 507;
     default: text = kNotSaved; return 507;
   }
@@ -1062,16 +1067,21 @@ void Dashboard::handleDevice() {
   }
 }
 
-// The way out while the stored names can't be read: edits are refused until then.
-void Dashboard::handleDevicesReset() {
+// The way out while the stored bans or names can't be read: edits are refused until then.
+void Dashboard::handleDevicesReset(bool bans) {
   if (!guard(Access::kAuth)) return;
+  if (!storageOk()) {
+    sendText(507, kNoStorage);
+    return;
+  }
+  const String what = bans ? "bans" : "device names";
   bool readable;
-  const clients::DeviceStatus st = ctx_.clients->startAgain(readable);
+  const clients::DeviceStatus st = ctx_.clients->startAgain(bans, readable);
   if (st == clients::DeviceStatus::kNotNeeded) {
-    sendText(409, "not needed: the saved device names were read completely");
+    sendText(409, "not needed: the saved " + what + " were read completely");
   } else if (st == clients::DeviceStatus::kOk) {
-    sendText(200, readable ? "the saved device names could be read completely this time; none is lost"
-                           : "started again with the device names that could be read; the rest is lost");
+    sendText(200, readable ? "the saved " + what + " could be read completely this time; none is lost"
+                           : "started again with the " + what + " that could be read; the rest is lost");
   } else {
     const char* text;
     const int code = deviceError(st, storageOk(), text);

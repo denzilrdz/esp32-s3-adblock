@@ -888,6 +888,7 @@
         ...(profileOf(c) ? { profile: profileOf(c).id } : {}),
       })),
       devicesIncomplete: false,
+      bansIncomplete: false,
       family: { profiles: st.profiles.length, incomplete: false },
     };
   }
@@ -1295,6 +1296,10 @@
       case "/api/devices/reset":
         code = 409;
         msg = "not needed: the saved device names were read completely";
+        break;
+      case "/api/bans/reset":
+        code = 409;
+        msg = "not needed: the saved bans were read completely";
         break;
       case "/api/log/clear":
         eraseLog();

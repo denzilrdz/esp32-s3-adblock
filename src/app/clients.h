@@ -51,9 +51,9 @@ class ClientTable {
     platform::LongLockGuard file(fileLock_);
     return store_.setName(who, name, len, type);
   }
-  clients::DeviceStatus startAgain(bool& readable) {
+  clients::DeviceStatus startAgain(bool bans, bool& readable) {
     platform::LongLockGuard file(fileLock_);
-    return store_.startAgain(readable);
+    return store_.startAgain(bans, readable);
   }
   // Settings export: null if the file can't be read, or without memory.
   clients::DeviceListPtr completeBans(clients::DeviceStatus& why) {

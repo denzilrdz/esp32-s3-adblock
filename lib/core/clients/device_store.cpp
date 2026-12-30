@@ -35,6 +35,7 @@ bool DeviceStore::begin(IAddressChanges* changes, const IDeviceProfiles* profile
   void* p = memory_.alloc ? memory_.alloc(sizeof(Tables)) : nullptr;
   if (!p) {
     log_.log(LogLevel::kError, kTag, "out of memory for the devices: bans don't work");
+    incomplete_[false] = incomplete_[true] = true;
     return false;
   }
   t_ = new (p) Tables();
@@ -54,7 +55,7 @@ DeviceStatus DeviceStore::load(bool bans, bool boot) {
     return !noMemory;
   });
   const bool ok = r != util::LoadResult::kFailed;
-  if (!bans) namesIncomplete_ = !ok;
+  incomplete_[bans] = !ok;
   if (!ok)
     log_.log(LogLevel::kError, kTag,
              noMemory ? "out of memory reading %s" : "cannot read all of %s: some may be missing",
@@ -63,7 +64,7 @@ DeviceStatus DeviceStore::load(bool bans, bool boot) {
     const DeviceListPtr read = makeDeviceList(memory_), next = copy();
     if (!read || !next) {
       f.markIncomplete();
-      if (!bans) namesIncomplete_ = true;
+      incomplete_[bans] = true;
       return DeviceStatus::kNoMemory;
     }
     const size_t len = !text.size() ? 0 : ok ? text.size() : util::wholeLines(text.data(), text.size());
@@ -348,7 +349,7 @@ DeviceStatus DeviceStore::save(const DeviceList& next, bool bans, util::SaveMode
     log_.log(LogLevel::kError, kTag, "cannot save %s", what(bans));
     return DeviceStatus::kNotSaved;
   }
-  if (!bans) namesIncomplete_ = false;
+  incomplete_[bans] = false;
   return DeviceStatus::kOk;
 }
 
@@ -454,17 +455,17 @@ DeviceStatus DeviceStore::replace(const DeviceList& next, bool bans) {
   return st;
 }
 
-DeviceStatus DeviceStore::startAgain(bool& readable) {
+DeviceStatus DeviceStore::startAgain(bool bans, bool& readable) {
   readable = false;
   if (!t_) return DeviceStatus::kNoMemory;
-  if (!nameFile_.loadIncomplete()) return DeviceStatus::kNotNeeded;
-  const DeviceStatus st = load(false, false);
+  if (!file(bans).loadIncomplete()) return DeviceStatus::kNotNeeded;
+  const DeviceStatus st = load(bans, false);
   if (st != DeviceStatus::kNotLoaded) {
     readable = st == DeviceStatus::kOk;
     return st;
   }
   const DeviceListPtr l = copy();
-  return l ? save(*l, false, util::SaveMode::kReplace) : DeviceStatus::kNoMemory;
+  return l ? save(*l, bans, util::SaveMode::kReplace) : DeviceStatus::kNoMemory;
 }
 
 void DeviceStore::saveLearned() {

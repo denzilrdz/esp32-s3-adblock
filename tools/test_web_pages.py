@@ -523,6 +523,21 @@ class DashboardServerTest(unittest.TestCase):
         self.assertRegex(part, r"esp_partition_read\([^;]*\) != ESP_OK\) return false;")
         self.assertRegex(part, r"if \(!p\) return false;")
 
+    def test_damaged_bans_and_redirects_are_reported(self):
+        # A paused device was online again after a damaged file, and nothing said so.
+        stats = self.src[self.src.index("void Dashboard::handleStats()") :]
+        stats = stats[: stats.index("\n}\n")]
+        self.assertRegex(  # outside "if (!live)", like its neighbour
+            stats,
+            r'\n  j << "\],\\"devicesIncomplete\\":" << b\([^;]*namesIncomplete\(\)\)'
+            r'\s+<< ",\\"bansIncomplete\\":" << b\(ctx_\.clients->devices\(\)\.bansIncomplete\(\)\)',
+        )
+        for path, bans in (("devices", "false"), ("bans", "true")):
+            self.assertIn(
+                f'route("/api/{path}/reset", HTTP_POST, [this]() {{ handleDevicesReset({bans}); }});',
+                self.src,
+            )
+
     def test_without_storage_a_different_list_url_is_refused(self):
         # It asks for a download, which replaces an uploaded list once the storage is back.
         path = ROOT / "src/app/blocklist_manager.cpp"
@@ -571,6 +586,7 @@ class DashboardServerTest(unittest.TestCase):
         for sig, work in (
             ("void Dashboard::handleRewritesReset()", "startAgain()"),
             ("void Dashboard::handleRulesLoad()", "reloadRules("),
+            ("void Dashboard::handleDevicesReset(bool bans)", "startAgain("),
         ):
             b = body(sig)
             self.assertRegex(
@@ -748,8 +764,8 @@ class DashboardServerTest(unittest.TestCase):
         errors = self.src[self.src.index("int deviceError(") :]
         errors = errors[: errors.index("\n}\n")]
         self.assertIn("default: text = kNotSaved; return 507;", errors)
-        for fn in ("handleBan", "handleDevice", "handleDevicesReset"):
-            body = self.src[self.src.index(f"void Dashboard::{fn}()") :]
+        for fn in ("handleBan()", "handleDevice()", "handleDevicesReset(bool bans)"):
+            body = self.src[self.src.index(f"void Dashboard::{fn} {{") :]
             body = body[: body.index("\n}\n")]
             self.assertTrue(body.split("{\n")[1].startswith("  if (!guard("), fn)
             self.assertIn("deviceError(st, storageOk(), text)", body, fn)
@@ -1014,6 +1030,7 @@ class RouteAccessTest(unittest.TestCase):
         "POST /api/clients/ban": "kAuth",
         "POST /api/devices/set": "kAuth",
         "POST /api/devices/reset": "kAuth",
+        "POST /api/bans/reset": "kAuth",
         "POST /api/blocking/pause": "kAuth",
         "POST /api/blocking/resume": "kAuth",
         "POST /api/blocklist/settings": "kAuth",
