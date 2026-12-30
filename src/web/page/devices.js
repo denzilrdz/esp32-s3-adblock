@@ -26,6 +26,8 @@ async function moved({ ip, mac }) {
   toast("Another device may have this address now. Nothing was changed. Look at the list again.", null, 1);
   return true;
 }
+// What goes by an address needs to be sure who has it now.
+const whoNow = async (d) => !!target(d).mac || sure("live");
 // Sends a change for this device. If its hardware address turns out to stand for several devices, once
 // more by IP address, but only if that is still this one's.
 async function tell(path, d, x) {
@@ -38,7 +40,7 @@ async function tell(path, d, x) {
 }
 // The blocker only has a toggle, so what it did is compared with what was meant.
 async function pauseDevice(d, on) {
-  if (await moved(d)) return;
+  if (!(await whoNow(d)) || (await moved(d))) return;
   const send = () => tell("/api/clients/ban", d);
   let r = await send();
   // Someone else had just done the same: switch it back.
@@ -68,6 +70,7 @@ function nameIt(d) {
         async (el, b) => {
           const name = el.dn.value.trim();
           if ([...name].length > 32) return bad(el.dn, "Use up to 32 characters.");
+          if (!(await busy(b, "Saving", () => whoNow(d)))) return;
           if (await moved(d)) return x();
           const r = await busy(b, "Saving", async () =>
             settle(await tell("/api/devices/set", d, { name, type })),
@@ -170,7 +173,7 @@ function devicesPage() {
           "p",
           {},
           list.length
-            ? `${many(list.length, "device", "devices")}, ${off ? off + " paused" : "none paused"}. Counted ${day}`
+            ? `${many(list.length, "device", "devices")}, ${noStore() ? "pauses are off" : off ? off + " paused" : "none paused"}. Counted ${day}`
             : "Everything that uses the blocker",
         ),
       ),
@@ -241,12 +244,15 @@ function devicesPage() {
             h("h2", { class: "brk" }, label(d.ip), mineTag(d.ip)),
             h("span", { class: "sub tn" }, d.off ? "Internet paused" : asked(d)),
           ),
-          rnd(
-            d.off ? "play" : "pause",
-            (d.off ? "Resume " : "Pause ") + label(d.ip),
-            askPause(d),
-            "p" + d.ip,
-          ),
+          // Pauses and names can't be saved then, and the blocker refuses both.
+          noStore()
+            ? null
+            : rnd(
+                d.off ? "play" : "pause",
+                (d.off ? "Resume " : "Pause ") + label(d.ip),
+                askPause(d),
+                "p" + d.ip,
+              ),
         ),
         d.off ? h("div", { class: "hb hatch", "data-id": "h" }) : hb(d, mx),
         open
@@ -256,11 +262,13 @@ function devicesPage() {
               c
                 ? row(
                     "Name",
-                    d.name || "None yet",
-                    sm(d.name ? "Rename" : "Name", () => nameIt(d), {
-                      k: "n" + d.ip,
-                      l: (d.name ? "Rename " : "Name ") + label(d.ip),
-                    }),
+                    d.name || (S.devicesIncomplete ? "Not known" : "None yet"),
+                    noStore() || S.devicesIncomplete
+                      ? null
+                      : sm(d.name ? "Rename" : "Name", () => nameIt(d), {
+                          k: "n" + d.ip,
+                          l: (d.name ? "Rename " : "Name ") + label(d.ip),
+                        }),
                   )
                 : null,
               c && d.name ? row("Address", c.ip || "None at the moment") : null,

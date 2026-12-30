@@ -810,7 +810,8 @@ function checklist() {
         await ASK.full();
         await ASK.hist();
         // What this browser's lookups come through asks for it, not for itself.
-        CK.via = (TR && TR.via) || [];
+        if (TR && TR.v) Object.assign(CK, { via: TR.via, same: TR.same });
+        CK.via ||= [];
         CK.n = others().filter((d) => !CK.via.includes(d.ip)).length;
         // Nobody else asks unless the router tells them to.
         if (CK.n) CK.a = 1;
@@ -847,7 +848,7 @@ function checklist() {
     all
       ? "Ads are being turned away for every device that uses the blocker."
       : CK.b
-        ? (CK.via && CK.via.length
+        ? (CK.via && CK.via.length && !CK.same
             ? `Its lookups came through ${CK.via.map(label).join(" and ")}. If that is your router, the first step is done. If not, tell your router, so that the other devices use the blocker too.`
             : "One step is left: tell your router, so that the other devices use it too.") +
           " You can do that later. Find it again under Settings, “Finish setup”."
@@ -894,8 +895,9 @@ function checklist() {
             "p",
             { class: "sub gap" },
             CK.n
-              ? (CK.n === 1 ? "Another device already asks" : CK.n + " other devices already ask") +
-                  " the blocker."
+              ? CK.n === 1
+                ? "Another device already asks the blocker. If that is only your router, do the first step as well."
+                : CK.n + " other devices already ask the blocker."
               : "No other device has asked the blocker yet.",
           ),
     ),

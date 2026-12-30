@@ -277,8 +277,12 @@ class DashboardLogicTest(unittest.TestCase):
         // By hardware address where the blocker knows it: the address may have gone to another device since.
         at('devices'); S.clients = [{...base, ip: '192.168.1.20', mac, seen: true, banned: false}]; reply = () => [200, 'banned'];
         await pauseDevice({ip: '192.168.1.20', mac}, true); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
-        at('devices'); S.clients = [{...base, key: 'ip', ip: '192.168.1.20', mac, seen: true, banned: false}]; reply = () => [200, 'banned'];
+        at('devices'); S.clients = [{...base, key: 'ip', ip: '192.168.1.20', mac, seen: true, banned: false}]; const now = S.clients; GET['/api/stats'] = () => aStats({clients: now}); reply = () => [200, 'banned'];
         await pauseDevice({ip: '192.168.1.20', mac}, true); assert.deepEqual(SENT, [['/api/clients/ban', {ip: '192.168.1.20'}]]);
+        // That address went to another device a moment ago, or nobody knows: nothing is sent.
+        for (const [answer, words] of [[() => aStats({clients: [{...now[0], mac: 'aa:bb:cc:dd:ee:0e'}]}), /Another device may have this address now/], [() => new TypeError('x'), /didn’t answer/]]) {
+          at('devices'); quiet(); S.clients = now; GET['/api/stats'] = answer; await pauseDevice({ip: '192.168.1.20', mac}, true); assert.deepEqual(SENT, []); assert.match(said(), words);
+        }
         // Its activity can't be asked for without an address.
         S.clients = [{...base, ip: '', mac, seen: false, banned: true}]; st.dopen = mac; assert.doesNotMatch(text(devicesPage()), /What it asked for/);
         assert.ok(isNew());
@@ -408,7 +412,7 @@ class DashboardLogicTest(unittest.TestCase):
     def test_naming_a_device(self):
         self.run_page(r"""
         const mac = '3a:bb:cc:dd:ee:01', c = {ip: '192.168.1.20', mac, blocked: 0, allowed: 5, banned: false, seen: true, key: 'mac', name: '', type: ''};
-        const open = o => { quiet(); if (dialog()) dialog().close(); at('devices'); S.clients = [{...c, ...o}]; st.dopen = idOf(S.clients[0]); return devicesPage() };
+        const open = o => { quiet(); if (dialog()) dialog().close(); at('devices'); const now = S.clients = [{...c, ...o}]; GET['/api/stats'] = () => aStats({clients: now}); st.dopen = idOf(S.clients[0]); return devicesPage() };
         const save = async (name, type) => { const d = dialog(), i = d.querySelector('#dn'); if (name != null) i.value = name;
           if (type != null) d.querySelector('select').onchange({target: {value: type}});
           const F = d.querySelector('form'); await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: d.querySelector('.main')}); await flush() };
@@ -423,6 +427,9 @@ class DashboardLogicTest(unittest.TestCase):
         // 32 characters, however many bytes or halves they have.
         press(open(), 'Name ' + c.ip); await save('😀'.repeat(33)); assert.deepEqual(SENT, []); assert.match(text(dialog()), /up to 32 characters/i);
         await save('😀'.repeat(32)); assert.equal(SENT.length, 1);
+        // By an address that is another device's by now: nothing is sent.
+        press(open({key: 'ip'}), 'Name ' + c.ip); GET['/api/stats'] = () => aStats({clients: [{...c, key: 'ip', mac: '3a:bb:cc:dd:ee:09'}]}); await save('TV'); assert.deepEqual(SENT, []); assert.match(said(), /Another device may have this address now/);
+        press(open({key: 'ip'}), 'Name ' + c.ip); GET['/api/stats'] = () => new TypeError('x'); await save('TV'); assert.deepEqual(SENT, []); assert.ok(dialog()); assert.match(said(), /didn’t answer/); delete GET['/api/stats']; await fresh('live');
         // Refused: the dialog stays with what was typed, and says why.
         press(open(), 'Name ' + c.ip); reply = () => [409, 'device list full (96): remove a name first']; await save('TV'); assert.ok(dialog()); assert.match(text(dialog()), /Device list full/);
         // Found out meanwhile that several devices share the hardware address: by IP address then.
@@ -453,6 +460,8 @@ class DashboardLogicTest(unittest.TestCase):
         S = merge(S, {...aStats(), rules: undefined, devicesIncomplete: true}); assert.ok(issues().includes('devices_incomplete'));
         st.v = 'home'; assert.match(text(notices()), /device names couldn’t be read/i); st.v = 'devices';
         const p = devicesPage(); assert.match(text(p), /Restart the blocker first/);
+        // No name can be changed then, but a device can be paused.
+        st.dopen = '192.168.1.20'; const row1 = devicesPage(); assert.match(text(row1), /NameNot known/); assert.ok(!button(row1, 'Name 192.168.1.20')); assert.ok(button(row1, 'Pause 192.168.1.20')); st.dopen = '';
         press(p, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /others are lost/);
         const words = 'started again with the device names that could be read; the rest is lost'; reply = () => [200, words];
         await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT, [['/api/devices/reset', {}]]); assert.match(said(), /Started again with the device names/);
@@ -496,6 +505,11 @@ class DashboardLogicTest(unittest.TestCase):
           ['one missing', {answer: () => ({seen: 5})}, 'Only some lookups reach the blocker', /^5 of 6 arrived/, 'bad'],
           ['some, others answer', {answer: () => ({seen: 4}), reach: yes}, 'Only some lookups reach the blocker', /^4 of 6/, 'bad'],
           ['none', {answer: () => ({seen: 0}), reach: yes}, 'No lookups arrived', /probably uses another DNS server/, 'bad'],
+          // The blocker's own trouble comes before anything about this browser or its network.
+          ['no DNS', {answer: () => ({seen: 0}), reach: yes, stats: {dnsRunning: false}}, 'The blocker isn’t answering lookups', /^Devices that use it have no internet right now/, 'bad'],
+          ['no DNS, nor storage', {answer: () => ({seen: 0}), stats: {dnsRunning: false, storage: 'unreadable'}}, 'The blocker isn’t answering lookups', /no internet/, 'bad'],
+          ['no storage', {answer: () => six, stats: {storage: 'unreadable', blocklist: {entries: 0}}}, 'The blocker can’t read its storage', /^Nothing is blocked.*Unplug the blocker.* 6 of 6 test lookups arrived\.$/, 'bad'],
+          ['no storage, none arrived', {answer: () => ({seen: 0, blocking: false}), reach: yes, stats: {storage: 'broken'}}, 'The blocker can’t read its storage', /probably defective\. 0 of 6 test lookups arrived\.$/, 'bad'],
           ['none, and paused', {answer: () => ({seen: 0, blocking: false, banned: true})}, 'No lookups arrived', /iCloud Private Relay/, 'bad'],
           // What arrives isn't blocked by that. The first that applies has the title.
           ['this device paused', {answer: () => ({...six, banned: true, blocking: false})}, 'Lookups arrive, but this device is paused', /Resume it under Devices\. 6 of 6 test lookups arrived\.$/, 'bad'],
@@ -625,6 +639,13 @@ class DashboardLogicTest(unittest.TestCase):
         const via = {answer: () => ({seen: 6, same: 0, via: ['192.168.1.1']})}; GET['/api/history'] = today(['192.168.1.1']); open(); CK.a = 0; await go(via);
         assert.match(page(), /This device uses the blocker/); assert.match(page(), /came through 192\.168\.1\.1\. If that is your router, the first step is done/); assert.match(page(), /No other device has asked/); assert.doesNotMatch(page(), /All set|One step is left/);
         GET['/api/history'] = today(['192.168.1.1', '192.168.1.20']); await go(via, 'Check again'); assert.match(page(), /All set/);
+        // The router counts as this browser's own way also if only a part came through it, or the check didn't pass.
+        GET['/api/history'] = today(['192.168.1.1']);
+        for (const o of [{seen: 6, same: 3}, {seen: 4, same: 0}, {seen: 6, same: 0, blocking: false}]) { open(); CK.a = 0; await go({answer: () => ({...o, via: ['192.168.1.1']})}); assert.match(page(), /No other device has asked/); assert.equal(CK.a, 0); assert.doesNotMatch(page(), /All set|came through 192\.168\.1\.1\. If/); await go({answer: () => 404}, 'Check again'); assert.equal(CK.a, 0) }
+        // Only one other: it may be the router all the same.
+        GET['/api/history'] = today(['192.168.1.20']); open(); await go({}); assert.match(page(), /Another device already asks the blocker\. If that is only your router, do the first step as well/);
+        // DNS isn't running: that, and nothing about this browser.
+        GET['/api/stats'] = () => aStats({clients: [], dnsRunning: false}); open(); await go({answer: () => ({seen: 0})}); assert.match(page(), /isn’t answering lookups\./); assert.doesNotMatch(page(), /probably uses another DNS server|All set/); GET['/api/stats'] = () => aStats({clients: []});
         // Paused is not "all set".
         open(); await go({answer: () => ({blocking: false})}); assert.doesNotMatch(page(), /All set/);
         """)
@@ -725,10 +746,58 @@ class DashboardLogicTest(unittest.TestCase):
         // Fine, and firmware that doesn't say: as before, whatever the older list of problems has.
         for (const ok of ['ok', undefined]) { assert.doesNotMatch(to('blocking', ok), /can’t read its storage/); assert.match(to('blocking', ok), /switched off after/); assert.ok(!issues().includes('storage_unreadable')); assert.ok(issues().includes('blocklist_empty')) }
         // Erasing is only asked for after a question that names what is lost.
-        const go = async (...a) => { to('blocking', 'unreadable'); reply = () => a; press(document.body, 'Start empty'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Unplug the blocker for a few seconds first\..*still can’t be read.*blocklist, own sites, pauses, redirects, device names and history are lost/); await press(dialog(), 'Restart'); await flush(); assert.deepEqual(SENT, [['/api/storage/reset', undefined]]) };
+        const go = async (...a) => { to('blocking', 'unreadable'); reply = () => a; press(document.body, 'Start empty'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Unplug the blocker for a few seconds first\..*still can’t be read.*blocklist, own sites, pauses, redirects, device names and history are lost/); assert.equal(text(document.activeElement), 'Cancel'); assert.ok(!button(dialog(), 'Restart').at.disabled); assert.equal(text(button(dialog(), 'Restart')), 'Restart and erase'); await press(dialog(), 'Restart and erase'); await flush(); assert.deepEqual(SENT, [['/api/storage/reset', undefined]]) };
         await go(200, 'restarting; if the storage still can\'t be read, it starts empty'); assert.equal(st.ph, 'rst'); assert.ok(!dialog());
         await go(409, 'the storage works; nothing was erased'); assert.equal(st.ph, 'in'); assert.ok(!dialog()); assert.match(said(), /The storage works; nothing was erased\./);
         await go(500, 'could not save the request; nothing changed'); assert.ok(dialog()); assert.match(said(), /Could not save the request/);
+        """)
+
+    def test_without_storage_nothing_is_offered_that_is_refused(self):
+        self.run_page(r"""
+        const words = () => inside(document.querySelector('#app'), 'button').map(b => b.at['aria-label'] || text(b)), page = () => text(document.querySelector('#app'));
+        const to = (v, o) => { quiet(); if (dialog()) dialog().close(); at(v); S = {...aStats(o), _at: NOW}; HL = {issues: [], fsUsedPct: 34}; draw() };
+        const none = {blocklist: {...aStats().blocklist, entries: 0}};
+        for (const storage of ['unreadable', 'broken']) {
+          const o = {...none, storage, clients: [{ip: '192.168.1.20', mac: '', blocked: 0, allowed: 9, banned: false, seen: true}]};
+          to('blocking', o); assert.ok(!inside(document.querySelector('#app'), 'input').length); assert.deepEqual(words().filter(w => /Choose|Update now|Block|Allow|Add|Remove|Edit/.test(w)), []);
+          assert.match(page(), /can’t be read or changed until the storage works again/); assert.doesNotMatch(page(), /None yet|turned away|Updated|used|Never/);
+          // The time is a setting: that still works, without the address.
+          await press(document.body, 'Change when the list is updated'); await flush(); GET['/api/stats'] = () => aStats(o); let d = dialog(); GET['/api/stats'] = null;
+          to('blocking', o); GET['/api/stats'] = () => aStats(o); await press(document.body, 'Change when the list is updated'); await flush(); d = dialog();
+          assert.deepEqual(inside(d, 'input').map(i => i.id), ['bt']); assert.match(text(d), /can’t be changed until the storage works again/);
+          const F = inside(d, 'form')[0], i = inside(d, 'input')[0]; i.value = '03:00'; await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(d, 'Save')}); await flush(); assert.deepEqual(SENT, [['/api/blocklist/settings', {t: '03:00'}]]);
+          to('settings', o); assert.match(page(), /Backup and restoreNot possible while the storage can’t be read/); assert.ok(!words().some(w => /Save file|Restore/.test(w))); assert.doesNotMatch(page(), /Storage free/);
+          to('home', o); assert.match(page(), /NoneNo blocklist is loaded, because the storage can’t be read\./); assert.doesNotMatch(page(), /% used|turned away|Updated|Next try/); assert.ok(!words().includes('Pause') && !words().includes('A site isn’t working'));
+          st.dopen = '192.168.1.20'; to('devices', o); assert.match(page(), /pauses are off/); assert.deepEqual(words().filter(w => /Pause|Name /.test(w)), []); st.dopen = '';
+          to('activity', o); const w = y => ({id: 'x', r: {n: 'a.example', ip: '', o: 'f', t: NOW}, data: y});
+          assert.equal(whyActs(w({by: 'none', outcome: 'forwarded'})), undefined); assert.equal(whyActs(w({by: 'none', rulesOff: true, outcome: 'forwarded'})), undefined); assert.match(text(because(w({by: 'none', rulesOff: true}))), /can’t read its storage/); assert.ok(button(whyActs(w({by: 'paused'})), 'Turn blocking on'));
+          GET = {};
+        }
+        // Everything is there again.
+        to('settings', {}); assert.match(page(), /Storage free66%/); assert.ok(words().includes('Save file') && words().includes('Restore a backup'));
+        to('home', {}); assert.match(page(), /34% used/); assert.ok(words().includes('Pause'));
+        // A list that isn't there with storage that works: no time of an update that brought nothing.
+        to('home', none); assert.match(page(), /No blocklist is loaded\. Next try/); assert.doesNotMatch(page(), /turned away|Updated/); to('blocking', none); assert.match(page(), /Newest versionNo blocklist is loaded\./); assert.ok(words().includes('Update now'));
+        // DNS isn't running: the storage is fine, but no name is turned away and a pause changes nothing.
+        to('home', {dnsRunning: false}); assert.match(page(), /names are on it/); assert.match(page(), /34% used/); assert.ok(!words().includes('Pause')); to('blocking', {dnsRunning: false}); assert.ok(words().includes('Choose a blocklist'));
+        """)
+
+    def test_damaged_lists_are_not_offered_for_changes(self):
+        self.run_page(r"""
+        const app = () => document.querySelector('#app'), off = t => { const b = button(app(), t); return !b || !!b.disabled };
+        const to = p => { quiet(); at('blocking'); S = {...aStats({rules: {block: ['b.example'], allow: ['a.example'], allowUntil: [{d: 't.example', s: 600}]}}), _at: NOW, rulesState: p}; draw() };
+        for (const [p, gone] of [[{}, []], [{blockIncomplete: true}, ['Block', 'Remove b.example']], [{allowIncomplete: true}, ['Allow', 'Remove a.example']], [{timedIncomplete: true}, ['Remove t.example']],
+          [{blockIncomplete: true, allowIncomplete: true}, ['Block', 'Allow', 'Remove b.example', 'Remove a.example']]]) {
+          to(p); for (const w of ['Block', 'Allow', 'Remove b.example', 'Remove a.example', 'Remove t.example']) assert.equal(off(w), gone.includes(w), JSON.stringify(p) + w);
+          // The same from a lookup.
+          at('activity'); S.rulesState = p; const w = y => { const a = [whyActs({id: 'x', r: {n: 'x.example', ip: '', o: 'b', t: NOW}, data: {outcome: 'blocked', ...y}})].flat().filter(Boolean); return a.map(text).join() };
+          assert.equal(w({by: 'none'}), p.blockIncomplete ? 'Go to Blocking' : 'Block this name'); assert.equal(w({by: 'block', rule: 'x.example'}), p.blockIncomplete ? 'Go to Blocking' : 'Stop blocking it');
+          assert.equal(w({by: 'allow', rule: 'x.example'}), p.allowIncomplete ? 'Go to Blocking' : 'Stop allowing it'); assert.equal(w({by: 'allow_until', rule: 'x.example'}), p.timedIncomplete ? 'Go to Blocking' : 'Stop allowing it');
+          assert.equal(w({by: 'blocklist'}), [!p.timedIncomplete && 'Allow for 1 hour', !p.allowIncomplete && 'Always allow'].filter(Boolean).join()); S.rulesState = {allowIncomplete: true, timedIncomplete: true}; assert.equal(w({by: 'blocklist'}), 'Go to Blocking');
+        }
+        // An empty list isn't "none yet" if a part of it can't be read.
+        const empty = p => { at('blocking'); S.rulesState = p; draw(); return /None yet/.test(text(app())) };
+        assert.ok(empty({})); for (const p of [{skipped: true}, {blockIncomplete: true}, {allowIncomplete: true}, {timedIncomplete: true}]) assert.ok(!empty(p), JSON.stringify(p));
         """)
 
     def test_a_blocker_that_does_not_answer_lookups_says_so_everywhere(self):
@@ -1033,7 +1102,7 @@ class DashboardLogicTest(unittest.TestCase):
           [() => press(page(), 'Update now'), [['/api/blocklist/update', undefined]]],
           [() => change('https://l.example/'), [['/api/blocklist/settings', {u: 'https://l.example/'}]]],
         ]) {
-          const now = await pick(known ? mine1 : {}); now(mine1); await go(); await flush(); assert.deepEqual(SENT, []); assert.match(text(top()), quest);
+          const now = await pick(known ? mine1 : {}); now(mine1); GOT.length = 0; await go(); await flush(); assert.ok(GOT.includes('/api/stats?view=live')); assert.deepEqual(SENT, []); assert.match(text(top()), quest);
           await press(top(), 'Replace my file'); await flush(); assert.deepEqual(SENT, sent); assert.ok(LW || said()); assert.ok(!document.querySelectorAll('dialog').some(d => d.open));
         }
         // Back to the old list as well; the time alone replaces nothing.

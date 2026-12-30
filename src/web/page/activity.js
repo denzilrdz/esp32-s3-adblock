@@ -82,6 +82,8 @@ function because({ data: y, r }) {
   const rule = B(y.rule || r.n),
     covers = y.rule && y.rule !== r.n ? ", which covers every name under it" : "",
     own = "The blocker answers this name itself.";
+  if (noStore() && (y.rulesOff || y.by === "none"))
+    return "Nothing is blocked right now, because the blocker can’t read its storage.";
   if (y.rulesOff)
     return "Your own sites are switched off after a failed start, so only the blocklist decides.";
   return {
@@ -139,7 +141,17 @@ function whyActs(w) {
         await askWhy(w);
       }),
     );
-  if (y.rulesOff) return main("Go to Blocking", see("blocking"));
+  if (noStore() && y.by !== "paused") return;
+  // Stored lists that can't be read completely can't be changed: Blocking says what to do.
+  const p = S.rulesState,
+    gap = {
+      blocklist: p.allowIncomplete && p.timedIncomplete,
+      block: p.blockIncomplete,
+      none: p.blockIncomplete,
+      allow: p.allowIncomplete,
+      allow_until: p.timedIncomplete,
+    }[y.by];
+  if (y.rulesOff || gap) return main("Go to Blocking", see("blocking"));
   const allow = (s) => {
     const o = { list: "allow", d };
     return did(
@@ -151,7 +163,10 @@ function whyActs(w) {
   };
   switch (y.by) {
     case "blocklist":
-      return [main("Allow for 1 hour", allow(3600)), btn("Always allow", allow(0), { cls: "ol", k: "a2" })];
+      return [
+        p.timedIncomplete ? null : main("Allow for 1 hour", allow(3600)),
+        p.allowIncomplete ? null : btn("Always allow", allow(0), { cls: "ol", k: "a2" }),
+      ];
     case "block":
     case "allow":
     case "allow_until": {

@@ -83,12 +83,11 @@ async function askCheck(me) {
   }
   if (TR !== me) return null;
   if (!r) return silent;
-  // Is there a list, and who is paused: from now, not from half a minute ago.
-  if (r.seen)
-    try {
-      await stats("/api/stats?view=live");
-    } catch {}
-  return TR === me && S ? { ...verdict(r, all, ...was), v: 1 } : null;
+  // Does DNS run, is there a list, and who is paused: from now, not from half a minute ago.
+  try {
+    await stats("/api/stats?view=live");
+  } catch {}
+  return TR === me && S ? { ...verdict(r, all, ...was), via: r.via, same: r.same, v: 1 } : null;
 }
 function verdict(r, all, elsewhere, open) {
   const n = r.seen,
@@ -100,6 +99,11 @@ function verdict(r, all, elsewhere, open) {
       t: "Lookups arrive, but " + t,
       x: `${x} ${some}${also ? " This browser probably uses another DNS server too." : ""}`,
     });
+  // The blocker's own trouble, before anything is said about this browser or its network.
+  if (mute() || noStore()) {
+    const [t, x] = issWords(mute() ? "dns_down" : "storage_unreadable");
+    return { bad: 1, t: t.slice(0, -1), x: mute() ? x : x + " " + some };
+  }
   if (!n)
     return {
       bad: 1,
@@ -136,7 +140,6 @@ function verdict(r, all, elsewhere, open) {
     };
   return {
     ok: 1,
-    via: r.same ? [] : r.via,
     t: "Lookups reach the blocker",
     x: r.same
       ? `All ${all} test lookups from this browser arrived.`

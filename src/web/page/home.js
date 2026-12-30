@@ -105,10 +105,13 @@ function hero() {
     ),
     say(line),
     acts(
-      x && !off
-        ? btn("Look at your blocked sites", toRules, { cls: "main", k: "fix" })
-        : btn("A site isn’t working", fixIt, { cls: "main", k: "fix" }),
-      off ? resume() : btn("Pause", pauseBox, { k: "ps", i: "pause" }),
+      // Allowing a site or a pause wouldn't change anything then.
+      mute() || noStore()
+        ? null
+        : x && !off
+          ? btn("Look at your blocked sites", toRules, { cls: "main", k: "fix" })
+          : btn("A site isn’t working", fixIt, { cls: "main", k: "fix" }),
+      off ? resume() : mute() || noStore() ? null : btn("Pause", pauseBox, { k: "ps", i: "pause" }),
       st.nochk ? null : btn("Check this device", () => checkSheet("cm"), { k: "cm" }),
     ),
     M ? heroChart(T, Y) : null,
@@ -636,12 +639,28 @@ function listCard(cls) {
     tried = when(b.lastAttempt),
     next = S.timeSynced && b.url && b.time && !own ? daily(b.time) : "",
     used = HL && HL.fsUsedPct;
+  if (!b.entries || noStore())
+    return card(
+      cls + " c-in",
+      head("Your blocklist"),
+      big("None"),
+      say(
+        B("No blocklist is loaded"),
+        noStore()
+          ? ", because the storage can’t be read."
+          : b.downloading
+            ? ". One is on its way."
+            : next
+              ? `. Next try ${next}.`
+              : ".",
+      ),
+    );
   return card(
     cls + " c-in",
     head("Your blocklist"),
     big(b.entries),
     say(
-      B(b.entries === 1 ? "name is turned away." : "names are turned away."),
+      B((b.entries === 1 ? "name is " : "names are ") + (mute() ? "on it." : "turned away.")),
       own
         ? ` From your own file${b.lastOk && tried ? ", received " + tried : ""}. Daily updates are off.`
         : b.lastOk && tried

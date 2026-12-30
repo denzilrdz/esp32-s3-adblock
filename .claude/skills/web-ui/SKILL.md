@@ -126,6 +126,11 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 - What a session has read is dropped in `forget()` (`entry.js`): a new variable that keeps
   answers belongs there.
 - `load.js` carries the script's SHA-256 (`{{sum}}`, filled in by `web_page.py`). Keep it and the time in the address of the retries: they stop a script that another device left in the browser's cache.
+- Never offer what the blocker is known to refuse. `noStore()` (storage can't be read: every change of lists,
+  sites, redirects, names and pauses answers 507), `mute()` (DNS isn't running) and the `…Incomplete` fields say
+  so. Leave the button out and give the reason once; show no number that nobody knows then.
+- Before something is sent that goes by an IP address or replaces an uploaded list, read the state again with
+  `sure()` and send nothing if that fails.
 - A 200 whose text says "not saved" or "not applied" is an error to the user (`isBad()`).
 
 ## Security (also security-checklist)

@@ -57,6 +57,7 @@ class El {
   }
   removeAttribute(k) {
     delete this.at[k];
+    if (k === "disabled") this.disabled = false;
     if (k.startsWith("data-")) delete this.dataset[camel(k.slice(5))];
   }
   addEventListener() {}

@@ -341,8 +341,9 @@ function sheet(title, text, body, back, live, closed) {
 const two = (a, b, x) => h("div", { class: "g" }, btn(a, x), b),
   submit = (t) => h("button", { class: "btn main" }, t);
 // A question with one verb. `job` runs while the button works; the dialog closes unless it returns false.
-const ask = (title, text, verb, job, back) =>
-  sheet(
+// `erases`: the way out has the focus then.
+const ask = (title, text, verb, job, back, erases) => {
+  const d = sheet(
     title,
     text,
     (x) =>
@@ -355,6 +356,8 @@ const ask = (title, text, verb, job, back) =>
       ),
     back,
   );
+  if (erases) $("button", d).focus();
+};
 const DOWN = "Websites won’t load at home for a short time while the blocker restarts.";
 
 // Copies without the clipboard API, which browsers keep for https pages.
@@ -402,7 +405,7 @@ const FIX = {
         B("Unplug the blocker for a few seconds first."),
         " Often everything is back then. If the storage still can’t be read after this restart, it is erased: your blocklist, own sites, pauses, redirects, device names and history are lost. Settings stay, and the blocklist loads again.",
       ],
-      "Restart",
+      "Restart and erase",
       async () => {
         const r = await post("/api/storage/reset");
         if (r.ok && went(r.text)) return;
@@ -411,6 +414,7 @@ const FIX = {
         return r.status === 409;
       },
       "istorage_unreadable",
+      1,
     ),
   rules_off: work("Loading", () => act("/api/rules/load", {}, "Your own sites are active again")),
   blocklist_empty: work("Starting", async () => {

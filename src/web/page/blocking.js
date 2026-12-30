@@ -119,6 +119,10 @@ function ruleNotes() {
 }
 function rulesCard() {
   const R = S.rules,
+    p = S.rulesState,
+    // What can't be read completely can't be changed either. The notes say so.
+    fixed = { block: p.blockIncomplete, allow: p.allowIncomplete },
+    gaps = p.skipped || p.timedIncomplete || fixed.block || fixed.allow,
     all = [
       ...R.allowUntil.map((x) => [
         x.d,
@@ -163,51 +167,59 @@ function rulesCard() {
                 ic(k === "block" ? "blocking" : "ok"),
               ),
               h("div", { class: "l brk gr" }, d, h("span", {}, t)),
-              rnd("x", "Remove " + d, removeSite(d, k, left), "x" + k + d),
+              (left == null ? fixed[k] : p.timedIncomplete)
+                ? null
+                : rnd("x", "Remove " + d, removeSite(d, k, left), "x" + k + d),
             ),
           ),
         )
-      : say("None yet. Allow a site that the blocklist breaks, or block one more."),
+      : gaps
+        ? null
+        : say("None yet. Allow a site that the blocklist breaks, or block one more."),
     q && !hit.length ? sub("No site fits.") : null,
     cut.length < hit.length ? acts(sm(`Show all ${f(hit.length)}`, () => go("all", 1), { k: "ra" })) : null,
-    h(
-      "form",
-      {
-        class: "inp",
-        novalidate: true,
-        onsubmit: async (e) => {
-          e.preventDefault();
-          const b = e.submitter || $("button.main", e.currentTarget),
-            F = e.currentTarget;
-          // "Block" and "Allow" are one question: the second click waits for the first.
-          if (F._busy) return;
-          F._busy = 1;
-          try {
-            await (site(F.elements.nr.value) ? busy(b, "", () => addSite(F, b.value)) : addSite(F, b.value));
-          } finally {
-            F._busy = 0;
-          }
-        },
-      },
-      fld({
-        id: "nr",
-        label: "Add a site",
-        ph: "shop.example",
-        clear: 1,
-        hint: HINT,
-        max: 2000,
-        oninput: (e) => {
-          const v = site(e.target.value);
-          msg(e.target.closest(".fld"), "", v ? covers(v) : HINT);
-        },
-      }),
-      h(
-        "div",
-        { class: "b2" },
-        h("button", { class: "btn main", value: "block" }, "Block"),
-        h("button", { class: "btn", value: "allow" }, "Allow"),
-      ),
-    ),
+    fixed.block && fixed.allow
+      ? null
+      : h(
+          "form",
+          {
+            class: "inp",
+            novalidate: true,
+            onsubmit: async (e) => {
+              e.preventDefault();
+              const b = e.submitter || $("button.main", e.currentTarget),
+                F = e.currentTarget;
+              // "Block" and "Allow" are one question: the second click waits for the first.
+              if (F._busy) return;
+              F._busy = 1;
+              try {
+                await (site(F.elements.nr.value)
+                  ? busy(b, "", () => addSite(F, b.value))
+                  : addSite(F, b.value));
+              } finally {
+                F._busy = 0;
+              }
+            },
+          },
+          fld({
+            id: "nr",
+            label: "Add a site",
+            ph: "shop.example",
+            clear: 1,
+            hint: HINT,
+            max: 2000,
+            oninput: (e) => {
+              const v = site(e.target.value);
+              msg(e.target.closest(".fld"), "", v ? covers(v) : HINT);
+            },
+          }),
+          h(
+            "div",
+            { class: "b2" },
+            h("button", { class: "btn main", value: "block", disabled: !!fixed.block }, "Block"),
+            h("button", { class: "btn", value: "allow", disabled: !!fixed.allow }, "Allow"),
+          ),
+        ),
   );
 }
 
@@ -470,7 +482,7 @@ const ownFile = () => S.blocklist.source === "uploaded";
 // Runs `job`, which loads a list from the web. Asks first if that replaces an uploaded file, also one that
 // was uploaded in another browser a moment ago.
 async function overOwn(job, back) {
-  if (!(await sure("full"))) return;
+  if (!(await sure("live"))) return;
   if (!ownFile()) return job();
   ask(
     "Replace your own file?",
@@ -593,15 +605,18 @@ const hostOf = (u) => {
 async function listSource(k) {
   await fresh("full");
   if (st.ph !== "in") return;
-  const was = S.blocklist;
+  const was = S.blocklist,
+    timeOnly = noStore();
   sheet(
-    "Where the list comes from",
-    "Only lists made for this blocker work. If a download fails, the current list stays.",
+    timeOnly ? "Daily list update" : "Where the list comes from",
+    timeOnly
+      ? "Where the list comes from can’t be changed until the storage works again."
+      : "Only lists made for this blocker work. If a download fails, the current list stays.",
     (x) =>
       form(
         async (el, b) => {
           const o = {},
-            u = el.bu.value.trim(),
+            u = timeOnly ? was.url || "" : el.bu.value.trim(),
             t = el.bt.value;
           if (!/^\d\d:\d\d$/.test(t)) return bad(el.bt, "Enter a time, like 02:00.");
           if (u !== (was.url || "")) o.u = u;
@@ -610,7 +625,7 @@ async function listSource(k) {
           const save = async () => {
             const r = await ("u" in o ? setList(u, "", o.t && { t }) : post("/api/blocklist/settings", o));
             if (r.status === 401) return signedOut();
-            if (!r.ok) return bad(/time/i.test(r.text) ? el.bt : el.bu, plain(r.text));
+            if (!r.ok) return bad(/time/i.test(r.text) || timeOnly ? el.bt : el.bu, plain(r.text));
             if (isBad(r)) toast(plain(r.text), null, 1);
             else if (!("u" in o)) toast("Saved");
             x();
@@ -618,14 +633,16 @@ async function listSource(k) {
           };
           return busy(b, "Saving", () => ("u" in o ? overOwn(save) : save()));
         },
-        fld({
-          id: "bu",
-          label: "Address of the list",
-          type: "url",
-          val: S.blocklist.url,
-          max: 300,
-          clear: 1,
-        }),
+        timeOnly
+          ? null
+          : fld({
+              id: "bu",
+              label: "Address of the list",
+              type: "url",
+              val: S.blocklist.url,
+              max: 300,
+              clear: 1,
+            }),
         fld({
           id: "bt",
           label: "Every day at",
@@ -638,6 +655,28 @@ async function listSource(k) {
     k,
   );
 }
+// The blocker refuses every change of what is in its storage. The time is a setting.
+const lockedCard = () =>
+  card(
+    "all",
+    head("Waiting for the storage"),
+    say(
+      "Your blocklist, your own sites and your redirects can’t be read or changed until the storage works again.",
+    ),
+    h(
+      "ul",
+      { class: "set" },
+      row(
+        "Daily list update",
+        S.blocklist.time ? `Every day at ${ti(S.blocklist.time)}` : "",
+        sm(
+          "Change",
+          work("Opening", () => listSource("ls")),
+          { k: "ls", l: "Change when the list is updated" },
+        ),
+      ),
+    ),
+  );
 function updatesCard() {
   const b = S.blocklist,
     err = listWords(b.lastResult),
@@ -663,14 +702,16 @@ function updatesCard() {
           ? loadWords()
           : none1
             ? "Not asked yet since the clock was set."
-            : (err
-                ? failWords(b) + " Tried "
-                : b.lastResult.startsWith("unchanged")
-                  ? "Nothing new "
-                  : "Updated ") +
-              tried +
-              "." +
-              (act && !err ? ` ${sentence(act + " is still active")}` : ""),
+            : !err && !b.entries
+              ? "No blocklist is loaded."
+              : (err
+                  ? failWords(b) + " Tried "
+                  : b.lastResult.startsWith("unchanged")
+                    ? "Nothing new "
+                    : "Updated ") +
+                tried +
+                "." +
+                (act && !err ? ` ${sentence(act + " is still active")}` : ""),
         b.downloading
           ? null
           : sm(
@@ -771,12 +812,13 @@ const blocking = () => {
       { class: "pg" },
       h("div", {}, h("h1", {}, "Blocking"), h("p", {}, "What gets no answer at home")),
     ),
-    listCard("x5"),
-    updatesCard(),
+    noStore() ? lockedCard() : [listCard("x5"), updatesCard()],
     t,
-    [rulesCard(), redirectsCard()].map((c) => {
-      if (!t) c.className = "card x6";
-      return c;
-    }),
+    noStore()
+      ? null
+      : [rulesCard(), redirectsCard()].map((c) => {
+          if (!t) c.className = "card x6";
+          return c;
+        }),
   ];
 };

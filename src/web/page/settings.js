@@ -140,7 +140,7 @@ function healthCard() {
       { class: "three tn" },
       [
         ["Memory free", mb(S.psram)],
-        HL && HL.fsUsedPct != null
+        HL && HL.fsUsedPct != null && !noStore()
           ? ["Storage free", 100 - HL.fsUsedPct + "%"]
           : ["Temperature", S.temp + " °C"],
         ["Wi-Fi signal", signal(S.rssi)],
@@ -704,16 +704,20 @@ const careCard = () =>
     h(
       "ul",
       { class: "set top0" },
-      row(
-        "Backup",
-        "Settings, sites, lasting redirects, device names and pauses. No passwords, Wi-Fi or name of the blocker",
-        sm("Save file", backup, { k: "bk" }),
-      ),
-      row(
-        "Restore",
-        "From a backup file",
-        sm("Choose", () => restore("re"), { k: "re", l: "Restore a backup" }),
-      ),
+      noStore()
+        ? row("Backup and restore", "Not possible while the storage can’t be read")
+        : [
+            row(
+              "Backup",
+              "Settings, sites, lasting redirects, device names and pauses. No passwords, Wi-Fi or name of the blocker",
+              sm("Save file", backup, { k: "bk" }),
+            ),
+            row(
+              "Restore",
+              "From a backup file",
+              sm("Choose", () => restore("re"), { k: "re", l: "Restore a backup" }),
+            ),
+          ],
       row(
         "Restart",
         "Websites won’t load until it is back",
