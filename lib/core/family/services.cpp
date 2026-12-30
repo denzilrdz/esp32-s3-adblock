@@ -16,6 +16,7 @@ constexpr Named kServices[] = {
     {"youtube", "YouTube"},
     {"tiktok", "TikTok"},
     {"instagram", "Instagram"},
+    {"threads", "Threads"},
     {"facebook", "Facebook and Messenger"},
     {"whatsapp", "WhatsApp"},
     {"snapchat", "Snapchat"},
@@ -101,6 +102,9 @@ constexpr Source kNames[] = {
     {"igcdn.com", bit(Service::kInstagram)},
     {"igsonar.com", bit(Service::kInstagram)},
     {"igtv.com", bit(Service::kInstagram)},
+    // Threads
+    {"threads.com", bit(Service::kThreads)},
+    {"threads.net", bit(Service::kThreads)},
     // Facebook and Messenger
     // facebook.com is also "Log in with Facebook" on other sites and in Instagram.
     {"facebook.com", bit(Service::kFacebook)},
@@ -191,6 +195,10 @@ constexpr Source kNames[] = {
     {"disneystreaming.com", bit(Service::kDisney)},
     // Prime Video
     // Not amazon.com, where the shop also shows videos, nor its picture servers.
+    // The atv-ps names lead to amazonvideo.com, but a device asks for them.
+    {"atv-ps.amazon.com", bit(Service::kPrimeVideo)},
+    {"atv-ps-eu.amazon.com", bit(Service::kPrimeVideo)},
+    {"atv-ps-eu.amazon.co.uk", bit(Service::kPrimeVideo)},
     {"primevideo.com", bit(Service::kPrimeVideo)},
     {"primevideo.tv", bit(Service::kPrimeVideo)},
     {"amazonvideo.com", bit(Service::kPrimeVideo)},
@@ -221,10 +229,12 @@ constexpr Source kNames[] = {
     {"robloxlabs.com", bit(Service::kRoblox)},
     {"roblox-api.arkoselabs.com", bit(Service::kRoblox)},
     // Minecraft
-    // Its sign-in needs xboxlive.com: blocking Xbox stops new sign-ins here too.
+    // Its sign-in needs xboxlive.com: blocking Xbox stops new sign-ins here too, and Minecraft
+    // Education, the version for schools. Not minecraft-services.net, which that one needs:
+    // https://edusupport.minecraft.net/hc/en-us/articles/360047118992
+    {"education.minecraft.net", 0},
     {"minecraft.net", bit(Service::kMinecraft)},
     {"minecraftservices.com", bit(Service::kMinecraft)},
-    {"minecraft-services.net", bit(Service::kMinecraft)},
     {"mojang.com", bit(Service::kMinecraft)},
     // Fortnite and Epic Games
     // Not epicgames.dev and easyanticheat.net: other makers' games need them.
@@ -283,6 +293,7 @@ constexpr Source kNames[] = {
     // ChatGPT and other AI assistants
     // Not the answers inside Google Search, Bing, WhatsApp or X.
     {"chatgpt.com", bit(Service::kAi)},
+    {"duck.ai", bit(Service::kAi)},
     {"openai.com", bit(Service::kAi)},
     {"chat.com", bit(Service::kAi)},
     {"sora.com", bit(Service::kAi)},
@@ -378,9 +389,8 @@ bool ServiceWalk::see(uint64_t hash) {
   }
   if (lo == kNameCount || kTable.at[lo].hash != hash) return false;
   const uint32_t of = kTable.at[lo].services;
-  if (of == 0) done_ = true;
-  if (of == 0 || (of & blocked_) != of) return false;
   done_ = true;
+  if (of == 0 || (of & blocked_) != of) return false;
   found_ = of;
   return true;
 }

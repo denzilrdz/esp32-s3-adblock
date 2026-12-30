@@ -418,6 +418,10 @@ static void test_safe_search_of_a_name_that_is_blocked_for_everyone() {
   b.pause.pause(b.now, 0);
   expect(b.why("duckduckgo.com", kPhone).now, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");
   b.pause.resume();
+  r = b.why("lite.duckduckgo.com", kPhone);
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kSafeSearch, "");
+  TEST_ASSERT_EQUAL_STRING("rule set, but lite.duckduckgo.com stays blocked for Kids: it has no safe search",
+                           afterAllow(r).c_str());
   // The profile allows it itself: open, with safe search.
   b.familyRule(true, "duckduckgo.com");
   expect(b.why("duckduckgo.com", kPhone).now, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");

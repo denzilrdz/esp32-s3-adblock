@@ -480,6 +480,11 @@ dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, siz
     return FamilyStep::kBlocked;
   }
   // Also for an allowed name: "YouTube is fine" doesn't mean without its restricted mode.
+  if (p.safeSearch && !t.skipSafeSearch && unsafeSearch(name, len)) {
+    t.layer = Layer::kSafeSearch;
+    t.offset = 0;
+    return FamilyStep::kBlocked;
+  }
   const char* const target =
       t.skipSafeSearch ? nullptr : safeSearchTarget(name, len, p.safeSearch, p.youtube);
   if (target && aliasAnswer(target, rewrite)) {

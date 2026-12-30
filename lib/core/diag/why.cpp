@@ -301,7 +301,10 @@ void describeAfterAllow(const WhyReport& r, char* out, size_t cap) {
                v.service);
       break;
     case WhyLayer::kSafeSearch:
-      snprintf(out, cap, "%s is not blocked; %s gets it with safe search", name, v.profile);
+      if (v.outcome == QueryOutcome::kBlocked)
+        snprintf(out, cap, "rule set, but %s stays blocked for %s: it has no safe search", name, v.profile);
+      else
+        snprintf(out, cap, "%s is not blocked; %s gets it with safe search", name, v.profile);
       break;
     case WhyLayer::kPrivateRelay:
       snprintf(out, cap,

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "fakes/heap_memory.h"
 #include "family/services.h"
@@ -77,6 +78,29 @@ void test_names_of_two_services_need_both() {
   TEST_ASSERT_EQUAL_HEX32(bit(Service::kFacebook) | bit(Service::kInstagram), t.services);
 }
 
+void test_the_most_specific_entry_counts() {
+  const auto see = [](uint32_t services, const std::vector<const char*>& path) {
+    family::ServiceWalk w(services);
+    for (const char* n : path)
+      if (w.see(blocklist::hashDomain(n, strlen(n)))) return true;
+    return false;
+  };
+  // fbcdn.net needs both services; what comes after it doesn't count any more.
+  TEST_ASSERT_FALSE(see(bit(Service::kFacebook), {"fbcdn.net", "facebook.com"}));
+  TEST_ASSERT_TRUE(see(bit(Service::kFacebook), {"example.com", "facebook.com"}));
+}
+
+void test_minecraft_for_schools_and_prime_video() {
+  Profile p = profile("Kids");
+  p.services = bit(Service::kMinecraft) | bit(Service::kPrimeVideo) | bit(Service::kAi);
+  for (const char* n : {"www.minecraft.net", "api.minecraftservices.com", "atv-ps.amazon.com",
+                        "atv-ps-eu.amazon.co.uk", "duck.ai"})
+    TEST_ASSERT_TRUE_MESSAGE(blocked(p, n), n);
+  for (const char* n : {"education.minecraft.net", "x.education.minecraft.net",
+                        "client.discovery.minecraft-services.net", "www.amazon.com", "duckduckgo.com"})
+    TEST_ASSERT_FALSE_MESSAGE(blocked(p, n), n);
+}
+
 void test_every_service_blocks_itself_only() {
   const struct {
     Service s;
@@ -102,7 +126,8 @@ void test_every_service_blocks_itself_only() {
                {Service::kAi, "chatgpt.com"},
                {Service::kYoutube, "m.youtube.com"},
                {Service::kFacebook, "m.facebook.com"},
-               {Service::kInstagram, "i.instagram.com"}};
+               {Service::kInstagram, "i.instagram.com"},
+               {Service::kThreads, "www.threads.com"}};
   TEST_ASSERT_EQUAL(family::kServiceCount, sizeof(sites) / sizeof(sites[0]));
   for (const auto& s : sites) {
     Profile p = profile("Kids");
@@ -125,10 +150,13 @@ void test_safe_search_targets() {
     TEST_ASSERT_EQUAL_STRING("forcesafesearch.google.com", search(n).c_str());
   TEST_ASSERT_EQUAL_STRING("strict.bing.com", search("www.bing.com").c_str());
   TEST_ASSERT_EQUAL_STRING("safe.duckduckgo.com", search("duckduckgo.com").c_str());
+  TEST_ASSERT_EQUAL_STRING("safe.duckduckgo.com", search("start.duckduckgo.com").c_str());
   TEST_ASSERT_EQUAL_STRING("safesearch.pixabay.com", search("pixabay.com").c_str());
-  for (const char* n :
-       {"mail.google.com", "www.google.com.evil.org", "www.google.", "www.google.xx",
-        "forcesafesearch.google.com", "strict.bing.com", "safe.duckduckgo.com", "www.youtube.com"})
+  TEST_ASSERT_EQUAL_STRING("forcesafe.search.brave.com", search("search.brave.com").c_str());
+  TEST_ASSERT_EQUAL_STRING("strict-safe-search.ecosia.org", search("www.ecosia.org").c_str());
+  for (const char* n : {"mail.google.com", "www.google.com.evil.org", "www.google.", "www.google.xx",
+                        "forcesafesearch.google.com", "strict.bing.com", "safe.duckduckgo.com",
+                        "www.youtube.com", "cdn.search.brave.com", "forcesafe.search.brave.com"})
     TEST_ASSERT_EQUAL_STRING_MESSAGE("", search(n).c_str(), n);
   for (const char* n : {"www.youtube.com", "m.youtube.com", "youtubei.googleapis.com",
                         "youtube.googleapis.com", "www.youtube-nocookie.com"}) {
@@ -136,6 +164,21 @@ void test_safe_search_targets() {
     TEST_ASSERT_EQUAL_STRING("restrictmoderate.youtube.com", target(n, true, YoutubeMode::kModerate).c_str());
   }
   TEST_ASSERT_EQUAL_STRING("", target("www.google.com", false, YoutubeMode::kStrict).c_str());
+}
+
+void test_side_doors_of_duckduckgo() {
+  Profile p = profile("Kids");
+  rule(p, true, "duckduckgo.com");  // means the search page, which has its safe search
+  for (const char* n : {"html.duckduckgo.com", "lite.duckduckgo.com"}) {
+    p.safeSearch = false;
+    ASSERT_SAME(FamilyStep::kAllowed, ask(p, n));
+    p.safeSearch = true;
+    family::Trace t;
+    ASSERT_SAME(FamilyStep::kBlocked, ask(p, n, &t));
+    ASSERT_SAME(Layer::kSafeSearch, t.layer);
+    t.skipSafeSearch = true;
+    ASSERT_SAME(FamilyStep::kAllowed, ask(p, n, &t));
+  }
 }
 
 void test_safe_search_answers_with_an_alias() {
@@ -428,7 +471,10 @@ void runProfileTests() {
   RUN_TEST(test_services_have_ids_and_names);
   RUN_TEST(test_youtube_leaves_the_rest_of_google_alone);
   RUN_TEST(test_names_of_two_services_need_both);
+  RUN_TEST(test_the_most_specific_entry_counts);
+  RUN_TEST(test_minecraft_for_schools_and_prime_video);
   RUN_TEST(test_every_service_blocks_itself_only);
+  RUN_TEST(test_side_doors_of_duckduckgo);
   RUN_TEST(test_safe_search_targets);
   RUN_TEST(test_safe_search_answers_with_an_alias);
   RUN_TEST(test_order_inside_a_profile);

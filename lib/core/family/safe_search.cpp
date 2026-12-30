@@ -47,9 +47,14 @@ struct Alias {
   const char* target;
 };
 constexpr Alias kSearch[] = {
-    {"www.bing.com", "strict.bing.com"},       {"edgeservices.bing.com", "strict.bing.com"},
-    {"duckduckgo.com", "safe.duckduckgo.com"}, {"www.duckduckgo.com", "safe.duckduckgo.com"},
+    {"www.bing.com", "strict.bing.com"},
+    {"edgeservices.bing.com", "strict.bing.com"},
+    {"duckduckgo.com", "safe.duckduckgo.com"},
+    {"www.duckduckgo.com", "safe.duckduckgo.com"},
+    {"start.duckduckgo.com", "safe.duckduckgo.com"},  // as in AdGuard's list; its certificate fits
     {"pixabay.com", "safesearch.pixabay.com"},
+    {"search.brave.com", "forcesafe.search.brave.com"},
+    {"www.ecosia.org", "strict-safe-search.ecosia.org"},
 };
 constexpr string_view kYoutube[] = {"www.youtube.com", "m.youtube.com", "youtubei.googleapis.com",
                                     "youtube.googleapis.com", "www.youtube-nocookie.com"};
@@ -71,6 +76,11 @@ const char* safeSearchTarget(const char* name, size_t len, bool search, YoutubeM
   for (const Alias& a : kSearch)
     if (n == a.name) return a.target;
   return nullptr;
+}
+
+bool unsafeSearch(const char* name, size_t len) {
+  const string_view n(name, len);
+  return n == "html.duckduckgo.com" || n == "lite.duckduckgo.com";
 }
 
 bool aliasAnswer(const char* target, dns::RewriteAnswer& out) {

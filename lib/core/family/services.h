@@ -19,6 +19,7 @@ enum class Service : uint8_t {
   kYoutube,
   kTiktok,
   kInstagram,
+  kThreads,
   kFacebook,
   kWhatsapp,
   kSnapchat,
@@ -52,8 +53,9 @@ int serviceById(const char* id, size_t len);  // -1: unknown
 constexpr size_t kMaxServiceId = 16;          // longest id, without the NUL
 
 // Follows a name from its full form up to its parents and says whether a service in `blocked`
-// covers it. The most specific entry counts: one without a service is an exception (Google's
-// sign-in is on accounts.youtube.com), one of several services needs all of them blocked.
+// covers it. The most specific entry counts, whatever its parents say: one without a service is an
+// exception (Google's sign-in is on accounts.youtube.com), one of several services needs all of them
+// blocked.
 class ServiceWalk {
  public:
   explicit ServiceWalk(uint32_t blocked) : blocked_(blocked), done_(blocked == 0) {}
