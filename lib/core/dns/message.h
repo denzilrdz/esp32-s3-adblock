@@ -219,8 +219,12 @@ size_t stripTrailingOpt(uint8_t* msg, size_t len, const ResponseInfo& info);
 // 2^31-1 are treated as 0 (RFC 2181 §8). False if the message is malformed.
 bool ageTtls(uint8_t* msg, size_t len, uint32_t elapsed);
 
+// Lowers every non-OPT RR TTL to `max`. False if the message is malformed.
+bool capTtls(uint8_t* msg, size_t len, uint32_t max);
+
 struct ClientReplyOptions {
   bool authenticatedUpstream = true;  // DoT/DoH with a verified certificate
+  uint32_t maxTtl = UINT32_MAX;       // for this client only (dns::kLimitedTtl)
   size_t sizeLimit = kMinUdpPayload;  // q.udpReplyLimit() for UDP, 65535 for TCP
 };
 

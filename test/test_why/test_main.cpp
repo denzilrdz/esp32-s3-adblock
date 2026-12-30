@@ -82,16 +82,16 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   }
 
   // Real queries.
-  dns::PolicyAction decide(const dns::Query& q, uint32_t c, dns::RewriteAnswer& rw) override {
+  dns::Decision decide(const dns::Query& q, uint32_t c, dns::RewriteAnswer& rw) override {
     return dns::decidePolicy(*this, q, c, rw);
   }
-  bool banned(uint32_t c) override {
+  bool banned(uint32_t c, uint8_t& id) override {
     counted++;
+    id = c == kPhone ? profile.id : 0;
     return bans.count(c) > 0;
   }
-  dns::FamilyStep family(const dns::Query& q, uint32_t c, dns::RewriteAnswer& rw) override {
-    return profile.id && c == kPhone ? family::judge(profile, closed.by, q.qname, q.qnameLen, rw)
-                                     : dns::FamilyStep::kNone;
+  dns::FamilyStep family(const dns::Query& q, uint8_t, dns::RewriteAnswer& rw, bool&) override {
+    return family::judge(profile, closed.by, q.qname, q.qnameLen, rw);
   }
   bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override {
     return rewrites->resolve(q.qname, q.qnameLen, now, out);

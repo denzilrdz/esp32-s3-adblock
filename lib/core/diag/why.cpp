@@ -17,8 +17,9 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
  public:
   explicit Probe(IWhySources& src) : src_(src) {}
 
-  dns::PolicyAction decide(const dns::Query& q, uint32_t client, dns::RewriteAnswer& rewrite) override {
+  dns::Decision decide(const dns::Query& q, uint32_t client, dns::RewriteAnswer& rewrite) override {
     askedPolicy_ = true;
+    client_ = client;
     return dns::decidePolicy(*this, q, client, rewrite);
   }
 
@@ -67,18 +68,18 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
   }
 
  private:
-  bool banned(uint32_t client) override {
+  bool banned(uint32_t client, uint8_t& profile) override {
     askedBan_ = true;
+    profile = client != 0;  // whyFamily() finds out which one
     if (skip_ == WhyLayer::kBan || client == 0 || !src_.whyBanned(client)) return false;
     verdict_.layer = WhyLayer::kBan;
     return true;
   }
-  dns::FamilyStep family(const dns::Query& q, uint32_t client, dns::RewriteAnswer& rewrite) override {
-    if (client == 0) return dns::FamilyStep::kNone;
+  dns::FamilyStep family(const dns::Query& q, uint8_t, dns::RewriteAnswer& rewrite, bool&) override {
     family::Explained e;
     e.trace = skipFamily_;
     e.skip = skipClosure_;
-    const dns::FamilyStep step = src_.whyFamily(q, client, rewrite, e);
+    const dns::FamilyStep step = src_.whyFamily(q, client_, rewrite, e);
     if (step == dns::FamilyStep::kNone) return step;
     offset_ = e.trace.offset;
     verdict_.profileId = e.id;
@@ -146,6 +147,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
   IWhySources& src_;
   dns::RewriteAnswer answer_;
   WhyVerdict verdict_;
+  uint32_t client_ = 0;
   bool askedPolicy_ = false, askedBan_ = false;
   size_t offset_ = 0;
   WhyLayer skip_ = WhyLayer::kNone;

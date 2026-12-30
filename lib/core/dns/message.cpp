@@ -399,7 +399,10 @@ size_t stripTrailingOpt(uint8_t* msg, size_t len, const ResponseInfo& info) {
   return info.optOffset;
 }
 
-bool ageTtls(uint8_t* msg, size_t len, uint32_t elapsed) {
+namespace {
+
+template <typename Fn>
+bool changeTtls(uint8_t* msg, size_t len, Fn change) {
   if (len < kHeaderSize) return false;
   const uint32_t total = static_cast<uint32_t>(readU16Be(msg + 6)) + readU16Be(msg + 8) + readU16Be(msg + 10);
   size_t pos = questionEnd(msg, len);
@@ -407,13 +410,20 @@ bool ageTtls(uint8_t* msg, size_t len, uint32_t elapsed) {
   for (uint32_t i = 0; i < total; i++) {
     Rr rr;
     if (!readRr(msg, len, pos, rr)) return false;
-    if (rr.type != kTypeOpt) {
-      const uint32_t ttl = normalizeTtl(rr.ttl);
-      writeU32Be(msg + rr.fixed + 4, ttl > elapsed ? ttl - elapsed : 0);
-    }
+    if (rr.type != kTypeOpt) writeU32Be(msg + rr.fixed + 4, change(normalizeTtl(rr.ttl)));
     pos = rr.end;
   }
   return true;
+}
+
+}  // namespace
+
+bool ageTtls(uint8_t* msg, size_t len, uint32_t elapsed) {
+  return changeTtls(msg, len, [=](uint32_t ttl) { return ttl > elapsed ? ttl - elapsed : 0; });
+}
+
+bool capTtls(uint8_t* msg, size_t len, uint32_t max) {
+  return changeTtls(msg, len, [=](uint32_t ttl) { return ttl < max ? ttl : max; });
 }
 
 void writeQuestionName(const Query& q, uint8_t* dst) {
@@ -445,6 +455,8 @@ size_t finalizeForClient(const uint8_t* answer, size_t len, const Query& q, cons
     body = qEnd;
     truncated = true;
   }
+
+  if (opt.maxTtl != UINT32_MAX && !capTtls(out, body, opt.maxTtl)) return 0;
 
   uint16_t flags = upFlags & ~(flag::kRd | flag::kCd | flag::kAd | flag::kTc);
   flags |= flag::kRa | (q.flags & (flag::kRd | flag::kCd));

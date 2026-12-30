@@ -16,12 +16,15 @@ using dns::PolicyAction;
 
 class FakeSources final : public dns::IPolicySources {
  public:
-  bool banned(uint32_t) override {
+  bool banned(uint32_t, uint8_t& id) override {
     calls.push_back("banned");
+    id = profile;
     return isBanned;
   }
-  dns::FamilyStep family(const dns::Query&, uint32_t, dns::RewriteAnswer&) override {
+  dns::FamilyStep family(const dns::Query&, uint8_t id, dns::RewriteAnswer&, bool& isLimited) override {
     calls.push_back("family");
+    TEST_ASSERT_EQUAL(profile, id);
+    isLimited = limited;
     return step;
   }
   bool rewrite(const dns::Query&, dns::RewriteAnswer&) override {
@@ -39,6 +42,8 @@ class FakeSources final : public dns::IPolicySources {
   void record(uint32_t, bool blocked) override { recorded.push_back(blocked); }
 
   bool isBanned = false, hasRewrite = false, paused = false, isListed = false;
+  uint8_t profile = 0;
+  bool limited = false;
   dns::FamilyStep step = dns::FamilyStep::kNone;
   std::vector<std::string> calls;
   std::vector<bool> recorded;
@@ -58,12 +63,16 @@ static uint32_t ip(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {  // network byt
   return v;
 }
 
-static PolicyAction decide(uint32_t client) {
+static dns::Decision decision(uint32_t client) {
   testdns::Bytes pkt = testdns::makeQuery("ads.example.com", dns::kTypeA);
   dns::Query q;
   dns::parseQuery(pkt.data(), pkt.size(), q);
   dns::RewriteAnswer rw;
   return dns::decidePolicy(src, q, client, rw);
+}
+
+static PolicyAction decide(uint32_t client) {
+  return decision(client).action;
 }
 
 static const uint32_t kLan = ip(192, 168, 68, 50);
@@ -104,6 +113,7 @@ static void test_the_profile_comes_after_a_ban_and_before_the_rest() {
     TEST_ASSERT_EQUAL(1, src.recorded.size());
     TEST_ASSERT_EQUAL(blocked, src.recorded[0]);
   };
+  src.profile = 3;
   src.hasRewrite = true;
   src.paused = true;  // the pause of ad blocking doesn't open a bedtime
   expect(dns::FamilyStep::kPaused, PolicyAction::kPause, true);
@@ -118,6 +128,39 @@ static void test_the_profile_comes_after_a_ban_and_before_the_rest() {
   src.isBanned = true;
   src.step = dns::FamilyStep::kAllowed;
   TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kBan), static_cast<int>(decide(kLan)));
+}
+
+static void test_a_device_without_a_profile_costs_no_question() {
+  src.step = dns::FamilyStep::kBlocked;  // never asked
+  src.limited = true;
+  const dns::Decision d = decision(kLan);
+  TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kForward), static_cast<int>(d.action));
+  TEST_ASSERT_FALSE(d.byProfile);
+  TEST_ASSERT_EQUAL_UINT32(dns::kAnyTtl, d.maxTtl);
+  const std::vector<std::string> asBefore = {"banned", "rewrite", "blockingOn", "listed"};
+  TEST_ASSERT_TRUE(src.calls == asBefore);
+}
+
+static void test_a_device_with_limits_keeps_every_answer_for_a_minute_at_most() {
+  using dns::FamilyStep;
+  src.profile = 1;
+  src.limited = true;
+  for (const FamilyStep s : {FamilyStep::kNone, FamilyStep::kPaused, FamilyStep::kAllowed,
+                             FamilyStep::kBlocked, FamilyStep::kRewrite}) {
+    src.step = s;
+    TEST_ASSERT_EQUAL_UINT32(60, decision(kLan).maxTtl);
+    TEST_ASSERT_EQUAL(s != FamilyStep::kNone && s != FamilyStep::kAllowed, decision(kLan).byProfile);
+  }
+  src.step = FamilyStep::kPaused;
+  TEST_ASSERT_EQUAL_UINT32(10, dns::blockedReplyTtl(decision(kLan), 3600));
+  TEST_ASSERT_EQUAL_UINT32(10, dns::blockedReplyTtl(decision(kLan), 0));
+  src.step = FamilyStep::kNone;
+  src.isListed = true;  // the list for everyone
+  TEST_ASSERT_FALSE(decision(kLan).byProfile);
+  TEST_ASSERT_EQUAL_UINT32(60, dns::blockedReplyTtl(decision(kLan), 3600));
+  TEST_ASSERT_EQUAL_UINT32(10, dns::blockedReplyTtl(decision(kLan), 10));
+  src.limited = false;
+  TEST_ASSERT_EQUAL_UINT32(3600, dns::blockedReplyTtl(decision(kLan), 3600));
 }
 
 static void test_pause_lets_listed_names_through() {
@@ -144,7 +187,7 @@ static void test_the_devices_own_lookups_skip_everything() {
 
 class FakePolicy final : public dns::IQueryPolicy {
  public:
-  PolicyAction decide(const dns::Query& q, uint32_t client, dns::RewriteAnswer& rw) override {
+  dns::Decision decide(const dns::Query& q, uint32_t client, dns::RewriteAnswer& rw) override {
     return dns::decidePolicy(src, q, client, rw);
   }
 };
@@ -222,6 +265,8 @@ int main(int, char**) {
   RUN_TEST(test_ban_beats_everything);
   RUN_TEST(test_rewrite_beats_the_lists_and_applies_while_paused);
   RUN_TEST(test_the_profile_comes_after_a_ban_and_before_the_rest);
+  RUN_TEST(test_a_device_without_a_profile_costs_no_question);
+  RUN_TEST(test_a_device_with_limits_keeps_every_answer_for_a_minute_at_most);
   RUN_TEST(test_pause_lets_listed_names_through);
   RUN_TEST(test_the_devices_own_lookups_skip_everything);
   RUN_TEST(test_private_names_are_answered_locally);

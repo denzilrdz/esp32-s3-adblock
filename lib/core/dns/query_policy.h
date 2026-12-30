@@ -10,7 +10,7 @@
 
 namespace dns {
 
-enum class PolicyAction {
+enum class PolicyAction : uint8_t {
   kForward,  // cache / upstream
   kBlock,    // sinkhole (EDE 15 "Blocked")
   kBan,      // client is banned: sinkhole everything (EDE 17 "Filtered")
@@ -21,6 +21,10 @@ enum class PolicyAction {
 // Seconds a device keeps the "blocked" of a bedtime: it works again this soon after the end.
 // Shorter would only bring more queries from devices that keep trying.
 constexpr uint32_t kPauseTtl = 10;
+// Seconds a device with limits keeps any answer at most. Else it would go on using a name for as long
+// as its owner allows, hours into a bedtime. The cache keeps the real time.
+constexpr uint32_t kLimitedTtl = 60;
+constexpr uint32_t kAnyTtl = UINT32_MAX;
 
 // What the profile of a device says about a name (lib/core/family).
 enum class FamilyStep : uint8_t {
@@ -31,13 +35,19 @@ enum class FamilyStep : uint8_t {
   kRewrite,  // safe search: the RewriteAnswer is filled
 };
 
+struct Decision {
+  PolicyAction action = PolicyAction::kForward;
+  bool byProfile = false;     // the profile of the device decided on kBlock, kPause or kRewrite
+  uint32_t maxTtl = kAnyTtl;  // for the answer, whoever gives it
+};
+
 class IQueryPolicy {
  public:
   virtual ~IQueryPolicy() = default;
   // Called from the DNS task for every valid query: must be fast and never block
   // for long (no network, no flash writes). `clientIpv4` is in network byte order.
   // `rewrite` is filled when the result is kRewrite.
-  virtual PolicyAction decide(const Query& q, uint32_t clientIpv4, RewriteAnswer& rewrite) = 0;
+  virtual Decision decide(const Query& q, uint32_t clientIpv4, RewriteAnswer& rewrite) = 0;
 };
 
 // What the policy order below needs from the application (bans, rewrites, pause,
@@ -45,8 +55,11 @@ class IQueryPolicy {
 class IPolicySources {
  public:
   virtual ~IPolicySources() = default;
-  virtual bool banned(uint32_t clientIpv4) = 0;  // also notes the client as seen
-  virtual FamilyStep family(const Query& /*q*/, uint32_t /*clientIpv4*/, RewriteAnswer& /*rewrite*/) {
+  // Also notes the client as seen. `profile`: that of the device, 0 = none.
+  virtual bool banned(uint32_t clientIpv4, uint8_t& profile) = 0;
+  // Only for a device with a profile. `limited`: see kLimitedTtl.
+  virtual FamilyStep family(const Query& /*q*/, uint8_t /*profile*/, RewriteAnswer& /*rewrite*/,
+                            bool& /*limited*/) {
     return FamilyStep::kNone;
   }
   virtual bool rewrite(const Query& q, RewriteAnswer& out) = 0;
@@ -64,29 +77,45 @@ class IPolicySources {
 //  5. the blocking pause;
 //  6. the lists, unless the profile allows the name.
 // `clientIpv4` is in network byte order.
-inline PolicyAction decidePolicy(IPolicySources& src, const Query& q, uint32_t clientIpv4,
-                                 RewriteAnswer& rewrite) {
+inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clientIpv4,
+                             RewriteAnswer& rewrite) {
+  Decision d;
   const uint8_t* ip = reinterpret_cast<const uint8_t*>(&clientIpv4);
-  if (ip[0] == 127) return PolicyAction::kForward;
-  if (src.banned(clientIpv4)) return PolicyAction::kBan;
-  const FamilyStep family = src.family(q, clientIpv4, rewrite);
-  if (family == FamilyStep::kPaused || family == FamilyStep::kBlocked) {
-    src.record(clientIpv4, true);
-    return family == FamilyStep::kPaused ? PolicyAction::kPause : PolicyAction::kBlock;
+  if (ip[0] == 127) return d;
+  uint8_t profile = 0;
+  if (src.banned(clientIpv4, profile)) {
+    d.action = PolicyAction::kBan;
+    return d;
   }
-  if (family == FamilyStep::kRewrite || src.rewrite(q, rewrite)) {
-    src.record(clientIpv4, false);
-    return PolicyAction::kRewrite;
+  FamilyStep family = FamilyStep::kNone;
+  if (profile) {
+    bool limited = false;
+    family = src.family(q, profile, rewrite, limited);
+    if (limited) d.maxTtl = kLimitedTtl;
   }
-  const bool blocked = family != FamilyStep::kAllowed && src.blockingOn() && src.listed(q);
-  src.record(clientIpv4, blocked);
-  return blocked ? PolicyAction::kBlock : PolicyAction::kForward;
+  d.byProfile = family != FamilyStep::kNone && family != FamilyStep::kAllowed;
+  if (family == FamilyStep::kPaused) {
+    d.action = PolicyAction::kPause;
+  } else if (family == FamilyStep::kBlocked) {
+    d.action = PolicyAction::kBlock;
+  } else if (family == FamilyStep::kRewrite || src.rewrite(q, rewrite)) {
+    d.action = PolicyAction::kRewrite;
+  } else if (family != FamilyStep::kAllowed && src.blockingOn() && src.listed(q)) {
+    d.action = PolicyAction::kBlock;
+  }
+  src.record(clientIpv4, d.action == PolicyAction::kPause || d.action == PolicyAction::kBlock);
+  return d;
+}
+
+// The TTL of a "blocked" answer. `configured`: the setting "blk_ttl".
+inline uint32_t blockedReplyTtl(const Decision& d, uint32_t configured) {
+  if (d.action == PolicyAction::kPause) return kPauseTtl;
+  return configured < d.maxTtl ? configured : d.maxTtl;
 }
 
 // What to do with a valid query, before the cache and the upstreams.
-struct QueryPlan {
-  LocalAnswer local = LocalAnswer::kNone;        // not kNone: answer this, ignore `action`
-  PolicyAction action = PolicyAction::kForward;  // otherwise
+struct QueryPlan : Decision {
+  LocalAnswer local = LocalAnswer::kNone;  // not kNone: answer this, ignore `action`
 };
 
 // The whole decision order (ARCHITECTURE.md §5.5/§5.7):
@@ -100,7 +129,7 @@ inline QueryPlan planQuery(IQueryPolicy& policy, const Query& q, uint32_t client
   QueryPlan plan;
   plan.local = classifyLocal(q.qname, q.qnameLen, opt);
   if (plan.local != LocalAnswer::kNone) return plan;
-  plan.action = policy.decide(q, clientIpv4, rewrite);
+  static_cast<Decision&>(plan) = policy.decide(q, clientIpv4, rewrite);
   if (plan.action == PolicyAction::kForward) plan.local = classifyPrivateName(q, opt);
   return plan;
 }

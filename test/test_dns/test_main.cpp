@@ -384,6 +384,42 @@ static void test_age_ttls_decrements_and_floors_at_zero() {
   TEST_ASSERT_EQUAL_UINT32(150, get32(r.data(), 29 + 6));
 }
 
+// A device with a profile that has limits: the TTLs go down for it alone, up to 60 s.
+static void test_a_client_may_get_shorter_ttls() {
+  Query q;
+  Bytes pkt = testdns::makeQuery("www.example.com", 1);
+  TEST_ASSERT_EQUAL(static_cast<int>(ParseStatus::kOk),
+                    static_cast<int>(dns::parseQuery(pkt.data(), pkt.size(), q)));
+  const Bytes r = testdns::ResponseBuilder(7, "www.example.com", 1)
+                      .answerA(3600, 1, 2, 3, 4)
+                      .answerA(20, 1, 2, 3, 5)
+                      .authoritySoa(86400, 7200)
+                      .build();
+  const Bytes before = r;
+  uint8_t out[512], plain[512];
+  dns::ClientReplyOptions co;
+  const size_t whole = dns::finalizeForClient(r.data(), r.size(), q, co, plain, sizeof(plain));
+  co.maxTtl = 60;
+  TEST_ASSERT_EQUAL(whole, dns::finalizeForClient(r.data(), r.size(), q, co, out, sizeof(out)));
+  TEST_ASSERT_TRUE(before == r);  // the answer that is cached
+  dns::ResponseInfo info;
+  TEST_ASSERT_TRUE(dns::inspectResponse(out, whole, info));
+  TEST_ASSERT_EQUAL_UINT32(20, info.minTtl);
+  TEST_ASSERT_EQUAL_UINT32(60, info.negativeTtl);
+  size_t changed = 0;
+  for (size_t i = 0; i < whole; i++) changed += out[i] != plain[i];
+  TEST_ASSERT_LESS_OR_EQUAL(8, changed);  // two TTLs
+  TEST_ASSERT_GREATER_THAN(0, changed);
+  // Its own OPT is no record with a TTL (that field has the DO bit).
+  testdns::QueryOpts o;
+  o.edns = o.dnssecOk = true;
+  pkt = testdns::makeQuery("www.example.com", 1, o);
+  dns::parseQuery(pkt.data(), pkt.size(), q);
+  const size_t n = dns::finalizeForClient(r.data(), r.size(), q, co, out, sizeof(out));
+  TEST_ASSERT_EQUAL(whole + 11, n);
+  TEST_ASSERT_EQUAL_HEX32(0x00008000, testdns::get32(out, n - 6));
+}
+
 static void test_ttl_above_2_pow_31_is_treated_as_zero() {
   Bytes r = ResponseBuilder(1, "example.com", dns::kTypeA).answerA(0x80000000u, 1, 2, 3, 4).build();
   dns::ResponseInfo info;
@@ -551,6 +587,7 @@ static void test_well_formed_queries_the_device_refuses() {
 
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_a_client_may_get_shorter_ttls);
   RUN_TEST(test_well_formed_queries_the_device_refuses);
   RUN_TEST(test_replies_echo_the_question_case_exactly);
   RUN_TEST(test_parse_valid_query_lowercases_name);
