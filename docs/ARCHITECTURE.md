@@ -783,15 +783,19 @@ one. Nothing a device does removes an entry.
   Then a name or ban is for the address it was made for, as in v0.10.0, whatever device is there: a
   stranger who gets that address is blocked as long as the ban stands. A device that only changes its
   address, also a few times and back, stays one device. `mac=` is refused for a shared MAC (400), and
-  `key` is `ip` in `/api/stats`. If all devices behind the MAC ask less often than every 10 minutes,
-  it can take long or never be noticed.
+  `key` is `ip` in `/api/stats`. Sharing is never noticed, and the ban goes to whoever asks, if
+  no device behind the MAC comes back within 10 minutes (ten that each ask every 15 to 45 minutes). A
+  device that asks less than about twice a day stays blocked while the banned one is active: its
+  round trips are more than 24 h apart.
 
 - **`shared` ends** after 24 h in which only one address was used, if every ban on that MAC was made
   for that address (every name, if there is no ban). Else the device still there would inherit the
   ban of one that is switched off. The 24 h start again at every boot, so with a daily restart it
   never ends. The cost: a single device taken for a repeater that stays at another address is
   free there until it uses the old one again or the owner bans it there. That includes somebody
-  who switches addresses back and forth on purpose.
+  who switches addresses back and forth on purpose. As only the bans decide, a name made for
+  another address can show on the wrong device afterwards, until both have taken turns again. The ban
+  isn't affected.
 - **Banned behind a repeater, then moved to the main access point** before the MAC is known to be
   shared: the banned device is free there, and the next one behind the repeater inherits the ban. With
   only one left there that is **for good**: it can't be told from one device with a new address. The
@@ -1874,7 +1878,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                 |
 | Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                                  |
 | Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)           |
-| Devices (§5.9): 96 seen, 128 with a name or ban                             | ~40 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                         |
+| Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                         |
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                |
 | Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                            |

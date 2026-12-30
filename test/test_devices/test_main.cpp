@@ -138,9 +138,10 @@ struct Net {
     return store->setName(k, n, strlen(n), &t);
   }
   bool isShared(uint8_t mac) {
-    bool banned;
-    if (store->toggleBan(at(0, mac), banned) == DeviceStatus::kShared) return true;
-    TEST_ASSERT_TRUE(store->toggleBan(at(0, mac), banned) == DeviceStatus::kOk);  // back
+    DeviceView v;
+    for (size_t cursor = 0; store->next(cursor, v);)  // describe() for each device
+      if (v.key.sameMac(at(0, mac))) return v.key.shared;
+    TEST_FAIL_MESSAGE("no device with this MAC");
     return false;
   }
   void takeTurns(uint8_t a, uint8_t b, uint8_t mac) {

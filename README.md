@@ -494,13 +494,21 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
   on a ban or name counts for the IP address you made it for, whichever device has it: give the
   banned device a fixed address in your router, or another one that gets its address is blocked.
 - **Until the board notices**, the wrong device behind a repeater can be blocked: for days while the
-  banned one is switched off, and for good if the banned one has moved to your main Wi-Fi and only
-  one other device is left behind the repeater. The way out: unban the wrongly blocked device, and
-  ban the right one at the address it has now.
+  banned one is switched off. In these cases the board never notices by itself:
+  - The banned device has moved to your main Wi-Fi, and only one other is left behind the repeater.
+    Unban the wrongly blocked device, and ban the right one at the address it has now.
+  - The blocked device asks less than about twice a day while the banned one is in use.
+  - No device behind the repeater asks again within 10 minutes of another one's lookup, such as ten
+    devices that each ask every 15 to 45 minutes.
+
+  In the last two cases, open a few websites on the banned device and on another one behind the
+  repeater, in turn, twice each within 10 minutes. Then the board notices.
+
 - **A single device that switches to another address and back** within 10 minutes, twice in a day,
-  looks like a repeater too, also when somebody does it on purpose. Its ban then counts only for the address you made it for: at another one the device is free until it
-  uses the old one again, or until you ban it there. After a day in which only the old address was
-  used, the ban follows the device again.
+  looks like a repeater too, also when somebody does it on purpose. Its ban then counts only for the
+  address you made it for: at another one the device is free until it uses the old one again, or
+  until you ban it there. After a day in which only the old address was used, the ban follows the
+  device again.
 - **A banned device that moves** from your main Wi-Fi to a repeater that puts in its own hardware
   address is free there: it looks like another device. Ban it there too. Once the board knows that
   the repeater stands for several devices, a ban made there also holds for that IP address when the
