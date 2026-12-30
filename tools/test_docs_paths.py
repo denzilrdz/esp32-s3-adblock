@@ -90,6 +90,11 @@ class DocsPaths(unittest.TestCase):
         for doc, section in self.each(r"ARCHITECTURE\.md\s+§(\d+(?:\.\d+)?)"):
             self.assertIn(section, headings, doc)
 
+    def test_links_to_the_author_stay(self):
+        pages = ("README.md", "installer/index.html", "tools/build_demo.py")
+        for path in ("CLAUDE.md", *pages):
+            self.assertIn("https://denzilrodrigues.dev/", read(ROOT / path), path)
+
 
 if __name__ == "__main__":
     unittest.main()

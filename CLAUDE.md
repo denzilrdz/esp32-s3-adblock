@@ -6,6 +6,8 @@ over DNS-over-TLS (Cloudflare, Quad9) with DoH and optional plain-UDP fallback, 
 answers in PSRAM, and refreshes its blocklist daily at 02:00 local time. Fork of
 M-Abozaid/esp32-c3-adblock (MIT). **Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 before changing core logic or tasks.** User docs: README.md, docs/ROUTER_SETUP.md.
+Built by [Denzil Rodrigues](https://denzilrodrigues.dev/): README, install page, demo and dashboard
+link there; keep these links when you change those pages.
 
 ## Hardware and environments
 
