@@ -391,6 +391,28 @@ static void test_blocklist_url_save_failure_changes_nothing() {
   }
 }
 
+static void test_back_to_the_default_list_survives_a_restart() {
+  // "Saved", and after the next restart the old address was back: NVS forgets a key before it
+  // erases it, so a failed erase reads as "nothing stored" until then.
+  const char* mine = "https://example.com/list.bin";
+  for (size_t works = 0; works <= 3; works++) {
+    char buf[config::kMaxBlocklistUrl + 1];
+    MemKvStore kv;
+    kv.hideFailedErase = true;
+    kv.setString("bl_url", mine);
+    kv.setString("bl_etag", "\"e1\"");
+    kv.failAfter = kv.writes + works;
+    const bool saved = config::saveBlocklistUrl(kv, kUrlKeys, kDefaultUrl, "", 0, mine) != nullptr;
+    TEST_ASSERT_EQUAL(works >= 1, saved);
+    kv.restart();
+    kv.failAfter = SIZE_MAX;
+    config::loadBlocklistUrl(kv, kUrlKeys, kDefaultUrl, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING(saved ? kDefaultUrl : mine, buf);
+    if (!saved) TEST_ASSERT_TRUE(kv.getString("bl_etag", buf, sizeof(buf)));
+    // Saved: an ETag that stays is harmless, the updater sends it only to the URL it came from.
+  }
+}
+
 static void test_blocklist_time_is_saved_whole_or_not_at_all() {
   for (size_t works = 0; works <= 2; works++) {
     MemKvStore kv;
@@ -876,6 +898,7 @@ int main(int, char**) {
   RUN_TEST(test_blocklist_url_on_boot);
   RUN_TEST(test_blocklist_url_save);
   RUN_TEST(test_blocklist_url_save_failure_changes_nothing);
+  RUN_TEST(test_back_to_the_default_list_survives_a_restart);
   RUN_TEST(test_blocklist_time_is_saved_whole_or_not_at_all);
   RUN_TEST(test_missing_sections_leave_the_device_unchanged);
   RUN_TEST(test_settings_values_accept_text_too);

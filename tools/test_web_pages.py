@@ -1041,9 +1041,7 @@ class DashboardServerTest(unittest.TestCase):
 
     def test_a_start_that_hangs_before_wifi_restarts_without_the_rules(self):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        self.assertIn(
-            "gBlocklist->begin(!platform::guardStart(pendingVerify()),", main
-        )
+        self.assertIn("gBlocklist->begin(!platform::guardStart(pendingVerify()),", main)
         portal = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
         self.assertEqual(portal.count("platform::radioStarted();"), 3)
         for line in portal.splitlines():

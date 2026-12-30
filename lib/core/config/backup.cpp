@@ -579,9 +579,14 @@ const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& ke
   const bool isDefault = isDefaultBlocklistUrl(url, len, defaultUrl);
   const char* next = isDefault ? defaultUrl : url;
   if (isDefault) {
-    // Nothing stored = the default, wherever a later firmware moves it.
+    // Nothing stored = the default, wherever a later firmware moves it. Overwritten first: only a
+    // write proves that the flash follows (auth::PasswordStore::eraseStored()). If the erase then
+    // fails, loadBlocklistUrl() takes the old default's address as "the default" in every version.
     char left[kMaxBlocklistUrl + 1];
-    if (!kv.erase(keys.url) && kv.getString(keys.url, left, sizeof(left))) return nullptr;
+    if (kv.getString(keys.url, left, sizeof(left))) {
+      if (!kv.setString(keys.url, kLegacyBlocklistUrl)) return nullptr;
+      kv.erase(keys.url);
+    }
   } else if (!kv.setString(keys.url, url)) {
     return nullptr;
   }
