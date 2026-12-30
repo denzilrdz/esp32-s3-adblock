@@ -155,6 +155,8 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   2 × 1000 long rules as Strings hung the next boot in `WiFi.mode()`. Data that grows with
   user input is one block from `platform::kLargeMemory` (`util::Block`, `rules::RuleList`),
   never one object per entry; hand out a `RuleListPtr` instead of a copy.
+- **Never format storage unasked:** no `LittleFS.begin(true)`. `diag::openStorage()` decides
+  (ARCHITECTURE.md §8.5), and `storage_ == false` in `BlocklistManager` must leave NVS alone.
 - **mbedTLS buffers are internal RAM only** (prebuilt libs; sizes in
   ARCHITECTURE.md §11). The forwarder keeps at most 2 (`maxTlsConnections`); the 02:00 blocklist
   download briefly adds a third: watch `heapBlock` in `/api/stats` before adding any.

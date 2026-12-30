@@ -72,7 +72,9 @@ class BlocklistManager final : public update::IListInstaller {
 
   // Boot: recover files, load the list and the custom rules. Without `withRules` those stay
   // on flash, unused, until reloadRules() or the first edit, import or export.
-  void begin(bool withRules);
+  // Without `storage` (it can't be read, but may be fine at the next start) there are no
+  // lists, downloads or uploads, and NVS keeps saying where the list on it comes from.
+  void begin(bool withRules, bool storage);
   void loop();  // maintenance task: run the daily update when due
 
   const blocklist::Matcher& matcher() const { return matcher_; }
@@ -84,7 +86,7 @@ class BlocklistManager final : public update::IListInstaller {
   bool matchesActiveList(uint32_t crc) override;
 
   // A dashboard upload (web task only). beginUpload() keeps updates out and frees flash,
-  // before anything is written to update::Paths::upload; false: an update is running.
+  // before anything is written to update::Paths::upload; false: an update is running, or no storage.
   // After it, call endUpload() on every way out (harmless when repeated or not begun).
   bool beginUpload();
   // On success the uploaded list stays until requestUpdate() or a different URL.
@@ -158,6 +160,7 @@ class BlocklistManager final : public update::IListInstaller {
 
   platform::LongLock updateLock_;                               // one update/upload at a time
   util::HeldLock<platform::LongLock> uploadLock_{updateLock_};  // web task: a whole upload
+  bool storage_ = false;                                        // set by begin()
   uint32_t uploadCheckMs_ = 0;                                  // web task: logged by endUpload()
   platform::Mutex stateMutex_;                                  // status + scheduler
   // Held across a rule change and its save (web task and boot; the maintenance task only

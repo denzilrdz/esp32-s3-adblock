@@ -26,6 +26,7 @@
 #include "diag/liveness.h"
 #include "diag/query_log.h"
 #include "diag/restart.h"
+#include "diag/storage.h"
 #include "hal/clock.h"
 #include "hal/kv_store.h"
 #include "hal/logger.h"
@@ -48,9 +49,10 @@ struct HealthSources {
   std::atomic<uint32_t> fsFreeBytes{0};  // LittleFS (6 MB partition: fits 32 bits)
   std::atomic<uint32_t> droppedRise{0};  // udpDropped + rateLimited over the last 10 min
   std::atomic<uint32_t> wifiReconnects{0};
-  uint32_t bootCount = 0;      // set once in setup()
-  uint32_t crashCount = 0;     // set once in setup()
-  bool otaRolledBack = false;  // set once in setup()
+  uint32_t bootCount = 0;                                // set once in setup()
+  uint32_t crashCount = 0;                               // set once in setup()
+  bool otaRolledBack = false;                            // set once in setup()
+  diag::StorageState storage = diag::StorageState::kOk;  // set once in setup()
   // A new image still being verified: read from flash once at boot, cleared when it is
   // marked valid (reading otadata per request would stall the DNS core's flash cache).
   std::atomic<bool> otaPending{false};
@@ -119,7 +121,8 @@ class Dashboard {
              std::function<void()> upload = nullptr);
   void sendText(int code, const String& text);
   void saveAndRestart(const char* why);  // after the answer was sent
-  void uploadProgress();                 // feeds both watchdogs while one upload runs in handleClient()
+  bool storageOk() const { return !ctx_.health || ctx_.health->storage == diag::StorageState::kOk; }
+  void uploadProgress();  // feeds both watchdogs while one upload runs in handleClient()
   template <typename Write>
   size_t pacedWrite(Write write);  // an upload's flash write, after a rest (util::WritePacer)
   // Sends a body in TCP-sized pieces under one deadline (slow clients can't hold the task).
@@ -153,6 +156,7 @@ class Dashboard {
   void handleLog();                                           // dashboard_log.cpp
   void handleLogClear();                                      // dashboard_log.cpp
   void handleHistory();                                       // dashboard_history.cpp
+  void handleStorageReset();
   void handleBlocklistSettings();
   void handleListUpload();
   void handleListUploadDone();

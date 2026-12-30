@@ -624,6 +624,7 @@
         url: st.bl.url,
         time: st.bl.time,
       },
+      storage: "ok",
       rulesState: {
         skipped: false,
         blockIncomplete: false,
@@ -1054,6 +1055,8 @@
           msg = "new password: 10+ characters";
         } else msg = "demo: password changed (not stored anywhere)";
         break;
+      case "/api/storage/reset":
+        return text("the storage works; nothing was erased", 409);
       case "/api/reboot":
         restart("rebooted from the dashboard", now);
         msg = "rebooting";

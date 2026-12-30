@@ -777,6 +777,45 @@ class DashboardServerTest(unittest.TestCase):
                     f"{fn}: uploadProgress() reachable without auth",
                 )
 
+    def test_storage_is_never_formatted_unasked(self):
+        # LittleFS.begin(true) erased the owner's rules after any failed mount.
+        code = {
+            p: re.sub(r"//.*", "", p.read_text(encoding="utf-8"))
+            for p in (ROOT / "src").rglob("*")
+            if p.suffix in (".cpp", ".h")
+        }
+        for p, text in code.items():
+            for call in ("LittleFS.begin(", "LittleFS.format("):
+                self.assertEqual(
+                    call in text, p.name == "littlefs_partition.h", f"{p.name}: {call}"
+                )
+        self.assertIn(
+            "LittleFS.begin(false)", code[ROOT / "src/platform/littlefs_partition.h"]
+        )
+        main = code[ROOT / "src/main.cpp"]
+        setup = main[main.index("void setup()") :]
+        self.assertLess(setup.index("gKv.begin()"), setup.index("openStorage();"))
+        self.assertLess(setup.index("openStorage();"), setup.index("->load()"))
+        # Without storage nothing may forget where the list on it came from.
+        manager = code[ROOT / "src/app/blocklist_manager.cpp"]
+        begin = manager[manager.index("void BlocklistManager::begin(") :]
+        off = begin[begin.index("if (!storage_) {") :]
+        off = off[: off.index("return;")]
+        self.assertNotRegex(off, r"source_|origin_|kv_")
+        self.assertLess(begin.index("if (!storage_)"), begin.index("origin_.begin()"))
+        for fn in ("runDueUpdate()", "beginUpload()"):
+            body = manager[manager.index(f"BlocklistManager::{fn} {{") :]
+            self.assertIn("!storage_", body[:80], fn)
+
+    def test_starting_with_empty_storage_needs_a_login(self):
+        body = self.src[self.src.index("void Dashboard::handleStorageReset()") :]
+        body = body[: body.index("\n}\n")]
+        self.assertLess(
+            body.index("if (!guard(Access::kAuth)) return;"),
+            body.index("allowStorageFormat("),
+        )
+        self.assertLess(body.index("sendText(409"), body.index("allowStorageFormat("))
+
     def test_blocklist_upload_locks_updates_out_and_always_lets_go(self):
         # Issue #34: free flash under the update lock before writing. The WebServer ends
         # every started upload with END or ABORTED (also when the client disappears).
@@ -1003,7 +1042,7 @@ class DashboardServerTest(unittest.TestCase):
     def test_a_start_that_hangs_before_wifi_restarts_without_the_rules(self):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         self.assertIn(
-            "gBlocklist->begin(!platform::guardStart(pendingVerify()));", main
+            "gBlocklist->begin(!platform::guardStart(pendingVerify()),", main
         )
         portal = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
         self.assertEqual(portal.count("platform::radioStarted();"), 3)

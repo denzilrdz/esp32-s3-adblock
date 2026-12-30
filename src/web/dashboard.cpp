@@ -35,7 +35,8 @@ constexpr const char* kUploadTmp = update::Paths{}.upload;
 constexpr const char* kSessionCookie = "ab_session";
 constexpr size_t kPageSendPiece = 1436;  // one TCP segment
 constexpr uint32_t kPageSendBudgetMs = 20000;
-constexpr const char* kNotSaved = "not saved: storage is full or failing";  // with 507
+constexpr const char* kNotSaved = "not saved: storage is full or failing";        // with 507
+constexpr const char* kNoStorage = "the storage can't be read; nothing changed";  // with 507
 constexpr const char* kNotLoaded =
     "not saved: the list on flash can't be read; restart the device, or import a settings file";  // with 507
 
@@ -354,6 +355,10 @@ void Dashboard::begin() {
   route("/api/blocklist/settings", HTTP_POST, [this]() { handleBlocklistSettings(); });
   route("/api/blocklist/update", HTTP_POST, [this]() {
     if (!guard(Access::kAuth)) return;
+    if (!storageOk()) {
+      sendText(507, kNoStorage);
+      return;
+    }
     ctx_.blocklist->requestUpdate();
     sendText(200, "update queued; result appears under Blocklist");
   });
@@ -389,6 +394,7 @@ void Dashboard::begin() {
     sendText(200, "rebooting");
     saveAndRestart("Reboot button (dashboard)");
   });
+  route("/api/storage/reset", HTTP_POST, [this]() { handleStorageReset(); });
   route("/api/settings/export", HTTP_GET, [this]() { handleExport(); });
   route(
       "/api/settings/import", HTTP_POST, [this]() { handleImportDone(); },
@@ -471,6 +477,7 @@ void Dashboard::handleStats() {
   }
   j << "}";
   writeRulesState(j, ctx_.blocklist->ruleProblems());
+  if (ctx_.health) j << ",\"storage\":" << q(diag::storageStateName(ctx_.health->storage));
   j << ",\"rewrites\":{\"max\":" << (rules::RewriteTable::kMax) << ",\"items\":[";
   if (ctx_.rewrites) {
     const auto rw = ctx_.rewrites->list();
@@ -602,6 +609,7 @@ void Dashboard::handleHealth() {
     in.bootCount = h->bootCount;
     in.crashCount = h->crashCount;
     in.otaRolledBack = h->otaRolledBack;
+    in.storageOk = h->storage == diag::StorageState::kOk;
     in.otaPending = h->otaPending.load();
     in.livenessOk = !h->liveness || h->liveness->stuckNow() == nullptr;
   }
@@ -1078,6 +1086,10 @@ void Dashboard::handleListUpload() {
       }
       uploadDeadline_.start(*ctx_.clock);  // for the whole request, however many files it has
       uploadProgress();
+      if (!storageOk()) {
+        uploadResult_ = kNoStorage;
+        break;
+      }
       // Without the lock the file is read and dropped: browsers don't show a reply that
       // comes before they have sent the whole request.
       if (!ctx_.blocklist->beginUpload()) {
@@ -1159,7 +1171,24 @@ void Dashboard::handleListUploadDone() {
   uploadDeadline_.stop();
   if (!uploadDoneAllowed()) return;
   const int ok = uploadSaved_ ? 200 : 500;  // the page shows anything but 2xx as a problem
-  sendText(uploadResult_.startsWith("updated") ? ok : 400, uploadResult_);
+  sendText(uploadResult_.startsWith("updated") ? ok : storageOk() ? 400 : 507, uploadResult_);
+}
+
+// Storage that couldn't be mounted at boot is never formatted without this. The format
+// happens at the next start, and only if the storage can't be mounted then either.
+void Dashboard::handleStorageReset() {
+  if (!guard(Access::kAuth)) return;
+  if (storageOk()) {
+    sendText(409, "the storage works; nothing was erased");
+    return;
+  }
+  if (!diag::allowStorageFormat(*ctx_.kv)) {
+    sendText(500, "could not save the request; nothing changed");
+    return;
+  }
+  ctx_.log->log(LogLevel::kWarn, kTag, "the owner asked for empty storage");
+  sendText(200, "restarting; if the storage still can't be read, it starts empty");
+  saveAndRestart("Empty storage (dashboard)");
 }
 
 void Dashboard::handleFirmwareUpload() {

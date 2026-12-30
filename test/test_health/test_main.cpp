@@ -464,6 +464,7 @@ static void test_json_has_exactly_the_allowed_fields() {
   worst.otaPending = true;
   worst.otaRolledBack = true;
   worst.rulesSkipped = worst.rulesIncomplete = true;
+  worst.storageOk = false;
   HealthInput worstUnsynced = worst;
   worstUnsynced.timeSynced = false;
   for (const HealthInput& in : {healthy(), worst, worstUnsynced}) {
@@ -598,12 +599,19 @@ static void test_custom_rules_that_do_not_apply() {
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueRulesIncomplete, issuesOf(in));
 }
 
+static void test_storage_that_cannot_be_read() {
+  HealthInput in = healthy();
+  in.storageOk = false;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueStorageUnreadable, issuesOf(in));
+}
+
 static void test_new_issue_codes_are_appended_in_order() {
   // Monitors already parse the v0.7 codes: their bits and names must never move.
   TEST_ASSERT_EQUAL_STRING("wifi_weak", diag::healthIssueCode(1u << 9));
-  const char* added[] = {"dns_slow",     "socket_pressure", "queries_dropped", "fs_low",          "temp_high",
-                         "task_stalled", "ota_rolled_back", "rules_off",       "rules_incomplete"};
-  for (size_t i = 0; i < 9; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
+  const char* added[] = {"dns_slow",         "socket_pressure",   "queries_dropped", "fs_low",
+                         "temp_high",        "task_stalled",      "ota_rolled_back", "rules_off",
+                         "rules_incomplete", "storage_unreadable"};
+  for (size_t i = 0; i < 10; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
 }
 
 // --- inputs: rolling average, drop window, boot counters -----------------------------
@@ -797,6 +805,7 @@ int main(int, char**) {
   RUN_TEST(test_temp_high_boundary);
   RUN_TEST(test_task_stalled_and_ota_rolled_back);
   RUN_TEST(test_custom_rules_that_do_not_apply);
+  RUN_TEST(test_storage_that_cannot_be_read);
   RUN_TEST(test_new_issue_codes_are_appended_in_order);
   RUN_TEST(test_latency_ring_average_and_window);
   RUN_TEST(test_latency_ring_keeps_the_last_256);

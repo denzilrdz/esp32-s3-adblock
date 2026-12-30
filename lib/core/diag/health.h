@@ -40,8 +40,9 @@ enum HealthIssue : uint32_t {
   kIssueOtaRolledBack = 1u << 16,
   kIssueRulesOff = 1u << 17,
   kIssueRulesIncomplete = 1u << 18,
+  kIssueStorageUnreadable = 1u << 19,
 };
-constexpr size_t kHealthIssueCount = 19;
+constexpr size_t kHealthIssueCount = 20;
 
 // The last successful blocklist update may be this old (the daily run plus a day of
 // failed retries); one second more is stale.
@@ -139,6 +140,7 @@ struct HealthInput {
   bool otaRolledBack = false;
   bool rulesSkipped = false;     // rules::RuleProblems
   bool rulesIncomplete = false;  // either list, or the timed ones
+  bool storageOk = true;         // diag::StorageState::kOk
 };
 
 struct HealthReport {

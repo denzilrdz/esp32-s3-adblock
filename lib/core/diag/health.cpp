@@ -37,6 +37,7 @@ HealthReport evaluateHealth(const HealthInput& in) {
   if (in.otaRolledBack) r.issues |= kIssueOtaRolledBack;
   if (in.rulesSkipped) r.issues |= kIssueRulesOff;
   if (in.rulesIncomplete) r.issues |= kIssueRulesIncomplete;
+  if (!in.storageOk) r.issues |= kIssueStorageUnreadable;
   return r;
 }
 
@@ -65,6 +66,7 @@ const char* healthIssueCode(uint32_t issue) {
     case kIssueOtaRolledBack: return "ota_rolled_back";
     case kIssueRulesOff: return "rules_off";
     case kIssueRulesIncomplete: return "rules_incomplete";
+    case kIssueStorageUnreadable: return "storage_unreadable";
     default: return nullptr;
   }
 }

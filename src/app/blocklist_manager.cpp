@@ -74,7 +74,8 @@ void BlocklistManager::setProgress(blocklist::ProgressFn tick) {
   updater_.setProgress(tick);
 }
 
-void BlocklistManager::begin(bool withRules) {
+void BlocklistManager::begin(bool withRules, bool storage) {
+  storage_ = storage;
   if (!updateLock_.valid())
     log_.log(LogLevel::kError, kTag, "no memory for the update lock: no updates or uploads until a restart");
   char buf[200];
@@ -93,6 +94,13 @@ void BlocklistManager::begin(bool withRules) {
   kv_.getI64(kKeyAttempt, lastAttempt_);
   uint32_t ok = 0;
   if (kv_.getU32(kKeyOk, ok)) lastOk_ = ok != 0;
+  platform::LongLockGuard r(rulesLock_);
+  if (!storage_) {
+    // source_ and origin_ stay unread: without a list they would forget an uploaded one.
+    log_.log(LogLevel::kError, kTag, "no storage: no blocklist, no updates");
+    rules_.begin(withRules);  // marks the rules as not loaded, so that no edit replaces them
+    return;
+  }
   fs_.remove("/update.cfg");  // upstream's settings file: superseded by NVS
 
   const update::RecoveryResult rec = update::BlocklistUpdater::recover(fs_, limits_, update::Paths{}, tick_);
@@ -103,7 +111,6 @@ void BlocklistManager::begin(bool withRules) {
   origin_.begin();
   // Without a list: from the URL (also after an upload), as soon as the network is up.
   warnUnlessSaved(source_.begin(rec.haveList && install(kLivePath, rec.header)));
-  platform::LongLockGuard r(rulesLock_);
   rules_.begin(withRules);
 }
 
@@ -194,6 +201,7 @@ void BlocklistManager::logCheckTime(uint32_t ms) {
 }
 
 uint32_t BlocklistManager::runDueUpdate() {
+  if (!storage_) return 0;
   // Never wait behind a potentially slow dashboard upload on the watched task.
   platform::TryLockGuard updating(updateLock_);
   if (!updating) return 0;
@@ -236,7 +244,7 @@ uint32_t BlocklistManager::runDueUpdate() {
 }
 
 bool BlocklistManager::beginUpload() {
-  if (!uploadLock_.acquire(kUploadLockWaitMs)) return false;
+  if (!storage_ || !uploadLock_.acquire(kUploadLockWaitMs)) return false;
   updater_.reclaimSpace();
   // That can replace a damaged uploaded list with its backup, or leave none, and this
   // upload may never arrive.
@@ -423,7 +431,7 @@ BlocklistStatus BlocklistManager::status(bool includeSettings) {
   s.hour = hour_;
   s.minute = minute_;
   s.source = source_.source();
-  s.downloading = updateLock_.valid() && source_.downloading();  // without the lock none ever runs
+  s.downloading = storage_ && updateLock_.valid() && source_.downloading();  // else none ever runs
   if (!source_.uploaded()) s.from = origin_.url();
   if (includeSettings) s.url = url_;
   return s;
