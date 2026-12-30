@@ -84,7 +84,8 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   help and error of a field), `drop()` (dropdown), `sheet()`/`ask()`, `note()`, `toast()`, `table()`.
 - `label(ip)`, `dic(ip)`, `mineTag(ip)` are the only places that name a device or draw its circle:
   names and icons go there later.
-- Every chart has a table behind the button in its corner, arrow keys, and its numbers in text.
+- Every chart has its main numbers in text and a table behind the button in its corner: that is
+  the way for keyboards and screen readers, the chart itself takes only pointers.
 - Dropdowns for anything with a known set of values; an unknown stored value is added as
   an option instead of silently showing the first one. Time zones: the table in `settings.js`
   (label | POSIX string | IANA names); check new ones against nayarsystems/posix_tz_db.

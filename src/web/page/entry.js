@@ -290,7 +290,6 @@ async function start() {
     S = await get("/api/stats", 10000);
     S._at = Date.now();
     LAST.full = LAST.live = S._at;
-    await begin();
   } catch (e) {
     if (e.status === 401) st.ph = "login";
     else {
@@ -299,8 +298,10 @@ async function start() {
         retry = setTimeout(start, 5000);
       }
     }
-    draw();
+    return draw();
   }
+  // Outside the try: a fault of this page must not look like a blocker that can't be reached.
+  await begin();
 }
 // Logged in: everything is read once before the first page is shown.
 async function begin() {

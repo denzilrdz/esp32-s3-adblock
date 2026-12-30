@@ -369,6 +369,30 @@ class DashboardScriptTest(unittest.TestCase):
         """,
         )
 
+    def test_a_fault_of_the_page_does_not_look_like_a_lost_blocker(self):
+        self.run_js(
+            """let S; const st = {ph: 'conn'}, LAST = {};
+               let answer = async () => ({}), broken = false;
+               const get = p => answer(p);
+               async function begin() { st.ph = 'in'; if (broken) throw new TypeError('fault'); }
+               globalThis.setTimeout = () => 1; globalThis.clearTimeout = () => {};""",
+            part("entry.js", "let retry;", "// Logged in: everything"),
+            """
+        (async () => {
+        broken = true;
+        await assert.rejects(start(), /fault/);
+        assert.equal(st.ph, 'in');
+        answer = async () => { throw new TypeError('Failed to fetch'); };
+        await start();
+        assert.equal(st.ph, 'unre');
+        answer = async () => { throw Object.assign(new Error(), {status: 401}); };
+        await start();
+        assert.equal(st.ph, 'login');
+        assert.equal(draws, 2);
+        })();
+        """,
+        )
+
     def test_blocklist_card_for_an_uploaded_list(self):
         self.run_js(
             UI,
