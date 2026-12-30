@@ -286,6 +286,15 @@ class DashboardLogicTest(unittest.TestCase):
         }
         """)
 
+    def test_the_author_link(self):
+        self.run_page(r"""
+        at('settings'); draw(); const all = () => document.querySelectorAll('a').filter(a => /denzilrodrigues/.test(a.at.href));
+        assert.equal(all().length, 1); const a = all()[0];
+        assert.deepEqual([text(a.parentElement), text(a), a.at.href, a.at.target, a.at.rel],
+          ['Built by Denzil Rodrigues', 'Denzil Rodrigues', 'https://denzilrodrigues.dev/?ref=gh-esp32-s3-adblock', '_blank', 'noopener noreferrer']);
+        for (const v of ['home', 'activity', 'devices', 'blocking']) { at(v); draw(); assert.equal(all().length, 0, v) }
+        """)
+
     def test_the_address_dialog(self):
         self.run_page(r"""
         const field = (d, k) => inside(d, 'input').find(i => i.id === k), F = d => inside(d, 'form')[0];

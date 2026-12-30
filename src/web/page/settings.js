@@ -933,5 +933,20 @@ function settings() {
     careCard(),
     accessCard(),
     detailsCard(),
+    h(
+      "p",
+      { class: "sub all" },
+      "Built by ",
+      h(
+        "a",
+        {
+          class: "lk",
+          href: "https://denzilrodrigues.dev/?ref=gh-esp32-s3-adblock",
+          target: "_blank",
+          rel: "noopener noreferrer",
+        },
+        "Denzil Rodrigues",
+      ),
+    ),
   ];
 }
