@@ -777,6 +777,8 @@ class BlocklistSourceTest(unittest.TestCase):
             "scheduler_.markSuccess()",
             "source_.downloadFinished(ticket",
         )
+
+
 class QueryLogTest(unittest.TestCase):
     """Browsing history: only for a logged-in user, only in RAM."""
 
