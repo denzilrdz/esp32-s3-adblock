@@ -63,6 +63,10 @@ function plain(t) {
   t = t
     .replace(/(the )?DNS rewrite|rewrite/g, (x) => (x.startsWith("the") ? "the redirect" : "redirect"))
     .replace(/press "Try again" on the Allowlist card/, "choose “Try again” on the Blocking page")
+    .replace(
+      /^several devices share.*/,
+      "Several devices share this hardware address. They can’t be told apart until this one has an address again.",
+    )
     .replace("ban list full", "too many paused devices")
     .replace("unban a client", "resume a device")
     .replace("is banned: every name stays blocked for it", "is paused, so it gets no answers")
@@ -70,8 +74,9 @@ function plain(t) {
   return t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
 }
 // A change: sends it, shows what went wrong, and reads everything again.
-async function act(path, data, good) {
-  const r = await post(path, data);
+const act = async (path, data, good) => settle(await post(path, data), good);
+async function settle(r, good) {
+  if (r.moved) return r;
   if (r.status === 401) {
     signedOut();
     return r;

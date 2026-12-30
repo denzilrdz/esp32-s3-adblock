@@ -26,13 +26,24 @@ async function moved({ ip, mac }) {
   toast("Another device may have this address now. Nothing was changed. Look at the list again.", null, 1);
   return true;
 }
+// Sends a change for this device. If its hardware address turns out to stand for several devices, once
+// more by IP address, but only if that is still this one's.
+async function tell(path, d, x) {
+  const send = () => post(path, { ...target(d), ...x });
+  const r = await send();
+  if (r.status !== 400 || !/^several devices/.test(r.text)) return r;
+  await fresh("live");
+  if (target(d).mac) return r;
+  return (await moved(d)) ? { moved: 1 } : send();
+}
 // The blocker only has a toggle, so what it did is compared with what was meant.
 async function pauseDevice(d, on) {
   if (await moved(d)) return;
-  const send = () => post("/api/clients/ban", target(d));
+  const send = () => tell("/api/clients/ban", d);
   let r = await send();
   // Someone else had just done the same: switch it back.
   if (r.ok && (r.text === "banned") !== on) r = await send();
+  if (r.moved) return;
   if (r.status === 401) return signedOut();
   if (isBad(r)) return toast(plain(r.text), null, 1);
   await fresh("full");
@@ -58,8 +69,10 @@ function nameIt(d) {
           const name = el.dn.value.trim();
           if ([...name].length > 32) return bad(el.dn, "Use up to 32 characters.");
           if (await moved(d)) return x();
-          const r = await busy(b, "Saving", () => act("/api/devices/set", { ...target(d), name, type }));
-          if (r.ok && !r.bad) x();
+          const r = await busy(b, "Saving", async () =>
+            settle(await tell("/api/devices/set", d, { name, type })),
+          );
+          if (r.moved || (r.ok && !r.bad)) x();
         },
         fld({
           id: "dn",

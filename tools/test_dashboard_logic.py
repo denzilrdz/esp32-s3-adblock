@@ -314,6 +314,19 @@ class DashboardLogicTest(unittest.TestCase):
         assert.deepEqual(counts(rows([], [{ip: '', mac: m1, n: 30, b: 3}])), [m1 + '30 lookups, 3 blocked']);
         """)
 
+    def test_a_pause_for_a_shared_hardware_address(self):
+        self.run_page(r"""
+        const ip = '192.168.1.20', mac = 'aa:bb:cc:dd:ee:01', c = {ip, mac, blocked: 0, allowed: 9, banned: false, seen: true, key: 'mac', name: '', type: ''};
+        const shared = 'several devices share this hardware address (a repeater?): use the IP address';
+        const set = o => { quiet(); at('devices'); S.clients = [c]; GET['/api/stats'] = () => aStats({clients: [{...c, key: 'ip', ...o}]}); reply = (p, x) => x.mac ? [400, shared] : [200, p.endsWith('ban') ? 'banned' : 'ok'] };
+        // Found out since the page asked last: once more, by address.
+        set(); await pauseDevice({ip, mac}, true); assert.deepEqual(SENT.map(x => x[1]), [{mac}, {ip}]); assert.equal(said(), '');
+        // Meanwhile somebody else has that address: not that one.
+        set({mac: 'aa:bb:cc:dd:ee:09'}); await pauseDevice({ip, mac}, true); assert.deepEqual(SENT.map(x => x[1]), [{mac}]); assert.match(said(), /Nothing was changed/);
+        // Without an address it can't be told from the others.
+        set(); S.clients = [{...c, ip: ''}]; GET['/api/stats'] = () => aStats({clients: [{...c, ip: ''}]}); await pauseDevice({ip: mac, mac}, true); assert.match(said(), /can’t be told apart/);
+        """)
+
     def test_an_unknown_hardware_address_is_not_shown(self):
         self.run_page(r"""
         const ip = '192.168.1.20', mac = '00:00:00:00:00:00';
@@ -360,6 +373,9 @@ class DashboardLogicTest(unittest.TestCase):
         await save('😀'.repeat(32)); assert.equal(SENT.length, 1);
         // Refused: the dialog stays with what was typed, and says why.
         press(open(), 'Name ' + c.ip); reply = () => [409, 'device list full (96): remove a name first']; await save('TV'); assert.ok(dialog()); assert.match(text(dialog()), /Device list full/);
+        // Found out meanwhile that several devices share the hardware address: by IP address then.
+        press(open(), 'Name ' + c.ip); GET['/api/stats'] = () => aStats({clients: [{...c, key: 'ip'}]}); reply = (p, x) => x.mac ? [400, 'several devices share this hardware address (a repeater?): use the IP address'] : [200, 'ok'];
+        await save('TV'); assert.deepEqual(SENT.map(x => x[1].ip || x[1].mac), [mac, c.ip]); assert.ok(!dialog()); reply = () => [200, 'ok'];
         // The address went to another device while the dialog was open: that one must not get the name.
         press(open(), 'Name ' + c.ip); const taken = {...c, mac: 'a8:bb:cc:dd:ee:99'}; S.clients = [taken]; GET['/api/stats'] = () => aStats({clients: [taken]});
         await save('TV'); assert.deepEqual(SENT, []); assert.ok(!dialog()); assert.match(said(), /Nothing was changed/);
@@ -671,6 +687,15 @@ class DashboardLogicTest(unittest.TestCase):
         assert.equal(RATE, 12); HI = aHist([[0, 100, 3]]); M = days(HI, zoneMs()); assert.match(text(bars()), /Right now 12 a minute/);
         assert.match(text(providerCard()), /Encrypted, via Cloudflare/);
         assert.equal(topCard(), null);
+        """)
+
+    def test_testing_the_providers(self):
+        self.run_page(r"""
+        // Refused is not started: the button stays.
+        for (const [answer, on] of [[[200, 'testing every upstream'], true], [[409, 'an upstream test is already running'], false], [[0, ''], false]]) {
+          quiet(); at('settings'); GET['/api/stats'] = () => ({...aStats(), upstreamTest: false}); connections(); reply = () => answer; await press(dialog(), 'Test all'); await flush();
+          assert.equal(!!S.upstreamTest, on, answer[0] + ''); assert.equal(!!button(dialog(), 'Testing…'), on, answer[0] + ''); dialog().close();
+        }
         """)
 
     def test_messages_stay_in_places_that_never_move(self):
