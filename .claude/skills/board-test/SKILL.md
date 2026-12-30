@@ -39,7 +39,14 @@ Ports and flashing: skill `build-flash`. Logs, crashes and memory: `debugging`.
    - note `build` and `crashCount` (`/api/health`), `blocklist.source` and `entries`
      (`/api/stats`), and `ip_mode`, `ip_addr`, `ip_mask`, `ip_gw` (`/api/config`);
    - `blocklist.source` is `uploaded`? The board can't give that list back: get the file from the
-     owner first, or leave the list alone;
+     owner first, or leave the list alone. v0.10.0 doesn't have this field: ask the owner whether they
+     uploaded a list, and compare only `entries`;
+   - does the running image bring the Wi-Fi or the password from `src/secrets.h`? Ask the owner, or
+     look in the serial log (opening the port restarts the board) for the line
+     `WiFi: connecting to "…" (secrets.h)` instead of `(provisioned)`. If so, a release or a build with
+     placeholders, as in a fresh worktree, finds no Wi-Fi: DNS is down and an open setup network is up until the rollback
+     after 10 minutes, and after a USB flash until somebody finishes the setup. Use a build with the
+     same `secrets.h`, or a test board;
    - have the image that runs now as a file (a release download or a copy of the build). The next
      `pio run` replaces the one in `.pio/`.
 
@@ -47,7 +54,8 @@ Ports and flashing: skill `build-flash`. Logs, crashes and memory: `debugging`.
    `python3 tools/board_update.py <host> <netrc> .pio/build/esp32s3/firmware.bin`. "Uploaded"
    is not enough: a new image is on trial for a minute and can still be rolled back.
 3. Test. Check that `build` in `/api/health` is the commit you mean; `+dirty` = uncommitted changes.
-4. **Flash the owner's image back** with the same tool.
+4. **Flash the owner's image back** with the same tool. A new static IP must be confirmed by a login
+   first (see the BOOT reset below), or the restart ends its trial.
 5. **Restore the settings**:
 
    ```bash
@@ -60,9 +68,17 @@ Ports and flashing: skill `build-flash`. Logs, crashes and memory: `debugging`.
    hostname and a static IP are never imported: set them again if the test changed them. Rules and
    rewrites with an end stay: remove those the test made.
 
-6. **Restore the list** if the test uploaded one, or daily updates stay off:
-   `POST /api/blocklist/update` goes back to the URL's list (an owner's own file: upload it again).
-   Wait until `blocklist.source` and `entries` in `/api/stats` are as before, give or take a day's changes.
+6. **Restore the list** if the test uploaded one, or daily updates stay off. Back to the URL's list
+   (an owner's own file: upload it again):
+
+   ```bash
+   curl -sS --fail-with-body --netrc-file <netrc> -H 'X-Requested-With: adblock' \
+     -X POST http://<host>/api/blocklist/update
+   ```
+
+   Wait until `blocklist.source` and `entries` in `/api/stats` are as before, give or take a day's
+   changes.
+
 7. Check `/api/health`: `ok`, `issues`, `build`, and `crashCount` as noted.
 
 ## What to compare
@@ -138,7 +154,8 @@ Before you start:
 - the static IP from the backup steps is noted: devices ask the blocker at that address;
 - the running image has no Wi-Fi or password from `src/secrets.h`: they count again after the reset.
   With a Wi-Fi built in there is no setup page, and the only way in may be the setup code on the
-  serial console. Flash the release or a build with the placeholders first;
+  serial console. Then don't do this test on that board, unless the owner agrees to move to a release
+  image: flash it over USB and finish the setup page at once;
 - the setup network is open and unencrypted: both passwords can be read nearby while they are sent.
   Tell the owner, or use a test network and password.
 
@@ -158,14 +175,14 @@ Before you start:
 5. Until now the board has an address from DHCP, perhaps another one than before. A static IP before?
    Set it again (`POST /api/config`), then **log in on the dashboard at that address within 10
    minutes**, or the board goes back to DHCP. Only `/api/login` counts, not a `curl` with the netrc
-   file.
+   file. Do this before you flash the owner's image back.
 
 A script can't check phones' setup windows, a real finger on the button, or an open twin network.
 
 ## The last release and back
 
-For every change to stored data, after the backup: flash `firmware-esp32s3-vX.Y.Z.bin` of the last
-release (`gh release download`), look at rules, bans, rewrites and settings, change one of each, then
+For every change to stored data, after the backup and only if the Wi-Fi isn't from `src/secrets.h`
+(step 1): flash `firmware-esp32s3-vX.Y.Z.bin` of the last release (`gh release download`), look at rules, bans, rewrites and settings, change one of each, then
 flash the new build again. Something gets lost on the way (README, _Device names and bans_ and
 _DNS rewrites_), so the restore steps above belong to it.
 

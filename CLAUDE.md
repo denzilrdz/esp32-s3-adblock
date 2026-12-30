@@ -132,7 +132,7 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - Never change global git config. Never force-push without asking. Ask before pushing.
 - Never commit `src/secrets.h` or any real password, key, or token.
 - The code comes from M-Abozaid/esp32-c3-adblock (unrelated history: cherry-pick, don't
-  merge). Fetch it with `--no-tags`: its `v*` tags, once pushed, would start `release.yml`.
+  merge). Fetch it with `--no-tags`: its `blocklist` tag has the same name as ours.
 - Add user-visible changes to `CHANGELOG.md` under `[Unreleased]`.
 - When you learn a new command, gotcha, or convention, update this file or the
   relevant skill in the same commit.

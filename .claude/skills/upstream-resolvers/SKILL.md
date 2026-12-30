@@ -98,7 +98,7 @@ created at boot in `startDnsService()`).
   only if there is no trustworthy sign of life since the query went out (slow is not down).
 - At most `maxTlsConnections` (2) DoT/DoH connections at once: a new one closes the
   longest-idle one, or waits if all are busy (no hedge then).
-  An uncapped cascade after an internet drop exhausted it until a reboot.
+  An uncapped cascade after an internet drop exhausted the internal RAM until a reboot.
 - SERVFAIL at the deadline.
 - Blocking budget: one `submit()`/`poll()` call starts a connect only if it fits in
   `maxBlockingMs` (4 s); `dns_up` feeds the watchdog after **each** call (a queue of
