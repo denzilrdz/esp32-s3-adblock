@@ -187,7 +187,12 @@ For scripts:
 - If the saved bans or rewrites can't be read completely, `/api/health` says so (`bans_incomplete`,
   `rewrites_incomplete`), for bans also `/api/stats` (`bansIncomplete`). A banned device can be online
   again then, and nothing said so. Those that could be read still apply, and `POST /api/bans/reset`
-  starts again with them.
+  starts again with them. Lines that make no sense count too, and `/api/why` has the same
+  `bansIncomplete`.
+- While bans are missing, one whose device isn't known any more stays at its IP address and can't move
+  on with the wrong device. Look through your bans after such damage.
+- Starting again with the bans or names that could be read uses the better of two reads. After a start
+  with too little memory it could empty the list.
 - Many long rules no longer use up the memory that Wi-Fi needs, which could stop the board from
   starting. If memory is short, a change, import or export is refused with that reason, and
   nothing is lost.

@@ -142,7 +142,9 @@ void DeviceStore::refresh(ClientEntry& e, uint64_t nowMs, uint32_t profilesRevis
   if (e.key.hasMac &&
       (t_->list.shared(e.key.mac) || (profiles_ && !e.sharingEnded && profiles_->shared(e.key.mac))))
     ClientDirectory::share(e, nowMs);
-  // With a damaged file the line with the MAC of a ban may be lost, and its address somebody else's.
+  // With a damaged file the line with the MAC of a ban may be lost, and its address somebody else's: tied
+  // now, the ban would be on the wrong device for good. Given up for that: until the file is whole again,
+  // a device banned by address only gets out of its ban by changing its address.
   learned(t_->list.learn(e.key, e.settled, !bansIncomplete()));
   e.banned = banOf(e.key) != nullptr;
   e.listRevision = listRevision_;

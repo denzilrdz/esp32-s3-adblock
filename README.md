@@ -544,10 +544,12 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
   Check your bans, also after coming back.
 - If the saved bans can't be read completely, those that could be read still apply. The others don't:
   **a banned device may be online again.** `bansIncomplete` in `/api/stats` and `bans_incomplete` in
-  `/api/health` say so, and bans can't be changed or exported meanwhile. Restart the board first. If that
+  `/api/health` say so, and bans can't be changed or exported meanwhile. A ban can also be on the **wrong
+  device**: if the board no longer knows which device it was made for, it stays at the last IP address,
+  whoever has that now. Restart the board first. If that
   doesn't help, import a settings file, or start again with those that could be read; the others are lost:
   `curl -u admin:<password> -X POST -H "X-Requested-With: adblock" http://s3adblock.local/api/bans/reset`.
-  Then look at your bans.
+  Then look through your bans, both for devices that are missing and for wrong ones.
 - If the saved names can't be read, the dashboard says so (`devicesIncomplete` in `/api/stats`).
   Restart the board first. _Start again_ under _Devices_ (`POST /api/devices/reset`) starts again with those that could be read; the others are lost.
 
@@ -632,6 +634,7 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
 - `"rulesOff":true` in the answer: the device left your rules off after a failed start (the
   dashboard has a button that loads them). Rules with an end are off with them.
 - `"profilesIncomplete":true`: the saved profiles couldn't be read completely, so a limit may be missing.
+- `"bansIncomplete":true`: the same for the saved bans, so a ban may be missing or on the wrong device.
 
 ### Counters for the charts
 

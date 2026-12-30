@@ -1398,6 +1398,34 @@ static void test_a_ban_without_its_mac_does_not_move_while_bans_are_missing() {
   TEST_ASSERT_TRUE(n.ask(ip(51), 1));
 }
 
+static void test_bans_by_address_are_tied_again_once_nothing_is_missing() {
+  enum Way { kReset, kImport, kReadable };
+  for (const Way way : {kReset, kImport, kReadable}) {
+    Net n("192.168.1.20\n192.168.1.21\n#02:00:00:00:00:01 192.168.1.20 192.168.1.20 -\nx\n");
+    TEST_ASSERT_TRUE(n.ask(ip(21), 2));
+    TEST_ASSERT_FALSE(n.ask(ip(41), 2));  // the price: it got out
+    TEST_ASSERT_TRUE(n.ask(ip(20), 1));
+    TEST_ASSERT_TRUE(n.ask(ip(50), 1));  // with its "#" line there is no way out
+    TEST_ASSERT_TRUE(n.ask(ip(21), 2));
+    bool readable = false;
+    if (way == kImport) {
+      const auto next = clients::makeDeviceList(HeapMemory::get());
+      next->addBan(at(ip(21)));
+      TEST_ASSERT_TRUE(n.store->replaceBans(*next) == DeviceStatus::kOk);
+    } else {
+      if (way == kReadable) n.put(kBans, "192.168.1.21\n");
+      TEST_ASSERT_TRUE(n.store->startAgain(true, readable) == DeviceStatus::kOk);
+      TEST_ASSERT_EQUAL(way == kReadable, readable);
+    }
+    TEST_ASSERT_FALSE(n.store->bansIncomplete());
+    TEST_ASSERT_TRUE(n.again(ip(21)));
+    TEST_ASSERT_TRUE(n.ask(ip(42), 2));  // not 41 again: back and forth looks like a repeater
+    n.wait(DeviceStore::kSaveEveryMs);
+    n.store->saveLearned();
+    TEST_ASSERT_TRUE(n.file(kBans).find("#02:00:00:00:00:02 ") != std::string::npos);
+  }
+}
+
 static void test_a_line_cut_short_bans_nobody_else() {
   Net n("192.168.1.20\n192.168.1.21\n");
   n.fs.shortReadPath = kBans;
@@ -1692,6 +1720,7 @@ int main() {
   RUN_TEST(test_starting_again_after_a_boot_without_memory);
   RUN_TEST(test_bans_that_could_be_read_hold_while_the_file_is_damaged);
   RUN_TEST(test_a_ban_without_its_mac_does_not_move_while_bans_are_missing);
+  RUN_TEST(test_bans_by_address_are_tied_again_once_nothing_is_missing);
   RUN_TEST(test_a_line_cut_short_bans_nobody_else);
   RUN_TEST(test_without_memory_bans_count_as_incomplete);
   RUN_TEST(test_without_a_file_system_bans_and_names_count_as_not_loaded);

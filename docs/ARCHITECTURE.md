@@ -765,6 +765,7 @@ that the DNS service wouldn't answer.
   of the answer is what queries get now, without any of them.
 - `"profilesIncomplete":true` at the top, for any client: the saved profiles couldn't be read
   completely (§5.11), so a limit that the owner expects may be missing.
+- `"bansIncomplete":true` at the top, for any client: the same for the saved bans (§5.9).
 - **It can't disagree with real queries by design:** `diag::explain()`
   (`lib/core/diag/why.*`) has no order of its own. It runs `dns::planQuery()`, as
   `DnsService` does, on sources that note who answered (`app::WhySources`: the same
@@ -845,7 +846,21 @@ one. Nothing a device does removes an entry.
   `POST /api/devices/reset` (as for rewrites, §8.1). The same for `/banned.txt` with `bansIncomplete`,
   `bans_incomplete` in `/api/health` and `POST /api/bans/reset`: the whole lines that could be read
   apply, so those devices stay banned, but one whose line was lost is free. Both flags are also set if
-  there was no memory for the table: nothing applies then.
+  there was no memory for the table or for reading: nothing applies then. The reset reads the file once
+  more and keeps the better of the two reads.
+- **Damaged lines.** In `/banned.txt` a `#` line that doesn't parse, a plain line that is no address and
+  anything over the limits count as bans that couldn't be read; empty lines, duplicates and addresses that
+  no device has (0.x, 127.x) don't. `/rewrites.txt` is checked in the same way; a rewrite whose end has
+  passed is no damage. For names it is only logged: a lost one lets no device online. There is no checksum: a
+  changed digit that still makes a valid address, MAC or domain **stays unnoticed**.
+- **A lost `#` line** leaves the plain address, which another device can have by now. So while `bansIncomplete`
+  is true, no ban without a MAC gets one: tied to the wrong device, it would stay with it for good. What is
+  given up: until the reset or an import, a device banned by address only gets out of its ban by
+  changing its address. Bans with their `#` line follow their device as always. A ban can still be on the
+  wrong device, and after the reset it belongs to whoever has the address: the owner has to look through
+  the list. The `#` lines can't come first, as v0.10.0 reads only 576 bytes.
+- **Later formats** only append fields to the `#` line, which this firmware ignores. Any other new kind of
+  line would count as damage after a rollback.
 - **Going back to v0.10.0:** it bans by the last known address of each device (a new
   one counts after an hour and is saved within 10 min). A device without a known address, because
   another one has it now, is **not banned there**. Names are ignored. When it changes a ban it
