@@ -84,10 +84,12 @@ class ProfileStore final : public clients::IDeviceProfiles {
   // Every few seconds, one task: starts and ends bedtimes and pauses. `now`: the time zone was
   // changed.
   void tick(bool now = false);
-  // MACs and addresses found out since are noted and saved, at most every kLearnEveryMs: devices
-  // can change them as often as they like. A failed save is tried again after a minute.
+  // What was found out about devices applies at once. It is saved at once when a device chosen by
+  // address turns out to have a MAC, which happens once for each. The rest is up to the devices, as
+  // often as they like: saved with the next edit, or an hour after the last save. A failed save is
+  // tried again after a minute.
   void learn(clients::DeviceStore& seen);
-  static constexpr uint32_t kLearnEveryMs = 10 * 60 * 1000;
+  static constexpr uint32_t kSaveMovesMs = 3600 * 1000;
 
  private:
   static constexpr const char* kPath = "/profiles.txt";
@@ -113,7 +115,8 @@ class ProfileStore final : public clients::IDeviceProfiles {
   std::atomic<bool> incomplete_{false};
   std::atomic<size_t> size_{0};
   const char* ownName_ = "";
-  uint64_t learnAtMs_ = 0;                         // learn()
+  bool found_ = false, moved_ = false;  // learn(): not saved yet
+  uint64_t savedMs_ = 0, retryAtMs_ = 0;
   Closed nextClosed_[ProfileTable::kMaxProfiles];  // use(): not on the web task's small stack
   // lock_:
   ProfileTablePtr table_;

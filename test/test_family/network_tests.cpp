@@ -100,6 +100,7 @@ struct Home {
   void wait(uint64_t ms) {
     clock.advanceMs(ms);
     profiles->tick();
+    devices->saveLearned();
     profiles->learn(*devices);
   }
   std::string file() {
@@ -121,7 +122,7 @@ void test_limits_follow_a_device_and_leave_the_address() {
   // Never seen: by the address it had last, until its MAC is there.
   h.wait(2 * kHour);
   TEST_ASSERT_EQUAL(h.kids, h.ask(33, 1));
-  h.wait(ProfileStore::kLearnEveryMs);
+  h.wait(ProfileStore::kSaveMovesMs);
   h.boot();
   TEST_ASSERT_EQUAL(h.kids, h.ask(33, 0));
   h.wait(300);
@@ -167,7 +168,7 @@ void test_only_the_chosen_device_behind_a_repeater_keeps_its_limits() {
   TEST_ASSERT_EQUAL(h.guests, h.again(21));
   TEST_ASSERT_EQUAL(h.kids, h.again(20));
   // Remembered over a restart, whoever asks first.
-  h.wait(ProfileStore::kLearnEveryMs);
+  h.wait(ProfileStore::kSaveMovesMs);
   TEST_ASSERT_TRUE(h.fileHas("192.168.1.20 shared\n"));
   h.boot();
   TEST_ASSERT_EQUAL(0, h.ask(22, 9));
@@ -207,13 +208,33 @@ void test_what_is_found_out_is_saved_seldom() {
   TEST_ASSERT_FALSE(h.fileHas("02:00:00:00:00:01"));  // not again right away
   h.wait(60000);
   TEST_ASSERT_TRUE(h.fileHas("02:00:00:00:00:01"));
-  // Two devices that fight for an address, for an hour: few writes, whatever they do.
+  // A device that changes its address again and again: the limits follow at once, one write an hour.
   h.writes = 0;
-  for (int i = 0; i < 1200; i++) {
-    h.wait(3000);
-    h.ask(20, i % 2 ? 1 : 4);
+  for (int i = 0; i < 400; i++) {
+    h.wait(60000);
+    TEST_ASSERT_EQUAL(h.kids, h.ask(21 + i % 100, 1));
   }
   TEST_ASSERT_LESS_OR_EQUAL(7, h.writes);
+  // Where it stays is noted after an hour, and saved with an edit, or an hour after the last save.
+  TEST_ASSERT_EQUAL(h.kids, h.ask(180, 1));
+  h.wait(kHour - 5000);
+  h.choose(h.guests, "192.168.1.198");
+  h.wait(5000);
+  TEST_ASSERT_EQUAL(h.kids, h.ask(180, 1));
+  h.wait(5000);
+  TEST_ASSERT_FALSE(h.fileHas("192.168.1.180"));
+  h.writes = 0;
+  h.choose(h.guests, "192.168.1.199");
+  TEST_ASSERT_TRUE(h.fileHas("02:00:00:00:00:01 192.168.1.180 "));
+  TEST_ASSERT_EQUAL(1, h.writes);
+  // Two that fight for an address, and one that is in two places at once.
+  h.writes = 0;
+  for (int i = 0; i < 4800; i++) {
+    h.wait(3000);
+    h.ask(20, i % 2 ? 1 : 4);
+    h.ask(i % 2 ? 21 : 22, 1);
+  }
+  TEST_ASSERT_LESS_OR_EQUAL(5, h.writes);  // 4 h
   h.writes = 0;
   for (int i = 0; i < 100; i++) h.wait(kHour);
   TEST_ASSERT_LESS_OR_EQUAL(1, h.writes);

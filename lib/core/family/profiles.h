@@ -146,8 +146,9 @@ class ProfileTable {
   }
   bool shared(const uint8_t* mac) const;                // an entry says so
   bool onlyFor(const uint8_t* mac, uint32_t ip) const;  // every entry of `mac` was made for `ip`
-  // What was found out about a device, as DeviceList::learn(). True: news; `dry`: only says so.
-  bool learn(const clients::DeviceKey& k, bool settled, bool dry = false);
+  // What was found out about a device, as DeviceList::learn().
+  enum class News : uint8_t { kNone, kMoved, kFound };  // kFound: an address is now tied to a MAC
+  News learn(const clients::DeviceKey& k, bool settled);
   bool endSharing(const uint8_t* mac);
 
   size_t serialize(char* out, size_t cap) const;  // whole lines; kMaxTextBytes is always enough

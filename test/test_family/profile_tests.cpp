@@ -19,6 +19,8 @@ using family::Service;
 using family::Status;
 using family::YoutubeMode;
 
+using News = family::ProfileTable::News;
+
 namespace {
 
 FamilyStep ask(const Profile& p, const char* name, family::Trace* t = nullptr,
@@ -246,17 +248,16 @@ void test_devices_in_both_forms() {
   TEST_ASSERT_EQUAL(kids, who(nullptr, "192.168.1.20"));
   TEST_ASSERT_EQUAL(kids, who(kMacA, "192.168.1.20"));
   // Its MAC is seen: from now on it is that device, at any address.
-  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.20"), true, true));  // only asks
-  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.20"), true));
-  TEST_ASSERT_FALSE(t->learn(seenAt(kMacA, "192.168.1.20"), true));
+  ASSERT_SAME(News::kFound, t->learn(seenAt(kMacA, "192.168.1.20"), true));
+  ASSERT_SAME(News::kNone, t->learn(seenAt(kMacA, "192.168.1.20"), true));
   TEST_ASSERT_EQUAL(1, t->devices());
   TEST_ASSERT_EQUAL(kids, who(kMacA, "192.168.1.99"));
   TEST_ASSERT_EQUAL(0, who(kMacB, "192.168.1.20"));
   TEST_ASSERT_EQUAL(kids, who(nullptr, "192.168.1.20"));  // after a restart
   // Another device gets the address, the first one moves.
-  TEST_ASSERT_TRUE(t->learn(seenAt(kMacB, "192.168.1.20"), false));
+  ASSERT_SAME(News::kMoved, t->learn(seenAt(kMacB, "192.168.1.20"), false));
   TEST_ASSERT_EQUAL(0, who(nullptr, "192.168.1.20"));
-  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.21"), false));
+  ASSERT_SAME(News::kMoved, t->learn(seenAt(kMacA, "192.168.1.21"), false));
   TEST_ASSERT_EQUAL(kids, who(nullptr, "192.168.1.21"));
   // The page shows and sends the MAC. The entry stays the one it was.
   ASSERT_SAME(Status::kOk, t->assign(guests, seenAt(kMacA, "192.168.1.21")));
@@ -282,13 +283,13 @@ void test_a_shared_mac_goes_by_the_address_it_was_chosen_for() {
   t->put(profile("Guests"), guests);
   t->assign(kids, seenAt(kMacA, "192.168.1.20"));
   // Not known yet: like one device that moves, and its address is noted.
-  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.21"), true));
+  ASSERT_SAME(News::kMoved, t->learn(seenAt(kMacA, "192.168.1.21"), true));
   TEST_ASSERT_EQUAL(kids, t->profileOf(seenAt(kMacA, "192.168.1.21")));
   // Known: the limits are back at the address that the owner chose, and not at the other one.
   TEST_ASSERT_EQUAL(kids, t->profileOf(seenAt(kMacA, "192.168.1.20", true)));
   TEST_ASSERT_EQUAL(0, t->profileOf(seenAt(kMacA, "192.168.1.21", true)));
   TEST_ASSERT_FALSE(t->shared(kMacA));
-  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.21", true), true));
+  ASSERT_SAME(News::kMoved, t->learn(seenAt(kMacA, "192.168.1.21", true), true));
   TEST_ASSERT_TRUE(t->shared(kMacA));
   TEST_ASSERT_TRUE(t->onlyFor(kMacA, ipOf("192.168.1.20")));
   TEST_ASSERT_FALSE(t->onlyFor(kMacA, ipOf("192.168.1.21")));

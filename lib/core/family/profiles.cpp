@@ -216,8 +216,14 @@ bool ProfileTable::onlyFor(const uint8_t* mac, uint32_t ip) const {
                      [&](const Device& d) { return !d.sameMac(mac) || d.madeFor == ip; });
 }
 
-bool ProfileTable::learn(const clients::DeviceKey& k, bool settled, bool dry) {
-  return k.hasMac && ties::learnIn(devices_, deviceCount_, k, settled, dry);
+ProfileTable::News ProfileTable::learn(const clients::DeviceKey& k, bool settled) {
+  if (!k.hasMac) return News::kNone;
+  const auto withMac = [&] {
+    return std::count_if(devices_, devices_ + deviceCount_, [](const Device& d) { return d.hasMac; });
+  };
+  const auto before = withMac();
+  if (!ties::learnIn(devices_, deviceCount_, k, settled)) return News::kNone;
+  return withMac() > before ? News::kFound : News::kMoved;
 }
 
 bool ProfileTable::endSharing(const uint8_t* mac) {

@@ -103,9 +103,8 @@ inline void tieTo(DeviceTie& t, const DeviceKey& k) {
 }
 
 // What was found out about a device with a known MAC: DeviceList::learn(). True: something is new.
-// `dry`: only says whether.
 template <typename Entry>
-bool learnIn(Entry* list, size_t count, const DeviceKey& k, bool settled, bool dry = false) {
+bool learnIn(Entry* list, size_t count, const DeviceKey& k, bool settled) {
   bool changed = false;
   for (size_t i = 0; i < count; i++) {
     DeviceTie& t = list[i];
@@ -113,12 +112,10 @@ bool learnIn(Entry* list, size_t count, const DeviceKey& k, bool settled, bool d
     if (!t.sameMac(k.mac)) {
       if (!k.ip || t.lastIp != k.ip) continue;
       changed = true;
-      if (dry) return true;
       t.lastIp = 0;  // another device has that address now
     } else if (k.shared) {
       if (!t.madeFor && !k.ip) continue;
       changed = true;
-      if (dry) return true;
       if (!t.madeFor) t.madeFor = k.ip;
       t.shared = true;
     }
@@ -128,12 +125,10 @@ bool learnIn(Entry* list, size_t count, const DeviceKey& k, bool settled, bool d
   if (m.own >= 0) {
     DeviceTie& own = list[m.own];
     const bool first = !own.madeFor, moved = own.lastIp != k.ip && (settled || !own.lastIp);
-    if (dry || (!first && !moved)) return changed || first || moved;
     if (first) own.madeFor = k.ip;
     if (moved) own.lastIp = k.ip;
-    changed = true;
+    changed |= first || moved;
   } else if (m.address >= 0 && !list[m.address].hasMac) {
-    if (dry) return true;
     DeviceTie& t = list[m.address];
     memcpy(t.mac, k.mac, 6);
     t.hasMac = changed = true;

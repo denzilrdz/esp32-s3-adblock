@@ -133,7 +133,12 @@ void ProfileStore::use(const ProfileTablePtr& next) {
 bool ProfileStore::write(const ProfileTable& t, util::SaveMode mode) {
   char* const text = memory_.alloc ? static_cast<char*>(memory_.alloc(ProfileTable::kMaxTextBytes)) : nullptr;
   const bool ok = text && file_.save(text, t.serialize(text, ProfileTable::kMaxTextBytes), mode);
-  if (!ok) log_.log(LogLevel::kError, kTag, text ? "cannot save %s" : "out of memory saving %s", kPath);
+  if (ok) {
+    found_ = moved_ = false;
+    savedMs_ = clock_.monotonicMs();
+  } else {
+    log_.log(LogLevel::kError, kTag, text ? "cannot save %s" : "out of memory saving %s", kPath);
+  }
   if (text) memory_.release(text);
   return ok;
 }
@@ -248,27 +253,26 @@ void ProfileStore::tick(bool now) {
 }
 
 void ProfileStore::learn(clients::DeviceStore& seen) {
+  if (!table_ || !table_->devices()) return;
+  clients::SeenDevice d;
+  bool news = false;
+  for (size_t i = 0; seen.seen(i, d); i++) {
+    if (!d.key.hasMac) continue;
+    Guard g(lock_);  // for one device: the DNS tasks wait for it
+    bool changed = d.sharingEnded && table_->endSharing(d.key.mac);
+    const ProfileTable::News n = table_->learn(d.key, d.settled);
+    found_ |= n == ProfileTable::News::kFound;
+    changed |= n != ProfileTable::News::kNone;
+    news |= changed;
+  }
+  if (news) {
+    moved_ = true;
+    generation_.fetch_add(1, std::memory_order_release);
+  }
   const uint64_t now = clock_.monotonicMs();
-  if (!table_ || !table_->devices() || now < learnAtMs_ || file_.loadIncomplete()) return;
-  const auto each = [&](ProfileTable& t, bool dry) {
-    bool news = false;
-    clients::SeenDevice d;
-    for (size_t i = 0; !(dry && news) && seen.seen(i, d); i++) {
-      if (!d.key.hasMac) continue;
-      if (d.sharingEnded && t.shared(d.key.mac)) {
-        news = true;
-        if (!dry) t.endSharing(d.key.mac);
-      }
-      news |= t.learn(d.key, d.settled, dry);
-    }
-    return news;
-  };
-  if (!each(*table_, true)) return;  // almost always: without a copy
-  const Status st = edit([&](ProfileTable& t) {
-    each(t, false);
-    return Status::kOk;
-  });
-  learnAtMs_ = now + (st == Status::kOk ? kLearnEveryMs : kRetryMs);
+  if ((!found_ && (!moved_ || now - savedMs_ < kSaveMovesMs)) || now < retryAtMs_ || file_.loadIncomplete())
+    return;
+  if (!write(*table_, util::SaveMode::kEdit)) retryAtMs_ = now + kRetryMs;
 }
 
 }  // namespace family
