@@ -203,6 +203,18 @@ void test_the_end_is_known_up_to_seven_days_ahead() {
   TEST_ASSERT_EQUAL_INT64(sunday + 7 * 24 * kHour + 9 * kHour + 1200, s.until);
 }
 
+// The week ahead can be an hour short: that is no end of a bedtime that has none.
+void test_an_endless_bedtime_has_no_end_before_a_clock_change() {
+  FakeClock c;
+  c.setOffsetRule(berlin);
+  const Bedtime w{kEveryDay, at(0), at(0)};
+  for (int64_t t = utc(2026, 3, 15, 0); t < utc(2026, 4, 5, 0); t += 600) {
+    const BedtimeState s = family::bedtimeAt(&w, 1, c, t);
+    TEST_ASSERT_TRUE(s.active);
+    TEST_ASSERT_EQUAL_INT64(0, s.until);
+  }
+}
+
 void test_what_an_answer_costs_at_the_most() {
   struct Counting final : hal::IClock {
     uint64_t monotonicMs() const override { return 0; }
@@ -229,5 +241,6 @@ void runScheduleTests() {
   RUN_TEST(test_against_every_ten_minutes);
   RUN_TEST(test_random_weeks_against_the_simple_way);
   RUN_TEST(test_the_end_is_known_up_to_seven_days_ahead);
+  RUN_TEST(test_an_endless_bedtime_has_no_end_before_a_clock_change);
   RUN_TEST(test_what_an_answer_costs_at_the_most);
 }

@@ -7,7 +7,7 @@ namespace family {
 namespace {
 
 constexpr int64_t kDay = 86400;
-constexpr int kDaysAhead = 7;
+constexpr int kDaysAhead = 8;  // seven days can be an hour short
 
 int64_t offsetAt(const hal::IClock& clock, int64_t t) {
   return util::unixFromCivil(clock.localTimeAt(t), 0) - t;
