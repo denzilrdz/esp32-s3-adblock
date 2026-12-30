@@ -1394,9 +1394,45 @@ class SchedulingTest(unittest.TestCase):
         self.assertIn("platform::TryLockGuard file(fileLock_);", body)
         self.assertIn("if (file) store_.saveLearned();", body)
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        self.assertLess(
-            main.index("gHistory->load();"), main.index("gClients.begin(gHistory);")
+        # The device store counts for the history and asks for the profiles.
+        begin = main.index("gClients.begin(gHistory, &gProfiles->store());")
+        self.assertLess(main.index("gHistory->load();"), begin)
+        self.assertLess(main.index("gProfiles->begin(gHostname);"), begin)
+
+    def test_the_watched_task_never_waits_for_a_profiles_save(self):
+        src = (ROOT / "src/app/profiles.h").read_text(encoding="utf-8")
+        learn = src[src.index("  void learn(") :]
+        learn = learn[: learn.index("\n  }\n")]
+        self.assertIn("platform::TryLockGuard file(fileLock_);", learn)
+        self.assertIn("if (file) store_.learn(", learn)
+        # tick() runs in the Wi-Fi supervisor: no lock but the table's, no flash.
+        self.assertIn("void tick() { store_.tick(zoneChanged_.exchange(false)); }", src)
+        for call in "begin copy put remove assign pause replaceAll startAgain".split():
+            self.assertRegex(
+                src, rf"LongLockGuard file\(fileLock_\);\n    return store_\.{call}\("
+            )
+
+    def test_profile_routes(self):
+        dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        src = (ROOT / "src/web/dashboard_family.cpp").read_text(encoding="utf-8")
+        self.assertIn('route("/api/profiles", HTTP_GET,', dash)
+        for path in ("", "/remove", "/pause", "/device", "/reset"):
+            self.assertIn(f'route("/api/profiles{path}", HTTP_POST,', dash)
+        read = self.body(src, "void Dashboard::handleProfiles()")
+        self.assertRegex(read, r"^.*\n  if \(!guard\(Access::kRead\)\) return;")
+        self.assertIn('sendHeader("Cache-Control", "no-store")', read)
+        for fn in ("Set", "Remove", "Pause", "Device"):
+            body = self.body(src, f"void Dashboard::handleProfile{fn}()")
+            self.assertRegex(body, r"^.*\n  if \(!guard\(Access::kAuth\)\) return;")
+        # Who has which limits is nobody's business: not in the log, not in /api/health.
+        self.assertNotRegex(src, r"log\(.*(name|devices?\b)")
+        # Settings file: never half of the profiles, and never dropped without a word.
+        lists = self.body(dash, "String collectLists(")
+        self.assertIn(
+            "if (profiles == family::Status::kNotLoaded) b.profiles.reset();", lists
         )
+        done = self.body(dash, "void Dashboard::handleImportDone()")
+        self.assertIn("ctx_.profiles->replaceAll(*b.profiles)", done)
 
     def test_the_watched_task_never_waits_for_a_rewrites_save(self):
         src = (ROOT / "src/app/rewrites.h").read_text(encoding="utf-8")
@@ -1426,7 +1462,9 @@ class SchedulingTest(unittest.TestCase):
         self.assertIn('route("/api/rewrites/reset", HTTP_POST,', dash)
         self.assertIn('\\"incomplete\\":" << b(ctx_.rewrites &&', dash)
         export = self.body(dash, "void Dashboard::handleExport()")
-        header = 'if (*without) ctx_.server->sendHeader("X-Not-Exported", without);'
+        header = (
+            'if (without.length()) ctx_.server->sendHeader("X-Not-Exported", without);'
+        )
         self.assertLess(export.index(header), export.index("sendBody("))
         self.assertIn(
             'need(!noRoom, "rewrites");', self.body(dash, "String collectLists(")
@@ -2148,6 +2186,33 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   const named = (await get('/api/stats')).clients.find(c => c.ip === '192.168.1.23');
   out.named = [Object.keys(named).sort().join(), named.name, named.type, named.key, named.seen];
   out.devicesReset = (await post('/api/devices/reset'))[0];
+  // Profiles: Kids has 192.168.1.12 and .32.
+  const p0 = await get('/api/profiles'), kids = p0.profiles[0];
+  out.services = p0.services;
+  out.profileKeys = [Object.keys(p0).sort().join(), Object.keys(kids).filter(k => k !== 'pause' && k !== 'bedtime').sort().join()];
+  const pjson = async o => { const r = await fetch('/api/profiles', {method: 'POST', body: JSON.stringify(o)}); return [r.status, await r.text()] };
+  const pform = (what, d) => post('/api/profiles/' + what, d);
+  await pform('pause', {id: 1, was: 'Kids', minutes: 0});
+  await pjson({id: 1, was: 'Kids', bedtimes: []});
+  out.whyService = await why('www.tiktok.com', '192.168.1.12');
+  out.whyOther = await why('www.tiktok.com', '192.168.1.11');
+  out.whySafe = await why('www.google.com', '192.168.1.12');
+  out.whyRelay = await why('mask.icloud.com', '192.168.1.12');
+  out.whyOwnAllow = await why('www.wikipedia.org', '192.168.1.12');
+  out.profilePause = [await pform('pause', {id: 1, was: 'Kids', minutes: 'until_resumed'}), await why('example.com', '192.168.1.12')];
+  out.profileOpen = await pform('pause', {id: 1, was: 'Kids', minutes: 0});
+  await pjson({id: 1, was: 'Kids', bedtimes: [{days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '00:00'}]});
+  out.whyBedtime = await why('example.com', '192.168.1.12');
+  out.endless = (await get('/api/profiles')).profiles[0].bedtime;
+  out.profileErrors = [(await pjson({id: 1, was: 'Guests'}))[0], (await pjson({id: 9}))[0], (await pjson({name: 'kids'}))[0],
+    (await pjson({name: 'x', allow: []}))[0], (await pform('pause', {id: 1, minutes: '9999999'}))[0],
+    (await pform('device', {id: 1, device: 'x'}))[0], (await pform('reset'))[0]];
+  out.profileNew = await pjson({name: 'Guests', devices: ['192.168.1.12']});
+  out.moved = (await get('/api/stats')).clients.filter(c => c.profile).map(c => [c.ip, c.profile]);
+  out.exportedProfile = Object.keys((await get('/api/settings/export')).profiles[0]).sort().join();
+  out.toEveryone = (await pform('device', {id: 0, device: '192.168.1.12'}))[1];
+  out.removed = [(await pform('remove', {id: 1, was: 'Kids'}))[1], (await pform('remove', {id: 2, was: 'Guests'}))[1]];
+  out.family = (await get('/api/stats')).family;
   const source = async () => (await get('/api/stats?view=live')).blocklist.source;
   const url = s0.blocklist.url, file = new FormData();
   file.append('f', new Blob(['x']), 'my.bin');
@@ -2177,7 +2242,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.defaultUrl = url;
   const l0 = await get('/api/log');
   out.logKeys = Object.keys(l0).sort().join();
-  out.logRow = Object.keys(l0.records[0]).sort().join();
+  out.logRow = Object.keys(l0.records.find(r => !r.by)).sort().join();
   out.logRows = l0.records.length;
   out.logOrder = l0.records.every((r, i, a) => !i || (r.seq < a[i - 1].seq && r.ageMs >= a[i - 1].ageMs));
   const l1 = await get('/api/log?limit=100&before=' + l0.records[49].seq);
@@ -2351,6 +2416,50 @@ class DemoSiteTest(unittest.TestCase):
         )
         self.assertEqual(res["named"][1:], ["Kitchen", "tv", "mac", True])
         self.assertEqual(res["devicesReset"], 409)
+        src = (ROOT / "lib/core/family/services.cpp").read_text(encoding="utf-8")
+        table = src[src.index("kServices[] = {") : src.index("static_assert(")]
+        self.assertEqual(
+            [(s["id"], s["name"]) for s in res["services"]],
+            re.findall(r'\{"(\w+)", "([^"]+)"\},', table),
+        )
+        self.assertEqual(
+            res["profileKeys"],
+            [
+                "clock,incomplete,limits,profiles,services,servicesChecked",
+                "allow,bedtimes,block,devices,id,name,safeSearch,services,state,youtube",
+            ],
+        )
+        self.assertEqual(res["whyService"][1:], ["blocked", "service", "", "none"])
+        self.assertEqual(res["whyOther"][1:], ["forwarded", "none", "", None])
+        self.assertEqual(res["whySafe"][1:], ["rewritten", "safe_search", "", "none"])
+        self.assertEqual(res["whyRelay"][1:], ["blocked", "private_relay", "", None])
+        self.assertEqual(
+            res["whyOwnAllow"][1:],
+            ["forwarded", "profile_allow", "wikipedia.org", "none"],
+        )
+        self.assertEqual(res["profilePause"][0], [200, "Kids has no internet: paused"])
+        self.assertEqual(
+            res["profilePause"][1][1:], ["blocked", "profile_pause", "", "none"]
+        )
+        self.assertEqual(res["profileOpen"], [200, "Kids has internet"])
+        self.assertEqual(res["whyBedtime"][1:3], ["blocked", "bedtime"])
+        self.assertEqual(res["endless"], {})
+        self.assertEqual(res["profileErrors"], [409, 404, 409, 400, 400, 400, 409])
+        self.assertEqual(res["profileNew"], [200, '{"id":2}'])
+        self.assertEqual(res["moved"], [["192.168.1.12", 2], ["192.168.1.32", 1]])
+        self.assertEqual(
+            res["exportedProfile"],
+            "allow,bedtimes,block,devices,name,safeSearch,services,youtube",
+        )
+        self.assertEqual(res["toEveryone"], "the device is at Everyone, without limits")
+        self.assertEqual(
+            res["removed"],
+            [
+                "Kids removed; 1 device is back at Everyone, without limits",
+                "Guests removed",
+            ],
+        )
+        self.assertEqual(res["family"], {"profiles": 0, "incomplete": False})
         self.assertEqual(res["source"], ["uploaded"] * 3 + ["url"] * 3)
         # As on the board: the time is checked before the URL is saved, "" = the default.
         self.assertEqual(res["badTime"], 400)

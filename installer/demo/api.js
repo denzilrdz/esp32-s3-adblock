@@ -85,6 +85,42 @@
     ["device-metrics-us-2.amazon.com", 1],
   ];
   const LOG_MAX = 4800;
+
+  // Profiles for some devices: ids and names as in lib/core/family/services.cpp, and the few names
+  // that the demo blocks for each.
+  const SERVICES = [
+    ["youtube", "YouTube"],
+    ["tiktok", "TikTok"],
+    ["instagram", "Instagram"],
+    ["threads", "Threads"],
+    ["facebook", "Facebook and Messenger"],
+    ["whatsapp", "WhatsApp"],
+    ["snapchat", "Snapchat"],
+    ["x", "X (Twitter)"],
+    ["reddit", "Reddit"],
+    ["discord", "Discord"],
+    ["twitch", "Twitch"],
+    ["netflix", "Netflix"],
+    ["disney", "Disney+"],
+    ["primevideo", "Prime Video"],
+    ["spotify", "Spotify"],
+    ["roblox", "Roblox"],
+    ["minecraft", "Minecraft"],
+    ["epic", "Fortnite and Epic Games"],
+    ["steam", "Steam"],
+    ["playstation", "PlayStation"],
+    ["xbox", "Xbox"],
+    ["telegram", "Telegram"],
+    ["ai", "ChatGPT and other AI assistants"],
+  ];
+  const SERVICE_NAMES = {
+    youtube: ["youtube.com", "ytimg.com", "googlevideo.com"],
+    tiktok: ["tiktok.com", "tiktokv.com"],
+    instagram: ["instagram.com"],
+    netflix: ["netflix.com", "nflxso.net", "nflxvideo.net"],
+    spotify: ["spotify.com"],
+  };
+  const LIMITS = { profiles: 8, devices: 96, rules: 64, bedtimes: 8 };
   const LISTED = NAMES.filter((n) => n[1])
     .map((n) => n[0])
     .concat("doubleclick.net", "google-analytics.com");
@@ -168,6 +204,20 @@
         allow: ["s.youtube.com", "click.redditmail.com"],
       },
       allowUntil: [], // {d, end}: allow rules that end by themselves
+      profiles: [
+        {
+          id: 1,
+          name: "Kids",
+          safeSearch: true,
+          youtube: "moderate",
+          services: ["tiktok", "instagram"],
+          bedtimes: [{ days: [0, 1, 2, 3, 4], from: "21:00", to: "07:00" }],
+          allow: ["wikipedia.org"],
+          block: ["weather.com"],
+          devices: ["a4:83:e7:3b:5f:90", "dc:a6:32:8e:40:bb"],
+          pausedUntil: 0, // -1: until it is ended
+        },
+      ],
       rewrites: [
         { d: "nas.home", t: "192.168.1.20", k: "ipv4", end: 0 }, // 0: for good
         { d: "*.dev.home", t: "192.168.1.23", k: "ipv4", end: now + 42 * MIN },
@@ -230,6 +280,156 @@
     }
   }
 
+  const inZone = (name, zones) => zones.find((z) => name === z || name.endsWith("." + z));
+  const timeOk = (t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t);
+  // ---- profiles
+  const profileOf = (c) =>
+    st.profiles.find((p) => c && (p.devices.includes(c.mac) || p.devices.includes(c.ip)));
+  const minutes = (t) => 60 * Number(t.slice(0, 2)) + Number(t.slice(3));
+  const DAY = 1440 * MIN;
+  function untilText(t, now) {
+    const d = new Date(t),
+      two = (n) => String(n).padStart(2, "0");
+    return (
+      (t - now >= DAY ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] + " " : "") +
+      two(d.getHours()) +
+      ":" +
+      two(d.getMinutes())
+    );
+  }
+  // When the bedtime that holds at `at` ends; 0: none, Infinity: never.
+  function bedtimeEnd(p, at) {
+    let end = at;
+    for (let more = true; more; ) {
+      more = false;
+      for (let back = -1; back <= 8; back++) {
+        const day = new Date(at);
+        day.setHours(0, 0, 0, 0);
+        day.setDate(day.getDate() + back);
+        for (const b of p.bedtimes) {
+          if (!b.days.includes(day.getDay())) continue;
+          const from = new Date(day),
+            to = new Date(day);
+          from.setMinutes(minutes(b.from));
+          if (minutes(b.to) <= minutes(b.from)) to.setDate(to.getDate() + 1);
+          to.setMinutes(minutes(b.to));
+          if (from <= end && to > end) {
+            end = to.getTime();
+            more = true;
+          }
+        }
+      }
+    }
+    return end === at ? 0 : end - at > 7 * DAY ? Infinity : end;
+  }
+  const endOf = (t, now) =>
+    t === Infinity ? {} : { until: Math.floor(t / 1000), untilText: untilText(t, now) };
+  // As in GET /api/profiles: state, pause and bedtime.
+  function closedNow(p, now) {
+    const pause = p.pausedUntil < 0 ? Infinity : p.pausedUntil > now ? p.pausedUntil : 0,
+      bed = bedtimeEnd(p, now),
+      out = { state: !pause && !bed ? "open" : pause >= bed ? "paused" : "bedtime" };
+    if (pause) {
+      out.pause = endOf(pause, now);
+      const back = pause === Infinity ? 0 : bedtimeEnd(p, pause);
+      if (back) out.pause.then = endOf(back, now);
+    }
+    if (bed) out.bedtime = endOf(bed, now);
+    return out;
+  }
+  const closureText = (c) =>
+    (c.state === "paused" ? "paused" : "bedtime") +
+    ((e) =>
+      (e.untilText ? " until " + e.untilText : "") +
+      (e.then ? ", then bedtime" + (e.then.untilText ? " until " + e.then.untilText : "") : ""))(
+      c.state === "paused" ? c.pause : c.bedtime,
+    );
+  const SAFE =
+    /^(www\.(google|bing|ecosia)\.[a-z.]+|((www|start)\.)?duckduckgo\.com|search\.brave\.com|pixabay\.com)$/;
+  function familyVerdict(name, p, now) {
+    if (!p) return null;
+    const who = { profileId: p.id, profile: p.name },
+      c = closedNow(p, now),
+      limits =
+        p.safeSearch || p.youtube !== "any" || p.services.length || p.block.length || p.bedtimes.length;
+    if ((limits || c.state !== "open") && /^mask(-h2)?\.icloud\.com$/.test(name))
+      return { outcome: "blocked", by: "private_relay", ...who };
+    if (c.state !== "open")
+      return c.state === "paused"
+        ? { outcome: "blocked", by: "profile_pause", ...who, ...c.pause }
+        : { outcome: "blocked", by: "bedtime", ...who, ...c.bedtime };
+    const rule = (list) => inZone(name, list);
+    const allowed = rule(p.allow);
+    if (!allowed && rule(p.block))
+      return { outcome: "blocked", by: "profile_block", ...who, rule: rule(p.block) };
+    const service = SERVICES.find(([id]) => p.services.includes(id) && inZone(name, SERVICE_NAMES[id] || []));
+    if (!allowed && service) return { outcome: "blocked", by: "service", ...who, service: service[1] };
+    if (
+      (p.safeSearch && SAFE.test(name)) ||
+      (p.youtube !== "any" && /^((www|m)\.youtube|youtubei?\.googleapis)\.com$/.test(name))
+    )
+      return { outcome: "rewritten", by: "safe_search", ...who };
+    return allowed ? { outcome: "forwarded", by: "profile_allow", ...who, rule: allowed } : null;
+  }
+  // What the page sent, checked roughly as on the board: a text says what is wrong.
+  function readProfile(j) {
+    const old = "id" in j ? st.profiles.find((p) => p.id === j.id) : null;
+    if ("id" in j && !old) return [404, "this profile no longer exists"];
+    if (old && "was" in j && j.was !== old.name)
+      return [409, "this profile was changed or replaced meanwhile: reload the page"];
+    const p = Object.assign(
+      { name: "", safeSearch: false, youtube: "any", services: [], bedtimes: [], allow: [], block: [] },
+      { devices: [], pausedUntil: 0 },
+      old,
+    );
+    if ("allow" in j !== "block" in j) return [400, "allow and block must be sent together"];
+    for (const k of ["name", "safeSearch", "youtube", "services", "bedtimes", "allow", "block", "devices"])
+      if (k in j) p[k] = j[k];
+    p.name = String(p.name).trim();
+    if (!p.name || [...p.name].length > 32) return [400, "a profile needs a name of 1 to 32 characters"];
+    const same = (n) => n.toLowerCase() === p.name.toLowerCase();
+    if (same("Everyone") || st.profiles.some((x) => x !== old && same(x.name)))
+      return [409, "there is already a profile with this name"];
+    if (!old && st.profiles.length >= LIMITS.profiles) return [409, "there are already 8 profiles"];
+    if (!p.services.every((s) => SERVICES.some(([id]) => id === s))) return [400, "this service is unknown"];
+    if (p.bedtimes.length > LIMITS.bedtimes) return [400, "a profile can have 8 bedtimes"];
+    if (!p.bedtimes.every((b) => b.days && b.days.length && timeOk(b.from) && timeOk(b.to)))
+      return [400, "a bedtime needs at least one day, a start and an end"];
+    p.allow = p.allow.map((d) => d.toLowerCase());
+    p.block = p.block.map((d) => d.toLowerCase());
+    if (!p.allow.concat(p.block).every(domainOk)) return [400, "not a valid domain"];
+    if (p.allow.some((d) => p.block.includes(d)))
+      return [400, "the same domain can't be allowed and blocked"];
+    if (p.allow.length + p.block.length > LIMITS.rules)
+      return [400, "too many rules in this profile (at most 64, and 3 KB of text)"];
+    if (!p.devices.every((d) => lanIp(d) || MAC.test(d))) return [400, "not a valid device address"];
+    p.devices = [...new Set(p.devices.map(deviceKey))];
+    for (const x of st.profiles) if (x !== old) x.devices = x.devices.filter((d) => !p.devices.includes(d));
+    if (old) Object.assign(old, p);
+    else {
+      p.id = 1;
+      while (st.profiles.some((x) => x.id === p.id)) p.id++;
+      st.profiles.push(p);
+    }
+    return [200, JSON.stringify({ id: p.id })];
+  }
+  const MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
+  function deviceKey(d) {
+    const c = st.clients.find((x) => x.ip === d);
+    return c ? c.mac : d.toLowerCase();
+  }
+  const profileFile = ({ id, pausedUntil, ...p }) => p;
+  function profilesAnswer(now) {
+    return {
+      clock: true,
+      incomplete: false,
+      limits: LIMITS,
+      servicesChecked: "2026-12-31",
+      services: SERVICES.map(([id, name]) => ({ id, name })),
+      profiles: st.profiles.map((p) => ({ id: p.id, ...profileFile(p), ...closedNow(p, now) })),
+    };
+  }
+
   // ---- state ----------------------------------------------------------------------
   let st = null;
   try {
@@ -246,6 +446,7 @@
     });
   if (st && st.cfg && !st.cfg.qlog) st.cfg.qlog = "full";
   if (st && !st.allowUntil) st.allowUntil = [];
+  if (st && !st.profiles) st.profiles = [];
   if (st && !st.logReset) Object.assign(st, { logReset: 1, logFrom: 0 });
   if (st && !st.listsFrom) st.listsFrom = st.boot;
   if (!st || !st.n) {
@@ -289,10 +490,15 @@
       x = hash(seq * 3.1 + 0.3),
       has = (list) => list.some((d) => name === d || name.endsWith("." + d)),
       ptr = name.endsWith(".arpa");
+    let by = "";
     let outcome = x < 0.6 ? "cached" : x < 0.995 ? "forwarded" : "failed";
+    const fam = c.banned || ptr ? null : familyVerdict(name, profileOf(c), at);
     if (c.banned) outcome = "banned";
     else if (ptr) outcome = "local";
-    else if (st.rewrites.some((r) => r.d === name)) outcome = "rewritten";
+    else if (fam && fam.outcome === "blocked") {
+      outcome = "blocked";
+      by = fam.by === "bedtime" || fam.by === "profile_pause" ? "closed" : "profile";
+    } else if (st.rewrites.some((r) => r.d === name)) outcome = "rewritten";
     else if (
       !st.paused &&
       !has(st.rules.allow.concat(st.allowUntil.map((r) => r.d))) &&
@@ -310,6 +516,7 @@
       outcome,
       rcode: outcome === "failed" ? 2 : outcome === "local" ? 3 : 0,
       ms,
+      ...(by ? { by } : {}),
     };
   }
   function fillLog(now) {
@@ -481,7 +688,6 @@
   }
 
   // GET /api/why: the order of the firmware's dns::planQuery().
-  const inZone = (name, zones) => zones.find((z) => name === z || name.endsWith("." + z));
   const ALWAYS_LOCAL = ["localhost", "local", "resolver.arpa", "10.in-addr.arpa", "168.192.in-addr.arpa"];
   function verdict(name, client, now, skip) {
     const v = (outcome, by, rule) => ({ outcome, by, ...(rule ? { rule } : {}) });
@@ -492,17 +698,29 @@
         .filter((d) => inZone(name, [d]) && !(skip && skip.rule === d))
         .sort((a, b) => b.length - a.length)[0];
     const off = (by) => skip && skip.by === by;
+    // A limit never opens what is blocked for everyone.
+    const blockedForAll = () =>
+      !st.paused &&
+      !rule(st.rules.allow.concat(st.allowUntil.map((r) => r.d))) &&
+      (rule(st.rules.block) || inZone(name, LISTED));
     if (inZone(name, ALWAYS_LOCAL) || (st.cfg.ff_canary && name === "use-application-dns.net"))
       return v("local", "local");
     if (/^127\./.test(client)) return v("forwarded", "own");
     if (client && !off("ban") && st.clients.some((c) => c.ip === client && c.banned))
       return v("banned", "ban");
+    const fam = client && familyVerdict(name, profileOf(st.clients.find((c) => c.ip === client)), now);
+    let allowed = null;
+    if (fam && !off(fam.by)) {
+      if (fam.by === "profile_allow") allowed = fam;
+      else if (fam.by !== "safe_search" || !blockedForAll()) return fam;
+    }
     const rw = st.rewrites
       .filter(
         (r) => (!r.end || r.end > now) && (r.d.startsWith("*.") ? name.endsWith(r.d.slice(1)) : r.d === name),
       )
       .sort((a, b) => a.d.startsWith("*.") - b.d.startsWith("*.") || b.d.length - a.d.length)[0];
     if (rw && !off("rewrite")) return v("rewritten", "rewrite", rw.d);
+    if (allowed) return allowed;
     let out = v("forwarded", "none");
     if (st.paused && !off("paused")) out = v("forwarded", "paused");
     else {
@@ -529,7 +747,9 @@
       .replace(/^(\*?\.)+|\.+$/g, "");
     if (!name || !/^([a-z0-9_-]{1,63}\.)*[a-z0-9_-]{1,63}$/.test(name) || name.length > 253) return null;
     const first = verdict(name, client, now);
-    const next = ["ban", "rewrite", "paused", "allow", "allow_until", "block"].includes(first.by);
+    const next = ["ban", "rewrite", "paused", "allow", "allow_until", "block"]
+      .concat("bedtime", "profile_pause", "profile_allow", "profile_block", "service", "safe_search")
+      .includes(first.by);
     return { name, client, ...first, next: next ? verdict(name, client, now, first) : null };
   }
   function afterAllow(r) {
@@ -547,6 +767,17 @@
       return r.name + " is allowed for " + time + stays;
     }
     if (r.by === "allow") return r.name + " is always allowed";
+    if (r.by === "bedtime" || r.by === "profile_pause")
+      return "rule set, but " + r.profile + " has no internet now";
+    if (r.by === "profile_block")
+      return "rule set, but " + r.name + " stays blocked for " + r.profile + " by its own rule " + r.rule;
+    if (r.by === "service")
+      return "rule set, but " + r.name + " stays blocked for " + r.profile + ": it belongs to " + r.service;
+    if (r.by === "safe_search") return r.name + " is not blocked; " + r.profile + " gets it with safe search";
+    if (r.by === "private_relay" || r.by === "profile_allow")
+      return r.by === "profile_allow"
+        ? r.name + " is allowed for " + r.profile
+        : "rule set, but Private Relay stays off for " + r.profile;
     if (r.by === "ban") return "rule set, but " + r.client + " is banned: every name stays blocked for it";
     if (r.by === "rewrite") return "rule set, but the DNS rewrite " + r.rule + " still answers " + r.name;
     if (r.by === "local") return "rule set, but this device always answers " + r.name + " itself";
@@ -659,8 +890,10 @@
         type: c.type || "",
         key: "mac",
         seen: true,
+        ...(profileOf(c) ? { profile: profileOf(c).id } : {}),
       })),
       devicesIncomplete: false,
+      family: { profiles: st.profiles.length, incomplete: false },
     };
   }
 
@@ -687,7 +920,6 @@
     }
   }
 
-  const timeOk = (t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t);
   // Going back to the list URL ends an uploaded list, like on the board.
   function downloadList(now, result) {
     Object.assign(st.bl, { source: "url", lastAttempt: now, lastOk: true, lastResult: result });
@@ -766,6 +998,7 @@
           banned: false,
         });
       }
+      if (path === "/api/profiles") return json(profilesAnswer(now));
       if (path === "/api/config") return json(st.cfg);
       if (path === "/api/settings/export") {
         const { hostname, ...config } = st.cfg;
@@ -782,6 +1015,7 @@
             .filter((c) => c.name || c.type)
             .map((c) => ({ mac: c.mac, name: c.name || "", type: c.type || "" })),
           rewrites: st.rewrites.filter((r) => !r.end).map((r) => ({ name: r.d, answer: r.t })),
+          profiles: st.profiles.map(profileFile),
         };
         return new Response(JSON.stringify(out, null, 2), {
           headers: {
@@ -822,6 +1056,7 @@
         st.paused = true;
         st.pauseUntil = s ? now + s * 1000 : 0;
         msg = s ? "blocking paused" : "blocking paused until resumed";
+        if (st.profiles.length) msg += "; the limits of profiles stay on";
         break;
       }
       case "/api/blocking/resume":
@@ -937,6 +1172,61 @@
         }
         break;
       }
+      case "/api/profiles":
+        try {
+          [code, msg] = readProfile(JSON.parse(body));
+        } catch (e) {
+          code = 400;
+          msg = "not a valid profile";
+        }
+        break;
+      case "/api/profiles/remove":
+      case "/api/profiles/pause":
+      case "/api/profiles/device": {
+        const id = Number(a.get("id")),
+          p = st.profiles.find((x) => x.id === id),
+          toEveryone = path.endsWith("device") && id === 0 && a.has("id");
+        if (!p && !toEveryone) {
+          code = 404;
+          msg = "this profile no longer exists";
+        } else if (p && a.has("was") && a.get("was") !== p.name) {
+          code = 409;
+          msg = "this profile was changed or replaced meanwhile: reload the page";
+        } else if (path.endsWith("remove")) {
+          const n = p.devices.length;
+          st.profiles = st.profiles.filter((x) => x !== p);
+          msg =
+            p.name +
+            " removed" +
+            (n
+              ? "; " + n + (n === 1 ? " device is" : " devices are") + " back at Everyone, without limits"
+              : "");
+        } else if (path.endsWith("pause")) {
+          const m = a.get("minutes") || "";
+          if (m !== "until_resumed" && !(/^\d{1,5}$/.test(m) && Number(m) <= 10080)) {
+            code = 400;
+            msg = "a pause lasts 1 minute to 7 days, or until you end it";
+          } else {
+            p.pausedUntil = m === "until_resumed" ? -1 : Number(m) ? now + Number(m) * MIN : 0;
+            const c = closedNow(p, now);
+            msg =
+              c.state === "open" ? p.name + " has internet" : p.name + " has no internet: " + closureText(c);
+          }
+        } else if (!lanIp(a.get("device") || "") && !MAC.test(a.get("device") || "")) {
+          code = 400;
+          msg = "not a valid device address";
+        } else {
+          const d = deviceKey(a.get("device"));
+          for (const x of st.profiles) x.devices = x.devices.filter((y) => y !== d);
+          if (p) p.devices.push(d);
+          msg = p ? "the device now belongs to " + p.name : "the device is at Everyone, without limits";
+        }
+        break;
+      }
+      case "/api/profiles/reset":
+        code = 409;
+        msg = "not needed: the saved profiles were read completely";
+        break;
       case "/api/devices/reset":
         code = 409;
         msg = "not needed: the saved device names were read completely";
@@ -1041,6 +1331,13 @@
                     end: 0,
                   })),
                 );
+            if (Array.isArray(j.profiles)) {
+              const old = st.profiles;
+              st.profiles = [];
+              for (const p of j.profiles) readProfile(p);
+              for (const p of st.profiles)
+                p.pausedUntil = (old.find((o) => o.name === p.name) || p).pausedUntil;
+            }
             if (j.blocklist && typeof j.blocklist.url === "string") setListUrl(j.blocklist.url, now);
             if (j.blocklist && timeOk(j.blocklist.time)) st.bl.time = j.blocklist.time.padStart(5, "0");
             ok = true;
