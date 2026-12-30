@@ -24,9 +24,9 @@ def whole_page() -> str:
 # The requests a test sees, and what they get.
 ANSWERS = r"""
 let SENT = [], reply = () => [200, 'ok'], GET = {};
-async function post(path, data) {
+async function post(path, data, progress) {
   SENT.push([path, data instanceof FormData ? 'file' : data]);
-  const [status, text = '', retry = 0] = reply(path, data);
+  const [status, text = '', retry = 0] = reply(path, data, progress);
   return {status, ok: status === 200, text, retry};
 }
 const GOT = [];
@@ -64,7 +64,7 @@ class DashboardLogicTest(unittest.TestCase):
             input=js,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=20,
             env={"TZ": tz, "LANG": "en_US.UTF-8", "PATH": os.environ.get("PATH", "")},
         )
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
@@ -91,9 +91,11 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(say(aHist([[0, 40, 20], [1, 9, 9]])), /no full day before this one/);
         assert.match(say(day(99, 1), {blocking: false, resumeIn: 600}), /Paused until 3:40.PM.*Turn on/);
         const x = aHist([[0, 200, 199]]);
+        for (const [q, b, much] of [[50, 50, 0], [51, 51, 1], [100, 97, 0], [100, 98, 1]])
+          assert.equal(/Blocking too much/.test(say(aHist([[0, q, b]]))), !!much, `${b} of ${q}`);
         assert.match(say(x), /Blocking too much.*Nearly every lookup.*Look at your blocked sites/);
         // Without history: since the start, and why.
-        for (const [none, words] of [[503, /short of memory/], [404, /keeps no history/], [500, /keeps no history/]])
+        for (const [none, words] of [[503, /short of memory/], [404, /keeps no history/], [500, /charts couldn’t be read/]])
           assert.match(say({now: 0, hours: [], none}), words);
         assert.match(say(null), /Counted since the last start, 25 hours ago\./);
         """)
@@ -181,7 +183,14 @@ class DashboardLogicTest(unittest.TestCase):
           ['blocking is paused for every name; without the pause: shop.example is always allowed', /^Blocking is paused/],
           ["shop.example is allowed for 1 h; the clock isn't set yet, so a restart ends it", /clock isn't set/],
         ]) assert.match(await site1('allow', answer), words, answer);
+        GET['/api/why'] = () => ({by: 'block', rule: 'shop.example', outcome: 'blocked'});
         assert.match(await site1('block', 'ok'), /^shop.example is blocked now/);
+        // Something stronger decides: the site above it is allowed, or blocking is off.
+        GET['/api/why'] = () => ({by: 'allow', rule: 'shop.example', outcome: 'forwarded'});
+        assert.match(await site1('block', 'ok', 'ads.shop.example'), /^ads.shop.example is added, but not blocked now. You always allow shop.example, which covers every name under it.$/);
+        GET['/api/why'] = () => ({by: 'paused', rule: '', outcome: 'forwarded'});
+        assert.match(await site1('block', 'ok'), /not blocked now. Blocking is off right now/);
+        GET['/api/why'] = () => 503; assert.match(await site1('block', 'ok'), /^shop.example is added\.$/);
         assert.equal(odd({text: 'shop.example is allowed for 1 h'}), '');
         """)
 
@@ -199,6 +208,30 @@ class DashboardLogicTest(unittest.TestCase):
         // And any button.
         let jobs = 0; const b = h('button', {}, 'x'), slow = busy(b, '', () => { jobs++; return flush(3) });
         busy(b, '', () => jobs++); await slow; assert.equal(jobs, 1);
+        """)
+
+    def test_a_new_site_replaces_the_opposite_rule(self):
+        self.run_page(r"""
+        const n = 'shop.example';
+        for (const [list, rules, gone] of [
+          ['block', {allow: [n]}, 'allow'], ['allow', {block: [n]}, 'block'], ['block', {allowUntil: [{d: n, s: 60}]}, 'allow'],
+          ['block', {allow: ['x.example']}, ''], ['allow', {allowUntil: [{d: n, s: 60}]}, '']]) {
+          at('blocking'); draw(); S.rules = {block: [], allow: [], allowUntil: [], ...rules}; const R = S.rules; GET['/api/stats'] = () => aStats({rules: R});
+          const F = document.querySelector('form'); F.elements.nr.value = n; await addSite(F, list);
+          assert.deepEqual(SENT, [['/api/rules/add', {list, d: n}], ...(gone ? [['/api/rules/remove', {list: gone, d: n}]] : [])], list + gone);
+        }
+        """)
+
+    def test_changing_a_redirect_removes_the_old_one(self):
+        self.run_page(r"""
+        const was = {d: 'nas.home', t: '192.168.1.2', k: 'ipv4'}, add = '/api/rewrites/add', del = '/api/rewrites/remove';
+        for (const [d, t, answer, gone] of [['nas.home', '192.168.1.3', 200, 1], ['box.home', '192.168.1.2', 200, 1], ['nas.home', '192.168.1.2', 200, 0], ['box.home', 'x', 400, 0]]) {
+          at('blocking'); S.rewrites.items = [was]; redirect(was, 'e'); const D = dialog(), F = inside(D, 'form')[0];
+          F.elements.rd.value = d; F.elements.rt.value = t; reply = p => [p === add ? answer : 200, 'ok'];
+          await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(D, 'Save')});
+          assert.deepEqual(SENT, [[add, {d, t, m: 0}], ...(gone ? [[del, {d: was.d, t: was.t}]] : [])], d + t);
+          D.close(); D.remove();
+        }
         """)
 
     def test_removing_a_row_keeps_the_focus_nearby(self):
@@ -241,6 +274,15 @@ class DashboardLogicTest(unittest.TestCase):
           await p;
           assert.deepEqual(SENT, [['/api/config', {[k]: typeof v === 'boolean' ? (v ? '1' : '0') : v}]], k);
           if (dialog()) dialog().close();
+        }
+        """)
+
+    def test_the_same_name_again_does_not_restart(self):
+        self.run_page(r"""
+        for (const [v, sent] of [['s3adblock', 0], ['s3adblock.local', 0], ['box', 1], ['-box', 0]]) {
+          at('settings'); rename('n'); const D = dialog(), F = inside(D, 'form')[0]; F.elements.hn.value = v;
+          await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(D, 'Save and restart')});
+          assert.deepEqual(SENT, sent ? [['/api/config', {hostname: v}]] : [], v); D.close(); D.remove();
         }
         """)
 
@@ -294,6 +336,54 @@ class DashboardLogicTest(unittest.TestCase):
         await pick1(file('factory.bin', new Uint8Array(40))); assert.deepEqual(SENT, []); assert.ok(!dialog()); assert.equal(st.ph, 'refused');
         """)
 
+    def test_an_upload_that_breaks_off_is_no_restart(self):
+        self.run_page(r"""
+        const image = new Uint8Array(40); image[0] = 0xe9; image.set([0x32, 0x54, 0xcd, 0xab], 32);
+        for (const [out, answer, ph, words] of [[1, [0, ''], 'refused', /broke off/], [99, [0, ''], 'refused', /broke off/], [100, [0, ''], 'rst', /Restarting with/],
+          [100, [0, 'stopped'], 'refused', /was stopped/], [100, [500, 'x'], 'refused', /damaged/], [100, [200, 'ok'], 'rst', /Restarting with/]]) {
+          at('settings'); reply = (p, d, progress) => { progress(out, 100); return answer };
+          await sendUpdate(new File([image], 'firmware-esp32s3-v1.3.0.bin')); assert.equal(st.ph, ph, out + '');
+          assert.match(text(G[ph]()), words);
+        }
+        """)
+
+    def test_back_after_a_restart(self):
+        self.run_page(r"""
+        let up = 90000; GET['/api/health'] = () => ({issues: [], version: '1.2.0', uptimeS: up});
+        // Still the old run: it is only about to go.
+        at('home'); restarted({}); NOW += 3000; await waitBack(); assert.equal(st.ph, 'rst');
+        NOW += 20000; up = 9; await waitBack(); assert.equal(st.ph, 'in'); assert.match(said(), /The blocker is back/);
+        // The session is gone with the restart.
+        at('home'); restarted({}); NOW += 20000; GET['/api/stats'] = () => 401; await waitBack(); assert.equal(st.ph, 'login'); assert.match(text(G.login()), /The blocker is back/);
+        // After an update the page itself is a new one.
+        delete GET['/api/stats']; at('home'); location.loads = 0; restarted({ver: '1.3.0'}); up = 90000; await waitBack(); assert.equal(location.loads, 0);
+        NOW += 20000; up = 9; await waitBack(); assert.equal(location.loads, 1); assert.equal(sessionStorage.why, 'back');
+        """)
+
+    def test_a_page_of_another_version_is_loaded_again(self):
+        self.run_page(r"""
+        // Noticed in the statistics, and after a session that ended in the answer that needs no login.
+        at('home'); location.loads = 0; await ASK.full(); assert.equal(location.loads, 0);
+        GET['/api/stats'] = () => aStats({version: '1.3.0'}); LAST.full = 0; await refresh(); assert.equal(location.loads, 1);
+        for (const [version, loads] of [['1.2.0', 0], ['1.3.0', 1]]) {
+          at('home'); location.loads = 0; GET['/api/stats'] = () => 401; GET['/api/health'] = () => ({issues: [], version, uptimeS: 5});
+          LAST.live = LAST.full = 0; await refresh(); await flush(); assert.equal(st.ph, 'login'); assert.equal(location.loads, loads, version);
+        }
+        """)
+
+    def test_a_new_password(self):
+        self.run_page(r"""
+        const go1 = async (old, a, b, answer = [200, 'ok']) => { at('settings'); reply = p => p === '/api/password' ? answer : [200, 'ok']; password('pw');
+          const D = dialog(), F = inside(D, 'form')[0], i = inside(D, '[type=password]'); [old, a, b].forEach((v, n) => i[n].value = v);
+          await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: inside(D, 'button.main')[0]}); await flush();
+          const t = text(D), open = dialog() === D; if (open) D.close(); D.remove(); return [t, open] };
+        for (const [v, words] of [[['', 'long enough 1', 'long enough 1'], /Enter this one first/], [['old', '123456789', '123456789'], /at least 10 characters. This has 9\./],
+          [['old', '1234567890', '1234567891'], /aren’t the same/]]) { const [t, open] = await go1(...v); assert.match(t, words); assert.ok(open); assert.deepEqual(SENT, []) }
+        assert.match((await go1('bad', '1234567890', '1234567890', [400, 'current password is wrong']))[0], /That isn’t it/);
+        const [, open] = await go1('old', '1234567890', '1234567890'); assert.ok(!open);
+        assert.deepEqual(SENT, [['/api/password', {current: 'old', next: '1234567890'}], ['/api/login', {user: 'admin', pass: '1234567890'}]]);
+        """)
+
     def test_nothing_else_is_asked_during_an_upload(self):
         self.run_page(r"""
         at('blocking'); let seen;
@@ -324,6 +414,8 @@ class DashboardLogicTest(unittest.TestCase):
         at('blocking'); draw(); redirect(null, 'ar'); let d = dialog(); inside(d, 'input')[0].value = 'nas.home';
         signedOut(); assert.ok(!dialog()); assert.equal(S, null); await again();
         assert.equal(dialog(), d); assert.equal(inside(d, 'input')[0].value, 'nas.home'); d.close();
+        // Not after an own logout, for whoever comes next.
+        redirect(null, 'ar'); signedOut('left'); await again(); assert.ok(!dialog());
         // Not a password.
         password('pw'); d = dialog(); inside(d, '[type=password]')[0].value = 'secret'; signedOut(); await again(); assert.ok(!dialog());
         """)
@@ -360,6 +452,17 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(await run(200), /Looking for a newer list/); assert.ok(LW);
         // A result that is there at once isn't covered by "looking".
         assert.match(await run(200, {lastAttempt: '2026-12-30 15:30', lastResult: 'network error', lastOk: false}), /couldn’t be reached/); assert.equal(LW, 0);
+        // No news for three minutes: it stops looking.
+        await run(200); GET['/api/stats'] = () => aStats(); NOW += 170000; await ASK.full(); assert.ok(LW); NOW += 11000; await ASK.full(); assert.equal(LW, 0);
+        """)
+
+    def test_a_login_reads_everything_at_once(self):
+        self.run_page(r"""
+        // Whatever was wrong before the login, no wait is left over from it.
+        for (const o of [{lost: 1}, {busy: 1}, {busy: 2}]) {
+          at('home'); Object.assign(st, o); rest = NOW + 30000; fails = 4; signedOut(); GOT.length = 0; await begin();
+          assert.ok(GOT.includes('/api/config')); assert.ok(!st.first, JSON.stringify(o)); assert.equal(fails, 0);
+        }
         """)
 
     def test_a_failed_answer_is_asked_again_and_grey_shapes_end(self):
@@ -401,6 +504,9 @@ class DashboardLogicTest(unittest.TestCase):
         NOW = RealDate.UTC(2026, 9, 27, 12); at('home'); CF.tz = 'CET-1CEST,M3.5.0,M10.5.0/3';
         S.now = '2026-10-27 13:00'; HI = aHist([]); assert.equal(zoneMs(), 36e5);
         assert.equal(there(RealDate.UTC(2026, 9, 24, 12), 36e5).h, 14); assert.equal(there(RealDate.UTC(2026, 9, 26, 12), 36e5).h, 13);
+        // Building a formatter is slow, and a week has 168 hours: one per zone.
+        const Real = Intl.DateTimeFormat; let made = 0; Intl.DateTimeFormat = function (...a) { made++; return new Real(...a) };
+        CF.tz = 'GMT0BST,M3.5.0/1,M10.5.0'; for (let i = 0; i < 168; i++) there(NOW - i * 36e5, 0); Intl.DateTimeFormat = Real; assert.equal(made, 1);
         CF.tz = 'X-1'; assert.equal(there(RealDate.UTC(2026, 9, 24, 12), 36e5).h, 13);  // unknown: as it is now
         """,
             tz="Asia/Tokyo",
@@ -411,12 +517,18 @@ class DashboardLogicTest(unittest.TestCase):
         // The search field stays while it filters.
         at('blocking'); st.rq = 'x'; assert.equal(inside(rulesCard(), '#rq').length, 1); st.rq = ''; assert.equal(inside(rulesCard(), '#rq').length, 0);
         at('devices'); st.dq = 'x'; assert.equal(inside(devicesPage(), '#dq').length, 1);
+        // Also when it is emptied, until the focus leaves it.
+        document.activeElement = {id: 'rq'}; assert.equal(inside(rulesCard(), '#rq').length, 1); st.dq = ''; assert.equal(inside(devicesPage(), '#dq').length, 0);
+        document.activeElement = {id: 'dq'}; assert.equal(inside(devicesPage(), '#dq').length, 1); document.activeElement = document.body;
         // The title names the page; the current page clicked again empties its search.
         page('activity'); assert.equal(document.title, 'Activity – S3 AdBlock'); S.blocking = false; page('home'); assert.equal(document.title, 'Paused, S3 AdBlock');
         page('activity'); await flush(); const q = document.querySelector('#sq'); q.value = 'abc'; st.q = 'abc'; page('activity'); assert.equal(document.querySelector('#sq').value, '');
         // "Test now" without an answer isn't "nobody has asked".
         at('home'); st.ph = 'check'; CK = {open: 1, done: 1}; draw(); GET['/api/stats'] = () => new TypeError('x');
         await press(document.body, 'Test now'); assert.match(text(document.body), /didn’t answer, so this isn’t known yet/); assert.doesNotMatch(text(document.body), /No other device/);
+        // Only the device in front of you: not yet.
+        GET['/api/history'] = () => aHist([], {today: {since: 1, names: true, devicesOn: true, top: [], devices: [{ip: '192.168.1.31', n: 3, b: 1}]}});
+        GET['/api/stats'] = () => aStats({clients: []}); await press(document.body, 'Test again'); assert.match(text(document.body), /No other device has asked yet/);
         delete GET['/api/stats']; GET['/api/history'] = () => aHist([], {today: {since: 1, names: true, devicesOn: true, top: [], devices: [{ip: '192.168.1.20', n: 3, b: 1}]}}); await press(document.body, 'Test again'); assert.match(text(document.body), /It works\./);
         // Lookups per minute and the way they go out.
         at('home'); BASE = null; await ASK.full(); NOW += 30000; GET['/api/stats'] = () => aStats({dns: {...aStats().dns, queries: 1006}}); await ASK.full();

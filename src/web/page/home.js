@@ -63,9 +63,11 @@ function hero() {
                 ? ". Days and hours follow as soon as the clock is set."
                 : HI && HI.none === 503
                   ? ". The blocker is short of memory, so there are no charts right now."
-                  : HI && HI.none
+                  : HI && HI.none === 404
                     ? ". This version keeps no history for charts."
-                    : ".",
+                    : HI && HI.none
+                      ? ". The charts couldn’t be read."
+                      : ".",
             ]
           : !T.b
             ? [

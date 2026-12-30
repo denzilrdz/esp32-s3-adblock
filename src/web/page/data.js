@@ -285,10 +285,15 @@ function zoneMs() {
   if (!t) return mine(Date.now());
   return Math.round((t + 30000 - (nowMs() - Date.now() + S._at)) / 9e5) * 9e5;
 }
-// How far a named zone is ahead of UTC at that time.
+// How far a named zone is ahead of UTC at that time. Kept for each quarter of an hour: a drawing asks
+// for a week of hours, and the browser takes long to answer.
+const OFF = {};
 const off1 = (z, ms) => {
-  const t = new Intl.DateTimeFormat("sv", { timeZone: z, dateStyle: "short", timeStyle: "short" }).format(ms);
-  return Math.round((Date.parse(t.replace(" ", "T") + "Z") - ms) / 9e5) * 9e5;
+  const o = (OFF[z] ||= {
+    f: new Intl.DateTimeFormat("sv", { timeZone: z, dateStyle: "short", timeStyle: "short" }),
+  });
+  ms -= ms % 9e5;
+  return (o[ms] ??= Date.parse(o.f.format(ms).replace(" ", "T") + "Z") - ms);
 };
 // The blocker's zone at another time than now, with its own rules for summer time. A zone that isn't in
 // the table follows the browser's if they agree now, or stays as it is.

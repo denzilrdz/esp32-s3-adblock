@@ -2654,7 +2654,6 @@ details > ul > li {
   }
   .heat {
     font-size: 12px;
-    grid-template-columns: 30px repeat(8, minmax(0, 1fr));
     gap: 2px;
   }
   .seg button {

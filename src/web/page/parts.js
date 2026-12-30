@@ -41,6 +41,8 @@ const card = (cls, ...k) => h("section", { class: "card " + cls }, k),
       { class: "wait", "aria-label": "Loading", role: "img" },
       w.map((x) => h("div", { class: "sk", style: `width:${x}%` })),
     ),
+  // A field that is in use stays, also when what it is for has just gone.
+  inUse = (id) => (document.activeElement || {}).id === id,
   link = (t, v, x) => h("a", { class: "lk", href: "#" + v, onclick: see(v, x) }, t),
   // Chart or table, one button per card.
   tb = (id, n) =>

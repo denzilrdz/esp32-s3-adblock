@@ -21,14 +21,18 @@ async function addSite(F, list) {
       )
         await rule(0, other, n);
       i.value = "";
-      if (!r.bad)
-        msg(
+      if (r.bad) return;
+      if (list === "allow")
+        return msg(
           box,
-          list === "allow" && odd(r) ? "err" : "ok",
-          list === "block"
-            ? `${n} is blocked now.`
-            : odd(r) || `${n} is allowed now. If the site still fails, close and reopen the page.`,
+          odd(r) ? "err" : "ok",
+          odd(r) || `${n} is allowed now. If the site still fails, close and reopen the page.`,
         );
+      // A site above it that is always allowed, a redirect or a pause is stronger.
+      const y = await get("/api/why?name=" + n).catch(() => null);
+      if (!y) msg(box, "ok", n + " is added.");
+      else if (y.outcome === "blocked") msg(box, "ok", n + " is blocked now.");
+      else msg(box, "err", n + " is added, but not blocked now. ", because({ data: y, r: { n } }));
     };
   if (!v) return bad(i, plain("invalid domain"));
   const w = v.replace(/^www\./, "");
@@ -132,7 +136,7 @@ function rulesCard() {
     h("span", { id: "rules" }),
     head("Allowed and blocked sites"),
     ruleNotes(),
-    all.length > 12 || q
+    all.length > 12 || q || inUse("rq")
       ? fld({
           id: "rq",
           label: "Find a site",

@@ -338,6 +338,7 @@ async function begin() {
     return draw();
   }
   Object.assign(st, { ph: "in", first: 1, lost: 0, busy: 0 });
+  rest = fails = 0; // a wait from before the login is over
   for (const k in LAST) if (k !== "full" || !S) LAST[k] = 0;
   HI = HL = CF = JB = null;
   draw();
