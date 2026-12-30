@@ -50,8 +50,10 @@ update,** or a daily update replaces it.
   network of that name, also a stranger's, which then carries its traffic and can reach its login
   page.
   - **Check:** connect your phone to your own Wi-Fi, the one with a password, and open the dashboard.
-    If it opens, you are not affected and have nothing to repair. (Only if your router also has an
-    open network of the same name, this check says nothing: then repair.)
+    If it opens, you are not affected and have nothing to repair. It doesn't open? Look for
+    `s3adblock` in your router's list of devices and open its address. If it is listed there, you are
+    not affected either. (Only if your router also has an open network of the same name, this check
+    says nothing: then repair.)
   - **Signs that you are affected:** the setup seemed to work, but the dashboard doesn't open and your
     router doesn't list the blocker as connected, or the setup network came back although the
     password was right.
@@ -67,6 +69,7 @@ update,** or a daily update replaces it.
       installer](https://denzilrdz.github.io/esp32-s3-adblock/) with a computer and a USB cable. It
       installs the new version and removes the password, the Wi-Fi details and all settings. Rules,
       bans and rewrites stay unless you tick _Erase device_.
+  - Afterwards, check that the blocker still has the address your router uses as DNS.
   - **Did you log in to the dashboard while the blocker was in another network?** Choose a new
     dashboard password after the repair.
 - The setup never joins an open network in place of yours when you entered a password, and says so
@@ -133,9 +136,10 @@ names. Names and devices stay in memory and follow the query log setting.
 
 - **Holding BOOT for 10 seconds now also removes the dashboard password,** not only the Wi-Fi
   details and a static IP. The setup then asks for a new one and ends with a short press of
-  **BOOT**, which keeps somebody nearby from taking over the blocker. Until you finish,
-  devices that use the blocker have no internet. Rules, bans and other settings stay. To change only
-  the Wi-Fi, use _Forget Wi-Fi_ on the dashboard: it keeps the password, but not a static IP.
+  **BOOT**, which keeps somebody nearby from taking over the blocker. You set up the Wi-Fi
+  again; a static IP is removed. Until you finish, devices that use the blocker have no internet.
+  Rules, bans and other settings stay. To change only the Wi-Fi, use _Forget Wi-Fi_ on
+  the dashboard: it keeps the password, but not a static IP.
 - Your Wi-Fi password is refused as the dashboard password in the setup.
 - Names under `.lan`, `.internal` and `home.arpa` stay in your network: the blocker answers "no
   such name" itself instead of asking the public DNS servers, unless a DNS rewrite covers them.

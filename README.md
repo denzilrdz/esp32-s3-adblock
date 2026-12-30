@@ -797,8 +797,9 @@ Tell the people in your home that lookups are logged.
 - **Over the network:** set `OTA_PASS` (10+ characters) in `secrets.h`, then
   `pio run -e esp32s3 -t upload --upload-port s3adblock.local --upload-protocol espota --upload-flags="--auth=<OTA_PASS>"`.
 
-New firmware has to prove itself (Wi-Fi up, DNS running for a minute). If it crashes
-or doesn't get there within 5 minutes, the device rolls back to the previous version.
+New firmware has to prove itself (Wi-Fi up, DNS running for a minute). If it crashes,
+the device goes back to the previous version at once. Without Wi-Fi or DNS it does so after 5
+minutes, or 10 if it never finishes starting.
 
 ## Limitations
 
