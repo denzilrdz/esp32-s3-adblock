@@ -125,6 +125,10 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               query_log.{h,cpp}   the query log's ring and privacy levels (§4.4)
               query_log_api.{h,cpp}  GET /api/log: parameters, filters, JSON
               why.{h,cpp}         GET /api/why: what decides about a name (§5.8)
+              history.{h,cpp}     counters behind the charts: hours, today's lists (§4.5)
+              history_file.{h,cpp}  the hourly totals on flash
+              history_api.h       GET /api/history: the JSON
+              top_names.{h,cpp}   the names seen most often in fixed memory (Space-Saving)
   clients/    ban_list.{h,cpp}    banned IPs, the only source of truth (/banned.txt)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
@@ -146,11 +150,13 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               rewrites.*          rules::RewriteTable in PSRAM + mutex + file (§5.7)
               clients.*           client table (stats, MACs) using clients::BanList
                                   and PauseTimer; bans apply even if the table is full
+              history.*           diag::History in PSRAM and its file (§4.5)
               app_policy.h        the DNS policy used by the tasks, and its read-only
                                   twin for GET /api/why
   web/        dashboard.*         REST API + security checks
               dashboard_log.cpp   the query log's two routes
               dashboard_why.cpp   GET /api/why
+              dashboard_history.cpp  GET /api/history
               page.h              dashboard page (design rules: skill web-ui); the build
                                   gzips it (tools/embed_page.py) and GET / always sends
                                   Content-Encoding: gzip
@@ -396,6 +402,87 @@ other than QUERY, and sources outside the LAN.
   answer stays under 66 KB. `since` ends the walk early: polling is cheap. Sequence
   numbers are 32-bit and compared by distance. `reset` changes when the log is erased or
   the board restarts: a page then drops what it holds and asks again without `since`.
+
+### 4.5 Counters behind the charts
+
+`diag::History` counts the same queries as the log, right after it in `DnsService::logged()`:
+
+- **Hours:** one entry per local clock hour, for 8 days (192 shown, 208 kept): all lookups,
+  the blocked, cached and forwarded ones, and the summed answer time of each of the three. The
+  rest of the seven outcomes (local, rewritten, banned, failed) is only in the first number.
+  A banned client's lookups are not "blocked" here, unlike in `/api/stats`. The time is
+  measured until the reply is built, before it is sent. Counts are 32-bit (8 days at 1,000 a
+  second are 0.7 billion), the sums 64-bit microseconds.
+- **Today**, since local midnight: lookups and blocked ones per device, and the most blocked
+  names. 96 devices are counted, the 32 busiest shown; if more addresses than that turn up in a
+  day, a new one replaces the quietest.
+- **Most blocked names** (`diag::TopNames`): Space-Saving with 512 counters. Up to 512
+  different blocked names a day every count is exact. Beyond that a count is never too low, and
+  too high by at most a 512th of the day's blocked lookups (39 at 20,000), and each name above
+  that share is in the table. "Who asked most" uses the same method with 4 places per name, so
+  it can be wrong when many devices ask for one name. Names that share a hash chain (at most 8
+  are kept, the hash is seeded at boot) can't make a lookup slow.
+
+**Hot path.** Counting could not move to a slower task: the log's ring holds 5 s at 1,000
+queries a second, and the maintenance task can be busy for minutes. So `record()` does bounded
+work under its own leaf lock: two cache lines of the hour, a scan of at most 96 addresses, and
+for a blocked name one chain (≤ 8), a binary search (≤ 9 steps) and one swap. It never asks for
+the wall clock: `tick()` (maintenance task, every 2 s) works out beforehand when the hour ends
+and whether the day ends with it, so an hour changes on time while that task is busy. At
+midnight one query more than usual clears the lists' indexes (3 KB). Everybody else (the
+answer, the file, overwriting erased names) takes the lock for one entry at a time. Cost, estimated from the
+PSRAM cache lines touched and not yet measured on the board: 1–4 µs per query, about 13 µs
+for a blocked name when nothing it needs is in the cache.
+
+**Clock.** Hours are identified by the unix time of their start; that time and midnight come
+from the time zone rules, so half-hour zones and days of 23 or 25 hours need no special case.
+
+| Case                      | What happens                                                                                                                                                                                                               |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clock not set yet         | Hours are counted by uptime and moved once it is set, each to the clock hour that holds its middle. If that takes over an hour they can be up to half an hour off. Restarting before the clock was set loses them          |
+| Clock stepped             | Counting goes on in the hour that is right now, new or existing. Nothing is deleted: hours a wrong clock made fall outside the last 8 days, which is all that is shown, and later make room                                |
+| New time zone             | New hours start at the new zone's full hours; old ones keep their start                                                                                                                                                    |
+| Lists older than midnight | After a clock step or a new zone, lists that reach back more than 5 min before today's midnight start again. `since` always says from when they count: midnight, the start, or when they were cleared or the level changed |
+
+**Privacy.** The lists follow the query log's level (§4.4), under the same lock as the
+counting: `anon` keeps names without devices, `off` keeps neither. Any change of the level
+starts them again (also a looser one, or `since` would be wrong for the part that is new), and
+`POST /api/log/clear` too; erased names are overwritten. They are in RAM only. The hourly
+totals are numbers and stay at every level; blocking doesn't depend on any of this.
+
+**File** (`/history.bin`, `util::SafeFile`, §8): only the hours, 16 bytes of header (magic
+`ADHT`, version, count, CRC-32) and 38 bytes each, at most 7,920 bytes = 2 flash blocks. The
+maintenance task writes it at most once an hour, and only if there were lookups; before a
+planned restart (dashboard, schedule, firmware update, BOOT button, static IP trial, 10 min
+without Wi-Fi) it is saved once more. After a power cut or a crash up to an hour is missing.
+A damaged file, or one of another version, is dropped with a log line and replaced by the next
+save. Wear, calculated: a save erases about 2.3 blocks (2 of data, the directory's now and
+then), so about 20,000 a year. LittleFS spreads them over the free blocks, 1,000 or more of 2,016,
+so about 20 erases per block and year of the 100,000 it is rated for. The daily list update
+(~1.9 MB) erases about eight times as much.
+
+**`GET /api/history`** (login, `no-store`): the page asks once a minute. Snapshot (14 KB) and
+answer (reserved at its largest size, 32 KB) are one PSRAM block each for the time of the
+request. 503 without memory for the tables.
+
+```json
+{
+  "now": 1767139200,
+  "you": "192.168.1.23",
+  "hours": [[1767135600, 250, 50, 110, 80, 9, 31, 1920]],
+  "today": {
+    "since": 1767119400,
+    "names": true,
+    "devicesOn": true,
+    "devices": [{ "ip": "192.168.1.23", "mac": "aa:bb:cc:dd:ee:ff", "n": 2066, "b": 412 }],
+    "top": [{ "d": "doubleclick.net", "n": 412, "ip": "192.168.1.23" }]
+  }
+}
+```
+
+An hour is start, lookups, blocked, cached, forwarded, and the summed milliseconds of these
+three; the last one is running. `now` is 0 and `hours` empty until the clock is set. `names`
+and `devicesOn` say what the level allows; `mac` is empty until it is known.
 
 ---
 
@@ -1339,6 +1426,9 @@ other settings are kept.
   export. Names are untrusted and escaped as JSON; the answer is `no-store`. Whoever can
   sniff the dashboard's plain HTTP (accepted above) can read it too: `anon` or `off`
   avoid that.
+- **`GET /api/history`** (§4.5) has today's devices and most blocked names: the same rules as
+  for the query log, whose level and clearing apply to it. Only its hourly totals, numbers
+  without names or devices, are on flash; they are in no export.
 - **`GET /api/why`** (§5.8) shows which rules and bans apply to a name: it needs a login
   (`Access::kRead`), is `no-store` and never logs the name.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
@@ -1448,6 +1538,7 @@ other settings are kept.
 | **Start hangs before Wi-Fi runs**                                | After 2 min one restart without the custom rules (§4.3), which stay on flash; the dashboard and `/api/health` say so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **No memory for a rule edit, import or export**                  | Refused (507 "… not enough free memory"); the lists stay as they were.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **Rule, ban or rewrite file unreadable at boot**                 | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it (§8). The timed allow rules are in no export: _Try again_ on the allowlist card gives up what can't be read of them (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| **Hourly totals unreadable, damaged or not saved** (§4.5)        | Logged; counting starts from zero, or is tried again an hour later. Nothing else depends on them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **PSRAM missing / wrong memory_type**                            | The boot log prints an error (check `qio_opi`); the DNS service can't allocate its cache and does not start. The firmware requires the N16R8's PSRAM.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **Clock not synced**                                             | DoT still works (validity dates are only checked once synced; see §7.1); the scheduler does nothing until sync; the dashboard shows "time not synced". NTP uses `pool.ntp.org` plus hard-coded `time.cloudflare.com` IPs (162.159.200.1, 162.159.200.123), so it works even if the device's own DNS is not ready.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **Task hangs**                                                   | TWDT panic → core dump to flash (`coredump` partition) → reboot. The dump is decoded on the Mac (see the `debugging` skill).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -1490,18 +1581,19 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 
 ### PSRAM (8 MB)
 
-| Item                                                                        | Default                                                                                                                                                                                                     |
-| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                               |
-| Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                             |
-| Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                     |
-| DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                       |
-| Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                        |
-| Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`) |
-| Stats, client table (96 clients)                                            | < 0.2 MB                                                                                                                                                                                                    |
-| Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                      |
-| Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                  |
-| **Free**                                                                    | about 0.55 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + log + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6)  |
+| Item                                                                        | Default                                                                                                                                                                                                               |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                                         |
+| Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                                       |
+| Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                               |
+| DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                 |
+| Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                                  |
+| Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)           |
+| Stats, client table (96 clients)                                            | < 0.2 MB                                                                                                                                                                                                              |
+| Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                |
+| Chart counters (§4.5), allocated at boot                                    | 172 KB: names 154, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                              |
+| Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                            |
+| **Free**                                                                    | about 0.35 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
 
 ### Sockets (lwIP: `CONFIG_LWIP_MAX_SOCKETS = 16`, fixed in the prebuilt libs)
 
@@ -1535,7 +1627,7 @@ nvs,       data, nvs,      0x9000,    0x5000     20 KB   settings, Wi-Fi, ETag
 otadata,   data, ota,      0xe000,    0x2000      8 KB
 app0,      app,  ota_0,    0x10000,   0x400000    4 MB   firmware slot A
 app1,      app,  ota_1,    0x410000,  0x400000    4 MB   firmware slot B
-spiffs,    data, spiffs,   0x810000,  0x7E0000  ~7.9 MB  LittleFS: blocklists, custom rules, rewrites
+spiffs,    data, spiffs,   0x810000,  0x7E0000  ~7.9 MB  LittleFS: blocklists, custom rules, rewrites, hourly totals
 coredump,  data, coredump, 0xFF0000,  0x10000    64 KB   crash dumps
 ```
 

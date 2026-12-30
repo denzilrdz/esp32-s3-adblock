@@ -84,8 +84,8 @@ docs/          ARCHITECTURE.md, ROUTER_SETUP.md
 - **DNS hot path** (`dns_io`/`dns_tcp`, policy, blocklist lookup, cache lookup): no
   heap allocation, no `String`, no blocking calls, no flash writes, no per-query
   logging above DEBUG. That includes **locks the hot path takes**
-  (`ClientTable::mutex_`, `RewriteManager::mutex_`, the cache mutex, the query log's
-  lock, which is a leaf: take nothing inside it): never hold one
+  (`ClientTable::mutex_`, `RewriteManager::mutex_`, the cache mutex, the locks of the
+  query log and of the chart counters, which are leaves: take nothing inside them): never hold one
   across file I/O, logging (a UART line blocks ~9 ms) or allocation. Copy under the
   lock, release, then write/log (`RewriteManager::saveLocked()`), or save a copy
   first and apply it after (`ClientTable::saveBans()`). Small files on flash go through
@@ -225,6 +225,8 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   `WWW-Authenticate` (the browser pop-up would cover the page's login form).
 - **Restarts:** call `platform::restart("why")` (`src/platform/restart_info.h`), never
   `ESP.restart()`: the reason is kept in RTC memory and shown under _Device → Health_.
+  Planned ones go through `saveAndRestart()` (dashboard.cpp, main.cpp), which first saves the
+  hourly totals (ARCHITECTURE.md §4.5).
 - **OTA rollback** (`diag::otaVerdict()`): only missing Wi-Fi/DNS may roll a pending
   image back. Never let something any LAN host can block (the single web task) force
   a rollback: that is a downgrade attack. A boot-time `esp_timer` covers a hang in

@@ -56,7 +56,8 @@ network as hostile.
 - [ ] The query log (browsing history) leaves the board only through `GET /api/log`
       behind `guard(Access::kRead)`: never in stats, health, exports, flash or a log
       line. Its privacy level is applied when writing, and a stricter one erases
-      (`diag::QueryLog::setLevel()`); a new copy of names or clients needs the same.
+      (`diag::QueryLog::setLevel()`); a new copy of names or clients needs the same
+      (`diag::History::setLevel()` for today's lists in `GET /api/history`).
 - [ ] Failed-login backoff still applies (per client + fixed 1 s delay); no endpoint
       leaks passwords, the password hash, the setup code, `OTA_PASS` or Wi-Fi
       credentials. The setup code is only ever printed to the serial console.

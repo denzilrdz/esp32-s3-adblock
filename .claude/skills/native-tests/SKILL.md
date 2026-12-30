@@ -40,6 +40,9 @@ test/
                                  a start that hangs before Wi-Fi
   test_query_log/test_main.cpp   query log: ring vs a model, wrap, privacy levels, paging,
                                  filters, writers and a reader in threads
+  test_history/test_main.cpp     chart counters: hours against unset, stepped and changing
+                                 clocks, today's lists, levels, the file, JSON; TopNames
+                                 against exact counts
   test_clients/test_main.cpp     ban list, pause timer, client directory (stalest
                                  replaced, wrap-safe), per-client in-flight limiter
   test_timed_allow/test_main.cpp allow rules with an end: restarts, unsynced clock, clock

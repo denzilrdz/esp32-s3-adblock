@@ -489,6 +489,23 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
 - `"rulesOff":true` in the answer: the device left your rules off after a failed start (the
   dashboard has a button that loads them). Rules with an end are off with them.
 
+### Counters for the charts
+
+`GET /api/history` (login needed) returns the totals of each hour of the last 8 days, and for
+today the lookups per device and the 10 most blocked names:
+
+```bash
+curl -u admin:<password> http://s3adblock.local/api/history
+```
+
+- `hours`: start (unix time), all lookups, blocked, answered from memory, sent on, and the summed
+  answer times of these three in milliseconds. Hours in which the board was off are missing.
+- `today`: `devices` and `top` (most blocked names), counted since `since`: midnight, or later if
+  the board started, the log was cleared or its setting changed after that. With more than 512
+  different blocked names a day the counts in `top` can be slightly too high.
+- The hourly totals are numbers only. They are saved once an hour and survive a restart.
+  Names and devices are kept in memory only and follow the query log setting below.
+
 ### Query log
 
 The board remembers the last ~4,800 queries: who asked for what, and whether it was
@@ -514,7 +531,9 @@ changes, the log was cleared or the board restarted: start again without `since`
 `available` is `false` if the board had no memory for the log.
 
 To keep less, set `qlog` to `anon` (no client addresses) or `off`. This erases what was
-recorded so far and needs no restart; `/api/log/clear` only erases:
+recorded so far and needs no restart; `/api/log/clear` only erases. Both also apply to today's
+devices and most blocked names (`/api/history`); the hourly totals stay. Blocking works the same
+at every setting:
 
 ```bash
 curl -u admin:<password> -H 'X-Requested-With: adblock' -d qlog=anon http://s3adblock.local/api/config
@@ -637,10 +656,13 @@ The blocker sees which sites every device in your home looks up. This is what it
 who can see it:
 
 - **On the blocker, until it restarts:** the last 4,800 or so lookups (which device asked for
-  which name, and when). For each device also its IP and MAC address and how many lookups
+  which name, and when), and today's most blocked names. For each device also its IP and MAC address and how many lookups
   were allowed and blocked. Reading this needs the dashboard password. You can leave the
   device addresses out of the log or turn the log off; for now that takes a command, see
-  [Query log](#query-log).
+  [Query log](#query-log). That covers the most blocked names and today's lookups per device too.
+- **On the blocker for 8 days, also after a restart:** how many lookups there were in each hour,
+  how many were blocked, and how long answers took. These are numbers without names or devices,
+  and they are kept whatever you choose for the log.
 - **On the blocker, also after a restart:** settings, rules, banned devices, DNS rewrites and
   the Wi-Fi password. The Wi-Fi password isn't encrypted there, so somebody who has the
   blocker in hand could read it out. Of the dashboard password it keeps only a hash.
