@@ -963,6 +963,46 @@ void test_damaged_files_are_dropped() {
   expectSave(HistoryFile::Save::kSaved, d.file.saveNow());
 }
 
+// ---- a device with a new address ----
+
+void test_counts_follow_a_new_address() {
+  Board b;
+  setClock(local(2026, 12, 31, 10));
+  b.h.tick();
+  const uint32_t moved = ip(192, 168, 1, 77), away = ip(0, 1, 0, 1);
+  b.block("ads.example", kPhone, 3);
+  b.ask(2, QueryOutcome::kCached, 100, "x", kTv);
+  b.h.addressChanged(kPhone, moved);  // nothing counted for it yet
+  b.block("ads.example", moved);
+  b.block("ads.example", kTv);
+  HistorySnapshot s = b.shot();
+  TEST_ASSERT_EQUAL(2, s.devices);
+  TEST_ASSERT_EQUAL_UINT32(moved, s.device[0].ip);
+  TEST_ASSERT_EQUAL(4, s.device[0].n);
+  TEST_ASSERT_EQUAL(4, s.device[0].b);
+  TEST_ASSERT_EQUAL_UINT32(moved, s.name[0].client);
+  // Two devices swap their addresses: nothing is mixed up.
+  b.h.addressChanged(kTv, away);
+  b.h.addressChanged(moved, kTv);
+  b.h.addressChanged(away, moved);
+  s = b.shot();
+  TEST_ASSERT_EQUAL(2, s.devices);
+  TEST_ASSERT_EQUAL_UINT32(kTv, s.device[0].ip);
+  TEST_ASSERT_EQUAL(4, s.device[0].n);
+  TEST_ASSERT_EQUAL_UINT32(moved, s.device[1].ip);
+  TEST_ASSERT_EQUAL(3, s.device[1].n);
+  TEST_ASSERT_EQUAL_UINT32(kTv, s.name[0].client);
+  // Counted for both: one row.
+  b.h.addressChanged(moved, kTv);
+  s = b.shot();
+  TEST_ASSERT_EQUAL(1, s.devices);
+  TEST_ASSERT_EQUAL(7, s.device[0].n);
+  TEST_ASSERT_EQUAL(5, s.device[0].b);
+  TEST_ASSERT_EQUAL(5, s.name[0].count);
+  b.h.addressChanged(ip(1, 1, 1, 1), ip(2, 2, 2, 2));  // unknown: nothing
+  TEST_ASSERT_EQUAL(1, b.shot().devices);
+}
+
 // ---- the answer ----
 
 struct TextBuffer {
@@ -982,9 +1022,12 @@ struct TextBuffer {
   }
 };
 
-bool macOf(uint32_t client, uint8_t* mac) {
+bool describe(uint32_t client, clients::DeviceView& out) {
   const uint8_t m[6] = {0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x0f};
-  memcpy(mac, m, 6);
+  memcpy(out.key.mac, m, 6);
+  out.key.hasMac = true;
+  strcpy(out.name, "Dana's \"phone\"");
+  out.type = clients::DeviceType::kPhone;
   return client == kPhone;
 }
 
@@ -998,33 +1041,36 @@ void test_json() {
   b.ask(2, QueryOutcome::kForwarded, 20400, "x", kTv);
   b.block("we\"ird\\.example", kTv);
   TextBuffer out;
-  TEST_ASSERT_TRUE(diag::writeHistoryJson(out, b.shot(), kTv, macOf));
+  TEST_ASSERT_TRUE(diag::writeHistoryJson(out, b.shot(), kTv, describe));
   const std::string t = std::to_string(ten), now = std::to_string(ten + 100);
-  const std::string want = "{\"now\":" + now + ",\"you\":\"192.168.1.31\",\"hours\":[[" + t +
-                           ",7,4,1,2,1,1,41]],\"today\":{\"since\":" + now +
-                           ",\"names\":true,\"devicesOn\":true,\"devices\":["
-                           "{\"ip\":\"192.168.1.31\",\"mac\":\"\",\"n\":4,\"b\":1},"
-                           "{\"ip\":\"192.168.1.20\",\"mac\":\"aa:bb:cc:dd:ee:0f\",\"n\":3,\"b\":3}],"
-                           "\"top\":[{\"d\":\"ads.example\",\"n\":3,\"ip\":\"192.168.1.20\"},"
-                           "{\"d\":\"we\\\"ird\\\\.example\",\"n\":1,\"ip\":\"192.168.1.31\"}]}}";
+  const std::string want =
+      "{\"now\":" + now + ",\"you\":\"192.168.1.31\",\"hours\":[[" + t +
+      ",7,4,1,2,1,1,41]],\"today\":{\"since\":" + now +
+      ",\"names\":true,\"devicesOn\":true,\"devices\":["
+      "{\"ip\":\"192.168.1.31\",\"mac\":\"\",\"n\":4,\"b\":1,\"name\":\"\",\"type\":\"\"},"
+      "{\"ip\":\"192.168.1.20\",\"mac\":\"aa:bb:cc:dd:ee:0f\",\"n\":3,\"b\":3,"
+      "\"name\":\"Dana's \\\"phone\\\"\",\"type\":\"phone\"}],"
+      "\"top\":[{\"d\":\"ads.example\",\"n\":3,\"ip\":\"192.168.1.20\","
+      "\"name\":\"Dana's \\\"phone\\\"\"},"
+      "{\"d\":\"we\\\"ird\\\\.example\",\"n\":1,\"ip\":\"192.168.1.31\",\"name\":\"\"}]}}";
   TEST_ASSERT_EQUAL_STRING(want.c_str(), out.text.c_str());
 
   b.h.setLevel(QueryLogLevel::kAnon);
   b.block("ads.example");
   out = TextBuffer{};
-  diag::writeHistoryJson(out, b.shot(), kTv, macOf);
+  diag::writeHistoryJson(out, b.shot(), kTv, describe);
   TEST_ASSERT_TRUE(out.text.find("\"names\":true,\"devicesOn\":false,\"devices\":[],\"top\":[{\"d\":"
-                                 "\"ads.example\",\"n\":1,\"ip\":\"\"}]") != std::string::npos);
+                                 "\"ads.example\",\"n\":1,\"ip\":\"\",\"name\":\"\"}]") != std::string::npos);
   b.h.setLevel(QueryLogLevel::kOff);
   out = TextBuffer{};
-  diag::writeHistoryJson(out, b.shot(), kTv, macOf);
+  diag::writeHistoryJson(out, b.shot(), kTv, describe);
   TEST_ASSERT_TRUE(out.text.find("\"names\":false,\"devicesOn\":false,\"devices\":[],\"top\":[]") !=
                    std::string::npos);
 
   Board unset;
   out = TextBuffer{};
   fakeClock.setSynced(false);
-  diag::writeHistoryJson(out, unset.shot(), 0, macOf);
+  diag::writeHistoryJson(out, unset.shot(), 0, describe);
   TEST_ASSERT_EQUAL_STRING(
       "{\"now\":0,\"you\":\"\",\"hours\":[],\"today\":{\"since\":0,\"names\":true,\"devicesOn\":true,"
       "\"devices\":[],\"top\":[]}}",
@@ -1053,15 +1099,18 @@ void test_json_is_bounded() {
     memset(s->name[i].name, '"', dns::kMaxNameText);
   }
   TextBuffer out;
-  TEST_ASSERT_TRUE(diag::writeHistoryJson(out, *s, UINT32_MAX, [](uint32_t, uint8_t* m) {
-    memset(m, 0xFF, 6);
+  TEST_ASSERT_TRUE(diag::writeHistoryJson(out, *s, UINT32_MAX, [](uint32_t, clients::DeviceView& v) {
+    memset(v.key.mac, 0xFF, 6);
+    v.key.hasMac = true;
+    memset(v.name, '"', clients::kMaxNameBytes);
+    v.type = clients::DeviceType::kSpeaker;
     return true;
   }));
   TEST_ASSERT_EQUAL_INT(1, out.reserves);
   TEST_ASSERT_LESS_OR_EQUAL(diag::kHistoryJsonMax, out.text.size());
   TextBuffer none;
   none.limit = 100;
-  TEST_ASSERT_FALSE(diag::writeHistoryJson(none, *s, 0, macOf));
+  TEST_ASSERT_FALSE(diag::writeHistoryJson(none, *s, 0, describe));
 }
 
 // ---- several tasks ----
@@ -1132,6 +1181,7 @@ int main(int, char**) {
   RUN_TEST(test_at_most_one_write_an_hour);
   RUN_TEST(test_nothing_saved_without_a_clock);
   RUN_TEST(test_damaged_files_are_dropped);
+  RUN_TEST(test_counts_follow_a_new_address);
   RUN_TEST(test_json);
   RUN_TEST(test_json_is_bounded);
   RUN_TEST(test_writers_and_a_reader_in_threads);

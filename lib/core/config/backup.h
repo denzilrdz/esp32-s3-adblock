@@ -3,11 +3,11 @@
 // import it again, on the same board or a new one (ARCHITECTURE.md §8.1).
 //
 // Included: the settings form (config.h keys, the reboot schedule too), the blocklist
-// URL and update time, custom block/allow rules, banned clients and permanent DNS
-// rewrites. Left out on purpose: passwords (dashboard, OTA), Wi-Fi credentials, device
+// URL and update time, custom block/allow rules, banned clients, device names and
+// types, permanent DNS rewrites. Left out on purpose: passwords (dashboard, OTA), Wi-Fi credentials, device
 // hostname (metadata only), rewrites and allow rules with an end, statistics. A section
 // missing from a file leaves that part of the device unchanged; a section that is present
-// replaces it completely (rules, bans and permanent rewrites too).
+// replaces it completely (rules, bans, names and permanent rewrites too).
 //
 // parseBackup() validates the whole file before anything is applied, so a bad file
 // changes nothing.
@@ -16,7 +16,7 @@
 #include <cstdint>
 #include <string>
 
-#include "clients/ban_list.h"
+#include "clients/device_list.h"
 #include "config/config.h"
 #include "hal/kv_store.h"
 #include "rules/rewrites.h"
@@ -43,13 +43,13 @@ struct Backup {
   uint8_t blocklistMinute = 0;
 
   // Normal form, no duplicates. Null counts as empty; never null after an import that has it.
-  bool hasBlockRules = false;
-  rules::RuleListPtr blockRules;
-  bool hasAllowRules = false;
-  rules::RuleListPtr allowRules;
+  bool hasBlockRules = false, hasAllowRules = false;
+  rules::RuleListPtr blockRules, allowRules;
 
-  bool hasBans = false;
-  clients::BanList bans;
+  // Two lists, as each is there or not. Null counts as empty; never null after an import that
+  // has it. Only the bans of the first and the names of the second count.
+  bool hasBans = false, hasNames = false;
+  clients::DeviceListPtr bans, names;
 
   // Permanent entries only. Null counts as empty; never null after an import that has it.
   bool hasRewrites = false;
@@ -104,8 +104,8 @@ const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& ke
 bool saveBlocklistTime(hal::IKeyValueStore& kv, const char* hourKey, const char* minuteKey, uint8_t hour,
                        uint8_t minute, uint8_t oldHour);
 
-// Writes every section of `b` (has* flags are ignored), but no `rewrites` without a table. Out
-// of memory: out.ok() is false. backupTextSize() is enough room to reserve.
+// Writes every section of `b` (has* flags are ignored), but no `rewrites` and `devices` without
+// their table. Out of memory: out.ok() is false. backupTextSize() is enough room to reserve.
 void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out);
 size_t backupTextSize(const Backup& b);
 

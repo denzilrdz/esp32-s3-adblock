@@ -7,12 +7,12 @@
 #include <cstring>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "blocklist/index.h"
 #include "blocklist/matcher.h"
-#include "clients/ban_list.h"
 #include "clients/pause_timer.h"
 #include "diag/why.h"
 #include "fakes/heap_memory.h"
@@ -47,7 +47,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   std::vector<std::string> allow, block;
   rules::TimedAllowTable timed;
   std::unique_ptr<rules::RewriteTable> rewrites{new rules::RewriteTable()};
-  clients::BanList bans;
+  std::set<uint32_t> bans;
   clients::PauseTimer pause;
   blocklist::IndexHolder holder;
   blocklist::Matcher matcher{holder};
@@ -84,7 +84,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   }
   bool banned(uint32_t c) override {
     counted++;
-    return bans.contains(c);
+    return bans.count(c) > 0;
   }
   bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override {
     return rewrites->resolve(q.qname, q.qnameLen, now, out);
@@ -96,7 +96,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   void record(uint32_t, bool) override { counted++; }
 
   // The report.
-  bool whyBanned(uint32_t c) override { return bans.contains(c); }
+  bool whyBanned(uint32_t c) override { return bans.count(c) > 0; }
   bool whyRewrite(const dns::Query& q, dns::RewriteAnswer& out, char (&rule)[diag::kWhyRuleText]) override {
     return rewrites->resolve(q.qname, q.qnameLen, now, out) &&
            rewrites->matchedBy(q.qname, q.qnameLen, now, rule, sizeof(rule));
@@ -248,7 +248,7 @@ static void test_timed_allow_rule() {
 static void test_banned_device() {
   Board b;
   b.setList({"ads.example.com"});
-  b.bans.add(kPhone);
+  b.bans.insert(kPhone);
   auto r = b.why("ads.example.com", kPhone);
   expect(r.now, QueryOutcome::kBanned, WhyLayer::kBan, "");
   expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads.example.com");
@@ -288,7 +288,7 @@ static void test_paused() {
 static void test_names_the_device_answers_itself() {
   Board b;
   b.setList({"use-application-dns.net", "printer.local", "nas.lan"});
-  b.bans.add(kPhone);
+  b.bans.insert(kPhone);
   for (const char* n : {"localhost", "printer.local", "use-application-dns.net", "_dns.resolver.arpa",
                         "5.1.168.192.in-addr.arpa"}) {
     const auto r = b.why(n, kPhone);  // also for a banned device
@@ -386,7 +386,7 @@ static void test_text_after_allowing() {
   b.rewrites->add("*.ads.example.com", "192.168.1.5", 60, b.now);
   TEST_ASSERT_EQUAL_STRING("rule set, but the DNS rewrite *.ads.example.com still answers x.ads.example.com",
                            afterAllow(b.why("x.ads.example.com")).c_str());
-  b.bans.add(kPhone);
+  b.bans.insert(kPhone);
   TEST_ASSERT_EQUAL_STRING("rule set, but 192.168.1.20 is banned: every name stays blocked for it",
                            afterAllow(b.why("x.ads.example.com", kPhone)).c_str());
   b.allowFor("nas.lan", 60);
@@ -431,7 +431,7 @@ static void test_agrees_with_real_queries() {
       if (chance(5)) b.rewrites->add(d.c_str(), chance(50) ? "192.168.1.9" : "target.example", 60, b.now);
     }
     if (chance(20)) b.pause.pause(b.now, 0);
-    if (chance(30)) b.bans.add(kPhone);
+    if (chance(30)) b.bans.insert(kPhone);
     b.zones.privateReverse = chance(80);
     b.zones.icloudPrivateRelay = chance(50);
     for (const auto& n : names)
@@ -452,7 +452,7 @@ static void test_agrees_with_real_queries() {
         if (v[i] == r.now.rule) v.erase(v.begin() + static_cast<std::ptrdiff_t>(i));
     };
     switch (r.now.layer) {
-      case WhyLayer::kBan: b.bans.remove(kPhone); break;
+      case WhyLayer::kBan: b.bans.erase(kPhone); break;
       case WhyLayer::kRewrite: b.rewrites->clear(); break;  // the whole layer
       case WhyLayer::kPaused: b.pause.resume(); break;
       case WhyLayer::kAllowRule: erase(b.allow); break;

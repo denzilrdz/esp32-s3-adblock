@@ -35,8 +35,9 @@ void Dashboard::handleHistory() {
     auto* shot = reinterpret_cast<diag::HistorySnapshot*>(mem.get());  // plain data, filled in here
     const uint32_t you = static_cast<uint32_t>(ctx_.server->client().remoteIP());
     if (!shot || !ctx_.history->snapshot(*shot) ||
-        !diag::writeHistoryJson(body, *shot, you,
-                                [this](uint32_t ip, uint8_t* mac) { return ctx_.clients->macOf(ip, mac); })) {
+        !diag::writeHistoryJson(body, *shot, you, [this](uint32_t ip, clients::DeviceView& who) {
+          return ctx_.clients->devices().describe(ip, who);
+        })) {
       sendText(503, "not enough memory for the counters");
       return;
     }

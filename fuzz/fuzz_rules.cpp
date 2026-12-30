@@ -1,12 +1,15 @@
 // libFuzzer target: the small rule files read back from flash and the names typed on
-// the dashboard: DNS rewrites, timed allow rules, banned clients, custom rule domains, names
+// the dashboard: DNS rewrites, timed allow rules, banned clients, device names, custom rule domains, names
 // for GET /api/why, reboot mode.
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <set>
 #include <string>
 
-#include "clients/ban_list.h"
+#include "clients/device_list.h"
 #include "diag/why.h"
 #include "dns/rewrite_reply.h"
 #include "rules/rewrites.h"
@@ -46,11 +49,44 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       (void)table.purgeExpired(UINT64_MAX / 2);
       break;
     }
-    case 1: {  // bans.txt
-      clients::BanList bans;
-      bans.parse(text.data(), text.size());
-      char out[4096];
-      (void)bans.serialize(out, sizeof(out));
+    case 1: {  // banned.txt or devices.txt: what is read is saved and read again the same
+      static clients::DeviceList list, again;
+      static char out[clients::DeviceList::kMaxNamesText], twice[sizeof(out)];
+      const bool bans = mode & 4;
+      const auto parse = [bans](clients::DeviceList& l, const char* p, size_t n) {
+        bans ? l.parseBans(p, n) : l.parseNames(p, n);
+      };
+      const auto write = [bans](const clients::DeviceList& l, char* p) {
+        return bans ? l.serializeBans(p, sizeof(out)) : l.serializeNames(p, sizeof(out));
+      };
+      parse(list, text.data(), text.size());
+      const size_t n = write(list, out);
+      parse(again, out, n);
+      // The same lines: a known MAC may move up to where the line with its address was.
+      const auto lines = [](const char* p, size_t len) {
+        std::multiset<std::string> all;
+        for (size_t at = 0; at < len;) {
+          const char* const nl = static_cast<const char*>(memchr(p + at, '\n', len - at));
+          if (!nl) abort();  // only whole lines are written
+          const size_t end = static_cast<size_t>(nl - p);
+          all.emplace(p + at, end - at);
+          at = end + 1;
+        }
+        return all;
+      };
+      const size_t m = write(again, twice);
+      if (again.size() != list.size() || lines(out, n) != lines(twice, m)) abort();
+      // Devices seen with any of these keys.
+      for (size_t i = 0; i + 11 <= text.size() && i < 11 * 16; i += 11) {
+        clients::DeviceKey k;
+        memcpy(&k.ip, text.data() + i, 4);
+        memcpy(k.mac, text.data() + i + 4, 6);
+        k.hasMac = true;
+        k.shared = text[i + 10] & 1;
+        (void)list.learn(k, text[i + 10] & 2);
+        if (list.bans() > clients::DeviceList::kMaxBans || list.named() > clients::DeviceList::kMaxNamed)
+          abort();
+      }
       break;
     }
     case 2: {  // one rule domain per line, as the rule files and the dashboard

@@ -19,6 +19,11 @@ void Dashboard::handleLog() {
       return;
     }
   }
+  // The device, also at the addresses it had before.
+  clients::AddressTime times[diag::LogQuery::kMaxTimes];
+  if (query.client) query.timeCount = ctx_.clients->devices().addresses(query.client, times);
+  for (size_t i = 0; i < query.timeCount; i++)
+    query.times[i] = {times[i].ip, times[i].fromMs, times[i].untilMs};
   String body;
   const bool ok = diag::writeQueryLogJson(body, *ctx_.queryLog, query, ctx_.clock->monotonicMs(), [this]() {
     if (ctx_.alive) ctx_.alive();

@@ -52,6 +52,8 @@ class TopNames {
   // One more lookup of `name` (`hash` = hash(name)), from `client` (0 = not to be kept).
   void add(const char* name, size_t len, uint32_t hash, uint32_t client);
 
+  void changeClient(uint32_t from, uint32_t to);  // what `from` asked was asked by `to`
+
   size_t size() const;
   void top(size_t rank, Entry& out) const;  // rank < size(); the first kRanked are in order
 

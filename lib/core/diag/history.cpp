@@ -160,6 +160,28 @@ void History::countDevice(uint32_t ip, bool blocked) {
   if (blocked) t_->b[i]++;
 }
 
+void History::addressChanged(uint32_t from, uint32_t to) {
+  if (!t_ || from == to) return;
+  Guard g(lock_);
+  size_t a = 0, b = 0;
+  while (a < t_->devices && t_->ip[a] != from) a++;
+  while (b < t_->devices && t_->ip[b] != to) b++;
+  if (a < t_->devices) {
+    if (b == t_->devices) {
+      t_->ip[a] = to;
+    } else {
+      t_->n[b] += t_->n[a];
+      t_->b[b] += t_->b[a];
+      const size_t last = --t_->devices;
+      t_->ip[a] = t_->ip[last];
+      t_->n[a] = t_->n[last];
+      t_->b[a] = t_->b[last];
+    }
+    changes_++;  // a reader copies one entry per lock
+  }
+  names_.changeClient(from, to);
+}
+
 void History::record(uint32_t clientIpv4, const char* name, size_t nameLen, QueryOutcome outcome,
                      uint32_t us) {
   if (!t_ || *reinterpret_cast<const uint8_t*>(&clientIpv4) == 127) return;

@@ -295,6 +295,28 @@ static bool contains(const std::vector<uint8_t>& mem, const std::string& what) {
   return std::string(mem.begin(), mem.end()).find(what) != std::string::npos;
 }
 
+static void test_filter_by_a_device_with_several_addresses() {
+  // It had .20 until 5000 and has .31 since; somebody else had .31 before.
+  diag::LogQuery q;
+  q.client = kTv;
+  q.times[0] = {kTv, 5000, UINT64_MAX};
+  q.times[1] = {kPhone, 0, 5000};
+  const auto hit = [&q](uint32_t client, uint64_t atMs) {
+    diag::QueryRecord r;
+    r.client = client;
+    r.atMs = atMs;
+    return diag::matches(q, r);
+  };
+  TEST_ASSERT_TRUE(hit(kTv, 4000));  // without times the address alone decides
+  TEST_ASSERT_FALSE(hit(kPhone, 4000));
+  q.timeCount = 2;
+  TEST_ASSERT_TRUE(hit(kTv, 5000));
+  TEST_ASSERT_FALSE(hit(kTv, 4999));
+  TEST_ASSERT_TRUE(hit(kPhone, 4999));
+  TEST_ASSERT_FALSE(hit(kPhone, 5000));
+  TEST_ASSERT_FALSE(hit(0, 6000));
+}
+
 static void test_anonymous_level_never_stores_the_client() {
   Fixture f(1024, QueryLogLevel::kAnon);
   add(f.log, "private.example", kPhone);
@@ -681,6 +703,7 @@ int main(int, char**) {
   RUN_TEST(test_typical_capacity);
   RUN_TEST(test_without_memory_everything_is_a_no_op);
   RUN_TEST(test_own_lookups_are_not_recorded);
+  RUN_TEST(test_filter_by_a_device_with_several_addresses);
   RUN_TEST(test_anonymous_level_never_stores_the_client);
   RUN_TEST(test_off_level_stores_nothing);
   RUN_TEST(test_stricter_level_erases_at_once_and_looser_keeps);

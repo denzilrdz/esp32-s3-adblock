@@ -2,6 +2,7 @@
 // The counters behind the charts on the device (ARCHITECTURE.md §4.5): diag::History with its
 // tables in PSRAM, and their file. The DNS tasks only call counters().record().
 
+#include "clients/device_store.h"
 #include "diag/history.h"
 #include "diag/history_file.h"
 #include "hal/clock.h"
@@ -12,7 +13,7 @@
 
 namespace app {
 
-class HistoryManager {
+class HistoryManager final : public clients::IAddressChanges {
  public:
   HistoryManager(hal::IFileSystem& fs, const hal::IClock& clock, hal::ILogger& log, diag::QueryLogLevel level,
                  uint32_t seed);
@@ -20,6 +21,9 @@ class HistoryManager {
   void load();  // boot, before DNS starts
 
   diag::History& counters() { return history_; }  // never null; may be unavailable
+
+  // DNS tasks: a device has another address.
+  void addressChanged(uint32_t from, uint32_t to) override { history_.addressChanged(from, to); }
 
   void tick();  // maintenance task, every few seconds: may write the file (at most once an hour)
   // Before a planned restart. Web or maintenance task: writes flash and sleeps (under a second).

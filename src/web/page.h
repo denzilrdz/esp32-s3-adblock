@@ -168,7 +168,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <li>Answers carry a TTL of at most 30 s, but a device may keep an older answer it already had for a few minutes. They survive a reboot; those with an end resume once the clock is set.</li></ul></details>
 </div></section>
 
-<section id=clients><h2>Clients</h2><div class=card><div class=row style=margin-top:0><input id=cFilter type=search placeholder="Filter by IP or MAC" aria-label="Filter clients" style="flex:0 1 260px"><span class=legend style=margin:0><span class=key><i class=sw style=background:var(--s-allowed)></i>allowed</span><span class=key><i class=sw style=background:var(--s-blocked)></i>blocked</span></span></div>
+<section id=clients><h2>Clients</h2><div class=card><div class=row style=margin-top:0><input id=cFilter type=search placeholder="Filter by name, IP or MAC" aria-label="Filter clients" style="flex:0 1 260px"><span class=legend style=margin:0><span class=key><i class=sw style=background:var(--s-allowed)></i>allowed</span><span class=key><i class=sw style=background:var(--s-blocked)></i>blocked</span></span></div>
 <div class=tw><table id=clientT><thead><tr><th>Device</th><th>MAC</th><th class=n>Allowed</th><th class=n>Blocked</th><th style=width:22%>Share</th><th></th></tr></thead><tbody></tbody></table></div></div></section>
 
 <section id=settings><h2>Settings</h2><form id=cfg class=grid>
@@ -212,7 +212,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <div class=card><h3>Health</h3><div id=dev></div></div>
 <div class=card><h3>Maintenance</h3><div class=row><button id=flush>Flush DNS cache</button><button id=reboot>Reboot</button><button id=forget class=danger>Forget Wi-Fi</button></div>
 <h3 style=margin-top:14px>Change password</h3><div class=row><input id=pCur type=password placeholder=current autocomplete=current-password aria-label="Current password"><input id=pNew type=password placeholder="new (10+ characters)" autocomplete=new-password aria-label="New password"><button id=pSave>Change</button></div></div>
-<div class=card><h3>Backup &amp; restore</h3><p class=hint style=margin-top:0>One JSON file with the settings, reboot schedule, blocklist URL and time, custom rules, banned clients and rewrites without an end. Use it to restore after an erase or to set up a second board. Passwords, Wi-Fi and the device hostname are not included.</p>
+<div class=card><h3>Backup &amp; restore</h3><p class=hint style=margin-top:0>One JSON file with the settings, reboot schedule, blocklist URL and time, custom rules, banned clients, device names and rewrites without an end. Use it to restore after an erase or to set up a second board. Passwords, Wi-Fi and the device hostname are not included.</p>
 <div class=row><button id=exp class=primary>Export settings</button></div>
 <div class=row><input type=file id=imFile accept=".json,application/json" aria-label="Settings file"><button id=imp>Import settings</button></div>
 <div class=hint>Importing replaces what the file contains and keeps the rest. A file with an error changes nothing.</div></div>
@@ -398,7 +398,7 @@ $('exp').onclick=async()=>{try{const r=await fetch('/api/settings/export',{cache
  const blob=await r.blob(),a=el('a'),m=/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition')||'');a.href=URL.createObjectURL(blob);a.download=m?m[1]:'adblock-settings.json';
  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);const no=r.headers.get('X-Not-Exported');toast('Settings exported to '+a.download+(no?', without the '+no+': they can\'t be read':''),!!no)}catch(e){toast('export failed: '+e.message,true)}};
 $('imp').onclick=async()=>{const f=$('imFile').files[0];if(!f)return toast('choose a settings file first',true);
- if(!confirm('Import settings from '+f.name+'?\n\nEverything in the file replaces what is on the device now: settings, reboot schedule, blocklist URL and time, custom rules, banned clients and rewrites without an end. Upstream DNS changes restart the device.'))return;
+ if(!confirm('Import settings from '+f.name+'?\n\nEverything in the file replaces what is on the device now: settings, reboot schedule, blocklist URL and time, custom rules, banned clients, device names and rewrites without an end. Upstream DNS changes restart the device.'))return;
  const fd=new FormData();fd.append('f',f);await api('/api/settings/import',null,fd,()=>{$('imFile').value='';cfgLoaded=false;clearBlocklistEdits()})};
 let cfgLoaded=false,last=null,updChecked=false;
 // The IP fields are posted only if edited here: an old tab must not undo a return to DHCP.
@@ -472,7 +472,7 @@ function render(s){const d=s.dns,bl=s.blocklist;
   tile('Cache hit rate',pct(d.cacheHits,d.cacheHits+d.forwarded)+'%',fmt(d.cacheEntries)+' answers cached'),
   tile('Failed lookups',compact(d.servfail),d.servfail?pct(d.servfail,d.queries)+'% answered SERVFAIL':'none since boot'),
   tile('Blocklist',compact(bl.entries),'domains '+(bl.inMemory?'in PSRAM':'from flash')),
-  tile('Clients',fmt(s.clients.length),s.clients.filter(c=>c.banned).length+' banned'));
+  tile('Clients',fmt(s.clients.filter(c=>c.seen).length),s.clients.filter(c=>c.banned).length+' banned'));
  // Chart legend + chart
  const lp=r[r.length-1];$('qLegend').replaceChildren(key('var(--s-allowed)','allowed',lp?Math.round(lp.a)+'/min':'–',1),key('var(--s-blocked)','blocked',lp?Math.round(lp.b)+'/min':'–',1));drawChart();
  // Answer breakdown (part of whole). Forwarded lookups that later failed also count as SERVFAIL.
@@ -513,10 +513,10 @@ function render(s){const d=s.dns,bl=s.blocklist;
 // Fixed order (by IP): the table redraws every poll, and sorting by activity moved rows
 // under the cursor, so a Ban click could land on another client (found on hardware).
 const ipNum=ip=>ip.split('.').reduce((n,o)=>n*256+(+o||0),0);
-function renderClients(){if(!last)return;const f=$('cFilter').value.trim().toLowerCase(),list=last.clients.slice().sort((a,b)=>ipNum(a.ip)-ipNum(b.ip));
- const max=Math.max(1,...list.map(c=>c.blocked+c.allowed)),shown=list.filter(c=>!f||c.ip.includes(f)||c.mac.includes(f));
- const tb=$('clientT').tBodies[0];tb.replaceChildren(...shown.map(c=>{const tr=el('tr'),b=el('button',c.banned?'Unban':'Ban',c.banned?'':'danger');b.onclick=()=>{if(c.banned||confirm('Ban '+c.ip+'? It gets no DNS answers until you unban it.'))api('/api/clients/ban',{ip:c.ip})};
-  const ip=el('td',undefined,'mono');ip.append(c.ip);if(c.banned){ip.append(' ',el('span','banned','tag'))}
+function renderClients(){if(!last)return;const f=$('cFilter').value.trim().toLowerCase(),list=last.clients.slice().sort((a,b)=>!a.ip-!b.ip||ipNum(a.ip)-ipNum(b.ip)||(a.mac<b.mac?-1:1));
+ const max=Math.max(1,...list.map(c=>c.blocked+c.allowed)),shown=list.filter(c=>!f||c.ip.includes(f)||c.mac.includes(f)||c.name.toLowerCase().includes(f));
+ const tb=$('clientT').tBodies[0];tb.replaceChildren(...shown.map(c=>{const tr=el('tr'),b=el('button',c.banned?'Unban':'Ban',c.banned?'':'danger');b.onclick=()=>{if(c.banned||confirm('Ban '+(c.name||c.ip||c.mac)+'? It gets no DNS answers until you unban it.'))api('/api/clients/ban',c.key==='mac'?{mac:c.mac}:{ip:c.ip})};
+  const ip=el('td');if(c.name)ip.append(el('b',c.name),' ');ip.append(el('span',c.ip||'no address yet',c.ip?'mono':'hint'));if(c.banned){ip.append(' ',el('span','banned','tag'))}
   const sh=el('td'),bar=el('div',undefined,'mini'),tot=c.blocked+c.allowed;bar.style.width=Math.max(6,100*tot/max)+'%';bar.title=pct(c.blocked,tot)+'% blocked';
   for(const [n,v] of [[c.allowed,'--s-allowed'],[c.blocked,'--s-blocked']])if(n){const i=el('i');i.style.flexGrow=n;i.style.background='var('+v+')';bar.append(i)}sh.append(bar);
   const ac=el('td');ac.append(b);tr.append(ip,el('td',c.mac,'mono ink2'),el('td',fmt(c.allowed),'n'),el('td',fmt(c.blocked),'n'),sh,ac);return tr}));

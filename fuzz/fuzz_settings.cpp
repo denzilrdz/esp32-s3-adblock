@@ -1,5 +1,5 @@
 // libFuzzer target: a settings file imported on the dashboard (config/backup.h), which
-// exercises the JSON reader, rule normalisation and the ban list. A file that parses
+// exercises the JSON reader, rule normalisation, bans and device names. A file that parses
 // must survive an export and re-import unchanged in meaning.
 
 #include <cstddef>
@@ -76,7 +76,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     __builtin_trap();  // our own export must always import
   }
   if (textOf(again.blockRules) != textOf(b.blockRules) || textOf(again.allowRules) != textOf(b.allowRules) ||
-      again.bans.size() != b.bans.size() ||
+      (again.bans ? again.bans->bans() : 0) != (b.bans ? b.bans->bans() : 0) ||
+      (again.names ? again.names->named() : 0) != (b.names ? b.names->named() : 0) ||
       (again.rewrites ? again.rewrites->size() : 0) != (b.rewrites ? b.rewrites->size() : 0) ||
       again.blocklistUrl != b.blocklistUrl) {
     __builtin_trap();

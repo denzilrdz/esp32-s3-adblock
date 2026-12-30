@@ -75,6 +75,26 @@ void writeRules(util::JsonWriter& w, const rules::RuleListPtr& list) {
   w.endArray();
 }
 
+// `lastIp`: also where it only says where the device was last.
+void writeKey(util::JsonWriter& w, const clients::DeviceKey& k, bool lastIp) {
+  if (k.hasMac) {
+    char mac[clients::kMacText];
+    clients::formatMac(k.mac, mac);
+    w.key("mac");
+    w.value(mac);
+  }
+  if (k.ip && (lastIp || !k.hasMac || k.shared)) {
+    char ip[clients::kIpText];
+    clients::formatIp(k.ip, ip);
+    w.key("ip");
+    w.value(ip);
+  }
+  if (k.shared) {
+    w.key("shared");
+    w.value(true);
+  }
+}
+
 class Parser {
  public:
   Parser(const char* text, size_t len, char* why, size_t cap, util::Memory memory)
@@ -111,6 +131,10 @@ class Parser {
         ok = rules(b);
       } else if (!strcmp(key, "bans")) {
         ok = bans(b);
+      } else if (!strcmp(key, "bansByMac")) {
+        ok = bansByMac(b);
+      } else if (!strcmp(key, "devices")) {
+        ok = devices(b);
       } else if (!strcmp(key, "rewrites")) {
         ok = rewrites(b);
       } else if (!strcmp(key, "firmware") || !strcmp(key, "hostname") || !strcmp(key, "exported")) {
@@ -257,20 +281,98 @@ class Parser {
     return r_.ok();
   }
 
+  bool makeList(clients::DeviceListPtr& list) {
+    if (!list) list = clients::makeDeviceList(memory_);
+    if (list) return true;
+    noMemory_ = true;
+    return say("not enough free memory for the devices");
+  }
+  bool added(bool ok) {
+    return ok || say("bans: more than %u devices", static_cast<unsigned>(clients::DeviceList::kMaxBans));
+  }
+
+  // Addresses, as in every version. A MAC is fine too.
   bool bans(Backup& b) {
     if (!r_.beginArray()) return false;
     b.hasBans = true;
-    b.bans = clients::BanList{};
-    char ip[20];
+    if (!makeList(b.bans)) return false;
+    char text[24];
     while (r_.nextElement()) {
       size_t n = 0;
-      uint8_t a[4];
-      if (r_.peek() != util::JsonReader::Type::kString || !r_.readString(ip, sizeof(ip), &n))
+      clients::DeviceKey k;
+      if (r_.peek() != util::JsonReader::Type::kString || !r_.readString(text, sizeof(text), &n))
         return say("bans: invalid IPv4 address");
-      if (!rules::parseIpv4Strict(ip, n, a)) return say("bans: invalid IPv4 address \"%s\"", ip);
-      uint32_t v;
-      memcpy(&v, a, 4);  // network byte order, like lwIP
-      if (!b.bans.add(v)) return say("bans: more than %d addresses", clients::BanList::kMax);
+      k.hasMac = clients::parseMac(text, n, k.mac);
+      if (!k.hasMac && !(clients::parseIp(text, n, k.ip) && k.ip))
+        return say("bans: invalid IPv4 address \"%s\"", text);
+      if (!added(b.bans->ban(k))) return false;
+    }
+    return r_.ok();
+  }
+
+  // One device: {"mac", "ip"} and, for `devices`, {"name", "type"}. What it is tied to: the MAC,
+  // or without one the address; for a shared MAC both.
+  struct Device {
+    clients::DeviceKey key;
+    char name[clients::kMaxNameBytes + 1] = "";
+    size_t nameLen = 0;
+    clients::DeviceType type = clients::DeviceType::kNone;
+  };
+  bool device(Backup& b, Device& d) {
+    char key[16], text[clients::kMaxNameBytes + 32];
+    if (!r_.beginObject()) return false;
+    while (r_.nextKey(key, sizeof(key))) {
+      size_t n = 0;
+      if (!strcmp(key, "shared")) {
+        if (!r_.readBool(d.key.shared)) return false;
+        continue;
+      }
+      const bool mac = !strcmp(key, "mac"), ip = !strcmp(key, "ip"), name = !strcmp(key, "name");
+      if (!mac && !ip && !name && strcmp(key, "type") != 0) {
+        b.ignoredKeys++;
+        if (!r_.skipValue()) return false;
+        continue;
+      }
+      if (!r_.readString(text, sizeof(text), &n)) return false;
+      if (mac && !(d.key.hasMac = clients::parseMac(text, n, d.key.mac)))
+        return say("%s: invalid MAC address \"%.40s\"", ctx_, text);
+      if (ip && !(clients::parseIp(text, n, d.key.ip) && d.key.ip))
+        return say("%s: invalid IPv4 address \"%.40s\"", ctx_, text);
+      if (name && !clients::parseDeviceName(text, n, d.name, d.nameLen))
+        return say("%s: a name has up to %u characters and no line breaks", ctx_,
+                   static_cast<unsigned>(clients::kMaxNameChars));
+      if (!mac && !ip && !name && !clients::parseDeviceType(text, n, d.type))
+        return say("%s: unknown type \"%.40s\"", ctx_, text);
+    }
+    if (!r_.ok()) return false;
+    if (!d.key.hasMac && !d.key.ip) return say("%s: a device without \"mac\" and \"ip\"", ctx_);
+    if (d.key.shared && !(d.key.hasMac && d.key.ip))
+      return say("%s: a shared MAC address needs an \"ip\"", ctx_);
+    return true;
+  }
+
+  // Next to `bans`, which has the last known addresses for firmware up to v0.10.0. In any order.
+  bool bansByMac(Backup& b) {
+    if (!r_.beginArray()) return false;
+    b.hasBans = true;
+    if (!makeList(b.bans)) return false;
+    while (r_.nextElement()) {
+      Device d;
+      if (!device(b, d)) return false;
+      if (!added(d.key.hasMac ? b.bans->tieBan(d.key) : b.bans->ban(d.key))) return false;
+    }
+    return r_.ok();
+  }
+
+  bool devices(Backup& b) {
+    if (!r_.beginArray()) return false;
+    b.hasNames = true;
+    if (!makeList(b.names)) return false;
+    while (r_.nextElement()) {
+      Device d;
+      if (!device(b, d)) return false;
+      if (!b.names->name(d.key, d.name, d.nameLen, d.type))
+        return say("devices: more than %u names", static_cast<unsigned>(clients::DeviceList::kMaxNamed));
     }
     return r_.ok();
   }
@@ -324,7 +426,9 @@ class Parser {
 size_t backupTextSize(const Backup& b) {
   size_t n = 4096;  // everything but the rules and rewrites
   for (const rules::RuleListPtr* l : {&b.blockRules, &b.allowRules})
-    if (*l) n += (*l)->bytes() + (*l)->count() * 10;  // each rule on its own line, in quotes
+    if (*l) n += (*l)->bytes() + (*l)->count() * 10;           // each rule on its own line, in quotes
+  for (const clients::DeviceListPtr* l : {&b.bans, &b.names})  // a quote in a name takes two
+    if (*l) n += (*l)->size() * (2 * clients::kMaxNameBytes + 240);
   if (b.rewrites) n += b.rewrites->size() * (sizeof(rules::RewriteView) + 80);
   return n;
 }
@@ -378,15 +482,41 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) 
 
   w.key("bans");
   w.beginArray();
-  for (int i = 0; i < b.bans.size(); i++) {
-    const uint32_t v = b.bans.at(i);
-    uint8_t a[4];
-    memcpy(a, &v, 4);
+  for (size_t i = 0; b.bans && i < b.bans->size(); i++) {
+    const clients::DeviceRecord& d = b.bans->at(i);
     char ip[16];
-    snprintf(ip, sizeof(ip), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+    if (!d.banned || !d.key.ip) continue;
+    clients::formatIp(d.key.ip, ip);
     w.value(ip);
   }
   w.endArray();
+  w.key("bansByMac");
+  w.beginArray();
+  for (size_t i = 0; b.bans && i < b.bans->size(); i++) {
+    const clients::DeviceRecord& d = b.bans->at(i);
+    if (!d.banned || !d.key.hasMac) continue;
+    w.beginObject();
+    writeKey(w, d.key, true);
+    w.endObject();
+  }
+  w.endArray();
+
+  if (b.names) {
+    w.key("devices");
+    w.beginArray();
+  }
+  for (size_t i = 0; b.names && i < b.names->size(); i++) {
+    const clients::DeviceRecord& d = b.names->at(i);
+    if (!d.named()) continue;
+    w.beginObject();
+    writeKey(w, d.key, false);
+    w.key("name");
+    w.value(d.name);
+    w.key("type");
+    w.value(clients::deviceTypeName(d.type));
+    w.endObject();
+  }
+  if (b.names) w.endArray();
 
   if (b.rewrites) {
     w.key("rewrites");

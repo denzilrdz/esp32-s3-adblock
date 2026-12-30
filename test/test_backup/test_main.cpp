@@ -197,6 +197,13 @@ static void test_rule_domain_normalisation() {
 
 // ---- export / import ------------------------------------------------------------
 
+static clients::DeviceKey at(uint32_t address, uint8_t mac = 0) {  // mac: its last byte, 0 = unknown
+  clients::DeviceKey k;
+  k.ip = address;
+  if ((k.hasMac = mac != 0)) k.mac[5] = mac;
+  return k;
+}
+
 static Backup sample() {
   Backup b;
   config::setField(b.settings, "up_pri", "quad9");
@@ -215,8 +222,9 @@ static Backup sample() {
   b.blocklistMinute = 15;
   b.blockRules = ruleList({"ads.example.com", "tracker.net"});
   b.allowRules = ruleList({"cdn.example.com"});
-  b.bans.add(ip(192, 168, 1, 50));
-  b.bans.add(ip(10, 0, 0, 7));
+  b.bans = clients::makeDeviceList(HeapMemory::get());
+  b.bans->ban(at(ip(192, 168, 1, 50)));
+  b.bans->ban(at(ip(10, 0, 0, 7)));
   return b;
 }
 
@@ -253,9 +261,9 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_EQUAL_STRING(textOf(in.blockRules).c_str(), textOf(out.blockRules).c_str());
   TEST_ASSERT_EQUAL(2u, countOf(out.blockRules));
   TEST_ASSERT_EQUAL_STRING(textOf(in.allowRules).c_str(), textOf(out.allowRules).c_str());
-  TEST_ASSERT_EQUAL(2, out.bans.size());
-  TEST_ASSERT_TRUE(out.bans.contains(ip(192, 168, 1, 50)));
-  TEST_ASSERT_TRUE(out.bans.contains(ip(10, 0, 0, 7)));
+  TEST_ASSERT_EQUAL(2, out.bans->bans());
+  TEST_ASSERT_TRUE(out.bans->banned(at(ip(192, 168, 1, 50))));
+  TEST_ASSERT_TRUE(out.bans->banned(at(ip(10, 0, 0, 7))));
 
   // Exporting the import gives the same file.
   const std::string again = write(out, meta);
@@ -270,7 +278,7 @@ static void test_export_of_defaults_and_empty_lists_round_trips() {
   TEST_ASSERT_TRUE_MESSAGE(parse(text, out, why, sizeof(why)), why);
   TEST_ASSERT_TRUE(out.hasBlockRules);
   TEST_ASSERT_EQUAL(0u, countOf(out.blockRules));
-  TEST_ASSERT_EQUAL(0, out.bans.size());
+  TEST_ASSERT_EQUAL(0, out.bans->bans());
   TEST_ASSERT_EQUAL_STRING("", out.blocklistUrl.c_str());  // "" = built-in default list
 }
 
@@ -474,10 +482,10 @@ static void test_rule_and_ban_limits() {
   expectError(wrap("\"rules\":{\"block\":[" + list + ",\"one-more.com\"]}"), "more than 1000");
 
   std::string bans;
-  for (int i = 0; i < clients::BanList::kMax; i++)
+  for (int i = 0; i < static_cast<int>(clients::DeviceList::kMaxBans); i++)
     bans += (i ? "," : "") + std::string("\"10.0.0.") + std::to_string(i + 1) + "\"";
   TEST_ASSERT_TRUE(parse(wrap("\"bans\":[" + bans + "]"), b));
-  TEST_ASSERT_EQUAL(clients::BanList::kMax, b.bans.size());
+  TEST_ASSERT_EQUAL(clients::DeviceList::kMaxBans, b.bans->bans());
   TEST_ASSERT_TRUE(parse(wrap("\"bans\":[" + bans + ",\"10.0.0.1\"]"), b));  // duplicate: no extra slot
   expectError(wrap("\"bans\":[" + bans + ",\"10.0.1.1\"]"), "more than 32");
 }
@@ -584,15 +592,83 @@ static void test_rewrites_round_trip_without_the_timed_ones() {
   TEST_ASSERT_TRUE(out.hasRewrites && out.rewrites && out.rewrites->size() == 0);
 }
 
+static void test_bans_and_names_by_mac_round_trip() {
+  Backup in, out;
+  in.bans = clients::makeDeviceList(HeapMemory::get());
+  in.names = clients::makeDeviceList(HeapMemory::get());
+  clients::DeviceKey shared = at(ip(10, 0, 0, 3), 3), noAddress = at(0, 4);
+  shared.shared = true;
+  in.bans->ban(at(ip(10, 0, 0, 1)));
+  in.bans->ban(at(ip(10, 0, 0, 2), 2));
+  in.bans->ban(shared);
+  in.bans->ban(noAddress);
+  const std::string name = "Dana's \"phone\" \xF0\x9F\x93\xB1";
+  in.names->name(at(ip(10, 0, 0, 2), 2), name.data(), name.size(), clients::DeviceType::kPhone);
+  in.names->name(shared, "TV", 2, clients::DeviceType::kNone);
+  in.names->name(at(ip(10, 0, 0, 9)), "", 0, clients::DeviceType::kPrinter);
+  const std::string text = write(in);
+  char why[config::kMaxWhy] = "";
+  TEST_ASSERT_TRUE_MESSAGE(parse(text, out, why, sizeof(why)), why);
+  TEST_ASSERT_EQUAL(0, out.ignoredKeys);
+  TEST_ASSERT_EQUAL(4, out.bans->bans());
+  TEST_ASSERT_TRUE(out.bans->banned(at(ip(10, 0, 0, 77), 2)));   // wherever it is
+  TEST_ASSERT_FALSE(out.bans->banned(at(ip(10, 0, 0, 77), 3)));  // shared: that address only
+  TEST_ASSERT_TRUE(out.bans->banned(at(ip(10, 0, 0, 3), 3)));
+  TEST_ASSERT_TRUE(out.bans->banned(at(ip(10, 0, 0, 8), 4)));
+  TEST_ASSERT_EQUAL(3, out.names->named());
+  const int i = out.names->match(at(ip(10, 0, 0, 77), 2));
+  TEST_ASSERT_EQUAL_STRING(name.c_str(), out.names->at(static_cast<size_t>(i)).name);
+  TEST_ASSERT_EQUAL_STRING(text.c_str(), write(out).c_str());
+  // v0.10.0 takes nothing but IPv4 addresses in "bans", and skips keys it doesn't know.
+  const size_t from = text.find("\"bans\""), to = text.find("\"bansByMac\"");
+  TEST_ASSERT_TRUE(from < to);
+  TEST_ASSERT_TRUE(text.substr(from, to - from).find("00:00") == std::string::npos);
+}
+
+static void test_devices_in_a_file_are_checked() {
+  const auto devices = [](const std::string& d) { return wrap("\"devices\":[" + d + "]"); };
+  const std::string mac = "\"mac\":\"AA:bb:cc:dd:ee:01\"";
+  Backup b;
+  TEST_ASSERT_TRUE(parse(devices("{" + mac + ",\"name\":\" TV \",\"type\":\"tv\",\"new\":[1]}"), b));
+  TEST_ASSERT_TRUE(b.hasNames && !b.hasBans);
+  TEST_ASSERT_EQUAL(1, b.ignoredKeys);
+  TEST_ASSERT_EQUAL_STRING("TV", b.names->at(0).name);
+  expectError(devices("{\"name\":\"x\"}"), "devices: a device without");
+  expectError(devices("{\"mac\":\"aa:bb\"}"), "devices: invalid MAC");
+  expectError(devices("{\"ip\":\"0.0.0.0\"}"), "devices: invalid IPv4");
+  expectError(devices("{" + mac + ",\"name\":\"a\\nb\"}"), "no line breaks");
+  expectError(devices("{" + mac + ",\"name\":\"" + std::string(33, 'x') + "\"}"), "up to 32 characters");
+  expectError(devices("{" + mac + ",\"type\":\"toaster\"}"), "unknown type");
+  expectError(devices("{" + mac + ",\"shared\":true}"), "needs an \"ip\"");
+  expectError(devices("7"), "devices");
+  std::string many;
+  for (size_t i = 0; i <= clients::DeviceList::kMaxNamed; i++)
+    many += (i ? "," : "") + std::string("{\"ip\":\"10.0.0.") + std::to_string(i + 1) + "\",\"name\":\"x\"}";
+  expectError(devices(many), "more than 96");
+  // A MAC in "bans" and the two keys in any order.
+  TEST_ASSERT_TRUE(parse(wrap("\"bansByMac\":[{" + mac +
+                              ",\"ip\":\"10.0.0.1\"}],\"bans\":[\"10.0.0.1\","
+                              "\"aa:bb:cc:dd:ee:02\"]"),
+                         b));
+  TEST_ASSERT_EQUAL(2, b.bans->bans());
+  HeapMemory::limit = HeapMemory::used + 1000;
+  Backup none;
+  char why[config::kMaxWhy] = "";
+  TEST_ASSERT_FALSE(parse(devices("{" + mac + "}"), none, why, sizeof(why)));
+  TEST_ASSERT_TRUE(none.noMemory);
+  HeapMemory::reset();
+}
+
 static void test_a_backup_without_the_rewrites_leaves_them_alone() {
   Backup in, out;  // no table: they can't be read
   util::TextBlock text(HeapMemory::get());
   config::writeBackup(in, config::BackupMeta{}, text);
   TEST_ASSERT_TRUE(text.ok());
   TEST_ASSERT_NULL(strstr(str(text).c_str(), "rewrites"));
+  TEST_ASSERT_NULL(strstr(str(text).c_str(), "devices"));  // the same for names
   TEST_ASSERT_TRUE(parse(str(text), out));
   TEST_ASSERT_TRUE(out.hasSettings && out.hasBans);
-  TEST_ASSERT_FALSE(out.hasRewrites);
+  TEST_ASSERT_FALSE(out.hasRewrites || out.hasNames);
 }
 
 static void test_rewrites_are_checked_like_the_form() {
@@ -650,6 +726,14 @@ static Backup fullBackup() {
     }
     *to = list;
   }
+  b.bans = clients::makeDeviceList(HeapMemory::get());
+  for (size_t i = 0; i < clients::DeviceList::kMaxBans; i++)
+    b.bans->ban(at(ip(255, 255, 255, static_cast<uint8_t>(200 + i)), static_cast<uint8_t>(i + 1)));
+  b.names = clients::makeDeviceList(HeapMemory::get());
+  const std::string quotes(clients::kMaxNameChars, '"');
+  for (size_t i = 0; i < clients::DeviceList::kMaxNamed; i++)
+    b.names->name(at(ip(255, 255, 255, static_cast<uint8_t>(i + 1))), quotes.data(), quotes.size(),
+                  clients::DeviceType::kSpeaker);
   b.rewrites = rules::makeRewriteTable(HeapMemory::get());
   for (size_t i = 0; i < rules::RewriteTable::kMax; i++)
     b.rewrites->add(("*." + longName(i)).c_str(), longName(i + 100).c_str(), 0, 0);
@@ -760,6 +844,8 @@ int main(int, char**) {
   RUN_TEST(test_query_log_level_is_exported_and_imported);
   RUN_TEST(test_reboot_settings_keys);
   RUN_TEST(test_rewrites_round_trip_without_the_timed_ones);
+  RUN_TEST(test_bans_and_names_by_mac_round_trip);
+  RUN_TEST(test_devices_in_a_file_are_checked);
   RUN_TEST(test_a_backup_without_the_rewrites_leaves_them_alone);
   RUN_TEST(test_rewrites_are_checked_like_the_form);
   RUN_TEST(test_the_largest_lists_round_trip);

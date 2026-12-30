@@ -63,16 +63,21 @@ const char* setLogParam(LogQuery& q, const char* key, const char* value, size_t 
 
 bool matches(const LogQuery& q, const QueryRecord& r) {
   if (q.hasBefore && !seqAfter(q.before, r.seq)) return false;
-  if (q.client && q.client != r.client) return false;
+  bool asked = !q.client || (!q.timeCount && q.client == r.client);
+  for (size_t i = 0; i < q.timeCount && !asked; i++) {
+    const LogQuery::Time& t = q.times[i];
+    asked = t.ip == r.client && r.atMs >= t.fromMs && r.atMs < t.untilMs;
+  }
+  if (!asked) return false;
   if (q.hasOutcome && q.outcome != r.outcome) return false;
   return !q.text[0] || strstr(r.name, q.text) != nullptr;
 }
 
 void formatClient(uint32_t client, char (&out)[16]) {
   out[0] = 0;
-  if (!client) return;
   uint8_t a[4];
   memcpy(a, &client, 4);
+  if (!a[0]) return;
   snprintf(out, sizeof(out), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
 }
 

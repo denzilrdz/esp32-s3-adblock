@@ -114,12 +114,6 @@ void writeRulesState(DashboardJson& j, const rules::RuleProblems& p) {
     << ",\"stale\":" << b(p.stale) << "}";
 }
 
-String macString(const uint8_t* m) {
-  char s[18];
-  snprintf(s, sizeof(s), "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
-  return s;
-}
-
 String formatTime(int64_t unixSeconds) {
   if (unixSeconds <= 0) return "never";
   const time_t t = static_cast<time_t>(unixSeconds);
@@ -339,6 +333,8 @@ void Dashboard::begin() {
   route("/api/log/clear", HTTP_POST, [this]() { handleLogClear(); });
   route("/api/history", HTTP_GET, [this]() { handleHistory(); });
   route("/api/clients/ban", HTTP_POST, [this]() { handleBan(); });
+  route("/api/devices/set", HTTP_POST, [this]() { handleDevice(); });
+  route("/api/devices/reset", HTTP_POST, [this]() { handleDevicesReset(); });
   route("/api/blocking/pause", HTTP_POST, [this]() { handlePause(); });
   route("/api/blocking/resume", HTTP_POST, [this]() {
     if (!guard(Access::kAuth)) return;
@@ -478,14 +474,18 @@ void Dashboard::handleStats() {
     }
   }
   j << "],\"incomplete\":" << b(ctx_.rewrites && ctx_.rewrites->incomplete()) << "},\"clients\":[";
-  const auto clients = ctx_.clients->snapshot();
-  for (size_t i = 0; i < clients.size(); i++) {
-    const app::ClientInfo& c = clients[i];
-    if (i) j << ",";
-    j << "{\"ip\":" << q(IPAddress(c.ip).toString()) << ",\"mac\":" << q(macString(c.mac))
-      << ",\"blocked\":" << c.blocked << ",\"allowed\":" << c.allowed << ",\"banned\":" << b(c.banned) << "}";
+  size_t cursor = 0;
+  clients::DeviceView dev;
+  for (bool first = true; ctx_.clients->devices().next(cursor, dev); first = false) {
+    char ip[clients::kIpText] = "", mac[clients::kMacText];
+    if (dev.key.ip) clients::formatIp(dev.key.ip, ip);
+    clients::formatMac(dev.key.mac, mac);  // zeros: not known
+    j << (first ? "" : ",") << "{\"ip\":\"" << ip << "\",\"mac\":\"" << mac
+      << "\",\"blocked\":" << dev.blocked << ",\"allowed\":" << dev.allowed << ",\"banned\":" << b(dev.banned)
+      << ",\"name\":" << q(dev.name) << ",\"type\":\"" << clients::deviceTypeName(dev.type) << "\",\"key\":\""
+      << (dev.key.hasMac && !dev.key.shared ? "mac" : "ip") << "\",\"seen\":" << b(dev.seen) << "}";
   }
-  j << "]";
+  j << "],\"devicesIncomplete\":" << b(ctx_.clients->devices().namesIncomplete());
   if (live) j << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
@@ -900,27 +900,106 @@ void Dashboard::handleRewritesReset() {
   }
 }
 
+bool Dashboard::readDevice(clients::DeviceKey& who) {
+  WebServer& s = *ctx_.server;
+  if (s.hasArg("mac")) {
+    const String mac = s.arg("mac");
+    who.hasMac = clients::parseMac(mac.c_str(), mac.length(), who.mac);
+    if (!who.hasMac) sendText(400, "invalid MAC address");
+    return who.hasMac;
+  }
+  const String ip = s.arg("ip");
+  // 0.x.y.z is no device's address.
+  if (clients::parseIp(ip.c_str(), ip.length(), who.ip) && !clients::ClientEntry::isStandIn(who.ip))
+    return true;
+  sendText(400, "invalid IP");
+  return false;
+}
+
+namespace {
+
+// What went wrong, for both routes; kFull has its own text there.
+int deviceError(clients::DeviceStatus st, const char*& text) {
+  using clients::DeviceStatus;
+  switch (st) {
+    case DeviceStatus::kUnknown: text = "unknown device: it has not asked for a name yet"; return 404;
+    case DeviceStatus::kShared:
+      text = "several devices share this hardware address (a repeater?): use the IP address";
+      return 400;
+    case DeviceStatus::kNotLoaded: text = kNotLoaded; return 507;
+    case DeviceStatus::kNoMemory: text = "not saved: not enough free memory"; return 507;
+    default: text = kNotSaved; return 507;
+  }
+}
+
+}  // namespace
+
 void Dashboard::handleBan() {
   if (!guard(Access::kAuth)) return;
-  IPAddress ip;
-  if (!ip.fromString(ctx_.server->arg("ip"))) {
-    sendText(400, "invalid IP");
+  clients::DeviceKey who;
+  if (!readDevice(who)) return;
+  bool banned = false;
+  const clients::DeviceStatus st = ctx_.clients->toggleBan(who, banned);
+  if (st == clients::DeviceStatus::kOk) {
+    sendText(200, banned ? "banned" : "unbanned");
+  } else if (st == clients::DeviceStatus::kFull) {
+    sendText(409, "ban list full (" + String(clients::DeviceList::kMaxBans) + "): unban a client first");
+  } else {
+    const char* text;
+    const int code = deviceError(st, text);
+    if (code == 507) ctx_.log->log(LogLevel::kError, kTag, "ban: %s", text);
+    sendText(code, text);
+  }
+}
+
+void Dashboard::handleDevice() {
+  if (!guard(Access::kAuth)) return;
+  clients::DeviceKey who;
+  if (!readDevice(who)) return;
+  WebServer& s = *ctx_.server;
+  const String given = s.arg("name"), type = s.arg("type");
+  char name[clients::kMaxNameBytes + 1];
+  size_t len = 0;
+  clients::DeviceType t = clients::DeviceType::kNone;
+  if (!s.hasArg("name")) {
+    sendText(400, "name is missing");
     return;
   }
-  switch (ctx_.clients->toggleBan(static_cast<uint32_t>(ip))) {
-    case app::ClientTable::BanResult::kBanned: sendText(200, "banned"); break;
-    case app::ClientTable::BanResult::kUnbanned: sendText(200, "unbanned"); break;
-    case app::ClientTable::BanResult::kListFull:
-      sendText(409, "ban list full (" + String(app::ClientTable::kMaxBans) + "): unban a client first");
-      break;
-    case app::ClientTable::BanResult::kNotSaved:
-      ctx_.log->log(LogLevel::kError, kTag, "cannot save the ban list");
-      sendText(507, kNotSaved);
-      break;
-    case app::ClientTable::BanResult::kNotLoaded:
-      ctx_.log->log(LogLevel::kError, kTag, "cannot read the ban list");
-      sendText(507, kNotLoaded);
-      break;
+  if (!clients::parseDeviceName(given.c_str(), given.length(), name, len)) {
+    sendText(400, "a name has up to " + String(clients::kMaxNameChars) + " characters and no line breaks");
+    return;
+  }
+  if (!clients::parseDeviceType(type.c_str(), type.length(), t)) {
+    sendText(400, "unknown device type");
+    return;
+  }
+  const clients::DeviceStatus st = ctx_.clients->setName(who, name, len, s.hasArg("type") ? &t : nullptr);
+  if (st == clients::DeviceStatus::kOk) {
+    sendText(200, "ok");
+  } else if (st == clients::DeviceStatus::kFull) {
+    sendText(409, "device list full (" + String(clients::DeviceList::kMaxNamed) + "): remove a name first");
+  } else {
+    const char* text;
+    const int code = deviceError(st, text);
+    if (code == 507) ctx_.log->log(LogLevel::kError, kTag, "device name: %s", text);
+    sendText(code, text);
+  }
+}
+
+// The way out while the stored names can't be read: edits are refused until then.
+void Dashboard::handleDevicesReset() {
+  if (!guard(Access::kAuth)) return;
+  bool readable;
+  const clients::DeviceStatus st = ctx_.clients->startAgain(readable);
+  if (st == clients::DeviceStatus::kNotNeeded) {
+    sendText(409, "not needed: the saved device names were read completely");
+  } else if (st == clients::DeviceStatus::kOk) {
+    sendText(200, readable ? "the saved device names could be read completely this time; none is lost"
+                           : "started again with the device names that could be read; the rest is lost");
+  } else {
+    const char* text;
+    const int code = deviceError(st, text);
+    sendText(code, text);
   }
 }
 
@@ -1120,10 +1199,10 @@ void Dashboard::handleFirmwareUploadDone() {
 
 namespace {
 
-// Puts the rules, bans and permanent rewrites into `b`. A backup with half a list would replace
+// Puts the rules, bans, names and permanent rewrites into `b`. A backup with half a list would replace
 // the good one when it is imported: returns the names of those that can't be loaded completely.
-// Rewrites that can't be read don't count: the file goes out without that section (b.rewrites
-// is null), so an import leaves them alone.
+// Rewrites and names that can't be read don't count: the file goes out without that section
+// (b.rewrites or b.names is null), so an import leaves them alone.
 String collectLists(const DashboardContext& ctx, config::Backup& b, bool& complete, bool& noMemory) {
   String missing;
   complete = true;
@@ -1135,11 +1214,16 @@ String collectLists(const DashboardContext& ctx, config::Backup& b, bool& comple
   };
   need((b.blockRules = ctx.blocklist->completeRules(false, block)) != nullptr, "block rules");
   need((b.allowRules = ctx.blocklist->completeRules(true, allow)) != nullptr, "allow rules");
-  need(ctx.clients->completeBans(b.bans), "banned clients");
+  clients::DeviceStatus bans, names;
+  need((b.bans = ctx.clients->completeBans(bans)) != nullptr, "banned clients");
+  b.names = ctx.clients->completeNames(names);
+  need(b.names || names == clients::DeviceStatus::kNotLoaded, "device names");
   bool noRoom = false;
   b.rewrites = ctx.rewrites->permanent(noRoom);
   need(!noRoom, "rewrites");
-  noMemory = noRoom || block == rules::RuleStatus::kNoMemory || allow == rules::RuleStatus::kNoMemory;
+  noMemory = noRoom || bans == clients::DeviceStatus::kNoMemory ||
+             names == clients::DeviceStatus::kNoMemory || block == rules::RuleStatus::kNoMemory ||
+             allow == rules::RuleStatus::kNoMemory;
   return missing;
 }
 
@@ -1149,12 +1233,13 @@ void Dashboard::handleExport() {
   if (!guard(Access::kRead)) return;
   util::TextBlock text(platform::kLargeMemory);
   String missing;
-  bool complete, noMemory, noRewrites;
+  bool complete, noMemory;
+  const char* without;
   char file[64], looping[rules::kRewriteTextMax + 3] = "";
   {
     config::Backup b;
     missing = collectLists(ctx_, b, complete, noMemory);
-    noRewrites = !b.rewrites;
+    without = b.rewrites ? (b.names ? "" : "device names") : b.names ? "rewrites" : "rewrites, device names";
     b.settings = *ctx_.config;
     const app::BlocklistStatus bl = ctx_.blocklist->status();
     if (bl.url != app::BlocklistManager::defaultUrl()) b.blocklistUrl = bl.url.c_str();  // "" = default
@@ -1206,11 +1291,11 @@ void Dashboard::handleExport() {
   }
   ctx_.server->sendHeader("Content-Disposition", String("attachment; filename=\"") + file + "\"");
   ctx_.server->sendHeader("Cache-Control", "no-store");
-  if (noRewrites) ctx_.server->sendHeader("X-Not-Exported", "rewrites");  // the page tells the owner
+  if (*without) ctx_.server->sendHeader("X-Not-Exported", without);  // the page tells the owner
   sendBody(text.data(), text.size(), "application/json", false);
-  ctx_.log->log(noRewrites ? LogLevel::kWarn : LogLevel::kInfo, kTag, "settings exported%s (%u bytes)",
-                noRewrites ? " without the rewrites, which can't be read" : "",
-                static_cast<unsigned>(text.size()));
+  ctx_.log->log(*without ? LogLevel::kWarn : LogLevel::kInfo, kTag, "settings exported (%u bytes)%s%s",
+                static_cast<unsigned>(text.size()), *without ? ", without what can't be read: " : "",
+                without);
 }
 
 // The file is collected in one PSRAM buffer (kMaxBackupBytes at most, sized from the
@@ -1328,8 +1413,16 @@ void Dashboard::handleImportDone() {
     ruleList(true, b.allowRules, ctx_.blocklist->replaceRules(true, b.allowRules));
   }
   if (b.hasBans) {
-    const bool saved = ctx_.clients->replaceBans(b.bans);
-    part(String(b.bans.size()) + " banned client" + (b.bans.size() == 1 ? "" : "s"), saved);
+    const size_t n = b.bans->bans();
+    const clients::DeviceStatus st = ctx_.clients->replaceBans(*b.bans);
+    noMemory |= st == clients::DeviceStatus::kNoMemory;
+    part(String(n) + " banned client" + (n == 1 ? "" : "s"), st == clients::DeviceStatus::kOk);
+  }
+  if (b.hasNames) {
+    const size_t n = b.names->named();
+    const clients::DeviceStatus st = ctx_.clients->replaceNames(*b.names);
+    noMemory |= st == clients::DeviceStatus::kNoMemory;
+    part(String(n) + " device name" + (n == 1 ? "" : "s"), st == clients::DeviceStatus::kOk);
   }
   size_t ended = 0;
   if (b.hasRewrites) {

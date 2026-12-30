@@ -19,6 +19,14 @@ struct LogQuery {
   uint32_t since = 0;   // only records after this sequence number
   uint32_t before = 0;  // only records before it (the last one of the previous page)
   uint32_t client = 0;  // network byte order, 0 = any
+  // The addresses its device had and when, instead of `client` alone (set by the caller).
+  struct Time {
+    uint32_t ip;
+    uint64_t fromMs, untilMs;  // [from, until), as QueryRecord::atMs
+  };
+  static constexpr size_t kMaxTimes = 5;
+  Time times[kMaxTimes] = {};
+  size_t timeCount = 0;
   QueryOutcome outcome = QueryOutcome::kBlocked;
   char text[dns::kMaxNameText + 1] = {0};  // part of the name, lowercase
 };
@@ -34,7 +42,7 @@ inline bool seqAfter(uint32_t a, uint32_t b) {
 // The filters other than `since`.
 bool matches(const LogQuery& q, const QueryRecord& r);
 
-void formatClient(uint32_t client, char (&out)[16]);  // "" when not recorded
+void formatClient(uint32_t client, char (&out)[16]);  // "" when not recorded, or a stand-in (0.x)
 
 // Writes the answer, newest record first. One pass over the ring at most, one record
 // copied per lock; `alive` is called every kAliveEvery records. The size is bounded by

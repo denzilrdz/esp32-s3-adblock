@@ -69,6 +69,9 @@ class History {
   // Not from the DNS tasks: the old names are overwritten, in short pieces.
   void setLevel(QueryLogLevel level);
   void clearLists();  // hours stay
+  // A device has another address, or an address another device: what today's lists counted for
+  // `from` is counted for `to`. Any task, also the DNS tasks: one short lock, no allocation.
+  void addressChanged(uint32_t from, uint32_t to);
 
   void tick();  // maintenance task, every few seconds
 

@@ -840,21 +840,45 @@ class DashboardServerTest(unittest.TestCase):
     def test_rule_and_ban_changes_that_are_not_saved_are_errors(self):
         # The page said "ok" for a rule that was gone after a restart.
         self.assertIn('"not saved: storage is full or failing"', self.src)
-        for fn in ("handleRule(bool add)", "handleBan()"):
-            body = self.src[self.src.index(f"void Dashboard::{fn}") :]
+        body = self.src[self.src.index("void Dashboard::handleRule(bool add)") :]
+        body = body[: body.index("\n}\n")]
+        self.assertIn("sendText(507, kNotSaved)", body)
+        errors = self.src[self.src.index("int deviceError(") :]
+        errors = errors[: errors.index("\n}\n")]
+        self.assertIn("default: text = kNotSaved; return 507;", errors)
+        for fn in ("handleBan", "handleDevice", "handleDevicesReset"):
+            body = self.src[self.src.index(f"void Dashboard::{fn}()") :]
             body = body[: body.index("\n}\n")]
-            self.assertIn("sendText(507, kNotSaved)", body, fn)
+            self.assertTrue(body.split("{\n")[1].startswith("  if (!guard("), fn)
+            self.assertIn("deviceError(st, text)", body, fn)
 
     def test_bans_are_written_without_the_dns_lock_and_applied_after(self):
-        src = (ROOT / "src/app/clients.cpp").read_text(encoding="utf-8")
-        body = src[src.index("bool ClientTable::saveBans(") :]
-        body = body[: body.index("\n}\n")]
-        self.assertNotIn("LockGuard", body)
-        self.assertLess(body.index("banFile_.save("), body.index("applyBans("))
-        toggle = src[src.index("ClientTable::toggleBan(") :]
-        toggle = toggle[: toggle.index("\n}\n")]
-        self.assertIn("LongLockGuard f(fileLock_)", toggle)
-        self.assertNotIn("(mutex_)", toggle)
+        # What DeviceStore does under its lock: test/test_devices.
+        src = (ROOT / "src/app/clients.h").read_text(encoding="utf-8")
+        for call in ("toggleBan", "setName", "startAgain", "completeBans"):
+            body = src[
+                src.index(
+                    f"DeviceListPtr {call}(" if call == "completeBans" else f" {call}("
+                ) :
+            ]
+            body = body[: body.index("\n  }\n")]
+            self.assertIn("LongLockGuard file(fileLock_)", body, call)
+        dns = src[src.index("// DNS path") : src.index("// Web")]
+        self.assertNotIn("fileLock_", dns)
+
+    def test_the_arp_table_is_read_in_lwips_thread_without_blocking(self):
+        src = (ROOT / "src/platform/arp_table.h").read_text(encoding="utf-8")
+        code = re.sub(r"//.*", "", src)
+        look = code[code.index("static void lookUp(") :]
+        self.assertEqual(
+            code.count("etharp_find_addr("), look.count("etharp_find_addr(")
+        )
+        self.assertIn("tcpip_callbackmsg_new(&lookUp, &s)", code)
+        ask = code[code.index("static bool ask(") : code.index("static void lookUp(")]
+        self.assertIn("tcpip_callbackmsg_trycallback(", ask)
+        self.assertNotIn("tcpip_callbackmsg_new", ask)
+        for blocking in ("vTaskDelay", "xSemaphore", "tcpip_callback(", "Mutex"):
+            self.assertNotIn(blocking, code)
 
     def test_export_is_refused_while_a_list_is_incomplete(self):
         helper = self.src[self.src.index("String collectLists(") :]
@@ -862,7 +886,7 @@ class DashboardServerTest(unittest.TestCase):
         for call in (
             "completeRules(false, block)",
             "completeRules(true, allow)",
-            "completeBans(b.bans)",
+            "completeBans(bans)",
         ):
             self.assertIn(call, helper)
         body = self.src[self.src.index("void Dashboard::handleExport()") :]
@@ -1136,12 +1160,8 @@ class SchedulingTest(unittest.TestCase):
             self.assertNotIn(f"{lock}.", code)
 
     def test_small_files_rest_between_writes(self):
-        src = "".join(
-            (ROOT / f"src/app/clients.{ext}").read_text(encoding="utf-8")
-            for ext in ("h", "cpp")
-        )
-        made = re.findall(r'"/\w+\.txt", platform::flashPacing\(', src)
-        self.assertEqual(len(made), 1)
+        clients = (ROOT / "src/app/clients.h").read_text(encoding="utf-8")
+        self.assertIn("store_(fs, platform::flashPacing(clock),", clients)
         rewrites = (ROOT / "src/app/rewrites.h").read_text(encoding="utf-8")
         self.assertIn("store_(fs, platform::flashPacing(clock),", rewrites)
         hook = (ROOT / "src/platform/watchdog.h").read_text(encoding="utf-8")
@@ -1163,6 +1183,17 @@ class SchedulingTest(unittest.TestCase):
         body = self.main[self.main.index("ArduinoOTA.onProgress(") :]
         self.assertRegex(
             body[: body.index("\n  });")], r"vTaskDelay\(pdMS_TO_TICKS\([1-9]\d*\)\);"
+        )
+
+    def test_the_watched_task_never_waits_for_a_ban_or_name_save(self):
+        src = (ROOT / "src/app/clients.h").read_text(encoding="utf-8")
+        body = src[src.index("  void saveLearned() {") :]
+        body = body[: body.index("\n  }\n")]
+        self.assertIn("platform::TryLockGuard file(fileLock_);", body)
+        self.assertIn("if (file) store_.saveLearned();", body)
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertLess(
+            main.index("gHistory->load();"), main.index("gClients.begin(gHistory);")
         )
 
     def test_the_watched_task_never_waits_for_a_rewrites_save(self):
@@ -1193,9 +1224,7 @@ class SchedulingTest(unittest.TestCase):
         self.assertIn('route("/api/rewrites/reset", HTTP_POST,', dash)
         self.assertIn('\\"incomplete\\":" << b(ctx_.rewrites &&', dash)
         export = self.body(dash, "void Dashboard::handleExport()")
-        header = (
-            'if (noRewrites) ctx_.server->sendHeader("X-Not-Exported", "rewrites");'
-        )
+        header = 'if (*without) ctx_.server->sendHeader("X-Not-Exported", without);'
         self.assertLess(export.index(header), export.index("sendBody("))
         self.assertIn(
             'need(!noRoom, "rewrites");', self.body(dash, "String collectLists(")
@@ -1821,6 +1850,16 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await post('/api/rewrites/add', {d: 'printer.home', t: '192.168.1.60', m: 0});
   out.forGood = (await get('/api/stats')).rewrites.items.find(r => r.d === 'printer.home');
   out.ban = (await post('/api/clients/ban', {ip: '192.168.1.10'}))[1];
+  out.unban = (await post('/api/clients/ban', {mac: '3C:22:FB:91:0A:4E'}))[1];
+  await post('/api/clients/ban', {ip: '192.168.1.10'});
+  out.exportedDevices = [exported.bans, exported.bansByMac, exported.devices[0]];
+  const set = async (ip, name, type) => (await post('/api/devices/set', type === undefined ? {ip, name} : {ip, name, type}))[0];
+  out.set = [await set('192.168.1.23', 'Küche "TV"', 'tv'), await set('192.168.1.23', 'Kitchen'),
+    await set('192.168.1.23', 'x'.repeat(33)), await set('192.168.1.23', 'a\nb'),
+    await set('192.168.1.23', 'a', 'toaster'), await set('192.168.1.99', 'a')];
+  const named = (await get('/api/stats')).clients.find(c => c.ip === '192.168.1.23');
+  out.named = [Object.keys(named).sort().join(), named.name, named.type, named.key, named.seen];
+  out.devicesReset = (await post('/api/devices/reset'))[0];
   const source = async () => (await get('/api/stats?view=live')).blocklist.source;
   const url = s0.blocklist.url, file = new FormData();
   file.append('f', new Blob(['x']), 'my.bin');
@@ -1996,7 +2035,19 @@ class DemoSiteTest(unittest.TestCase):
             res["exportedRewrites"], [{"name": "nas.home", "answer": "192.168.1.20"}]
         )
         self.assertGreater(res["rewrite"]["s"], 14 * 60)
-        self.assertEqual(res["ban"], "banned")
+        self.assertEqual([res["ban"], res["unban"]], ["banned", "unbanned"])
+        mac = "cc:50:e3:a1:3f:72"
+        self.assertEqual(res["exportedDevices"][0], ["192.168.1.47"])
+        self.assertEqual(
+            res["exportedDevices"][1], [{"mac": mac, "ip": "192.168.1.47"}]
+        )
+        self.assertEqual(sorted(res["exportedDevices"][2]), ["mac", "name", "type"])
+        self.assertEqual(res["set"], [200, 200, 400, 400, 400, 404])
+        self.assertEqual(
+            res["named"][0], "allowed,banned,blocked,ip,key,mac,name,seen,type"
+        )
+        self.assertEqual(res["named"][1:], ["Kitchen", "tv", "mac", True])
+        self.assertEqual(res["devicesReset"], 409)
         self.assertEqual(res["source"], ["uploaded"] * 3 + ["url"] * 3)
         # As on the board: the time is checked before the URL is saved, "" = the default.
         self.assertEqual(res["badTime"], 400)
@@ -2014,7 +2065,9 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["logBadLevel"], 400)
         self.assertEqual(res["histKeys"][0], "hours,now,today,you")
         self.assertEqual(res["histKeys"][1], "devices,devicesOn,names,since,top")
-        self.assertIn(res["histKeys"][2], ("b,ip,mac,n", ""))  # "": just after midnight
+        self.assertIn(
+            res["histKeys"][2], ("b,ip,mac,n,name,type", "")
+        )  # "": just after midnight
         for k in ("Hours", "Now", "Sorted", "Anon", "Off"):
             self.assertTrue(res["hist" + k], "hist" + k)
         self.assertEqual(res["loggedOutHistory"], 401)

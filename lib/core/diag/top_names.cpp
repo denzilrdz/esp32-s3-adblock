@@ -156,6 +156,24 @@ void TopNames::add(const char* name, size_t len, uint32_t hash, uint32_t client)
   it.asked[slot]++;
 }
 
+void TopNames::changeClient(uint32_t from, uint32_t to) {
+  for (size_t i = 0; i < t_->size; i++) {
+    Item& it = t_->items[i];
+    size_t a = kAskers, b = kAskers;
+    for (size_t k = 0; k < kAskers; k++) {
+      if (it.askers[k] == from) a = k;
+      if (it.askers[k] == to) b = k;
+    }
+    if (a == kAskers) continue;
+    if (b == kAskers) {
+      it.askers[a] = to;
+    } else {
+      it.asked[b] += it.asked[a];
+      it.askers[a] = it.asked[a] = 0;
+    }
+  }
+}
+
 void TopNames::top(size_t rank, Entry& out) const {
   const Table::Rank& r = t_->ranks[rank];
   const Item& it = t_->items[r.item];

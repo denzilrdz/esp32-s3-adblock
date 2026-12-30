@@ -47,16 +47,16 @@
   }
 
   const CLIENTS = [
-    ["192.168.1.10", "3c:22:fb:91:0a:4e", 14, 0.16],
-    ["192.168.1.11", "f0:18:98:6c:21:d3", 17, 0.24],
-    ["192.168.1.12", "a4:83:e7:3b:5f:90", 12, 0.22],
-    ["192.168.1.20", "00:11:32:7a:c4:08", 4, 0.03],
+    ["192.168.1.10", "3c:22:fb:91:0a:4e", 14, 0.16, "Dana's laptop", "laptop"],
+    ["192.168.1.11", "f0:18:98:6c:21:d3", 17, 0.24, "Dana's phone", "phone"],
+    ["192.168.1.12", "a4:83:e7:3b:5f:90", 12, 0.22, "Sam's phone", "phone"],
+    ["192.168.1.20", "00:11:32:7a:c4:08", 4, 0.03, "NAS", "other"],
     ["192.168.1.23", "b8:27:eb:19:e2:61", 6, 0.08],
-    ["192.168.1.31", "64:1c:ae:52:9d:17", 21, 0.41],
-    ["192.168.1.32", "dc:a6:32:8e:40:bb", 9, 0.33],
-    ["192.168.1.40", "50:ec:50:0d:77:2a", 7, 0.47],
+    ["192.168.1.31", "64:1c:ae:52:9d:17", 21, 0.41, "Living room TV", "tv"],
+    ["192.168.1.32", "dc:a6:32:8e:40:bb", 9, 0.33, "Kitchen tablet", "tablet"],
+    ["192.168.1.40", "50:ec:50:0d:77:2a", 7, 0.47, "Speaker", "speaker"],
     ["192.168.1.41", "d8:f1:5b:63:0c:e5", 5, 0.58],
-    ["192.168.1.47", "cc:50:e3:a1:3f:72", 3, 0.71],
+    ["192.168.1.47", "cc:50:e3:a1:3f:72", 3, 0.71, "Doorbell", "camera"],
   ];
 
   // Names for the query log: [name, blocked by the list].
@@ -143,9 +143,11 @@
       boot: now - (3 * 1440 + 7 * 60 + 42) * MIN,
       restart: "power on",
       n: { q: 0, b: 0, tcp: 0, local: 0, cache: 0, fwd: 0, fail: 0, rw: 0 },
-      clients: CLIENTS.map(([ip, mac, w, br]) => ({
+      clients: CLIENTS.map(([ip, mac, w, br, name, type]) => ({
         ip,
         mac,
+        name: name || "",
+        type: type || "",
         w,
         br,
         a: 0,
@@ -417,16 +419,27 @@
     const devices = live
       .map((c) => {
         const b = f((day.b * blocked(c)) / share(blocked));
-        return { ip: c.ip, mac: c.mac, n: b + f(((day.n - day.b) * allowed(c)) / share(allowed)), b };
+        return {
+          ip: c.ip,
+          mac: c.mac,
+          n: b + f(((day.n - day.b) * allowed(c)) / share(allowed)),
+          b,
+          name: c.name || "",
+          type: c.type || "",
+        };
       })
       .filter((d) => d.n);
     // A few names cause most of it.
     const listed = NAMES.filter((x) => x[1]).map((x) => x[0]),
       weight = (i) => 1 / (i + 1.5),
       sum = listed.reduce((s, _, i) => s + weight(i), 0),
-      asker = (i) => live[f(hash(i + 0.4) * live.length)].ip;
+      asker = (i) => live[f(hash(i + 0.4) * live.length)];
     const top = listed
-      .map((d, i) => ({ d, n: f((0.7 * day.b * weight(i)) / sum), ip: devicesOn ? asker(i) : "" }))
+      .map((d, i) => ({
+        d,
+        n: f((0.7 * day.b * weight(i)) / sum),
+        ...(devicesOn ? { ip: asker(i).ip, name: asker(i).name || "" } : { ip: "", name: "" }),
+      }))
       .filter((x) => x.n);
     return json({
       now: sec(now),
@@ -640,9 +653,18 @@
         blocked: f(c.b),
         allowed: f(c.a),
         banned: c.banned,
+        name: c.name || "",
+        type: c.type || "",
+        key: "mac",
+        seen: true,
       })),
+      devicesIncomplete: false,
     };
   }
+
+  const TYPES = "phone tablet laptop tv speaker console camera printer watch other".split(" ");
+  const device = (a) =>
+    st.clients.find((c) => (a.has("mac") ? c.mac === a.get("mac").toLowerCase() : c.ip === a.get("ip")));
 
   // A restart: counters, client table and cache start over, like on the board.
   function restart(why, now) {
@@ -730,7 +752,11 @@
           config,
           blocklist: { url: st.bl.url, time: st.bl.time },
           rules: st.rules,
-          banned: st.clients.filter((c) => c.banned).map((c) => c.ip),
+          bans: st.clients.filter((c) => c.banned).map((c) => c.ip),
+          bansByMac: st.clients.filter((c) => c.banned).map((c) => ({ mac: c.mac, ip: c.ip })),
+          devices: st.clients
+            .filter((c) => c.name || c.type)
+            .map((c) => ({ mac: c.mac, name: c.name || "", type: c.type || "" })),
           rewrites: st.rewrites.filter((r) => !r.end).map((r) => ({ name: r.d, answer: r.t })),
         };
         return new Response(JSON.stringify(out, null, 2), {
@@ -851,16 +877,39 @@
         msg = "rewrite removed";
         break;
       case "/api/clients/ban": {
-        const c = st.clients.find((x) => x.ip === a.get("ip"));
+        const c = device(a);
         if (!c) {
           code = 400;
-          msg = "invalid IP";
+          msg = a.has("mac") ? "invalid MAC address" : "invalid IP";
         } else {
           c.banned = !c.banned;
           msg = c.banned ? "banned" : "unbanned";
         }
         break;
       }
+      case "/api/devices/set": {
+        const c = device(a),
+          name = (a.get("name") || "").trim(),
+          type = a.get("type") || "";
+        code = 400;
+        if (!a.has("name")) msg = "name is missing";
+        else if ([...name].length > 32 || /[\p{Cc}\u2028\u2029]/u.test(name))
+          msg = "a name has up to 32 characters and no line breaks";
+        else if (type && !TYPES.includes(type)) msg = "unknown device type";
+        else if (!c) {
+          code = 404;
+          msg = "unknown device: it has not asked for a name yet";
+        } else {
+          code = 200;
+          c.name = name;
+          if (a.has("type") || !name) c.type = type;
+        }
+        break;
+      }
+      case "/api/devices/reset":
+        code = 409;
+        msg = "not needed: the saved device names were read completely";
+        break;
       case "/api/log/clear":
         eraseLog();
         msg = "query log cleared";

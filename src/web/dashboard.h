@@ -136,6 +136,9 @@ class Dashboard {
   void handleRewrite(bool add);
   void handleRewritesReset();
   void handleBan();
+  void handleDevice();
+  void handleDevicesReset();
+  bool readDevice(clients::DeviceKey& who);  // ip= or mac=; false: answered
   void handlePause();
   void handleWhy();  // dashboard_why.cpp
   // After an allow rule was set: what applies to the name now. "" if no query can ask for it.

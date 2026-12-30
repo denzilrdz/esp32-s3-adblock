@@ -79,7 +79,7 @@ WebServer gServer(80);
 
 // ---- application objects (created in setup(), never destroyed) ----
 config::AppConfig gConfig;
-app::ClientTable gClients(gFs, gClock);
+app::ClientTable gClients(gFs, gClock, gLog);
 app::BlocklistManager* gBlocklist = nullptr;
 app::RewriteManager* gRewrites = nullptr;
 app::AppPolicy* gPolicy = nullptr;
@@ -750,8 +750,7 @@ void setup() {
   gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, bootListProgress);
   gBlocklist->begin(!platform::guardStart(pendingVerify()));
   gBlocklist->setProgress(listProgress);
-  if (!gClients.loadBans())
-    gLog.log(hal::LogLevel::kError, "clients", "cannot read all of /banned.txt: some bans may be missing");
+  gClients.begin(gHistory);
   gRewrites = new app::RewriteManager(gFs, gClock, gLog);
   gRewrites->begin();
   gPolicy = new app::AppPolicy(gClients, *gBlocklist, *gRewrites);
@@ -836,7 +835,7 @@ void loop() {
   static uint32_t lastSlow = 0;
   if (millis() - lastSlow > 2000) {
     lastSlow = millis();
-    gClients.resolvePendingMacs();
+    gClients.saveLearned();
     gHistory->tick();
     if (!gWifiSupervisorStarted) {
       superviseNetwork(false);  // no concurrent owner until task creation succeeds

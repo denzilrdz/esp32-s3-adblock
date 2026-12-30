@@ -1,83 +1,106 @@
 #pragma once
-// Per-client statistics, bans and the global blocking pause. Read from the DNS tasks
-// (through AppPolicy) and changed from the web task, so every method locks briefly.
-// mutex_ is on the DNS hot path: never hold it across file I/O or logging. The ban
-// file has its own lock (fileLock_, always taken before mutex_).
+// Devices, their names and bans on the device (ARCHITECTURE.md §5.9), and the global blocking
+// pause: clients::DeviceStore in PSRAM with its locks. checkBanned(), record() and blockingOn()
+// run in the DNS tasks for every query (short locks, no allocation), tick() and saveLearned()
+// in the maintenance task, the rest in the web task.
 
-#include <Arduino.h>
+#include <esp_timer.h>
 
-#include <cstdint>
-#include <vector>
-
-#include "clients/ban_list.h"
-#include "clients/client_directory.h"
+#include "clients/device_store.h"
 #include "clients/pause_timer.h"
-#include "hal/clock.h"
-#include "hal/file_system.h"
+#include "platform/arp_table.h"
+#include "platform/psram.h"
 #include "platform/rtos.h"
 #include "platform/watchdog.h"
-#include "util/safe_file.h"
 
 namespace app {
 
-using ClientInfo = clients::ClientInfo;
-
 class ClientTable {
  public:
-  static constexpr int kMaxClients = clients::ClientDirectory::kMax;
-  static constexpr int kMaxBans = clients::BanList::kMax;
+  ClientTable(hal::IFileSystem& fs, const hal::IClock& clock, hal::ILogger& log)
+      : store_(fs, platform::flashPacing(clock), platform::kLargeMemory, tableLock_, arp_, log, clock) {}
 
-  enum class BanResult { kBanned, kUnbanned, kListFull, kNotSaved, kNotLoaded };
-
-  ClientTable(hal::IFileSystem& fs, const hal::IClock& clock)
-      : banFile_(fs, "/banned.txt", platform::flashPacing(clock)) {}
-
-  // Boot: from /banned.txt. False if it could not be read to its end: the bans that were
-  // read apply, and toggleBan() reads it again before it changes anything.
-  bool loadBans();
+  // Boot, after the counters that follow address changes were loaded.
+  bool begin(clients::IAddressChanges* changes) {
+    platform::LongLockGuard file(fileLock_);
+    arp_.begin();
+    return store_.begin(changes);
+  }
 
   // DNS path ------------------------------------------------------------------
-  // Returns true if the client is banned (creating its entry on first sight).
-  bool checkBanned(uint32_t ip);
-  void record(uint32_t ip, bool blocked);
-  bool blockingOn();
-  bool isBanned(uint32_t ip);  // only looks: GET /api/why
+  bool checkBanned(uint32_t ip) { return store_.checkBanned(ip); }  // adds it on first sight
+  void record(uint32_t ip, bool blocked) { store_.record(ip, blocked); }
+  bool blockingOn() {
+    platform::LockGuard g(pauseLock_);
+    return pause_.blockingOn(nowMs());
+  }
 
-  // Web / maintenance -------------------------------------------------------------
-  // Bans change only once they are on flash: kNotSaved / false changes nothing,
-  // nor does kNotLoaded (the file could not be read at boot, nor now).
-  BanResult toggleBan(uint32_t ip);
-  bool completeBans(clients::BanList& out);        // settings export; false: can't be read
-  bool replaceBans(const clients::BanList& list);  // settings import
-  void pause(uint32_t seconds);                    // 0 = until resumed
-  void resume();
-  uint32_t resumeInSeconds();
-  void tick();                // auto-resume a timed pause
-  void resolvePendingMacs();  // ARP lookups inside the lwIP thread
-  std::vector<ClientInfo> snapshot();
-  bool macOf(uint32_t ip, uint8_t* mac);  // 6 bytes; false if not known (yet)
-  uint32_t totalBlocked();
-  uint32_t totalAllowed();
+  // Web -----------------------------------------------------------------------
+  clients::DeviceStore& devices() { return store_; }          // its views only: they need no file lock
+  bool isBanned(uint32_t ip) { return store_.isBanned(ip); }  // only looks: GET /api/why
+  clients::DeviceStatus toggleBan(const clients::DeviceKey& who, bool& banned) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.toggleBan(who, banned);
+  }
+  clients::DeviceStatus setName(const clients::DeviceKey& who, const char* name, size_t len,
+                                const clients::DeviceType* type) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.setName(who, name, len, type);
+  }
+  clients::DeviceStatus startAgain(bool& readable) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.startAgain(readable);
+  }
+  // Settings export: null if the file can't be read, or without memory.
+  clients::DeviceListPtr completeBans(clients::DeviceStatus& why) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.completeBans(why);
+  }
+  clients::DeviceListPtr completeNames(clients::DeviceStatus& why) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.completeNames(why);
+  }
+  // Settings import.
+  clients::DeviceStatus replaceBans(const clients::DeviceList& next) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.replaceBans(next);
+  }
+  clients::DeviceStatus replaceNames(const clients::DeviceList& next) {
+    platform::LongLockGuard file(fileLock_);
+    return store_.replaceNames(next);
+  }
+  void pause(uint32_t seconds) {  // 0 = until resumed
+    platform::LockGuard g(pauseLock_);
+    pause_.pause(nowMs(), seconds);
+  }
+  void resume() {
+    platform::LockGuard g(pauseLock_);
+    pause_.resume();
+  }
+  uint32_t resumeInSeconds() {
+    platform::LockGuard g(pauseLock_);
+    return pause_.resumeInSeconds(nowMs());
+  }
+  uint32_t totalBlocked() const { return store_.totalBlocked(); }
+  uint32_t totalAllowed() const { return store_.totalAllowed(); }
+
+  // Maintenance -----------------------------------------------------------------
+  void tick() { blockingOn(); }  // ends a timed pause that is due
+  // The web task may be saving, at idle priority: a watched task never waits for it.
+  void saveLearned() {
+    platform::TryLockGuard file(fileLock_);
+    if (file) store_.saveLearned();
+  }
 
  private:
-  clients::ClientEntry& obtain(uint32_t ip);  // caller holds mutex_
-  // Writes `next` to flash, then makes it the ban list. Caller holds fileLock_, not mutex_.
-  bool saveBans(const clients::BanList& next, util::SaveMode mode);
-  // Reads the file into `out` (what there is of it on failure). Same locks.
-  bool readBans(clients::BanList& out);
-  bool bansLoaded();  // tries again if that failed at boot. Same locks.
-  clients::BanList bans();
-  void applyBans(const clients::BanList& next);  // caller holds fileLock_, not mutex_
+  static uint64_t nowMs() { return static_cast<uint64_t>(esp_timer_get_time() / 1000); }
 
-  // Held across every ban change, so none gets lost. Web task and boot only.
+  platform::HalLock tableLock_;  // the DNS tasks take it: never held across a file or the log
+  platform::Mutex pauseLock_;
   platform::LongLock fileLock_;
-  util::SafeFile banFile_;  // fileLock_
-  platform::Mutex mutex_;
-  clients::ClientDirectory dir_;
-  clients::BanList bans_;  // the only source of truth for bans (persisted)
+  platform::ArpTable arp_;
+  clients::DeviceStore store_;
   clients::PauseTimer pause_;
-  uint32_t totalBlocked_ = 0;
-  uint32_t totalAllowed_ = 0;
 };
 
 }  // namespace app
