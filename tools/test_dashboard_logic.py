@@ -512,8 +512,19 @@ class DashboardLogicTest(unittest.TestCase):
           ['no storage, none arrived', {answer: () => ({seen: 0, blocking: false}), reach: yes, stats: {storage: 'broken'}}, 'The blocker can’t read its storage', /probably defective\. 0 of 6 test lookups arrived\.$/, 'bad'],
           ['none, and paused', {answer: () => ({seen: 0, blocking: false, banned: true})}, 'No lookups arrived', /iCloud Private Relay/, 'bad'],
           // What arrives isn't blocked by that. The first that applies has the title.
-          ['this device paused', {answer: () => ({...six, banned: true, blocking: false})}, 'Lookups arrive, but this device is paused', /Resume it under Devices\. 6 of 6 test lookups arrived\.$/, 'bad'],
-          ['its router paused', {answer: () => ({seen: 5, same: 0, via: [r]}), stats: {clients: [{ip: r, banned: true, seen: true, name: 'Router'}]}}, 'Lookups arrive, but Router is paused', /come through it.*5 of 6 test lookups arrived\.$/, 'bad'],
+          ['this device paused', {answer: () => ({...six, banned: true, blocking: false})}, 'Lookups arrive, but this device has no internet right now', /^It is paused until you resume it under Devices\. 6 of 6 test lookups arrived\.$/, 'bad'],
+          ['its router paused', {answer: () => ({seen: 5, same: 0, via: [r]}), stats: {clients: [{ip: r, banned: true, seen: true, name: 'Router'}]}}, 'Lookups arrive, but Router has no internet right now', /^They come through it\. It is paused until you resume it under Devices\. 5 of 6 test lookups arrived\.$/, 'bad'],
+          ['this device paused, but its router asks', {answer: () => ({...six, same: 0, via: [r], banned: true})}, 'Lookups reach the blocker', /came through/, 'ok'],
+          // Profiles: why, and until when.
+          ['bedtime', {answer: () => ({...six, blocking: false}), shut: {state: 'bedtime', bedtime: {untilText: '07:00'}}}, 'Lookups arrive, but this device has no internet right now', /^Its profile is “Kids”\. Bedtime until 7:00 AM\. 6 of 6 test lookups arrived\.$/, 'bad'],
+          ['paused, then bedtime', {answer: () => six, shut: {state: 'paused', pause: {untilText: '22:00', then: {untilText: '07:00'}}}}, 'Lookups arrive, but this device has no internet right now', /^Its profile is “Kids”\. Paused until 10:00 PM, then bedtime until 7:00 AM\./, 'bad'],
+          ['paused for good', {answer: () => six, shut: {state: 'paused', pause: {}}}, 'Lookups arrive, but this device has no internet right now', /Paused until you resume it\./, 'bad'],
+          ['bedtime, own address not known yet', {answer: () => six, shut: {state: 'bedtime', bedtime: {}}, noHist: 1}, 'Lookups arrive, but this device has no internet right now', /Bedtime\./, 'bad'],
+          ['a profile with internet', {answer: () => six, shut: {state: 'open'}}, 'Lookups reach the blocker', /All 6/, 'ok'],
+          ['bedtime, but the router asks', {answer: () => ({...six, same: 0, via: [r]}), shut: {state: 'bedtime', bedtime: {}}}, 'Lookups reach the blocker', /came through/, 'ok'],
+          ['the router in a bedtime', {answer: () => ({...six, same: 0, via: ['192.168.1.31']}), you: '192.168.1.9', shut: {state: 'bedtime', bedtime: {untilText: '07:00'}}}, 'Lookups arrive, but 192.168.1.31 has no internet right now', /^They come through it\. Its profile is “Kids”\. Bedtime until 7:00 AM\./, 'bad'],
+          ['profiles not readable', {answer: () => six, shut: 503}, 'Lookups reach the blocker', /All 6/, 'ok'],
+          ['bedtime, none arrived', {answer: () => ({seen: 0}), shut: {state: 'bedtime', bedtime: {}}}, 'No lookups arrived', /secure DNS/, 'bad'],
           ['a paused one asked as well', {answer: () => ({...six, via: [r]}), stats: {clients: [{ip: r, banned: true, seen: true}]}}, 'Lookups reach the blocker', /All 6/, 'ok'],
           ['blocking off', {answer: () => ({seen: 3, blocking: false}), stats: {blocklist: {entries: 0}}}, 'Lookups arrive, but blocking is off', /until you turn it on again\. 3 of 6 test lookups arrived\.$/, 'bad'],
           ['blocking off, also elsewhere', {answer: () => ({...six, blocking: false}), reach: yes}, 'Lookups arrive, but blocking is off', /6 of 6 test lookups arrived\. This browser probably uses another DNS server too\.$/, 'bad'],
@@ -528,7 +539,9 @@ class DashboardLogicTest(unittest.TestCase):
           ['no password yet', {start: [403, 'x']}, 'Couldn’t check', /Set a dashboard password first/, ''],
           ['not in this build', {start: [503, 'x']}, 'Couldn’t check', /isn’t available on this device/, ''],
         ]) {
-          at('home'); GET['/api/stats'] = () => { const s = aStats(o.stats); s.blocklist.entries ??= 5; return s };
+          at('home'); GET['/api/stats'] = () => { const s = aStats(o.stats); s.blocklist.entries ??= 5; if (o.shut) { s.family = {profiles: 1}; s.clients.find(c => c.ip === '192.168.1.31').profile = 1 } return s };
+          // Not from the list that the page had before.
+          PR = someProfiles({}, aProfile({state: 'paused', pause: {}})); GET['/api/profiles'] = () => typeof o.shut === 'number' ? o.shut : someProfiles({}, aProfile(o.shut)); HI = o.noHist ? null : aHist([], o.you && {you: o.you});
           await run(o); assert.ok(TR, name); assert.equal(TR.t, title, name); assert.match(TR.x, words, name);
           assert.equal(TR.ok ? 'ok' : TR.bad ? 'bad' : '', kind, name); assert.ok(!TR.on, name);
           // Only when everything points that way does it say that lookups reach the blocker.
@@ -646,6 +659,9 @@ class DashboardLogicTest(unittest.TestCase):
         GET['/api/history'] = today(['192.168.1.20']); open(); await go({}); assert.match(page(), /Another device already asks the blocker\. If that is only your router, do the first step as well/);
         // DNS isn't running: that, and nothing about this browser.
         GET['/api/stats'] = () => aStats({clients: [], dnsRunning: false}); open(); await go({answer: () => ({seen: 0})}); assert.match(page(), /isn’t answering lookups\./); assert.doesNotMatch(page(), /probably uses another DNS server|All set/); GET['/api/stats'] = () => aStats({clients: []});
+        // No internet for this device: the same words, and not "all set".
+        GET['/api/stats'] = () => aStats({family: {profiles: 1}, clients: [{ip: '192.168.1.31', mac: '', blocked: 0, allowed: 1, profile: 1}]}); GET['/api/profiles'] = () => someProfiles({}, aProfile({state: 'bedtime', bedtime: {untilText: '07:00'}}));
+        open(); await go({}); assert.match(page(), /this device has no internet right now\. Its profile is “Kids”\. Bedtime until 7:00 AM\./); assert.doesNotMatch(page(), /All set|This device uses the blocker/); GET['/api/stats'] = () => aStats({clients: []});
         // Paused is not "all set".
         open(); await go({answer: () => ({blocking: false})}); assert.doesNotMatch(page(), /All set/);
         """)

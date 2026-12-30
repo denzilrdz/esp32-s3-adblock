@@ -83,9 +83,15 @@ async function askCheck(me) {
   }
   if (TR !== me) return null;
   if (!r) return silent;
-  // Does DNS run, is there a list, and who is paused: from now, not from half a minute ago.
+  // Does DNS run, is there a list, who is paused or in a bedtime: from now, not from half a minute ago.
   try {
     await stats("/api/stats?view=live");
+    PR = null;
+    LAST.prof = 0;
+    if (S.family && S.family.profiles) {
+      await ASK.prof();
+      if (!(HI && HI.you)) await ASK.hist();
+    }
   } catch {}
   return TR === me && S ? { ...verdict(r, all, ...was), via: r.via, same: r.same, v: 1 } : null;
 }
@@ -93,7 +99,19 @@ function verdict(r, all, elsewhere, open) {
   const n = r.seen,
     some = `${n} of ${all} test lookups arrived.`,
     also = n === all && elsewhere,
-    by = r.other && r.via.find((ip) => (client(ip) || {}).banned),
+    // Why the device at this address has no internet now, "" if it has.
+    off = (ip) => {
+      const c = client(ip) || {},
+        p = profOf(c.profile);
+      return c.banned
+        ? "It is paused until you resume it under Devices."
+        : p && p.state !== "open"
+          ? `Its profile is ${Pn(p)}. ${shutWords(p)}.`
+          : "";
+    },
+    // Only an address that asks is refused: through a router, a pause of this device changes nothing.
+    own = r.same && (r.banned ? "It is paused until you resume it under Devices." : off(me())),
+    by = r.other && r.via.find(off),
     but = (t, x) => ({
       bad: 1,
       t: "Lookups arrive, but " + t,
@@ -111,13 +129,8 @@ function verdict(r, all, elsewhere, open) {
       x: "This browser probably uses another DNS server. Common causes: secure DNS in the browser, a VPN, iCloud Private Relay, or a DNS server set in the router.",
     };
   // Arriving isn't blocking.
-  if (r.banned)
-    return but("this device is paused", "The blocker refuses its lookups. Resume it under Devices.");
-  if (by)
-    return but(
-      label(by) + " is paused",
-      "They come through it, and the blocker refuses them. Resume it under Devices.",
-    );
+  if (own) return but("this device has no internet right now", own);
+  if (by) return but(label(by) + " has no internet right now", "They come through it. " + off(by));
   if (!r.blocking) return but("blocking is off", "Ads are not blocked until you turn it on again.");
   if (!S.blocklist.entries)
     return but("there is no blocklist", "Nothing is blocked except by your own rules. Update the blocklist.");

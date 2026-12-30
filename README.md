@@ -556,7 +556,7 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
 ### Is it working?
 
 _Home → Check this device_ tells whether the lookups of the browser in front of you arrive, and
-what else is in the way: a pause, no blocklist, or a second DNS server. It is the last of the first
+what else is in the way: a pause or bedtime of this device, no blocklist, or a second DNS server. It is the last of the first
 steps too. It says what arrived just now, for this browser only, and nothing about why.
 (Scripts: `POST /api/check/start`, then `GET /api/check?id=…`.) The browser asks for six names that
 are used only once. If its lookups bypass the blocker, it asks GitHub Pages for these random
