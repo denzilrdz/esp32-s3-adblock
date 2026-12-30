@@ -8,15 +8,19 @@
 
 namespace platform {
 
+inline util::ButtonHold& bootButton() {
+  static util::ButtonHold hold;
+  return hold;
+}
+
 // Poll at least twice a second, from one task. True once per 10-30 s hold, on release.
 inline bool bootButtonHeld() {
-  static util::ButtonHold hold;
   static bool ready = false;
   if (!ready) {
     pinMode(0, INPUT_PULLUP);
     ready = true;
   }
-  return hold.tick(digitalRead(0) == LOW, millis());
+  return bootButton().tick(digitalRead(0) == LOW, millis());
 }
 
 }  // namespace platform

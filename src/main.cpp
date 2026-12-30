@@ -754,7 +754,7 @@ void setup() {
 
   WiFi.setHostname(gHostname);  // before starting Wi-Fi, for the DHCP hostname
   if (!web::connectWifi(gConfig.ip, gKv))
-    web::runSetupPortal(gServer, kApPrefix, gHostname, *gPasswords);  // reboots when done
+    web::runSetupPortal(gServer, kApPrefix, gHostname, *gPasswords, gKv);  // reboots when done
   // Joined: the setup page may no longer replace the password.
   if (!gPasswords->lockInitial())
     Serial.println("[ERROR] NVS: setup password not locked; retrying next boot");

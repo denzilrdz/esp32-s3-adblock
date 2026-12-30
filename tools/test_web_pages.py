@@ -1434,24 +1434,93 @@ class PortalPageTest(unittest.TestCase):
             "new BoundedRoute(uri, method, std::move(fn), nullptr, kMaxForm)", self.src
         )
         for uri in ("/wifisave", "/password", "/scan", "/retry"):
-            self.assertIn(f'route("{uri}", HTTP_POST', self.src)
+            self.assertIn(f'form("{uri}", ', self.src)
             self.assertIn(f"method=post action={uri}", self.pages)
 
     def test_no_password_in_the_log(self):
         for call in re.findall(r"Serial\.printf?(?:ln)?\((.*?)\);", self.src, re.S):
             self.assertNotRegex(call, r"\bpass\b|\bpw\b|password|savedPass", call)
 
-    def test_failed_details_open_setup_again(self):
-        # New details count as never joined before they are written: a power cut in
-        # between must not leave the board retrying them for good.
-        save = self.src[self.src.index("bool saveWifi(") :]
-        self.assertLess(
-            save.index('putBool("joined", false)'), save.index('putString("ssid"')
+    def test_forms_from_other_sites_are_refused(self):
+        # The rule itself is portal::formAllowed() (native tests).
+        self.assertEqual(self.src.count("HTTP_POST"), 1)
+        self.assertRegex(
+            self.src,
+            r"if \(portal::formAllowed\(view\(origin\), view\(host\)\)\)\s+send\(fn\(\)\);"
+            r"\s+else\s+server\.send\(403,",
         )
-        # No name is ever stored next to a missing or foreign password: that would join
-        # an open network of that name.
-        self.assertLess(save.index('remove("ssid")'), save.index('putString("pass"'))
-        self.assertLess(save.index('putString("pass"'), save.index('putString("ssid"'))
+        self.assertIn('headers[] = {"Origin"}', self.src)
+        self.assertIn('server.sendHeader("X-Frame-Options", "DENY");', self.src)
+
+    def test_uses_the_saved_details_as_they_are(self):
+        # Reading, saving and judging them is portal/saved_wifi.* (native tests).
+        self.assertIn(
+            "return portal::loadWifi(wifiKv(), WIFI_SSID, WIFI_PASS);", self.src
+        )
+        self.assertEqual(self.src.count("SavedWifi saved = savedWifi();"), 2)
+        self.assertRegex(
+            self.src,
+            r"joinWatch\.start\(\);\s*WiFi\.begin\(saved\.ssid, saved\.password\);",
+        )
+        self.assertIn("portal::startFrom(saved, joinProblem);", self.src)
+        self.assertNotRegex(self.src, r"start\.(saved|problem)")
+        self.assertIn("e.security = util::securityOf(mode);", self.src)
+        self.assertRegex(
+            self.src,
+            r"return flow->saveWifi\(view\(id\), view\(name\), view\(password\), "
+            r'server\.hasArg\("o"\)\);',
+        )
+        self.assertIn("portal::WifiStore store(wifiKv());", self.src)
+        self.assertNotIn("Preferences", self.src)
+        # An unreadable value isn't an empty one: an empty password means "open".
+        kv = (ROOT / "src/platform/nvs_kv_store.h").read_text(encoding="utf-8")
+        self.assertIn("return prefs_.getString(key, out, outSize) > 0;", kv)
+        # Older firmware wrote "joined" as a bool; another type would read as "never".
+        self.assertIn("prefs_.getBool(key, false)", kv)
+        self.assertIn("prefs_.putBool(key, v)", kv)
+
+    def test_search_always_ends(self):
+        # Without searchFinished() every page would stay on "Searching again".
+        body = self.src[self.src.index("void driveSearch(") :]
+        body = body[: body.index("\n}\n")]
+        self.assertIn(
+            "if (!found || !startSearch()) flow.searchFinished(false, millis());", body
+        )
+        self.assertRegex(
+            body,
+            r"\n  flow\.searchFinished\(done == ScanDone::kOk, millis\(\)\);",
+        )
+
+    def test_boot_button_works_in_setup(self):
+        # A password saved for a really open network has no other way out.
+        loop = self.src[self.src.index("while (true) {") :]
+        self.assertRegex(loop, r"\n    resetIfBootHeld\(kv\);")
+        self.assertIn("!platform::bootButton().inProgress(millis())", loop)
+        self.assertRegex(
+            self.src,
+            r"if \(!platform::bootButtonHeld\(\)\) return;\s+resetNetwork\(kv\);\s+"
+            r"platform::restart\(",
+        )
+        reset = self.src[self.src.index("void resetNetwork(") :]
+        reset = reset[: reset.index("\n}\n")]
+        self.assertLess(
+            reset.index("config::useDhcp(kv)"),
+            reset.index("portal::forgetWifi(wifiKv())"),
+        )
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertIn("*gPasswords, gKv);", main)
+
+    def test_page_time_limit_holds_inside_a_piece(self):
+        page = self.src[self.src.index("void sendPage(") :]
+        page = page[: page.index("\n}\n")]
+        self.assertNotIn("server.sendContent", page)
+        self.assertIn("MSG_DONTWAIT", page)
+
+    def test_names_in_the_log_have_no_control_bytes(self):
+        for call in re.findall(r"Serial\.printf\((.*?)\);", self.src, re.S):
+            self.assertNotIn("ssid", call.split('",', 1)[-1], call)
+
+    def test_password_is_final_after_joining(self):
         # The password is final once Wi-Fi has joined.
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         self.assertLess(

@@ -1,9 +1,9 @@
 #include "web/portal.h"
 
 #include <DNSServer.h>
-#include <Preferences.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
+#include <lwip/sockets.h>
 
 #include <atomic>
 #include <functional>
@@ -11,12 +11,16 @@
 #include <string_view>
 
 #include "platform/boot_button.h"
+#include "platform/esp_clock.h"
 #include "platform/esp_random.h"
 #include "platform/hung_start.h"
+#include "platform/nvs_kv_store.h"
 #include "platform/psram.h"
 #include "platform/restart_info.h"
 #include "portal/flow.h"
+#include "portal/saved_wifi.h"
 #include "secrets.h"
+#include "util/send_deadline.h"
 #include "util/wifi_join.h"
 #include "util/wifi_scan.h"
 #include "web/bounded_route.h"
@@ -25,7 +29,6 @@ namespace web {
 
 namespace {
 
-Preferences prefs;
 DNSServer dnsPortal;
 // Last station disconnect reason (wifi_err_reason_t), set from the Wi-Fi event task.
 std::atomic<uint16_t> lastDisconnectReason{0};
@@ -34,29 +37,22 @@ util::JoinProblem joinProblem = util::JoinProblem::kNone;  // why connectWifi() 
 enum class ScanDone : uint8_t { kNo, kOk, kFailed };
 std::atomic<ScanDone> scanDone{ScanDone::kNo};  // set from the Wi-Fi event task
 
-bool secretsConfigured() {
-  return WIFI_SSID && *WIFI_SSID && strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0;
+hal::IKeyValueStore& wifiKv() {
+  static platform::NvsKvStore kv("wifi");
+  static const bool open = kv.begin();
+  if (!open) Serial.println("[ERROR] NVS: Wi-Fi details not readable");
+  return kv;
 }
 
-struct SavedWifi {
-  String ssid, pass;
-  bool joined = false;
-};
-
-SavedWifi readSaved() {
-  SavedWifi saved;
-  prefs.begin("wifi", true);
-  saved.ssid = prefs.getString("ssid", "");
-  saved.pass = prefs.getString("pass", "\n");  // no password can be that
-  saved.joined = prefs.getBool("joined", false);
-  prefs.end();
-  // A lost password must not turn into "open": without it nothing counts as saved.
-  if (saved.pass == "\n") return SavedWifi();
-  return saved;
+portal::SavedWifi savedWifi() {
+  return portal::loadWifi(wifiKv(), WIFI_SSID, WIFI_PASS);
 }
 
-bool hasCredentials() {
-  return readSaved().ssid.length() > 0 || secretsConfigured();
+// The same reset as in loop() while the firmware runs.
+void resetIfBootHeld(hal::IKeyValueStore& kv) {
+  if (!platform::bootButtonHeld()) return;
+  resetNetwork(kv);
+  platform::restart("BOOT held: network settings cleared");
 }
 
 // delay() that notices the BOOT button: a board waiting for a network that is gone (or a
@@ -64,10 +60,7 @@ bool hasCredentials() {
 void waitOrReset(uint32_t ms, hal::IKeyValueStore& kv) {
   const uint32_t t0 = millis();
   do {
-    if (platform::bootButtonHeld()) {
-      resetNetwork(kv);
-      platform::restart("BOOT held: network settings cleared");
-    }
+    resetIfBootHeld(kv);
     delay(50);
   } while (millis() - t0 < ms);
 }
@@ -75,13 +68,12 @@ void waitOrReset(uint32_t ms, hal::IKeyValueStore& kv) {
 }  // namespace
 
 bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
-  const SavedWifi saved = readSaved();
-  const String &ss = saved.ssid, &pw = saved.pass;
-  const bool joinedBefore = saved.joined;
-  const char* ssid = ss.length() ? ss.c_str() : WIFI_SSID;
-  const char* pass = ss.length() ? pw.c_str() : WIFI_PASS;
-  if (!ssid || !*ssid || (!ss.length() && !secretsConfigured())) return false;  // unconfigured
-  Serial.printf("WiFi: connecting to \"%s\"%s\n", ssid, ss.length() ? " (provisioned)" : " (secrets.h)");
+  const portal::SavedWifi saved = savedWifi();
+  if (!saved.any()) return false;
+  char shown[util::kMaxSsidLength + 1];
+  util::printableName(saved.ssid, shown);
+  Serial.printf("WiFi: connecting to \"%s\"%s\n", shown,
+                saved.inFirmware ? " (secrets.h)" : " (provisioned)");
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // power save adds DNS latency
   // With a password only WPA2 or better, for every later reconnect too: an open network of
@@ -104,11 +96,11 @@ bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
       ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) { joinWatch.onAssociated(millis()); },
                ARDUINO_EVENT_WIFI_STA_CONNECTED);
-  util::JoinRetryPolicy policy(joinedBefore);
+  util::JoinRetryPolicy policy(saved.joined);
   for (int attempt = 1;; attempt++) {
     lastDisconnectReason = 0;
     joinWatch.start();
-    WiFi.begin(ssid, pass);
+    WiFi.begin(saved.ssid, saved.password);
     if (WiFi.getMode() & WIFI_MODE_STA) platform::radioStarted();
     const uint32_t t0 = millis(), limit = util::JoinRetryPolicy::kAttemptMs;
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < limit) {
@@ -117,20 +109,17 @@ bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
     }
     Serial.println();
     if (WiFi.status() == WL_CONNECTED) {
-      if (!joinedBefore) {  // from now on a missing network is waited for, not set up again
-        prefs.begin("wifi", false);
-        prefs.putBool("joined", true);
-        prefs.end();
-      }
+      // From now on a missing network is waited for, not set up again.
+      if (!saved.joined) portal::markJoined(wifiKv());
       return true;
     }
     const uint16_t reason = lastDisconnectReason.load();
-    joinProblem = joinWatch.problem(*pass != 0, millis());
+    joinProblem = joinWatch.problem(saved.password[0] != 0, millis());
     if (policy.onFailure() == util::JoinAction::kSetupPortal) {
-      Serial.printf("WiFi: \"%s\" not joined (reason %u); opening setup\n", ssid, reason);
+      Serial.printf("WiFi: \"%s\" not joined (reason %u); opening setup\n", shown, reason);
       return false;
     }
-    Serial.printf("WiFi: \"%s\" not joined (reason %u, attempt %d); retrying in %lu s\n", ssid, reason,
+    Serial.printf("WiFi: \"%s\" not joined (reason %u, attempt %d); retrying in %lu s\n", shown, reason,
                   attempt, static_cast<unsigned long>(policy.retryDelayMs() / 1000));
     WiFi.disconnect();
     waitOrReset(policy.retryDelayMs(), kv);
@@ -140,54 +129,25 @@ bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
 void resetNetwork(hal::IKeyValueStore& kv) {
   // The address first: a power cut in between must not leave it for the next network.
   if (!config::useDhcp(kv)) Serial.println("[ERROR] NVS: static IP not cleared");
-  prefs.begin("wifi", false);
-  prefs.clear();
-  prefs.end();
+  if (!portal::forgetWifi(wifiKv())) Serial.println("[ERROR] NVS: Wi-Fi details not cleared");
 }
 
 namespace {
 
-util::WifiSecurity securityOf(wifi_auth_mode_t mode) {
-  switch (mode) {
-    case WIFI_AUTH_OPEN:
-    case WIFI_AUTH_OWE: return util::WifiSecurity::kOpen;
-    case WIFI_AUTH_WPA_PSK:
-    case WIFI_AUTH_WPA2_PSK:
-    case WIFI_AUTH_WPA_WPA2_PSK:
-    case WIFI_AUTH_WPA3_PSK:
-    case WIFI_AUTH_WPA2_WPA3_PSK:
-    case WIFI_AUTH_WAPI_PSK:
-    case WIFI_AUTH_WPA3_EXT_PSK:
-    case WIFI_AUTH_WPA3_EXT_PSK_MIXED_MODE: return util::WifiSecurity::kPsk;
-    default: return util::WifiSecurity::kOther;  // WEP, enterprise, DPP
-  }
-}
+// The numbers util::securityOf() knows.
+static_assert(WIFI_AUTH_OPEN == 0 && WIFI_AUTH_WEP == 1 && WIFI_AUTH_WPA_PSK == 2 &&
+              WIFI_AUTH_WPA2_PSK == 3 && WIFI_AUTH_WPA_WPA2_PSK == 4 && WIFI_AUTH_ENTERPRISE == 5 &&
+              WIFI_AUTH_WPA3_PSK == 6 && WIFI_AUTH_WPA2_WPA3_PSK == 7 && WIFI_AUTH_WAPI_PSK == 8 &&
+              WIFI_AUTH_OWE == 9 && WIFI_AUTH_WPA3_ENT_192 == 10 && WIFI_AUTH_WPA3_EXT_PSK == 11 &&
+              WIFI_AUTH_WPA3_EXT_PSK_MIXED_MODE == 12 && WIFI_AUTH_DPP == 13);
 
 util::ScanEntry entryOf(const char* ssid, int rssi, wifi_auth_mode_t mode) {
   util::ScanEntry e;
   strncpy(e.ssid, ssid, util::kMaxSsidLength);
   e.rssi = rssi;
-  e.security = securityOf(mode);
+  e.security = util::securityOf(mode);
   return e;
 }
-
-class WifiStore final : public portal::ICredentialStore {
- public:
-  // The marker first: after a power cut in between, details that never worked must open
-  // setup again, not be retried for good. The old name goes before the password changes and
-  // the new one comes last, so that no name is ever saved with another network's password,
-  // or with none.
-  bool saveWifi(const char* ssid, const char* password) override {
-    if (!prefs.begin("wifi", false)) return false;
-    bool ok = prefs.putBool("joined", false) == 1 && (!prefs.isKey("ssid") || prefs.remove("ssid"));
-    if (ok) {
-      prefs.putString("pass", password);  // returns 0 for "" and for a failure: read it back
-      ok = prefs.getString("pass", "\n") == password && prefs.putString("ssid", ssid) == strlen(ssid);
-    }
-    prefs.end();
-    return ok;
-  }
-};
 
 constexpr int kMaxForm = 2048;   // the longest form: two 64-character passwords, URL-encoded
 constexpr size_t kPiece = 1436;  // one TCP segment
@@ -196,17 +156,32 @@ constexpr size_t kMaxScanResults = 64;
 
 // Sends the page the flow has chosen, in pieces under one deadline: a phone that reads a
 // trickle at a time must not hold the setup page for the others.
+// Not sendContent(): with a client that has stopped reading, one call may take 10 s.
 void sendPage(WebServer& server, const portal::Flow& flow, int status, char* buffer) {
   portal::HtmlCounter length;
   flow.render(length);
   server.sendHeader("Cache-Control", "no-store");  // the list and the reason change
+  server.sendHeader("X-Frame-Options", "DENY");
   server.setContentLength(length.size());
   server.send(status, "text/html; charset=utf-8", "");
-  const uint32_t t0 = millis();
-  const auto send = [&server, t0](const char* data, size_t n) {
-    if (millis() - t0 > kSendBudgetMs || !server.client().connected()) return false;
-    server.sendContent(data, n);
-    return true;
+  const platform::EspClock clock;
+  const int fd = server.client().fd();
+  const uint64_t end = clock.monotonicMs() + kSendBudgetMs;
+  const auto left = [&clock, end]() {
+    const uint64_t now = clock.monotonicMs();
+    return now < end ? static_cast<uint32_t>(end - now) : 0;
+  };
+  const auto send = [&](const char* data, size_t n) {
+    return fd >= 0 &&
+           util::sendAllWithDeadline(n, left(), clock, [&](size_t off, size_t len) -> int {
+             const uint32_t ms = left();
+             fd_set writable;
+             FD_ZERO(&writable);
+             FD_SET(fd, &writable);
+             timeval wait = {static_cast<time_t>(ms / 1000), static_cast<suseconds_t>(ms % 1000 * 1000)};
+             if (lwip_select(fd + 1, nullptr, &writable, nullptr, &wait) <= 0) return -1;
+             return lwip_send(fd, data + off, len, MSG_DONTWAIT);
+           }).complete;
   };
   portal::HtmlPieces<decltype(send)> pieces(buffer, kPiece, send);
   flow.render(pieces);
@@ -262,19 +237,9 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
 }  // namespace
 
 [[noreturn]] void runSetupPortal(WebServer& server, const char* apPrefix, const char* hostname,
-                                 auth::PasswordStore& passwords) {
+                                 auth::PasswordStore& passwords, hal::IKeyValueStore& kv) {
   // The network that didn't join (wrong password, out of range), if one is saved.
-  String savedSsid, savedPass;
-  const bool configured = hasCredentials();
-  if (configured) {
-    const SavedWifi saved = readSaved();
-    savedSsid = saved.ssid;
-    savedPass = saved.pass;
-    if (!savedSsid.length()) {
-      savedSsid = WIFI_SSID;
-      savedPass = WIFI_PASS;
-    }
-  }
+  portal::SavedWifi saved = savedWifi();
   uint8_t mac[6];
   // Scan while still in STA mode. After a failed join the station is still retrying the
   // saved network, and a scan then fails (returns < 0) and the list came up empty
@@ -292,15 +257,12 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
   char ap[32];
   snprintf(ap, sizeof(ap), "%s-%02X%02X", apPrefix, mac[4], mac[5]);
 
-  portal::Start start;
+  portal::Start start = portal::startFrom(saved, joinProblem);
   start.accessPoint = ap;
   start.hostname = hostname;
-  start.savedSsid = savedSsid.c_str();
-  start.savedHasPassword = savedPass.length() > 0;
-  start.problem = joinProblem;
-  savedPass = "";
-  platform::EspRandom random;  // the radio is on: real entropy
-  WifiStore store;
+  memset(saved.password, 0, sizeof(saved.password));  // not needed any more
+  platform::EspRandom random;                         // the radio is on: real entropy
+  portal::WifiStore store(wifiKv());
   // Setup mode only (this function never returns), so these are never freed.
   const std::unique_ptr<portal::Flow> flow(new portal::Flow(start, passwords, random, store));
   const std::unique_ptr<char[]> buffer(new char[kPiece]);
@@ -333,17 +295,28 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
   const auto route = [&server](const char* uri, HTTPMethod method, std::function<void()> fn) {
     server.addHandler(new BoundedRoute(uri, method, std::move(fn), nullptr, kMaxForm));
   };
+  const auto form = [&](const char* uri, std::function<int()> fn) {
+    route(uri, HTTP_POST, [&, fn]() {
+      const String origin = server.header("Origin"), host = server.hostHeader();
+      if (portal::formAllowed(view(origin), view(host)))
+        send(fn());
+      else
+        server.send(403, "text/plain", "Open the setup page again and use its buttons.");
+    });
+  };
+  const char* headers[] = {"Origin"};
+  server.collectHeaders(headers, 1);
   route("/join", HTTP_GET, [&]() { send(flow->join(view(arg("x")))); });
-  route("/wifisave", HTTP_POST, [&]() {
+  form("/wifisave", [&]() {
     const String id = arg("x"), name = arg("s"), password = arg("p");
-    send(flow->saveWifi(view(id), view(name), view(password), server.hasArg("o")));
+    return flow->saveWifi(view(id), view(name), view(password), server.hasArg("o"));
   });
-  route("/password", HTTP_POST, [&]() {
+  form("/password", [&]() {
     const String token = arg("k"), first = arg("n"), second = arg("r");
-    send(flow->choosePassword(view(token), view(first), view(second)));
+    return flow->choosePassword(view(token), view(first), view(second));
   });
-  route("/scan", HTTP_POST, [&]() { send(flow->searchAgain(millis())); });
-  route("/retry", HTTP_POST, [&]() { send(flow->tryAgain()); });
+  form("/scan", [&]() { return flow->searchAgain(millis()); });
+  form("/retry", [&]() { return flow->tryAgain(); });
   route(nullptr, HTTP_ANY, [&]() { send(flow->home()); });  // "/" and any captive-portal probe
   server.begin();
   Serial.printf("\n[setup] No Wi-Fi. Join open network \"%s\" and a setup page pops up (or http://%s)\n", ap,
@@ -353,9 +326,11 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
     dnsPortal.processNextRequest();
     server.handleClient();
     driveSearch(*flow, found);
+    resetIfBootHeld(kv);
     delay(2);
     if (WiFi.softAPgetStationNum() > 0) t0 = millis();  // someone is setting it up
-    if (configured && millis() - t0 > 180000UL) {
+    // Not under a held BOOT button: the chip would start in its flashing mode.
+    if (saved.any() && millis() - t0 > 180000UL && !platform::bootButton().inProgress(millis())) {
       Serial.println("[setup] retrying Wi-Fi");
       platform::restart("setup portal: retrying Wi-Fi");
     }

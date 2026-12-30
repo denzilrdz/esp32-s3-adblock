@@ -22,7 +22,8 @@ void resetNetwork(hal::IKeyValueStore& kv);
 // Never returns: serves the setup pages (lib/core/portal) until credentials are saved, then reboots. On a
 // board without a dashboard password it also asks for one (PasswordStore::canSetInitial()).
 // A configured device that merely failed to join reboots and retries every 3 min.
+// Holding BOOT for 10 s calls resetNetwork(kv) and restarts, as while the firmware runs.
 [[noreturn]] void runSetupPortal(WebServer& server, const char* apPrefix, const char* hostname,
-                                 auth::PasswordStore& passwords);
+                                 auth::PasswordStore& passwords, hal::IKeyValueStore& kv);
 
 }  // namespace web
