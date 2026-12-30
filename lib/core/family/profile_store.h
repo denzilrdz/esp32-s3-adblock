@@ -108,7 +108,7 @@ class ProfileStore {
   // tick() only:
   uint32_t reckonedFor_ = 0;
   int64_t reckonedAt_ = 0, checkAt_ = 0;
-  bool reckoned_ = false, synced_ = false;
+  bool reckoned_ = false;
 };
 
 }  // namespace family

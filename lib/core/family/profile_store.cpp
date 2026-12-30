@@ -196,11 +196,9 @@ ProfileStore::StartAgain ProfileStore::startAgain() {
 // ---- Maintenance
 
 void ProfileStore::tick(bool now) {
-  const bool synced = clock_.wallClockSynced();
-  const int64_t t = synced ? clock_.unixTime() : 0;
-  if (!now && reckoned_ && reckonedFor_ == generation() && synced == synced_ && t < checkAt_ &&
-      t >= reckonedAt_)
-    return;
+  // 0 without a clock, so that gaining or losing it is a jump like any other.
+  const int64_t t = clock_.wallClockSynced() ? clock_.unixTime() : 0;
+  if (!now && reckoned_ && reckonedFor_ == generation() && t < checkAt_ && t >= reckonedAt_) return;
   ProfileTablePtr table;  // keeps it while an edit puts another one in its place
   uint32_t gen;
   {
@@ -217,7 +215,6 @@ void ProfileStore::tick(bool now) {
   }
   reckoned_ = true;
   reckonedFor_ = gen;
-  synced_ = synced;
   reckonedAt_ = t;
   checkAt_ = t + 3600;
   for (size_t i = 0; i < table->size(); i++) checkAt_ = std::min(checkAt_, states.at[i].checkAt);

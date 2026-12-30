@@ -166,6 +166,10 @@ void test_order_inside_a_profile() {
   ASSERT_SAME(Layer::kAllow, t.layer);
   TEST_ASSERT_EQUAL(2, t.offset);
   ASSERT_SAME(FamilyStep::kNone, ask(p, "example.org"));
+  // Allow wins as in the rules for everyone, also from further up the name.
+  ASSERT_SAME(Status::kOk, rule(p, true, "shop.org"));
+  ASSERT_SAME(Status::kOk, rule(p, false, "games.shop.org"));
+  ASSERT_SAME(FamilyStep::kAllowed, ask(p, "games.shop.org"));
   // An allowed service still has its restricted mode.
   ASSERT_SAME(Status::kOk, rule(p, true, "youtube.com"));
   ASSERT_SAME(FamilyStep::kRewrite, ask(p, "www.youtube.com"));
