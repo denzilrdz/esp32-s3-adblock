@@ -285,6 +285,8 @@ void Dashboard::begin() {
   route("/api/rules/remove", HTTP_POST, [this]() { handleRule(false); });
   route("/api/rewrites/add", HTTP_POST, [this]() { handleRewrite(true); });
   route("/api/rewrites/remove", HTTP_POST, [this]() { handleRewrite(false); });
+  route("/api/log", HTTP_GET, [this]() { handleLog(); });
+  route("/api/log/clear", HTTP_POST, [this]() { handleLogClear(); });
   route("/api/clients/ban", HTTP_POST, [this]() { handleBan(); });
   route("/api/blocking/pause", HTTP_POST, [this]() { handlePause(); });
   route("/api/blocking/resume", HTTP_POST, [this]() {
@@ -574,7 +576,7 @@ void Dashboard::handleGetConfig() {
     << ",\"ip_gw\":" << q(fixed ? String(c.ip.gateway) : WiFi.gatewayIP().toString());
   j << ",\"tz\":" << q(c.timezone) << ",\"log\":" << c.logLevel;
   j << ",\"rb_mode\":" << q(sched::rebootModeName(c.reboot.mode)) << ",\"rb_day\":" << c.reboot.weekday
-    << ",\"rb_time\":" << q(rbTime) << "}";
+    << ",\"rb_time\":" << q(rbTime) << ",\"qlog\":" << q(diag::queryLogLevelName(c.queryLog)) << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
     return;

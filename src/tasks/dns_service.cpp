@@ -254,6 +254,16 @@ void DnsService::upstreamTaskEntry(void* self) {
 // --------------------------------------------------------------------------------
 // Shared pipeline (dns_io and dns_tcp)
 
+size_t DnsService::logged(const dns::Query& q, const ClientRef& client, diag::QueryOutcome planned,
+                          const uint8_t* reply, size_t len) {
+  if (!cfg_.queryLog) return len;
+  uint8_t rcode = 0;
+  const diag::QueryOutcome outcome = diag::finalOutcome(planned, reply, len, rcode);
+  cfg_.queryLog->record(client.addr.sin_addr.s_addr, q.qname, q.qnameLen, q.qtype, outcome, rcode,
+                        (nowUs() - client.arrivalUs) / 1000);
+  return len;
+}
+
 size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef& client, Work& work,
                                 uint8_t* out, size_t outCap, bool* forwarded) {
   if (forwarded) *forwarded = false;
@@ -277,7 +287,9 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
   if (st == dns::ParseStatus::kOk && q.qtype == dns::kTypeAny) errorRcode = dns::Rcode::kNotImp;
   if (errorRcode != dns::Rcode::kNoError) {
     stats_.errors++;
-    return dns::buildErrorReply(q, errorRcode, out, outCap);
+    const size_t n = dns::buildErrorReply(q, errorRcode, out, outCap);
+    // Only a well-formed query is logged: type ANY gets here with kOk.
+    return st == dns::ParseStatus::kOk ? logged(q, client, diag::QueryOutcome::kFailed, out, n) : n;
   }
 
   // Local names never leave the device; a private-use name can have a rewrite.
@@ -288,26 +300,31 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
       static const uint8_t v4[4] = {127, 0, 0, 1};
       static const uint8_t v6[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
       stats_.local++;
-      return dns::buildAddressReply(q, v4, v6, cfg_.localTtl, out, outCap);
+      return logged(q, client, diag::QueryOutcome::kLocal, out,
+                    dns::buildAddressReply(q, v4, v6, cfg_.localTtl, out, outCap));
     }
     case dns::LocalAnswer::kNxDomain:
       stats_.local++;
-      return dns::buildNegativeReply(q, dns::Rcode::kNxDomain, cfg_.localTtl, out, outCap);
+      return logged(q, client, diag::QueryOutcome::kLocal, out,
+                    dns::buildNegativeReply(q, dns::Rcode::kNxDomain, cfg_.localTtl, out, outCap));
     case dns::LocalAnswer::kNoData:
       stats_.local++;
-      return dns::buildNegativeReply(q, dns::Rcode::kNoError, cfg_.localTtl, out, outCap);
+      return logged(q, client, diag::QueryOutcome::kLocal, out,
+                    dns::buildNegativeReply(q, dns::Rcode::kNoError, cfg_.localTtl, out, outCap));
     case dns::LocalAnswer::kNone: break;
   }
 
   const dns::PolicyAction action = plan.action;
   if (action == dns::PolicyAction::kRewrite) return processRewrite(q, client, work, out, outCap, forwarded);
   if (action != dns::PolicyAction::kForward) {
+    const bool ban = action == dns::PolicyAction::kBan;
     dns::BlockedReplyOptions opt;
     opt.ttl = cfg_.blockedTtl;
-    opt.ede = action == dns::PolicyAction::kBan ? dns::kEdeFiltered : dns::kEdeBlocked;
+    opt.ede = ban ? dns::kEdeFiltered : dns::kEdeBlocked;
     stats_.blocked++;
-    if (action == dns::PolicyAction::kBan) stats_.rateLimited++;
-    return dns::buildBlockedReply(q, opt, out, outCap);
+    if (ban) stats_.rateLimited++;
+    return logged(q, client, ban ? diag::QueryOutcome::kBanned : diag::QueryOutcome::kBlocked, out,
+                  dns::buildBlockedReply(q, opt, out, outCap));
   }
 
   // Cache hit: only answers from authenticated upstreams are cached, so AD may pass.
@@ -322,7 +339,8 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
     co.authenticatedUpstream = cfg_.passAd;  // only authenticated answers are cached
     co.sizeLimit = sizeLimit(q, client, outCap);
     stats_.cacheHits++;
-    return dns::finalizeForClient(work.scratch, n, q, co, out, outCap);
+    return logged(q, client, diag::QueryOutcome::kCached, out,
+                  dns::finalizeForClient(work.scratch, n, q, co, out, outCap));
   }
   return forward(q, cacheKey, client, nullptr, nullptr, out, outCap, forwarded);
 }
@@ -334,17 +352,18 @@ size_t DnsService::processRewrite(const dns::Query& q, const ClientRef& client, 
   stats_.rewritten++;
   const dns::RewriteAnswer& rw = work.rewrite;
   const size_t limit = sizeLimit(q, client, outCap);
+  const auto done = [&](size_t len) { return logged(q, client, diag::QueryOutcome::kRewritten, out, len); };
   if (rw.end == dns::RewriteAnswer::End::kLoop) {
     stats_.servfail++;
-    return dns::buildErrorReply(q, dns::Rcode::kServFail, out, outCap);
+    return done(dns::buildErrorReply(q, dns::Rcode::kServFail, out, outCap));
   }
   if (!rw.forwards() || q.qtype == dns::kTypeCname) {
     stats_.local++;
-    return dns::buildRewriteReply(q, rw, nullptr, 0, limit, out, outCap);
+    return done(dns::buildRewriteReply(q, rw, nullptr, 0, limit, out, outCap));
   }
   if (!dns::rewriteTargetQuery(q, rw, work.target)) {
     stats_.servfail++;
-    return dns::buildErrorReply(q, dns::Rcode::kServFail, out, outCap);
+    return done(dns::buildErrorReply(q, dns::Rcode::kServFail, out, outCap));
   }
   size_t n;
   // A private-use target without a rewrite of its own doesn't leak either.
@@ -352,7 +371,7 @@ size_t DnsService::processRewrite(const dns::Query& q, const ClientRef& client, 
     stats_.local++;
     n = dns::buildNegativeReply(work.target, dns::Rcode::kNxDomain, cfg_.localTtl, work.scratch,
                                 work.scratchCap);
-    return dns::buildRewriteReply(q, rw, work.scratch, n, limit, out, outCap);
+    return done(dns::buildRewriteReply(q, rw, work.scratch, n, limit, out, outCap));
   }
   cache::ResponseCache::KeyHash cacheKey;
   {
@@ -361,7 +380,7 @@ size_t DnsService::processRewrite(const dns::Query& q, const ClientRef& client, 
   }
   if (n) {
     stats_.cacheHits++;
-    return dns::buildRewriteReply(q, rw, work.scratch, n, limit, out, outCap);
+    return done(dns::buildRewriteReply(q, rw, work.scratch, n, limit, out, outCap));
   }
   return forward(work.target, cacheKey, client, &q, &rw, out, outCap, forwarded);
 }
@@ -370,18 +389,22 @@ size_t DnsService::forward(const dns::Query& q, cache::ResponseCache::KeyHash ca
                            const ClientRef& client, const dns::Query* rewriteOf,
                            const dns::RewriteAnswer* rewrite, uint8_t* out, size_t outCap, bool* forwarded) {
   const dns::Query& replyTo = rewriteOf ? *rewriteOf : q;  // what the client asked
+  const auto refused = [&]() {
+    return logged(replyTo, client, diag::QueryOutcome::kFailed, out,
+                  dns::buildErrorReply(replyTo, dns::Rcode::kServFail, out, outCap));
+  };
   // UDP clients get at most their share of the pool (TCP has per-connection limits).
   const bool udp = client.origin == Origin::kUdp;
   if (udp && !udpInFlight_.tryAcquire(client.addr.sin_addr.s_addr, uxQueueMessagesWaiting(freeQ_))) {
     stats_.servfail++;
     stats_.rateLimited++;
-    return dns::buildErrorReply(replyTo, dns::Rcode::kServFail, out, outCap);
+    return refused();
   }
   uint16_t idx;
   if (xQueueReceive(freeQ_, &idx, 0) != pdTRUE) {
     if (udp) udpInFlight_.release(client.addr.sin_addr.s_addr);
     stats_.servfail++;
-    return dns::buildErrorReply(replyTo, dns::Rcode::kServFail, out, outCap);
+    return refused();
   }
   Pending& p = pool_[idx];
   p.q = q;
@@ -398,7 +421,7 @@ size_t DnsService::forward(const dns::Query& q, cache::ResponseCache::KeyHash ca
     xQueueSend(freeQ_, &idx, 0);
     if (udp) udpInFlight_.release(client.addr.sin_addr.s_addr);
     stats_.servfail++;
-    return dns::buildErrorReply(replyTo, dns::Rcode::kServFail, out, outCap);
+    return refused();
   }
   stats_.forwarded++;
   if (forwarded) *forwarded = true;
@@ -651,11 +674,14 @@ void DnsService::onAnswer(uint32_t token, const dns::Query& q, const uint8_t* an
     co.sizeLimit = limit;
     p.replyLen = static_cast<uint16_t>(dns::finalizeForClient(answer, len, q, co, p.reply, cfg_.replyCap));
   }
+  diag::QueryOutcome outcome = p.rewritten ? diag::QueryOutcome::kRewritten : diag::QueryOutcome::kForwarded;
   if (p.replyLen == 0) {
+    outcome = diag::QueryOutcome::kFailed;
     stats_.servfail++;
     p.replyLen =
         static_cast<uint16_t>(dns::buildErrorReply(cq, dns::Rcode::kServFail, p.reply, cfg_.replyCap));
   }
+  logged(cq, p.client, outcome, p.reply, p.replyLen);  // before the slot is handed over
   completeSlot(static_cast<uint16_t>(token));
 }
 
@@ -664,6 +690,7 @@ void DnsService::onFailure(uint32_t token, const dns::Query& q) {
   stats_.servfail++;
   const dns::Query& cq = p.rewritten ? p.clientQ : q;  // echo the client's own question
   p.replyLen = static_cast<uint16_t>(dns::buildErrorReply(cq, dns::Rcode::kServFail, p.reply, cfg_.replyCap));
+  logged(cq, p.client, diag::QueryOutcome::kFailed, p.reply, p.replyLen);
   completeSlot(static_cast<uint16_t>(token));
 }
 

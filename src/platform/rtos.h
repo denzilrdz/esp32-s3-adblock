@@ -4,6 +4,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include "hal/lock.h"
+
 namespace platform {
 
 class Mutex {
@@ -27,6 +29,17 @@ class Mutex {
 
  private:
   SemaphoreHandle_t handle_;
+};
+
+// Mutex for core code (hal::ILock).
+class HalLock final : public hal::ILock {
+ public:
+  bool ensure() { return m_.ensure(); }
+  void lock() override { m_.lock(); }
+  void unlock() override { m_.unlock(); }
+
+ private:
+  Mutex m_;
 };
 
 class LockGuard {

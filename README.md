@@ -319,6 +319,7 @@ what the page has seen since it opened (light and dark themes).
 | Blocklist URL and daily update time                                             | this repo's daily list, 02:00                              |
 | Time zone                                                                       | UTC (50 zones in a dropdown, or any POSIX TZ string)       |
 | Scheduled reboot                                                                | never (or every day / every week at a set time)            |
+| Query log: full, without client addresses, or off                               | full (memory only, gone after a restart)                   |
 | Custom block / allow rules, banned clients, pause                               |                                                            |
 | DNS rewrites (up to 64, each 15 min to 24 h)                                    | none                                                       |
 
@@ -392,6 +393,38 @@ duration from 15 minutes to 24 hours:
   the clock is synced (NTP), minus the time the board was off.
 - Scripts: `curl -u admin:<password> -H 'X-Requested-With: adblock' -d d=nas.home -d t=192.168.1.20 -d m=60 http://s3adblock.local/api/rewrites/add`
   (`m` = minutes, 1 to 1440; `/api/rewrites/remove` takes `d` and `t`).
+
+### Query log
+
+The board remembers the last ~4,800 queries: who asked for what, and whether it was
+blocked, cached or forwarded. It is kept in memory only (a restart clears it) and needs
+the dashboard login. There is no dashboard page for it yet; scripts can read it:
+
+```bash
+curl -u admin:<password> 'http://s3adblock.local/api/log?outcome=blocked&limit=20'
+```
+
+| Parameter | Returns only                                                                            |
+| --------- | --------------------------------------------------------------------------------------- |
+| `client`  | queries from this IPv4 address                                                          |
+| `q`       | names that contain this text                                                            |
+| `outcome` | `blocked`, `banned`, `rewritten`, `local`, `cached`, `forwarded` or `failed`            |
+| `since`   | records newer than this sequence number (poll with the last `newest`)                   |
+| `before`  | records older than this one (next page: the last `seq` you got, while `more` is `true`) |
+| `limit`   | at most this many, 1 to 100 (default 50)                                                |
+
+The answer lists `records`, newest first, each with `seq`, `ageMs`, `client`, `name`,
+`qtype` (the DNS type number), `outcome`, `rcode` and `ms` (time to answer). When `reset`
+changes, the log was cleared or the board restarted: start again without `since`.
+`available` is `false` if the board had no memory for the log.
+
+To keep less, set `qlog` to `anon` (no client addresses) or `off`. This erases what was
+recorded so far and needs no restart; `/api/log/clear` only erases:
+
+```bash
+curl -u admin:<password> -H 'X-Requested-With: adblock' -d qlog=anon http://s3adblock.local/api/config
+curl -u admin:<password> -H 'X-Requested-With: adblock' -X POST http://s3adblock.local/api/log/clear
+```
 
 ### Health check for monitoring
 

@@ -22,6 +22,7 @@
 #include "config/backup.h"
 #include "config/config.h"
 #include "diag/liveness.h"
+#include "diag/query_log.h"
 #include "diag/restart.h"
 #include "hal/clock.h"
 #include "hal/kv_store.h"
@@ -58,6 +59,7 @@ struct DashboardContext {
   app::BlocklistManager* blocklist = nullptr;
   app::RewriteManager* rewrites = nullptr;
   app::DnsService* dns = nullptr;
+  diag::QueryLog* queryLog = nullptr;  // never null once set up; may be unavailable
   auth::PasswordStore* passwords = nullptr;
   auth::LoginGuard* logins = nullptr;
   auth::SessionStore* sessions = nullptr;
@@ -70,7 +72,7 @@ struct DashboardContext {
   const char* hostname = "";
   const char* version = "";
   HealthSources* health = nullptr;                          // GET /api/health extras (null: left at defaults)
-  std::function<void(const config::AppConfig&)> applyLive;  // timezone, log level
+  std::function<void(const config::AppConfig&)> applyLive;  // timezone, log level, query log
   std::function<void()> alive;  // web task progress during long uploads (software watchdog)
   std::function<bool(util::CivilTime&)> nextReboot;  // scheduled reboot, local time
 #ifdef ADBLOCK_SELFTEST
@@ -126,6 +128,8 @@ class Dashboard {
   void handleRewrite(bool add);
   void handleBan();
   void handlePause();
+  void handleLog();       // dashboard_log.cpp
+  void handleLogClear();  // dashboard_log.cpp
   void handleBlocklistSettings();
   void handleListUpload();
   void handleListUploadDone();

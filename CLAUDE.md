@@ -84,7 +84,8 @@ docs/          ARCHITECTURE.md, ROUTER_SETUP.md
 - **DNS hot path** (`dns_io`/`dns_tcp`, policy, blocklist lookup, cache lookup): no
   heap allocation, no `String`, no blocking calls, no flash writes, no per-query
   logging above DEBUG. That includes **locks the hot path takes**
-  (`ClientTable::mutex_`, `RewriteManager::mutex_`, the cache mutex): never hold one
+  (`ClientTable::mutex_`, `RewriteManager::mutex_`, the cache mutex, the query log's
+  lock, which is a leaf: take nothing inside it): never hold one
   across file I/O, logging (a UART line blocks ~9 ms) or allocation. Copy under the
   lock, release, then write/log (`saveBans()`, `RewriteManager::save()`).
 - **Anything one LAN host can drive needs a total bound**, not just a per-call

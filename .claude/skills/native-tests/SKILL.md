@@ -37,6 +37,8 @@ test/
   test_auth/test_main.cpp        password hashing, setup code, lockout, Host/Origin, sessions
   test_diag/test_main.cpp        restart cause names, crash summary, backtrace text,
                                  software watchdog (LivenessMonitor), OTA rollback verdict
+  test_query_log/test_main.cpp   query log: ring vs a model, wrap, privacy levels, paging,
+                                 filters, writers and a reader in threads
   test_clients/test_main.cpp     ban list, pause timer, client directory (stalest
                                  replaced, wrap-safe), per-client in-flight limiter
   test_soak/test_main.cpp        DNS pipeline soak under ASan (-DSOAK_SCALE=10 for long)

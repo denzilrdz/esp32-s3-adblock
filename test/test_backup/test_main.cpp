@@ -531,8 +531,25 @@ static void test_blocklist_url_rules_are_shared_with_the_dashboard() {
   }
 }
 
+static void test_query_log_level_is_exported_and_imported() {
+  Backup in, out;
+  TEST_ASSERT_EQUAL(SetResult::kOk, config::setField(in.settings, "qlog", "anon"));
+  std::string text;
+  config::writeBackup(in, config::BackupMeta{}, text);
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"qlog\": \"anon\""));
+  TEST_ASSERT_TRUE(parse(text, out));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kAnon), static_cast<int>(out.settings.queryLog));
+  // A file from an older version has no level: the board keeps its own.
+  AppConfig off;
+  config::setField(off, "qlog", "off");
+  TEST_ASSERT_TRUE(parse(wrap("\"settings\":{\"blk_ttl\":42}"), out, nullptr, 0, off));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kOff), static_cast<int>(out.settings.queryLog));
+  expectError(wrap("\"settings\":{\"qlog\":\"some\"}"), "settings.qlog");
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_query_log_level_is_exported_and_imported);
   RUN_TEST(test_reboot_settings_keys);
   RUN_TEST(test_blocklist_url_rules_are_shared_with_the_dashboard);
   RUN_TEST(test_reboot_settings_survive_nvs_round_trip);

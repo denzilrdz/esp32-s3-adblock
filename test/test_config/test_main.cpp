@@ -445,8 +445,39 @@ static void test_use_dhcp_drops_static_ip_and_trial() {
   TEST_ASSERT_EQUAL_UINT32(0, fresh.writes);
 }
 
+static void test_query_log_level() {
+  AppConfig c;
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kFull), static_cast<int>(c.queryLog));
+  assertSet(SetResult::kInvalid, c, "qlog", "");
+  assertSet(SetResult::kInvalid, c, "qlog", "FULL");
+  assertSet(SetResult::kInvalid, c, "qlog", "2");
+  assertSet(SetResult::kOk, c, "qlog", " anon ");
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kAnon), static_cast<int>(c.queryLog));
+  assertSet(SetResult::kOk, c, "qlog", "off");
+  TEST_ASSERT_FALSE(config::requiresRestart(AppConfig{}, c));  // applied live
+  MemKvStore kv;
+  TEST_ASSERT_TRUE(config::save(kv, c));
+  AppConfig back;
+  TEST_ASSERT_TRUE(config::load(kv, back));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kOff), static_cast<int>(back.queryLog));
+  // Settings from before the log existed.
+  MemKvStore old;
+  old.setU32("cfg_ver", 1);
+  AppConfig fromOld;
+  TEST_ASSERT_TRUE(config::load(old, fromOld));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kFull), static_cast<int>(fromOld.queryLog));
+  // A corrupt upstream pair resets the DNS settings, but must not switch the log back on.
+  kv.setString("up_pri", "quad9");
+  kv.setString("up_sec", "quad9");
+  AppConfig reset;
+  TEST_ASSERT_TRUE(config::load(kv, reset));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(reset.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kOff), static_cast<int>(reset.queryLog));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_query_log_level);
   RUN_TEST(test_defaults_match_the_design);
   RUN_TEST(test_field_validation);
   RUN_TEST(test_values_are_trimmed);

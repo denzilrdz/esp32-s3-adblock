@@ -16,6 +16,7 @@
   // ---- traffic model --------------------------------------------------------------
   // Queries per minute for each local hour (a home: TVs and phones in the evening).
   const HOURLY = [12, 9, 8, 7, 8, 10, 18, 32, 42, 36, 34, 36, 40, 38, 36, 38, 44, 52, 64, 72, 76, 68, 44, 24];
+  const f = Math.floor;
   const hash = (n) => {
     const x = Math.sin(n * 12.9898) * 43758.5453;
     return x - Math.floor(x);
@@ -57,6 +58,33 @@
     ["192.168.1.41", "d8:f1:5b:63:0c:e5", 5, 0.58],
     ["192.168.1.47", "cc:50:e3:a1:3f:72", 3, 0.71],
   ];
+
+  // Names for the query log: [name, blocked by the list].
+  const NAMES = [
+    ["www.google.com", 0],
+    ["i.ytimg.com", 0],
+    ["googleads.g.doubleclick.net", 1],
+    ["api.spotify.com", 0],
+    ["app-measurement.com", 1],
+    ["gateway.icloud.com", 0],
+    ["www.wikipedia.org", 0],
+    ["graph.instagram.com", 0],
+    ["ssl.google-analytics.com", 1],
+    ["occ-0-2794-2219.1.nflxso.net", 0],
+    ["nas.home", 0],
+    ["1.pool.ntp.org", 0],
+    ["ads.samsung.com", 1],
+    ["outlook.office365.com", 0],
+    ["metrics.roku.com", 0],
+    ["github.com", 0],
+    ["s.youtube.com", 1],
+    ["cdn.jsdelivr.net", 0],
+    ["config.teams.microsoft.com", 0],
+    ["api.weather.com", 0],
+    ["23.1.168.192.in-addr.arpa", 0],
+    ["device-metrics-us-2.amazon.com", 1],
+  ];
+  const LOG_MAX = 4800;
 
   function upstreamList(cfg) {
     const prov = [cfg.up_pri, cfg.up_sec].filter((p, i, a) => p !== "none" && a.indexOf(p) === i);
@@ -102,6 +130,7 @@
       rb_mode: "weekly",
       rb_day: 0,
       rb_time: "04:00",
+      qlog: "full",
     };
     const day = new Date(now);
     day.setHours(2, 4, 0, 0);
@@ -124,6 +153,8 @@
       cfg,
       pauseUntil: 0,
       paused: false,
+      logReset: 1,
+      logFrom: 0,
       cacheEntries: 0,
       testUntil: 0,
       rules: {
@@ -206,6 +237,8 @@
       ip_mask: "255.255.255.0",
       ip_gw: "192.168.1.1",
     });
+  if (st && st.cfg && !st.cfg.qlog) st.cfg.qlog = "full";
+  if (st && !st.logReset) Object.assign(st, { logReset: 1, logFrom: 0 });
   if (!st || !st.n) {
     const now = Date.now();
     st = fresh(now);
@@ -232,6 +265,107 @@
     } catch (e) {}
   };
 
+  // ---- query log ------------------------------------------------------------------
+  // One record per simulated query, made from its number, so a reload shows the same ones.
+  // st.logFrom: records up to this number were erased. Kept in memory only, oldest first.
+  let log = [],
+    logSeq = 0;
+  function logRecord(seq, at) {
+    const live = st.clients,
+      total = live.reduce((s, c) => s + c.w, 0);
+    let pick = hash(seq * 1.7) * total,
+      c = live[0];
+    for (const x of live) if ((pick -= x.w) <= 0 && (c = x)) break;
+    const [name, listed] = NAMES[f(hash(seq * 2.3 + 0.7) * NAMES.length)],
+      x = hash(seq * 3.1 + 0.3),
+      has = (list) => list.some((d) => name === d || name.endsWith("." + d)),
+      ptr = name.endsWith(".arpa");
+    let outcome = x < 0.6 ? "cached" : x < 0.995 ? "forwarded" : "failed";
+    if (c.banned) outcome = "banned";
+    else if (ptr) outcome = "local";
+    else if (st.rewrites.some((r) => r.d === name)) outcome = "rewritten";
+    else if (!st.paused && !has(st.rules.allow) && (listed || has(st.rules.block))) outcome = "blocked";
+    const ms =
+      outcome === "forwarded" ? 14 + f(40 * hash(seq * 5.9)) : outcome === "failed" ? 2500 : f(1.2 * x);
+    return {
+      seq,
+      at,
+      client: st.cfg.qlog === "anon" ? "" : c.ip,
+      name,
+      qtype: ptr ? 12 : [1, 1, 1, 28, 28, 65][f(hash(seq * 4.3) * 6)],
+      outcome,
+      rcode: outcome === "failed" ? 2 : outcome === "local" ? 3 : 0,
+      ms,
+    };
+  }
+  function fillLog(now) {
+    const newest = f(st.n.q);
+    if (st.cfg.qlog === "off") {
+      log = [];
+      st.logFrom = newest; // nothing asked meanwhile ever shows up
+    } else {
+      const from = Math.max(logSeq, st.logFrom, newest - LOG_MAX),
+        gap = MIN / rate(now);
+      let last = log.length ? log[log.length - 1].at : 0;
+      for (let s = from + 1; s <= newest; s++) {
+        last = Math.max(last, now - (newest - s + hash(s)) * gap);
+        log.push(logRecord(s, last));
+      }
+      log = log.slice(-LOG_MAX);
+    }
+    logSeq = newest;
+  }
+  function eraseLog() {
+    log = [];
+    logSeq = st.logFrom = f(st.n.q);
+    st.logReset++;
+  }
+  fillLog(Date.now());
+  const LEVELS = ["full", "anon", "off"];
+  const OUTCOMES = ["blocked", "banned", "rewritten", "local", "cached", "forwarded", "failed"];
+  function logAnswer(now, params) {
+    const p = {};
+    for (const [k, v] of params) {
+      const num = /^\d{1,10}$/.test(v) && Number(v) <= 0xffffffff;
+      if (k === "since" || k === "before") {
+        if (!num) return text(k + " must be a sequence number", 400);
+      } else if (k === "limit") {
+        if (!num || Number(v) < 1 || Number(v) > 100) return text("limit must be 1 to 100", 400);
+      } else if (k === "client") {
+        if (!ipv4(v)) return text("client must be an IPv4 address", 400);
+      } else if (k === "outcome") {
+        if (!OUTCOMES.includes(v)) return text("outcome must be " + OUTCOMES.join(", "), 400);
+      } else if (k !== "q") {
+        return text("unknown parameter", 400);
+      }
+      p[k] = v;
+    }
+    advance(st, now);
+    fillLog(now);
+    save();
+    const q = (p.q || "").toLowerCase(),
+      hits = log.filter(
+        (r) =>
+          (!p.since || r.seq > Number(p.since)) &&
+          (!p.before || r.seq < Number(p.before)) &&
+          (!p.client || r.client === p.client) &&
+          (!p.outcome || r.outcome === p.outcome) &&
+          r.name.includes(q),
+      ),
+      limit = Number(p.limit || 50);
+    return json({
+      level: st.cfg.qlog,
+      available: true,
+      newest: logSeq,
+      reset: st.logReset,
+      records: hits
+        .slice(-limit)
+        .reverse()
+        .map(({ at, ...r }) => ({ ...r, ageMs: Math.max(0, f(now - at)) })),
+      more: hits.length > limit,
+    });
+  }
+
   // ---- formatting -----------------------------------------------------------------
   const p2 = (n) => String(n).padStart(2, "0");
   const stamp = (t) => {
@@ -252,8 +386,6 @@
       d.setDate(d.getDate() + 1);
     return { mode: cfg.rb_mode, next: stamp(d.getTime()), nextDay: d.getDay() };
   }
-  const f = Math.floor;
-
   function stats(now) {
     advance(st, now);
     if (st.paused && st.pauseUntil && now >= st.pauseUntil) st.paused = false;
@@ -353,6 +485,7 @@
     st.cacheEntries = 0;
     st.paused = false;
     st.pauseUntil = 0;
+    eraseLog();
     const old = st.ups;
     st.ups = upstreamList(st.cfg);
     for (const u of st.ups) {
@@ -381,8 +514,9 @@
   const domainOk = (d) => /^(\*\.)?([a-z0-9-]{1,63}\.)*[a-z0-9-]{1,63}$/i.test(d) && d.length <= 253;
   const ipv4 = (s) => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(s);
 
-  async function handle(path, method, body, view) {
-    const now = Date.now();
+  async function handle(path, method, body, params) {
+    const now = Date.now(),
+      view = params.get("view");
     if (method === "GET") {
       if (st.out) return text("login required", 401);
       if (path === "/api/stats") {
@@ -406,6 +540,7 @@
           rules: s.rules,
         });
       }
+      if (path === "/api/log") return logAnswer(now, params);
       if (path === "/api/config") return json(st.cfg);
       if (path === "/api/settings/export") {
         const { hostname, ...config } = st.cfg;
@@ -441,6 +576,7 @@
     }
     if (st.out) return text("login required", 401);
     advance(st, now);
+    fillLog(now); // what was asked until now, under the old rules and level
     let msg = "ok",
       code = 200;
     switch (path) {
@@ -517,6 +653,10 @@
         }
         break;
       }
+      case "/api/log/clear":
+        eraseLog();
+        msg = "query log cleared";
+        break;
       case "/api/upstreams/test":
         st.testUntil = now + 2600;
         msg = "testing every upstream; results appear under Upstream DNS";
@@ -562,13 +702,20 @@
           msg = "invalid value for hostname";
           break;
         }
+        if (!LEVELS.includes(next.qlog)) {
+          code = 400;
+          msg = "invalid value for qlog";
+          break;
+        }
         if (["ip_mode", "ip_addr", "ip_mask", "ip_gw"].some((k) => next[k] !== st.cfg[k])) {
           msg = "demo: a real board would now restart and try the new address for 10 minutes";
           break;
         }
         const renamed = next.hostname !== st.cfg.hostname;
         const upChanged = ["up_pri", "up_sec", "up_doh", "up_plain"].some((k) => next[k] !== st.cfg[k]);
+        const stricter = LEVELS.indexOf(next.qlog) > LEVELS.indexOf(st.cfg.qlog);
         st.cfg = next;
+        if (stricter) eraseLog();
         if (renamed) {
           restart("hostname changed (dashboard)", now);
           msg = "saved; restarting to apply hostname";
@@ -584,9 +731,12 @@
           const file = body instanceof FormData ? body.get("f") : null,
             j = file ? JSON.parse(await file.text()) : null;
           if (j && typeof j === "object") {
+            const old = LEVELS.indexOf(st.cfg.qlog);
             if (j.config)
               for (const k in j.config)
                 if (k in st.cfg && k !== "hostname" && !k.startsWith("ip_")) st.cfg[k] = j.config[k];
+            if (!LEVELS.includes(st.cfg.qlog)) st.cfg.qlog = LEVELS[old];
+            if (LEVELS.indexOf(st.cfg.qlog) > old) eraseLog();
             if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow)) st.rules = j.rules;
             if (j.blocklist && typeof j.blocklist.url === "string") setListUrl(j.blocklist.url, now);
             if (j.blocklist && timeOk(j.blocklist.time)) st.bl.time = j.blocklist.time.padStart(5, "0");
@@ -624,7 +774,7 @@
     const method = ((init && init.method) || "GET").toUpperCase();
     // A short delay, like a request to the board over Wi-Fi.
     return new Promise((r) => setTimeout(r, 40 + 60 * Math.random())).then(() =>
-      handle(url.pathname, method, init && init.body, url.searchParams.get("view")),
+      handle(url.pathname, method, init && init.body, url.searchParams),
     );
   };
 })();

@@ -112,7 +112,9 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
    dig @<ip> example.com +dnssec      # flags include ad
    dig @<ip> txt-big.example +bufsize=512   # tc set, then +tcp works
    ```
-6. Run the `security-checklist` skill: this code handles untrusted network input.
+6. A new way for a query to end goes through `DnsService::logged()` exactly once
+   (ARCHITECTURE.md §4.4; `tools/test_web_pages.py` checks the shared pipeline).
+7. Run the `security-checklist` skill: this code handles untrusted network input.
 
 ## RFCs
 

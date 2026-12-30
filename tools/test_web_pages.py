@@ -777,6 +777,71 @@ class BlocklistSourceTest(unittest.TestCase):
             "scheduler_.markSuccess()",
             "source_.downloadFinished(ticket",
         )
+class QueryLogTest(unittest.TestCase):
+    """Browsing history: only for a logged-in user, only in RAM."""
+
+    dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+    log = (ROOT / "src/web/dashboard_log.cpp").read_text(encoding="utf-8")
+
+    def body(self, src: str, name: str) -> str:
+        src = src[src.index(name) :]
+        return src[: src.index("\n}\n")]
+
+    def test_routes_and_guards(self):
+        self.assertIn(
+            'route("/api/log", HTTP_GET, [this]() { handleLog(); });', self.dash
+        )
+        self.assertIn(
+            'route("/api/log/clear", HTTP_POST, [this]() { handleLogClear(); });',
+            self.dash,
+        )
+        for fn, access in (("handleLog()", "kRead"), ("handleLogClear()", "kAuth")):
+            lines = self.body(self.log, f"void Dashboard::{fn}").splitlines()
+            self.assertEqual(
+                lines[1].strip(), f"if (!guard(Access::{access})) return;", fn
+            )
+        self.assertIn(
+            'sendHeader("Cache-Control", "no-store")',
+            self.body(self.log, "void Dashboard::handleLog()"),
+        )
+
+    def test_scan_keeps_the_web_task_alive(self):
+        self.assertIn(
+            "ctx_.alive()", self.body(self.log, "void Dashboard::handleLog()")
+        )
+
+    def test_log_is_in_no_other_answer_and_never_printed(self):
+        # The stats, the public health report and the settings file never carry it.
+        self.assertNotIn("queryLog->", self.dash)
+        self.assertNotIn("->log(", self.log)
+        for path in (
+            "query_log.cpp",
+            "query_log.h",
+            "query_log_api.cpp",
+            "query_log_api.h",
+        ):
+            text = (ROOT / "lib/core/diag" / path).read_text(encoding="utf-8")
+            self.assertNotIn("hal/logger.h", text, path)
+            self.assertNotIn("hal/file_system.h", text, path)
+
+    def test_level_changes_apply_live(self):
+        # Both ways to change a setting (form, import) end in applyLive or a restart.
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        apply = self.body(main, "void applyLiveConfig(")
+        self.assertIn("gQueryLog->setLevel(c.queryLog)", apply)
+        self.assertEqual(self.dash.count("ctx_.applyLive("), 2)
+
+    def test_every_reply_of_the_pipeline_is_recorded(self):
+        src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+        start = src.index("size_t DnsService::processQuery(")
+        pipeline = src[start : src.index("// dns_io task: UDP/53")]
+        # A reply returned without logged()/done()/refused() would be missing from the log.
+        self.assertNotRegex(pipeline, r"return dns::")
+        for fn in ("onAnswer(", "onFailure("):
+            body = self.body(src, f"void DnsService::{fn}")
+            self.assertEqual(body.count("logged("), 1, fn)
+            # The slot belongs to another task after completeSlot().
+            self.assertLess(body.index("logged("), body.index("completeSlot("), fn)
 
 
 class FirmwareTlsTest(unittest.TestCase):
@@ -958,6 +1023,29 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await imports('');
   out.sameDefault = (await list())[2];
   out.defaultUrl = url;
+  const l0 = await get('/api/log');
+  out.logKeys = Object.keys(l0).sort().join();
+  out.logRow = Object.keys(l0.records[0]).sort().join();
+  out.logRows = l0.records.length;
+  out.logOrder = l0.records.every((r, i, a) => !i || (r.seq < a[i - 1].seq && r.ageMs >= a[i - 1].ageMs));
+  const l1 = await get('/api/log?limit=100&before=' + l0.records[49].seq);
+  out.logPage = l1.records[0].seq === l0.records[49].seq - 1 && l1.records.length === 100;
+  const lb = await get('/api/log?outcome=blocked&q=DoubleClick');
+  out.logFilter = lb.records.length > 0 &&
+    lb.records.every(r => r.outcome === 'blocked' && r.name.includes('doubleclick'));
+  out.logSince = (await get('/api/log?since=' + l0.newest)).records.length < 10;
+  out.logBad = [await get('/api/log?limit=0'), await get('/api/log?client=x'), await get('/api/log?nope=1')];
+  await post('/api/config', {qlog: 'anon'});
+  const la = await get('/api/log');
+  out.logAnon = la.level === 'anon' && la.reset !== l0.reset && la.records.every(r => r.client === '');
+  await post('/api/config', {qlog: 'off'});
+  const lo = await get('/api/log');
+  out.logOff = lo.level === 'off' && lo.records.length === 0;
+  out.logBadLevel = (await post('/api/config', {qlog: 'some'}))[0];
+  await post('/api/config', {qlog: 'full'});
+  const lc = await get('/api/log');
+  await post('/api/log/clear');
+  out.logClear = (await get('/api/log')).reset !== lc.reset;
   out.firmware = (await post('/api/firmware'))[0];
   await post('/api/reboot');
   out.rebootReset = (await get('/api/stats')).dns.queries < s0.dns.queries;
@@ -965,6 +1053,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.loggedOut = await get('/api/stats');
   out.loggedOutLive = await get('/api/stats?view=live');
   out.loggedOutSettings = await get('/api/stats/settings');
+  out.loggedOutLog = await get('/api/log');
   out.login = (await post('/api/login', {user: 'me', pass: 'anything'}))[0];
   out.back = typeof (await get('/api/stats')) === 'object';
   console.log(JSON.stringify(out));
@@ -1043,6 +1132,14 @@ class DemoSiteTest(unittest.TestCase):
         )
         self.assertEqual(res["defaultList"], [res["defaultUrl"], "02:30", "url"])
         self.assertEqual(res["sameDefault"], "uploaded")
+        self.assertEqual(res["logKeys"], "available,level,more,newest,records,reset")
+        self.assertEqual(res["logRow"], "ageMs,client,ms,name,outcome,qtype,rcode,seq")
+        self.assertEqual(res["logRows"], 50)
+        for k in ("Order", "Page", "Filter", "Since", "Anon", "Off", "Clear"):
+            self.assertTrue(res["log" + k], "log" + k)
+        self.assertEqual(res["logBad"], [400, 400, 400])
+        self.assertEqual(res["logBadLevel"], 400)
+        self.assertEqual(res["loggedOutLog"], 401)
         self.assertEqual(res["firmware"], 400)  # never pretends to flash
         self.assertTrue(res["rebootReset"])
         self.assertEqual(res["loggedOut"], 401)

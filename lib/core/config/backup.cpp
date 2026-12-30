@@ -55,6 +55,7 @@ bool fieldText(const AppConfig& c, const char* key, char* out, size_t cap) {
   if (!strcmp(key, "log")) return num(c.logLevel);
   if (!strcmp(key, "rb_mode")) return put(sched::rebootModeName(c.reboot.mode));
   if (!strcmp(key, "rb_day")) return num(c.reboot.weekday);
+  if (!strcmp(key, "qlog")) return put(diag::queryLogLevelName(c.queryLog));
   if (!strcmp(key, "rb_time")) {
     return static_cast<size_t>(snprintf(out, cap, "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u)) <
            cap;

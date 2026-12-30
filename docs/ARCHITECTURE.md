@@ -116,10 +116,12 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
                                   login sessions
   diag/       restart.{h,cpp}     restart cause names, crash-record summary and
                                   backtrace text (filled by platform/restart_info)
+              query_log.{h,cpp}   the query log's ring and privacy levels (§4.4)
+              query_log_api.{h,cpp}  GET /api/log: parameters, filters, JSON
   clients/    ban_list.{h,cpp}    banned IPs, the only source of truth (/banned.txt)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
-              logger.h            hardware-abstraction interfaces
+              lock.h, logger.h            hardware-abstraction interfaces
   util/       crc32, sha256 (+HMAC, PBKDF2), civil_time (+weekday, HH:MM), bytes,
               json (settings-file reader/writer), write_pacer (rests between flash writes)
 
@@ -136,6 +138,7 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
                                   and PauseTimer; bans apply even if the table is full
               app_policy.h        the DNS policy used by the tasks
   web/        dashboard.*         REST API + security checks
+              dashboard_log.cpp   the query log's two routes
               page.h              dashboard page (design rules: skill web-ui); the build
                                   gzips it (tools/embed_page.py) and GET / always sends
                                   Content-Encoding: gzip
@@ -305,6 +308,45 @@ the logger, whose mutex a stuck task might hold. `dns_io`/`dns_tcp`, the Wi-Fi s
 the maintenance task and IDLE0 stay on the hardware watchdog alone: they feed it only at the top of
 their loops. `tools/selftest_board.py` with the `esp32s3_selftest` build hangs each
 activity on the board and checks the restart reason.
+
+### 4.4 Query log
+
+`diag::QueryLog` keeps the newest queries in one 256 KB PSRAM buffer, allocated at boot:
+a byte ring of variable-length records (22 bytes + the name: sequence number, time since
+boot, client IPv4, type, outcome, rcode, duration, name), so about 4,800 typical ones fit.
+The oldest are dropped whole. Without the buffer DNS runs as usual and the API says
+`"available": false`.
+
+**One record per client query**, written by `DnsService::logged()` with the reply it gets:
+
+| Outcome     | When                                                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `blocked`   | a rule or the list (`PolicyAction::kBlock`)                                                                                            |
+| `banned`    | the client is banned                                                                                                                   |
+| `rewritten` | a DNS rewrite, under the client's name; an alias looked up upstream is recorded when that answer is ready                              |
+| `local`     | a name the device answers itself, private-use names included (§5.5)                                                                    |
+| `cached`    | a cache hit                                                                                                                            |
+| `forwarded` | an upstream answered, whatever its rcode; recorded by `dns_up` when the answer is ready, with the whole duration                       |
+| `failed`    | the device had no answer: client over its share, pool full, upstream timeout, a rewrite that ends in SERVFAIL, type ANY (NOTIMP, §5.1) |
+
+Not recorded: the device's own lookups (127.0.0.0/8), malformed or unsupported packets,
+and sources outside the LAN.
+
+- **Lock:** `dns_io`, `dns_tcp` and `dns_up` write, the web task reads. One mutex (with
+  priority inheritance) is held for a single record's copy, or 1 KB of an erase. It is a
+  leaf: it is taken with no other lock held, and nothing is locked, logged, allocated or
+  formatted inside it. A reader copies one record per lock, newest first, and stops when
+  the writers have dropped the rest.
+- **Privacy level** (setting `qlog`: `full`, `anon` without the client address, `off`):
+  applied when writing, under the same lock as the erase that a stricter level brings. So
+  a query in flight during the switch is recorded at the new level or not at all.
+  Erasing also overwrites the buffer; at boot it is overwritten too, because PSRAM keeps
+  its contents over a software restart.
+- **`GET /api/log`** walks the ring at most once per request (≤ ~11,900 records), feeds
+  the web task's software watchdog every 64 records and returns at most 100, so the
+  answer stays under 66 KB. `since` ends the walk early: polling is cheap. Sequence
+  numbers are 32-bit and compared by distance. `reset` changes when the log is erased or
+  the board restarts: a page then drops what it holds and asks again without `since`.
 
 ---
 
@@ -857,15 +899,17 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   `setField()` and as a whole with `validate()`): upstream providers and the custom
   DoT server, DoH and plain fallbacks, padding, AD pass-through, blocked TTL, local
   answer toggles, time zone (POSIX TZ, default `UTC0`), log level, and the reboot
-  schedule (`rb_mode`, `rb_day`, `rb_time`). The blocklist URL, update time and source
-  (`bl_src`, §6.3) belong to `BlocklistManager` (own NVS keys); rules and bans live in LittleFS files.
+  schedule (`rb_mode`, `rb_day`, `rb_time`), and the query log's privacy level (`qlog`,
+  §4.4). The blocklist URL, update time and source (`bl_src`, §6.3) belong to
+  `BlocklistManager` (own NVS keys); rules and bans live in LittleFS files.
 - **Storage:** NVS through `IKeyValueStore`, one key per field plus `cfg_ver`
   (schema version; firmware never loads settings written by a newer schema). A
-  combination that fails validation loads as defaults, except the hostname. New keys
+  combination that fails validation loads as defaults, except the hostname, static IP
+  and query log level. New keys
   are additive: older settings load with defaults for them.
 - **Dashboard updates:** `POST /api/config` takes form fields named like the NVS keys.
   The batch is validated, saved, and applied live (time zone, log level, reboot
-  schedule); upstream and hostname changes restart the device (`requiresRestart()`).
+  schedule, query log level); upstream and hostname changes restart the device (`requiresRestart()`).
 - **`secrets.h`** (gitignored; `secrets.example.h` is committed) only provides
   first-boot defaults: optional Wi-Fi credentials, the initial dashboard password and
   the OTA password. Values set on the dashboard override them.
@@ -892,7 +936,8 @@ metadata only and never imported):
 
 - **Export** (`GET /api/settings/export`, logged in): always complete. `url` is empty
   for the built-in list, so a later default change still applies. An uploaded list isn't
-  in it, nor that there is one. Never includes passwords, Wi-Fi credentials, rewrites (temporary) or statistics.
+  in it, nor that there is one. Never includes passwords, Wi-Fi credentials, rewrites
+  (temporary), statistics or the query log.
 - **Import** (`POST /api/settings/import`, multipart, logged in + CSRF checks): the
   upload goes into one PSRAM buffer sized from Content-Length (at most 640 KB:
   2 × 1000 rules of 253 characters), then `parseBackup()` validates the **whole** file
@@ -1069,6 +1114,12 @@ other settings are kept.
   Authenticated clients can also request only the omitted fields with
   `GET /api/stats/settings`. The built-in dashboard uses the combined response when
   both views are due, avoiding a second HTTP request.
+- **Query log** (§4.4) is browsing history: `GET /api/log` needs a login
+  (`Access::kRead`), `POST /api/log/clear` also the CSRF checks. It lives only in RAM:
+  never in flash, on the serial console, or in `/api/health`, `/api/stats` or a settings
+  export. Names are untrusted and escaped as JSON; the answer is `no-store`. Whoever can
+  sniff the dashboard's plain HTTP (accepted above) can read it too: `anon` or `off`
+  avoid that.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of
   fields (`diag::writeHealthJson()`; a native test fails on any other key): an
@@ -1201,15 +1252,16 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 
 ### PSRAM (8 MB)
 
-| Item                                                                        | Default                                                                                                                                                                                             |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                       |
-| Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                     |
-| Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                             |
-| DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                               |
-| Stats, client table (96 clients), custom sets                               | < 0.2 MB                                                                                                                                                                                            |
-| Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                          |
-| **Free**                                                                    | about 0.8 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
+| Item                                                                        | Default                                                                                                                                                                                                    |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                              |
+| Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                            |
+| Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                    |
+| DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                      |
+| Stats, client table (96 clients), custom sets                               | < 0.2 MB                                                                                                                                                                                                   |
+| Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                     |
+| Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                 |
+| **Free**                                                                    | about 0.55 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + log + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
 
 ### Sockets (lwIP: `CONFIG_LWIP_MAX_SOCKETS = 16`, fixed in the prebuilt libs)
 
@@ -1361,4 +1413,4 @@ IDLE0, app rollback enabled. New: lwIP core locking is on.
 - Answering DNS on IPv6 (needs more lwIP sockets; see the socket budget in §11).
 - An optional DHCP server so the device can hand itself out as DNS when the ISP router
   locks the DNS fields.
-- Per-query log ring in PSRAM for the dashboard.
+- A dashboard page for the query log (the API is there, §4.4).

@@ -25,6 +25,7 @@
 #include "clients/inflight_limiter.h"
 #include "diag/latency_ring.h"
 #include "diag/liveness.h"
+#include "diag/query_log.h"
 #include "dns/local_zones.h"
 #include "dns/message.h"
 #include "dns/query_policy.h"
@@ -55,6 +56,7 @@ struct DnsServiceConfig {
   uint8_t tcpMaxConns = 2;  // lwIP has 16 sockets in total; see ARCHITECTURE.md §11
   uint32_t tcpIdleMs = 10000;
   size_t replyCap = upstream::Forwarder::kMaxAnswer;  // per slot; >= 1232
+  diag::QueryLog* queryLog = nullptr;                 // one record per client query. Optional.
   // Software watchdog for the upstream task (its TLS I/O feeds the hardware one per
   // socket call): beaten once per loop. Optional.
   diag::LivenessMonitor* liveness = nullptr;
@@ -173,6 +175,10 @@ class DnsService : private upstream::IForwarderSink {
   size_t forward(const dns::Query& q, cache::ResponseCache::KeyHash cacheKey, const ClientRef& client,
                  const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite, uint8_t* out, size_t outCap,
                  bool* forwarded);
+  // Every client query ends here exactly once, with the reply it gets: from the shared
+  // pipeline, or from dns_up when a forwarded one is answered or fails. Returns `len`.
+  size_t logged(const dns::Query& q, const ClientRef& client, diag::QueryOutcome planned,
+                const uint8_t* reply, size_t len);
   size_t sizeLimit(const dns::Query& q, const ClientRef& client, size_t outCap) const {
     return client.origin == Origin::kTcp ? outCap : q.udpReplyLimit();
   }
