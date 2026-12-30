@@ -930,32 +930,32 @@ class DashboardServerTest(unittest.TestCase):
             re.sub(r"//.*", "", fired), r"esp_restart\(|platform::restart"
         )
 
+    # Scripts: only by hash, and what those load themselves, never a <script src> in the markup. Styles
+    # may be inline, as they can't run code. Answers come from the device; added are only the place of the
+    # updates, and the names of "Is it working?", which are new each time.
+    PAGE_CSP = r"""String pageCsp(const char* checkZone) {
+  String csp = "default-src 'none'; script-src ";
+  csp += kPageScriptSources;
+  csp += " 'strict-dynamic'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'";
+  char origin[96];
+  if (auth::urlOrigin(UPDATE_BASE_URL, origin, sizeof(origin))) {
+    csp += ' ';
+    csp += origin;
+  }
+  if (*checkZone) {
+    csp += " http://*.";
+    csp += checkZone;
+  }
+  csp += "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+  return csp;
+}
+"""
+
     def test_page_csp(self):
-        for d in (
-            "frame-ancestors 'none'",
-            "base-uri 'none'",
-            "form-action 'self'",
-            "object-src 'none'",
-        ):
-            self.assertIn(d, self.src)
-        csp = self.src[self.src.index("String pageCsp(") :]
-        csp = csp[: csp.index("\n}\n")]
-        self.assertIn("\"default-src 'none'; script-src \"", csp)
-        self.assertIn("csp += kPageScriptSources;", csp)
-        # Only what those scripts load themselves, never a <script src> in the markup.
-        self.assertIn("\" 'strict-dynamic'; style-src", csp)
-        self.assertNotRegex(csp, r"script-src[^;]*('self'|https?:|data:|blob:)")
-        # Inline style only: a style can't run code. Scripts need their hash.
-        self.assertEqual(csp.count("'unsafe-inline'"), 1)
-        self.assertIn("style-src 'unsafe-inline'", csp)
-        self.assertNotIn("unsafe-eval", csp)
-        # Answers come from the device; only the place of the updates is added, and the names of
-        # "Is it working?", which are new each time. The zone comes from the update address.
-        self.assertEqual(csp.count("*."), 1)
-        self.assertIn('if (*checkZone) {\n    csp += " http://*.";', csp)
+        # Every change here is a decision: a source that is added, or a line that opens it.
+        self.assertIn(self.PAGE_CSP, self.src)
         self.assertIn('pageCsp(ctx_.check ? ctx_.check->zone() : "")', self.src)
-        self.assertIn("connect-src 'self'\";", csp)
-        self.assertIn("urlOrigin(UPDATE_BASE_URL", csp)
+        self.assertEqual(self.src.count("pageCsp("), 2)
 
 
 class RouteAccessTest(unittest.TestCase):
@@ -1059,6 +1059,21 @@ class RouteAccessTest(unittest.TestCase):
             self.assertNotIn(key, found)
             found[key] = self.access(self.handler(called.group(1)) if called else body)
         self.assertEqual(found, self.ACCESS)
+
+    def test_routes_are_added_in_one_place(self):
+        # begin() is what test_every_route() reads: none may be added anywhere else or another way.
+        count = len(re.findall(r"\broute\(", self.src))
+        self.assertEqual(count, len(self.ACCESS) + 1)  # and route() itself
+        self.assertEqual(self.src.count("addHandler("), 1)
+        added = (
+            r"addHandler\(|\bon\(|onNotFound\(|onFileUpload\(|serveStatic\(|addHook\("
+        )
+        for f in sorted((ROOT / "src").rglob("*.*")):
+            if f.suffix not in (".h", ".cpp"):
+                continue
+            text = re.sub(r"//[^\n]*", "", f.read_text(encoding="utf-8"))
+            want = f.name in ("dashboard.cpp", "portal.cpp")
+            self.assertEqual(len(re.findall(added, text)), want, f.name)
 
     def test_uploads(self):
         done = self.src[self.src.index("bool Dashboard::uploadDoneAllowed() {") :]

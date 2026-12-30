@@ -49,7 +49,7 @@ network as hostile.
       script and font routes use `sendVersionedHeaders()`.
 - [ ] The page's CSP (`pageCsp()` in `dashboard.cpp`) keeps `connect-src` to
       `'self'`, the update origin and `http://*.<zone of the check>` (ARCHITECTURE.md §5.10) only; a new external fetch needs its origin
-      added there deliberately, never a bare `*`.
+      added there deliberately, never a bare `*`; `test_page_csp` has the whole function.
 - [ ] All values rendered into HTML are escaped (setup pages: `portal::Html::text()`); JSON strings are
       escaped (`q()` in `dashboard.cpp`, `util::JsonWriter` for the settings file); no markup from strings in
       `src/web/page/`, build elements with `h()`/`s()` (text only). `tools/test_web_pages.py` checks the pages
@@ -72,7 +72,7 @@ network as hostile.
       credentials. The setup code is only ever printed to the serial console.
 - [ ] Responses to unauthenticated users reveal nothing beyond the static page, its script and
       its font (no stats, config or clients). Two things tell the version: the names of script and
-      font, which change with every build, so other sites must not be able to test for them
+      font, which change with their content, so other sites must not be able to test for them
       (`Cross-Origin-Resource-Policy`, also on 404), and
       `GET /api/health`: exactly the fields of `diag::writeHealthJson()` (version
       and coarse status, no clients, names, settings or URLs; `test_health` fails on
