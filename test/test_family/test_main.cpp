@@ -10,5 +10,7 @@ void tearDown() {}
 int main(int, char**) {
   UNITY_BEGIN();
   runScheduleTests();
+  runProfileTests();
+  runStoreTests();
   return UNITY_END();
 }
