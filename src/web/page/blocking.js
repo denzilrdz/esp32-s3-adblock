@@ -456,18 +456,47 @@ function watchList(asked) {
           : "The blocklist is up to date: " + names,
   );
 }
-// Changes to the list at this address, or loads it again if it is the one that is set.
-async function useList(u, n) {
-  const r = await (u === S.blocklist.url
-    ? post("/api/blocklist/update")
-    : post("/api/blocklist/settings", { u: u === urlOf(LISTS[0]) ? "" : u }));
-  if (r.ok && !isBad(r)) LW = { at: Date.now(), u, n };
-  return settle(r);
+const ownFile = () => S.blocklist.source === "uploaded";
+// Runs `job`, which loads a list from the web. Asks first if that replaces an uploaded file, also one that
+// was uploaded in another browser a moment ago.
+async function overOwn(job, back) {
+  await fresh("live");
+  if (st.ph !== "in") return;
+  if (!ownFile()) return job();
+  ask(
+    "Replace your own file?",
+    "The blocker then uses the list from the web. To go back to your file, upload it again.",
+    "Replace my file",
+    async () => !((await job()) || {}).bad,
+    back,
+  );
 }
-const updateList = () => useList(S.blocklist.url);
+const loadList = () => post("/api/blocklist/update");
+// Changes to the list at this address (and to the time in `more`). Always sent, also if this page knows no
+// other address: another browser may have set one. The blocker loads it only if that changed something, so
+// otherwise it is asked to.
+async function setList(u, n, more) {
+  let r = await post("/api/blocklist/settings", { u: u === urlOf(LISTS[0]) ? "" : u, ...more });
+  if (!isBad(r)) {
+    await fresh("live");
+    if (st.ph !== "in") return r;
+    if (!S.blocklist.downloading) r = await loadList();
+    if (!isBad(r)) LW = { at: Date.now(), u: u || urlOf(LISTS[0]), n };
+  }
+  return r;
+}
+const useList = async (u, n) => settle(await setList(u, n)),
+  updateList = (back) =>
+    overOwn(async () => {
+      const r = await loadList();
+      if (!isBad(r)) LW = { at: Date.now(), u: S.blocklist.url };
+      return settle(r);
+    }, back);
 let LJ; // which lists there are and how many names they have (0 = not known); null = being asked
 async function askLists() {
   LJ = null;
+  await fresh("full"); // what is set now, perhaps in another browser
+  if (st.ph !== "in") return;
   let there = { light: 0, balanced: 0, strong: 0 };
   try {
     const r = await fetch(S.updateUrl + "lists.json", { signal: AbortSignal.timeout(8000) });
@@ -485,7 +514,7 @@ async function askLists() {
   draw();
 }
 function pickList(k) {
-  let id = (LISTS.find((l) => urlOf(l) === S.blocklist.url) || LISTS[0])[0];
+  let id;
   askLists();
   sheet(
     "Choose a blocklist",
@@ -493,9 +522,9 @@ function pickList(k) {
     (x) => {
       if (!LJ) return sub("Looking at the lists…");
       const b = S.blocklist,
-        own = b.source === "uploaded",
+        own = ownFile(),
         offer = LISTS.filter((l) => l[0] in LJ),
-        l = offer.find((l) => l[0] === id) || offer[0],
+        l = offer.find((l) => (id ? l[0] === id : urlOf(l) === b.url)) || offer[0],
         u = urlOf(l),
         used = !own && b.url === u && b.from === u;
       return [
@@ -524,6 +553,9 @@ function pickList(k) {
               disabled: used,
               "data-k": "plu",
               onclick: work("Starting", async () => {
+                await fresh("live");
+                // Uploaded meanwhile: the dialog says so now, and its button too.
+                if (st.ph !== "in" || (ownFile() && !own)) return;
                 const r = await useList(u, l[1]);
                 if (r.ok && !r.bad) x();
               }),
@@ -545,7 +577,10 @@ const hostOf = (u) => {
     return u;
   }
 };
-const listSource = (k) =>
+async function listSource(k) {
+  await fresh("full");
+  if (st.ph !== "in") return;
+  const was = S.blocklist;
   sheet(
     "Where the list comes from",
     "Only lists made for this blocker work. If a download fails, the current list stays.",
@@ -556,17 +591,19 @@ const listSource = (k) =>
             u = el.bu.value.trim(),
             t = el.bt.value;
           if (!/^\d\d:\d\d$/.test(t)) return bad(el.bt, "Enter a time, like 02:00.");
-          if (u !== (S.blocklist.url || "")) o.u = u;
-          if (t !== S.blocklist.time) o.t = t;
+          if (u !== (was.url || "")) o.u = u;
+          if (t !== was.time) o.t = t;
           if (!Object.keys(o).length) return x();
-          const r = await busy(b, "Saving", () => post("/api/blocklist/settings", o));
-          if (r.status === 401) return signedOut();
-          if (!r.ok) return bad(/time/i.test(r.text) ? el.bt : el.bu, plain(r.text));
-          if (isBad(r)) toast(plain(r.text), null, 1);
-          else if ("u" in o) LW = { at: Date.now(), u: u || urlOf(LISTS[0]) };
-          else toast("Saved");
-          x();
-          fresh("full");
+          const save = async () => {
+            const r = await ("u" in o ? setList(u, "", o.t && { t }) : post("/api/blocklist/settings", o));
+            if (r.status === 401) return signedOut();
+            if (!r.ok) return bad(/time/i.test(r.text) ? el.bt : el.bu, plain(r.text));
+            if (isBad(r)) toast(plain(r.text), null, 1);
+            else if (!("u" in o)) toast("Saved");
+            x();
+            fresh("full");
+          };
+          return busy(b, "Saving", () => ("u" in o ? overOwn(save) : save()));
         },
         fld({
           id: "bu",
@@ -587,6 +624,7 @@ const listSource = (k) =>
       ),
     k,
   );
+}
 function updatesCard() {
   const b = S.blocklist,
     err = listWords(b.lastResult),
@@ -620,7 +658,11 @@ function updatesCard() {
               ".",
         b.downloading
           ? null
-          : sm(old ? "Try again" : "Update now", work("Starting", updateList), { k: "un" }),
+          : sm(
+              old ? "Try again" : "Update now",
+              work("Starting", () => updateList("un")),
+              { k: "un" },
+            ),
       ),
       old
         ? row(
@@ -628,7 +670,7 @@ function updatesCard() {
             "Stops trying to load the new list",
             sm(
               "Back to " + old,
-              work("Starting", () => useList(b.from, listName(b.from))),
+              work("Starting", () => overOwn(() => useList(b.from, listName(b.from)), "bk")),
               { k: "bk" },
             ),
           )
@@ -638,7 +680,11 @@ function updatesCard() {
         b.source === "uploaded"
           ? "Off while your own file is in use. “Update now” goes back to the web."
           : (b.url ? hostOf(b.url) : "No address set") + (b.time ? `, every day at ${ti(b.time)}` : ""),
-        sm("Change", () => listSource("ls"), { k: "ls", l: "Change where the list comes from" }),
+        sm(
+          "Change",
+          work("Opening", () => listSource("ls")),
+          { k: "ls", l: "Change where the list comes from" },
+        ),
       ),
     ),
     fill(),

@@ -835,7 +835,9 @@ class DashboardLogicTest(unittest.TestCase):
     const json = {schema: 1, lists: [{id: 'light', count: 181442}, {id: 'balanced', count: 261132}, {id: 'strong', count: 398449}, {id: 'constructor', count: 1}, {id: 'new', count: 2}]};
     // Opens the choice; the blocker has `o`, lists.json is `there`.
     const pick = async (o, there = json) => {
-      at('blocking'); if (dialog()) dialog().close(); LW = DL = 0; reply = () => [200, 'saved'];
+      at('blocking'); if (dialog()) dialog().close(); LW = DL = 0;
+      // Like the blocker: an address that changes something starts a download, the same one again doesn't.
+      reply = (p, x) => { const u = x && (x.u || L); if (p.endsWith('settings') && 'u' in x && u !== b.url) b = {...b, url: u, source: 'url', downloading: true}; return [200, 'saved'] };
       let b = list(o); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({blocklist: b}); GET[B + 'lists.json'] = () => there;
       S = aStats({blocklist: b}); pickList('pk'); draw(); await flush(); return n => { b = list(n) };
     };
@@ -853,9 +855,14 @@ class DashboardLogicTest(unittest.TestCase):
         // Light has no address of its own: it stays the default wherever that moves.
         await pick({url: X, from: X}); await press(dialog(), 'Light'); await press(dialog(), 'Use Light'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}]]);
         // Chosen but not there yet: once more. The same address again would do nothing.
-        await pick({url: X, from: L, lastOk: false}); await press(dialog(), 'Use Strong'); assert.deepEqual(SENT, [['/api/blocklist/update', undefined]]);
+        await pick({url: X, from: L, lastOk: false}); await press(dialog(), 'Use Strong'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: X}], ['/api/blocklist/update', undefined]]);
+        // Another browser chose Strong after this page was read: what the button says is loaded, not that.
+        const other = await pick({url: L, from: X, lastOk: false}); assert.equal(text(main()), 'Use Light'); other({url: X, from: X}); await press(dialog(), 'Use Light'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}]]); assert.equal(LW.u, L);
         // An uploaded file is replaced only after saying so, also by the address that is still set.
-        await pick({source: 'uploaded', from: ''}); assert.match(text(dialog()), /This replaces your own file/); await press(dialog(), 'Replace my file'); assert.deepEqual(SENT, [['/api/blocklist/update', undefined]]);
+        await pick({source: 'uploaded', from: ''}); assert.match(text(dialog()), /This replaces your own file/); await press(dialog(), 'Replace my file'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}], ['/api/blocklist/update', undefined]]);
+        // Uploaded in another browser since: known when the choice opens, and also if that happens later.
+        await pick({}); dialog().close(); GET['/api/stats'] = () => aStats({blocklist: list({source: 'uploaded', from: ''})}); pickList('pk'); draw(); await flush(); assert.match(text(dialog()), /This replaces your own file/);
+        const up = await pick({}); await press(dialog(), 'Strong'); up({source: 'uploaded', from: ''}); await press(dialog(), 'Use Strong'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /This replaces your own file/); await press(dialog(), 'Replace my file'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: X}]]);
         // Somebody's own address: nothing is in use, the mildest is proposed.
         await pick({url: 'https://l.example/', from: 'https://l.example/'}); assert.equal(text(main()), 'Use Light');
         // Refused: it stays open.
@@ -903,16 +910,39 @@ class DashboardLogicTest(unittest.TestCase):
         const page = () => { dialog() && dialog().close(); draw(); return document.querySelector('#app') };
         // Also after a reload the page says which one blocks, with both ways out.
         await pick({url: X, from: L, lastOk: false, lastResult: 'network error'}); assert.match(text(page()), /Strong couldn’t be loaded.*Light is still active\. Tried/);
-        await press(page(), 'Back to Light'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}]]); SENT.length = 0; await press(page(), 'Try again'); assert.deepEqual(SENT, [['/api/blocklist/update', undefined]]);
+        await press(page(), 'Back to Light'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}]]); SENT.length = 0; await pick({url: X, from: L, lastOk: false, lastResult: 'network error'}); await press(page(), 'Try again'); assert.deepEqual(SENT, [['/api/blocklist/update', undefined]]);
         await pick({url: L, from: 'https://l.example/', lastOk: false, lastResult: 'http error'}); await press(page(), 'Back to the old list'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: 'https://l.example/'}]]);
         // The daily update of the same list failed: there is nothing to go back to.
         for (const o of [{from: L}, {from: ''}]) { await pick({...o, lastOk: false, lastResult: 'network error'}); assert.ok(!/Back to/.test(text(page()))); assert.ok(button(page(), 'Update now')) }
         // The names in the card.
         for (const [o, words] of [[{}, /BlocklistLight/], [{url: 'https://l.example/'}, /BlocklistFrom another address/], [{source: 'uploaded', from: ''}, /BlocklistYour own file/]]) { await pick(o); assert.match(text(page()), words) }
         // An address typed in is watched as well; the time alone isn't a download.
-        const save = async (u, t) => { listSource('ls'); const d = dialog(), F = inside(d, 'form')[0], field = k => inside(d, 'input').find(i => i.id === k); field('bu').value = u; field('bt').value = t; await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(d, 'Save')}); await flush() };
-        await pick({}); page(); await save('', '02:00'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}]]); assert.match(said(), /up to date/);
+        const save = async (u, t) => { await listSource('ls'); const d = dialog(), F = inside(d, 'form')[0], field = k => inside(d, 'input').find(i => i.id === k); field('bu').value = u; field('bt').value = t; await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(d, 'Save')}); await flush() };
+        await pick({}); page(); await save('', '02:00'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}], ['/api/blocklist/update', undefined]]); assert.match(said(), /up to date/);
         await pick({}); page(); await save(L, '03:00'); assert.deepEqual(SENT, [['/api/blocklist/settings', {t: '03:00'}]]); assert.match(said(), /^Saved/); assert.equal(LW, 0);
+        """)
+
+    def test_an_uploaded_file_is_replaced_only_after_a_question(self):
+        self.run_page(self.LISTS + r"""
+        const page = () => { dialog() && dialog().close(); draw(); return document.querySelector('#app') }, mine1 = {source: 'uploaded', from: ''};
+        const change = async (u, t = '02:00') => { await press(page(), 'Change where the list comes from'); await flush(); const d = dialog(), F = inside(d, 'form')[0], field = k => inside(d, 'input').find(i => i.id === k); field('bu').value = u; field('bt').value = t; await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(d, 'Save')}); await flush() };
+        const top = () => document.querySelectorAll('dialog').at(-1), quest = /Replace your own file\?.*To go back to your file, upload it again/;
+        // Known here, or uploaded in another browser since this page was read.
+        for (const known of [1, 0]) for (const [go, sent] of [
+          [() => press(page(), 'Update now'), [['/api/blocklist/update', undefined]]],
+          [() => change('https://l.example/'), [['/api/blocklist/settings', {u: 'https://l.example/'}]]],
+        ]) {
+          const now = await pick(known ? mine1 : {}); now(mine1); await go(); await flush(); assert.deepEqual(SENT, []); assert.match(text(top()), quest);
+          await press(top(), 'Replace my file'); await flush(); assert.deepEqual(SENT, sent); assert.ok(LW || said()); assert.ok(!document.querySelectorAll('dialog').some(d => d.open));
+        }
+        // Back to the old list as well; the time alone replaces nothing.
+        const now = await pick({url: X, from: L, lastOk: false, lastResult: 'network error'}); const p = page(); now(mine1); await press(p, 'Back to Light'); await flush(); assert.deepEqual(SENT, []); assert.match(text(top()), quest); top().close();
+        await pick(mine1); await change(L, '03:00'); assert.deepEqual(SENT, [['/api/blocklist/settings', {t: '03:00'}]]);
+        // Without such a file nothing is asked. Refused: the form is still there with the reason.
+        await pick({}); await press(page(), 'Update now'); assert.ok(!dialog()); assert.equal(SENT.length, 1);
+        await pick(mine1); reply = () => [400, 'invalid URL']; await change('x'); await press(top(), 'Replace my file'); await flush(); assert.match(text(dialog()), /Invalid URL/); assert.ok(inside(dialog(), 'form').length); assert.equal(LW, 0);
+        // Logged out meanwhile.
+        await pick({}); const q = page(); GET['/api/stats?view=live'] = GET['/api/stats'] = () => 401; await press(q, 'Update now'); await flush(); assert.deepEqual(SENT, []); assert.equal(st.ph, 'login');
         """)
 
     def test_a_login_reads_everything_at_once(self):
