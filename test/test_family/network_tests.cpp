@@ -1,0 +1,266 @@
+// Profiles and the devices on the network together: which limits a lookup gets, whatever address
+// its device has, as in the firmware (clients::DeviceStore asks family::ProfileStore).
+
+#include <unity.h>
+
+#include <map>
+#include <memory>
+
+#include "clients/device_store.h"
+#include "fakes/capturing_logger.h"
+#include "fakes/fake_clock.h"
+#include "fakes/heap_memory.h"
+#include "fakes/mem_file_system.h"
+#include "family/profile_store.h"
+#include "family_tests.h"
+
+using clients::DeviceStore;
+using family::ProfileStore;
+using family::Status;
+
+namespace {
+
+constexpr uint64_t kHour = 3600 * 1000;
+constexpr const char* kFile = "/profiles.txt";
+
+struct CheckedLock final : hal::ILock {
+  void lock() override {
+    TEST_ASSERT_FALSE(held);
+    held = true;
+  }
+  void unlock() override { held = false; }
+  bool held = false;
+};
+
+struct Arp final : hal::IArpTable {
+  bool macOf(uint32_t address, uint8_t (&mac)[6]) override {
+    const auto it = table.find(address);
+    if (it == table.end()) return false;
+    const uint8_t m[6] = {2, 0, 0, 0, 0, it->second};
+    memcpy(mac, m, 6);
+    return true;
+  }
+  std::map<uint32_t, uint8_t> table;
+};
+
+struct Home {
+  MemFileSystem fs;
+  CheckedLock deviceLock, profileLock;
+  Arp arp;
+  CapturingLogger log;
+  FakeClock clock;
+  std::unique_ptr<ProfileStore> profiles;
+  std::unique_ptr<DeviceStore> devices;
+  int writes = 0;
+  uint8_t kids = 0, guests = 0;
+
+  Home() {
+    clock.setSynced(true);
+    clock.setLocal(2026, 1, 2, 12, 0);
+    boot();
+    fs.onWrite = [this] {
+      TEST_ASSERT_FALSE_MESSAGE(deviceLock.held || profileLock.held, "flash written under a DNS lock");
+      writes++;
+    };
+    ASSERT_SAME(Status::kOk, profiles->put(profile("Kids"), kids));
+    ASSERT_SAME(Status::kOk, profiles->put(profile("Guests"), guests));
+  }
+  void boot() {
+    devices.reset();
+    profiles.reset(new ProfileStore(fs, {}, HeapMemory::get(), profileLock, log, clock));
+    profiles->begin();
+    devices.reset(new DeviceStore(fs, {}, HeapMemory::get(), deviceLock, arp, log, clock));
+    devices->begin(nullptr, profiles.get());
+  }
+  // One lookup from 192.168.1.<at> by the device with this MAC (0: not known). Its profile.
+  uint8_t ask(int at, uint8_t mac) {
+    const uint32_t ip = ipOf("192.168.1." + std::to_string(at));
+    if (mac)
+      arp.table[ip] = mac;
+    else
+      arp.table.erase(ip);
+    return again(at);
+  }
+  uint8_t again(int at) {
+    const uint32_t ip = ipOf("192.168.1." + std::to_string(at));
+    uint8_t p = 99;
+    devices->checkBanned(ip, &p);
+    TEST_ASSERT_EQUAL(p, devices->profileOf(ip));
+    clients::DeviceView v;
+    devices->describe(ip, v);
+    TEST_ASSERT_EQUAL(p, v.profile);
+    return p;
+  }
+  // What the dashboard does with an address or MAC.
+  void choose(uint8_t id, const std::string& device) {
+    clients::DeviceKey k;
+    TEST_ASSERT_TRUE(devices->identify(key(device), k) == clients::DeviceStatus::kOk);
+    ASSERT_SAME(Status::kOk, profiles->assign(id, k));
+  }
+  void wait(uint64_t ms) {
+    clock.advanceMs(ms);
+    profiles->tick();
+    profiles->learn(*devices);
+  }
+  std::string file() {
+    const MemFileSystem::Bytes* b = fs.get(kFile);
+    return std::string(b->begin(), b->end());
+  }
+  bool fileHas(const char* line) { return file().find(line) != std::string::npos; }
+};
+
+void test_limits_follow_a_device_and_leave_the_address() {
+  Home h;
+  TEST_ASSERT_EQUAL(0, h.ask(20, 1));
+  h.choose(h.kids, "192.168.1.20");
+  TEST_ASSERT_EQUAL(h.kids, h.again(20));                                          // from the next lookup on
+  TEST_ASSERT_TRUE(h.fileHas("02:00:00:00:00:01 192.168.1.20 192.168.1.20 -\n"));  // by MAC at once
+  h.wait(3000);
+  TEST_ASSERT_EQUAL(h.kids, h.ask(33, 1));
+  TEST_ASSERT_EQUAL(0, h.ask(20, 2));  // somebody else has its old address
+  // Never seen: by the address it had last, until its MAC is there.
+  h.wait(2 * kHour);
+  TEST_ASSERT_EQUAL(h.kids, h.ask(33, 1));
+  h.wait(ProfileStore::kLearnEveryMs);
+  h.boot();
+  TEST_ASSERT_EQUAL(h.kids, h.ask(33, 0));
+  h.wait(300);
+  TEST_ASSERT_EQUAL(0, h.ask(33, 3));
+  TEST_ASSERT_EQUAL(h.kids, h.ask(40, 1));
+  // An unknown device at the last address of one that is elsewhere now.
+  TEST_ASSERT_EQUAL(0, h.ask(41, 0));
+  h.choose(0, "02:00:00:00:00:01");
+  TEST_ASSERT_EQUAL(0, h.again(40));
+}
+
+void test_a_profile_that_is_removed_or_changed_while_devices_use_it() {
+  Home h;
+  h.ask(20, 1);
+  h.choose(h.kids, "192.168.1.20");
+  TEST_ASSERT_EQUAL(h.kids, h.again(20));
+  size_t n = 0;
+  ASSERT_SAME(Status::kOk, h.profiles->remove(h.kids, n));
+  TEST_ASSERT_EQUAL(1, n);
+  TEST_ASSERT_EQUAL(0, h.again(20));  // at once, without a new look at the ARP table
+  uint8_t next;
+  ASSERT_SAME(Status::kOk, h.profiles->put(profile("Next"), next));
+  TEST_ASSERT_EQUAL(h.kids, next);    // the number is used again ...
+  TEST_ASSERT_EQUAL(0, h.again(20));  // ... but not for the old devices
+}
+
+void test_only_the_chosen_device_behind_a_repeater_keeps_its_limits() {
+  Home h;
+  h.ask(20, 9);
+  h.choose(h.kids, "192.168.1.20");
+  for (int i = 0; i < 3; i++) {  // the second one inherits them until both have taken turns
+    h.wait(3000);
+    h.ask(i % 2 ? 20 : 21, 9);
+  }
+  for (int i = 0; i < 5; i++) {
+    h.wait(3000);
+    TEST_ASSERT_EQUAL(h.kids, h.ask(20, 9));
+    TEST_ASSERT_EQUAL(0, h.ask(21, 9));
+  }
+  clients::DeviceKey k;
+  TEST_ASSERT_TRUE(h.devices->identify(key("02:00:00:00:00:09"), k) == clients::DeviceStatus::kShared);
+  h.choose(h.guests, "192.168.1.21");
+  TEST_ASSERT_EQUAL(h.guests, h.again(21));
+  TEST_ASSERT_EQUAL(h.kids, h.again(20));
+  // Remembered over a restart, whoever asks first.
+  h.wait(ProfileStore::kLearnEveryMs);
+  TEST_ASSERT_TRUE(h.fileHas("192.168.1.20 shared\n"));
+  h.boot();
+  TEST_ASSERT_EQUAL(0, h.ask(22, 9));
+  TEST_ASSERT_EQUAL(h.guests, h.ask(21, 9));
+  TEST_ASSERT_EQUAL(h.kids, h.ask(20, 9));
+  // The other one alone for days doesn't inherit the limits, and the first one keeps them.
+  h.choose(0, "192.168.1.21");
+  for (int i = 0; i < 60; i++) {
+    h.wait(kHour);
+    TEST_ASSERT_EQUAL(0, h.ask(21, 9));
+  }
+  TEST_ASSERT_EQUAL(h.kids, h.ask(20, 9));
+  // Only that one for more than a day: one device again, which may move.
+  for (int i = 0; i < 27; i++) {
+    h.wait(kHour);
+    TEST_ASSERT_EQUAL(h.kids, h.ask(20, 9));
+  }
+  h.wait(kHour);
+  TEST_ASSERT_FALSE(h.fileHas("shared"));
+  TEST_ASSERT_EQUAL(h.kids, h.ask(50, 9));
+}
+
+void test_what_is_found_out_is_saved_seldom() {
+  Home h;
+  h.choose(h.kids, "192.168.1.20");  // never seen
+  TEST_ASSERT_TRUE(h.fileHas("d 1 - 192.168.1.20 192.168.1.20 -\n"));
+  h.writes = 0;
+  h.ask(30, 3);  // has no profile
+  h.wait(5000);
+  TEST_ASSERT_EQUAL(0, h.writes);
+  h.fs.failOpenWrite = true;
+  TEST_ASSERT_EQUAL(h.kids, h.ask(20, 1));
+  h.wait(5000);
+  TEST_ASSERT_EQUAL(0, h.writes);
+  h.fs.failOpenWrite = false;
+  h.wait(5000);
+  TEST_ASSERT_FALSE(h.fileHas("02:00:00:00:00:01"));  // not again right away
+  h.wait(60000);
+  TEST_ASSERT_TRUE(h.fileHas("02:00:00:00:00:01"));
+  // Two devices that fight for an address, for an hour: few writes, whatever they do.
+  h.writes = 0;
+  for (int i = 0; i < 1200; i++) {
+    h.wait(3000);
+    h.ask(20, i % 2 ? 1 : 4);
+  }
+  TEST_ASSERT_LESS_OR_EQUAL(7, h.writes);
+  h.writes = 0;
+  for (int i = 0; i < 100; i++) h.wait(kHour);
+  TEST_ASSERT_LESS_OR_EQUAL(1, h.writes);
+  // A file that can't be read is left alone.
+  h.fs.failReadPath = kFile;
+  h.boot();
+  h.writes = 0;
+  h.ask(20, 1);
+  h.wait(kHour);
+  TEST_ASSERT_EQUAL(0, h.writes);
+}
+
+// A restart at 23:00: the bedtime goes on as soon as the time is known, and not before.
+void test_a_restart_in_the_middle_of_a_bedtime() {
+  Home h;
+  family::Profile p = profile("Kids");
+  p.id = h.kids;
+  p.addBedtime({0x7F, 21 * 60, 7 * 60});
+  uint8_t id;
+  ASSERT_SAME(Status::kOk, h.profiles->put(p, id));
+  h.ask(20, 1);
+  h.choose(h.kids, "192.168.1.20");
+  h.clock.setLocal(2026, 1, 2, 23, 0);
+  h.clock.setSynced(false);
+  h.boot();
+  const auto ask = [&] {
+    dns::Query q;
+    dns::RewriteAnswer rw;
+    dns::makeSelfQuery("example.com", dns::kTypeA, q);
+    bool limited;
+    return h.profiles->decide(h.ask(20, 1), q, rw, limited);
+  };
+  ASSERT_SAME(dns::FamilyStep::kNone, ask());
+  h.clock.setSynced(true);
+  h.wait(2000);
+  ASSERT_SAME(dns::FamilyStep::kPaused, ask());
+  h.clock.setLocal(2026, 1, 3, 7, 0);
+  h.wait(2000);
+  ASSERT_SAME(dns::FamilyStep::kNone, ask());
+}
+
+}  // namespace
+
+void runNetworkTests() {
+  RUN_TEST(test_limits_follow_a_device_and_leave_the_address);
+  RUN_TEST(test_a_profile_that_is_removed_or_changed_while_devices_use_it);
+  RUN_TEST(test_only_the_chosen_device_behind_a_repeater_keeps_its_limits);
+  RUN_TEST(test_what_is_found_out_is_saved_seldom);
+  RUN_TEST(test_a_restart_in_the_middle_of_a_bedtime);
+}

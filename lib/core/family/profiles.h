@@ -13,7 +13,7 @@
 //   s <id> <service id>
 //   b <id> <days as bits, 1 = Sunday> <start minute> <end minute>
 //   + <id> <domain>      allowed        - <id> <domain>      blocked
-//   d <id> <MAC or -> <IPv4 or ->
+//   d <id> <MAC> <last address> <address it was made for> shared     "-" for each that isn't
 // Lines that don't fit are skipped, so older firmware reads what it knows.
 
 #include <cstddef>
@@ -21,7 +21,7 @@
 #include <memory>
 
 #include "blocklist/matcher.h"
-#include "clients/device_text.h"
+#include "clients/device_list.h"
 #include "dns/query_policy.h"
 #include "family/safe_search.h"
 #include "family/schedule.h"
@@ -100,16 +100,14 @@ struct Profile {
   uint64_t allow_[kMaxRules] = {0}, block_[kMaxRules] = {0};
 };
 
-// A device as the owner chose it. With a MAC, `ip` is where it was last (0 = unknown): that
-// decides after a restart until its MAC is seen. Without a MAC it goes by the address.
-struct Device {
-  uint8_t mac[6] = {0};
-  bool hasMac = false;
+// A device as the owner chose it, found again as bans are (clients/device_list.h): by its MAC once
+// that is known, else by address; several behind one MAC by the address they were chosen for.
+struct Device : clients::DeviceTie {
   uint8_t profile = 0;
-  uint32_t ip = 0;  // network byte order
 };
-// "aa:bb:cc:dd:ee:ff" or "192.168.1.20". `profile` stays.
-bool parseDevice(const char* text, size_t len, Device& out);
+// "aa:bb:cc:dd:ee:ff" or "192.168.1.20", an address that a device can have.
+bool parseDevice(const char* text, size_t len, clients::DeviceKey& out);
+// The same form, for the page: an address if the device goes by that.
 void formatDevice(const Device& d, char (&out)[clients::kMacText]);
 
 class ProfileTable {
@@ -119,7 +117,7 @@ class ProfileTable {
       16 +
       kMaxProfiles * (40 + clients::kMaxNameBytes + 32 * 24 + Profile::kMaxBedtimes * 20 +
                       Profile::kMaxRuleText + Profile::kMaxRules * 4) +
-      kMaxDevices * 40;
+      kMaxDevices * (4 + clients::DeviceList::kBanLine);
 
   size_t size() const { return count_; }
   const Profile& at(size_t i) const { return profiles_[i]; }
@@ -133,24 +131,33 @@ class ProfileTable {
 
   size_t devices() const { return deviceCount_; }
   const Device& device(size_t i) const { return devices_[i]; }
-  Status assign(const Device& d);  // `d.profile` 0: takes it out
+  // `k`: as seen on the network, or as formatDevice() wrote it. An entry that is there keeps the
+  // address it was made for. Profile 0: takes it out.
+  Status assign(uint8_t profile, const clients::DeviceKey& k);
   // Exactly these for profile `id`. One that another profile has moves; one that it loses is back
   // at "Everyone".
-  Status setDevices(uint8_t id, const Device* list, size_t n);
-  // `mac` null: not known yet. Several devices behind one MAC (a repeater): ask without it.
-  uint8_t profileOf(const uint8_t* mac, uint32_t ip) const;
-  // A device was seen. An entry by this address gets its MAC, one with this MAC its address.
-  // False: nothing new.
-  bool learn(const uint8_t* mac, uint32_t ip);
+  Status setDevices(uint8_t id, const clients::DeviceKey* list, size_t n);
+  // The entry for a device as seen on the network. Null: "Everyone".
+  const Device* match(const clients::DeviceKey& k) const;
+  uint8_t profileOf(const clients::DeviceKey& k) const {
+    const Device* d = match(k);
+    return d ? d->profile : kEveryoneId;
+  }
+  bool shared(const uint8_t* mac) const;                // an entry says so
+  bool onlyFor(const uint8_t* mac, uint32_t ip) const;  // every entry of `mac` was made for `ip`
+  // What was found out about a device, as DeviceList::learn(). True: news; `dry`: only says so.
+  bool learn(const clients::DeviceKey& k, bool settled, bool dry = false);
+  bool endSharing(const uint8_t* mac);
 
   size_t serialize(char* out, size_t cap) const;  // whole lines; kMaxTextBytes is always enough
   void parse(const char* text, size_t len);       // into an empty table
 
  private:
-  size_t find(const Device& d) const;  // the same address in the same form, or deviceCount_
+  int entryOf(const clients::DeviceKey& k) const;  // the one that assign() changes, -1 = a new one
   void dropDevice(size_t i) { devices_[i] = devices_[--deviceCount_]; }
 
-  uint8_t count_ = 0, deviceCount_ = 0;
+  uint8_t count_ = 0;
+  size_t deviceCount_ = 0;
   Profile profiles_[kMaxProfiles];
   Device devices_[kMaxDevices];
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstring>
 #include <string>
 
 #include "family/profiles.h"
@@ -8,17 +9,25 @@ void runScheduleTests();
 void runProfileTests();
 void runStoreTests();
 void runJsonTests();
+void runNetworkTests();
 
 inline uint32_t ipOf(const std::string& text) {
   uint32_t ip = 0;
   clients::parseIp(text.data(), text.size(), ip);
   return ip;
 }
-inline family::Device device(const std::string& text, uint8_t profile) {
-  family::Device d;
-  family::parseDevice(text.data(), text.size(), d);
-  d.profile = profile;
-  return d;
+inline clients::DeviceKey key(const std::string& text) {  // as the page sends it
+  clients::DeviceKey k;
+  family::parseDevice(text.data(), text.size(), k);
+  return k;
+}
+inline clients::DeviceKey seenAt(const uint8_t* mac, const std::string& ip, bool shared = false) {
+  clients::DeviceKey k;
+  k.ip = ipOf(ip);
+  k.hasMac = mac != nullptr;
+  if (mac) memcpy(k.mac, mac, 6);
+  k.shared = shared;
+  return k;
 }
 inline family::Profile profile(const std::string& name) {
   family::Profile p;

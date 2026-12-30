@@ -13,5 +13,6 @@ int main(int, char**) {
   runProfileTests();
   runStoreTests();
   runJsonTests();
+  runNetworkTests();
   return UNITY_END();
 }

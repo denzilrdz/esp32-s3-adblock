@@ -234,42 +234,79 @@ const uint8_t kMacA[6] = {0x02, 0, 0, 0, 0, 0x0A}, kMacB[6] = {0x02, 0, 0, 0, 0,
 
 void test_devices_in_both_forms() {
   const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+  const auto who = [&](const uint8_t* mac, const char* ip) { return t->profileOf(seenAt(mac, ip)); };
   uint8_t kids, guests, none;
   ASSERT_SAME(Status::kOk, t->put(profile("Kids"), kids));
   ASSERT_SAME(Status::kOk, t->put(profile("Guests"), guests));
   ASSERT_SAME(Status::kNameTaken, t->put(profile("KIDS"), none));
-  ASSERT_SAME(Status::kNotFound, t->assign(device("192.168.1.20", 7)));
-  ASSERT_SAME(Status::kBadDevice, t->assign(device("nonsense", kids)));
-  ASSERT_SAME(Status::kOk, t->assign(device("192.168.1.20", kids)));
-  TEST_ASSERT_EQUAL(kids, t->profileOf(nullptr, ipOf("192.168.1.20")));
-  TEST_ASSERT_EQUAL(kids, t->profileOf(kMacA, ipOf("192.168.1.20")));
+  ASSERT_SAME(Status::kNotFound, t->assign(7, key("192.168.1.20")));
+  for (const char* bad : {"nonsense", "0.1.2.3", "127.0.0.1", "0.0.0.0", ""})
+    ASSERT_SAME(Status::kBadDevice, t->assign(kids, key(bad)));
+  ASSERT_SAME(Status::kOk, t->assign(kids, key("192.168.1.20")));
+  TEST_ASSERT_EQUAL(kids, who(nullptr, "192.168.1.20"));
+  TEST_ASSERT_EQUAL(kids, who(kMacA, "192.168.1.20"));
   // Its MAC is seen: from now on it is that device, at any address.
-  TEST_ASSERT_TRUE(t->learn(kMacA, ipOf("192.168.1.20")));
-  TEST_ASSERT_FALSE(t->learn(kMacA, ipOf("192.168.1.20")));
+  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.20"), true, true));  // only asks
+  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.20"), true));
+  TEST_ASSERT_FALSE(t->learn(seenAt(kMacA, "192.168.1.20"), true));
   TEST_ASSERT_EQUAL(1, t->devices());
-  TEST_ASSERT_EQUAL(kids, t->profileOf(kMacA, ipOf("192.168.1.99")));
-  TEST_ASSERT_EQUAL(0, t->profileOf(kMacB, ipOf("192.168.1.20")));
-  TEST_ASSERT_EQUAL(kids, t->profileOf(nullptr, ipOf("192.168.1.20")));  // after a restart
+  TEST_ASSERT_EQUAL(kids, who(kMacA, "192.168.1.99"));
+  TEST_ASSERT_EQUAL(0, who(kMacB, "192.168.1.20"));
+  TEST_ASSERT_EQUAL(kids, who(nullptr, "192.168.1.20"));  // after a restart
   // Another device gets the address, the first one moves.
-  TEST_ASSERT_TRUE(t->learn(kMacB, ipOf("192.168.1.20")));
-  TEST_ASSERT_EQUAL(0, t->profileOf(nullptr, ipOf("192.168.1.20")));
-  TEST_ASSERT_TRUE(t->learn(kMacA, ipOf("192.168.1.21")));
-  TEST_ASSERT_EQUAL(kids, t->profileOf(nullptr, ipOf("192.168.1.21")));
-  // Chosen in both forms: the MAC wins.
-  ASSERT_SAME(Status::kOk, t->assign(device("192.168.1.21", guests)));
-  TEST_ASSERT_EQUAL(guests, t->profileOf(nullptr, ipOf("192.168.1.21")));
-  TEST_ASSERT_EQUAL(kids, t->profileOf(kMacA, ipOf("192.168.1.21")));
-  TEST_ASSERT_TRUE(t->learn(kMacA, ipOf("192.168.1.21")));
+  TEST_ASSERT_TRUE(t->learn(seenAt(kMacB, "192.168.1.20"), false));
+  TEST_ASSERT_EQUAL(0, who(nullptr, "192.168.1.20"));
+  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.21"), false));
+  TEST_ASSERT_EQUAL(kids, who(nullptr, "192.168.1.21"));
+  // The page shows and sends the MAC. The entry stays the one it was.
+  ASSERT_SAME(Status::kOk, t->assign(guests, seenAt(kMacA, "192.168.1.21")));
+  ASSERT_SAME(Status::kOk, t->assign(kids, key("02:00:00:00:00:0a")));
   TEST_ASSERT_EQUAL(1, t->devices());
+  TEST_ASSERT_EQUAL(ipOf("192.168.1.20"), t->device(0).madeFor);
   // Removing the profile, or choosing "Everyone".
   size_t back = 0;
   ASSERT_SAME(Status::kOk, t->remove(kids, back));
   TEST_ASSERT_EQUAL(1, back);
-  TEST_ASSERT_EQUAL(0, t->profileOf(kMacA, 0));
+  TEST_ASSERT_EQUAL(0, who(kMacA, "192.168.1.20"));
   TEST_ASSERT_EQUAL_STRING("Guests", t->at(0).name);
-  t->assign(device("02:00:00:00:00:0b", guests));
-  t->assign(device("02:00:00:00:00:0b", 0));
+  t->assign(guests, key("02:00:00:00:00:0b"));
+  t->assign(0, key("02:00:00:00:00:0b"));
   TEST_ASSERT_EQUAL(0, t->devices());
+}
+
+// Two devices behind a repeater, which shows its own MAC for both.
+void test_a_shared_mac_goes_by_the_address_it_was_chosen_for() {
+  const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+  uint8_t kids, guests;
+  t->put(profile("Kids"), kids);
+  t->put(profile("Guests"), guests);
+  t->assign(kids, seenAt(kMacA, "192.168.1.20"));
+  // Not known yet: like one device that moves, and its address is noted.
+  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.21"), true));
+  TEST_ASSERT_EQUAL(kids, t->profileOf(seenAt(kMacA, "192.168.1.21")));
+  // Known: the limits are back at the address that the owner chose, and not at the other one.
+  TEST_ASSERT_EQUAL(kids, t->profileOf(seenAt(kMacA, "192.168.1.20", true)));
+  TEST_ASSERT_EQUAL(0, t->profileOf(seenAt(kMacA, "192.168.1.21", true)));
+  TEST_ASSERT_FALSE(t->shared(kMacA));
+  TEST_ASSERT_TRUE(t->learn(seenAt(kMacA, "192.168.1.21", true), true));
+  TEST_ASSERT_TRUE(t->shared(kMacA));
+  TEST_ASSERT_TRUE(t->onlyFor(kMacA, ipOf("192.168.1.20")));
+  TEST_ASSERT_FALSE(t->onlyFor(kMacA, ipOf("192.168.1.21")));
+  TEST_ASSERT_TRUE(t->onlyFor(kMacB, ipOf("192.168.1.21")));  // no entry
+  TEST_ASSERT_EQUAL(0, t->profileOf(seenAt(kMacA, "192.168.1.21")));
+  char text[clients::kMacText];
+  family::formatDevice(t->device(0), text);
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20", text);
+  // The second one gets a profile of its own; the page sends back the address of the first.
+  ASSERT_SAME(Status::kOk, t->assign(guests, seenAt(kMacA, "192.168.1.21", true)));
+  const clients::DeviceKey same = key("192.168.1.20");
+  ASSERT_SAME(Status::kOk, t->setDevices(kids, &same, 1));
+  TEST_ASSERT_EQUAL(2, t->devices());
+  TEST_ASSERT_TRUE(t->shared(kMacA));
+  TEST_ASSERT_EQUAL(kids, t->profileOf(seenAt(kMacA, "192.168.1.20", true)));
+  TEST_ASSERT_EQUAL(guests, t->profileOf(seenAt(kMacA, "192.168.1.21", true)));
+  TEST_ASSERT_TRUE(t->endSharing(kMacA));
+  TEST_ASSERT_FALSE(t->shared(kMacA));
 }
 
 std::string text(const ProfileTable& t) {
@@ -291,8 +328,10 @@ void test_the_file_round_trip() {
   rule(p, false, "games.example.com");
   t->put(p, id);
   t->put(profile("p 9 Dana’s"), id);
-  t->assign(device("02:00:00:00:00:0a", 1));
-  t->assign(device("192.168.1.20", 2));
+  t->assign(1, key("02:00:00:00:00:0a"));
+  t->assign(2, key("192.168.1.20"));
+  t->assign(1, seenAt(kMacB, "192.168.1.30"));
+  t->learn(seenAt(kMacB, "192.168.1.31", true), true);
   const std::string saved = text(*t);
   TEST_ASSERT_EQUAL_STRING(
       "profiles 1\n"
@@ -303,8 +342,9 @@ void test_the_file_round_trip() {
       "+ 1 school.example.com\n"
       "- 1 games.example.com\n"
       "p 2 0 0 0 p 9 Dana’s\n"
-      "d 1 02:00:00:00:00:0a -\n"
-      "d 2 - 192.168.1.20\n",
+      "d 1 02:00:00:00:00:0a - - -\n"
+      "d 2 - 192.168.1.20 192.168.1.20 -\n"
+      "d 1 02:00:00:00:00:0b 192.168.1.30 192.168.1.30 shared\n",
       saved.c_str());
   const family::ProfileTablePtr u = family::makeProfileTable(HeapMemory::get());
   u->parse(saved.data(), saved.size());
@@ -312,8 +352,9 @@ void test_the_file_round_trip() {
 
   const std::string odd =
       "p 1 0 0 0 Kids\np 1 0 0 0 Twice\np 2 0 0 0 kids\np 3 0 0 0 Everyone\np 9 0 0 0 X\np 4 2 0 0 X\n"
-      "p 5 0 0 -2 X\nx\n\n+ 1 nodots\n+ 7 a.com\ns 1 nothing\nb 1 0 1 2\nb 1 1 1440 2\nd 1 - -\nd 1 zz -\n"
-      "d 0 - 10.0.0.1\n- 1 last.com";
+      "p 5 0 0 -2 X\nx\n\n+ 1 nodots\n+ 7 a.com\ns 1 nothing\nb 1 0 1 2\nb 1 1 1440 2\nd 1 - - - -\nd 1 zz - "
+      "- -\n"
+      "d 1 - 10.0.0.1\nd 0 - 10.0.0.1 - -\nd 1 - 127.0.0.1 - -\n- 1 last.com";
   const family::ProfileTablePtr v = family::makeProfileTable(HeapMemory::get());
   v->parse(odd.data(), odd.size());
   TEST_ASSERT_EQUAL_STRING("profiles 1\np 1 0 0 0 Kids\n- 1 last.com\n", text(*v).c_str());
@@ -337,13 +378,10 @@ void test_a_full_table_fits_its_file() {
   }
   ASSERT_SAME(Status::kTooManyProfiles, t->put(profile("Ninth"), id));
   for (int i = 0; i < 96; i++) {
-    family::Device d = device("192.168.100.200", 1);
-    d.hasMac = true;
-    d.mac[0] = 2;
-    d.mac[5] = static_cast<uint8_t>(i);
-    ASSERT_SAME(Status::kOk, t->assign(d));
+    const uint8_t mac[6] = {2, 0, 0, 0, 0, static_cast<uint8_t>(i)};
+    ASSERT_SAME(Status::kOk, t->assign(1, seenAt(mac, "192.168.100." + std::to_string(100 + i), true)));
   }
-  ASSERT_SAME(Status::kTooManyDevices, t->assign(device("10.0.0.1", 1)));
+  ASSERT_SAME(Status::kTooManyDevices, t->assign(1, key("10.0.0.1")));
   const family::ProfileTablePtr u = family::makeProfileTable(HeapMemory::get());
   const std::string saved = text(*t);
   u->parse(saved.data(), saved.size());
@@ -365,6 +403,7 @@ void runProfileTests() {
   RUN_TEST(test_leaving_out_what_decided);
   RUN_TEST(test_limits_of_a_profile);
   RUN_TEST(test_devices_in_both_forms);
+  RUN_TEST(test_a_shared_mac_goes_by_the_address_it_was_chosen_for);
   RUN_TEST(test_the_file_round_trip);
   RUN_TEST(test_a_full_table_fits_its_file);
 }

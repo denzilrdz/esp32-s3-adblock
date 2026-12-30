@@ -6,11 +6,14 @@
 #include <new>
 #include <string_view>
 
+#include "clients/device_ties.h"
 #include "dns/name.h"
 #include "family/services.h"
 #include "rules/rule_domain.h"
 
 namespace family {
+
+namespace ties = clients::ties;
 
 namespace {
 
@@ -137,106 +140,86 @@ Status Profile::addBedtime(const Bedtime& b) {
 
 // ---- Devices
 
-bool parseDevice(const char* text, size_t len, Device& out) {
-  Device d;
-  d.hasMac = clients::parseMac(text, len, d.mac);
-  if (!d.hasMac && (!clients::parseIp(text, len, d.ip) || d.ip == 0)) return false;
-  d.profile = out.profile;
-  out = d;
+bool parseDevice(const char* text, size_t len, clients::DeviceKey& out) {
+  clients::DeviceKey k;
+  k.hasMac = clients::parseMac(text, len, k.mac);
+  if (!k.hasMac && (!clients::parseIp(text, len, k.ip) || !clients::deviceAddress(k.ip))) return false;
+  out = k;
   return true;
 }
 
 void formatDevice(const Device& d, char (&out)[clients::kMacText]) {
-  if (d.hasMac) return clients::formatMac(d.mac, out);
+  if (!d.byAddress()) return clients::formatMac(d.mac, out);
   char ip[clients::kIpText];
-  clients::formatIp(d.ip, ip);
+  clients::formatIp(d.madeFor, ip);
   memcpy(out, ip, sizeof(ip));
 }
 
-size_t ProfileTable::find(const Device& d) const {
-  size_t i = 0;
-  while (i < deviceCount_ && !(devices_[i].hasMac == d.hasMac &&
-                               (d.hasMac ? !memcmp(devices_[i].mac, d.mac, 6) : devices_[i].ip == d.ip)))
-    i++;
-  return i;
+int ProfileTable::entryOf(const clients::DeviceKey& k) const {
+  // As the page got it: then it is that entry, whoever has the address now.
+  for (size_t i = 0; i < deviceCount_ && !k.hasMac; i++)
+    if (devices_[i].byAddress() && devices_[i].madeFor == k.ip) return static_cast<int>(i);
+  const ties::Match m = ties::find(devices_, deviceCount_, k);
+  if (m.own >= 0 || m.address < 0) return m.own;
+  // One that goes by address and has another MAC stays for that device.
+  return k.hasMac && devices_[m.address].hasMac ? -1 : m.address;
 }
 
-Status ProfileTable::setDevices(uint8_t id, const Device* list, size_t n) {
+Status ProfileTable::setDevices(uint8_t id, const clients::DeviceKey* list, size_t n) {
   if (indexOf(id) < 0) return Status::kNotFound;
-  for (size_t i = deviceCount_; i-- > 0;) {
-    if (devices_[i].profile != id) continue;
-    bool stays = false;
-    for (size_t k = 0; k < n && !stays; k++) stays = find(list[k]) == i;
-    if (!stays) dropDevice(i);
-  }
+  bool stays[kMaxDevices] = {false};
   for (size_t k = 0; k < n; k++) {
-    Device d = list[k];
-    d.profile = id;
-    const Status st = assign(d);
+    const int at = entryOf(list[k]);
+    if (at >= 0) stays[at] = true;
+  }
+  for (size_t i = deviceCount_; i-- > 0;)  // the one that takes its place has been looked at
+    if (devices_[i].profile == id && !stays[i]) dropDevice(i);
+  for (size_t k = 0; k < n; k++) {
+    const Status st = assign(id, list[k]);
     if (st != Status::kOk) return st;
   }
   return Status::kOk;
 }
 
-Status ProfileTable::assign(const Device& d) {
-  if (!d.hasMac && !d.ip) return Status::kBadDevice;
-  if (d.profile && indexOf(d.profile) < 0) return Status::kNotFound;
-  const size_t at = find(d);
-  if (d.profile == kEveryoneId) {
-    if (at < deviceCount_) dropDevice(at);
+Status ProfileTable::assign(uint8_t profile, const clients::DeviceKey& k) {
+  if (!k.hasMac && !clients::deviceAddress(k.ip)) return Status::kBadDevice;
+  if (profile && indexOf(profile) < 0) return Status::kNotFound;
+  const int at = entryOf(k);
+  if (profile == kEveryoneId) {
+    if (at >= 0) dropDevice(static_cast<size_t>(at));
     return Status::kOk;
   }
-  if (at == deviceCount_) {
+  if (at < 0) {
     if (deviceCount_ == kMaxDevices) return Status::kTooManyDevices;
-    deviceCount_++;
-    devices_[at] = d;
+    ties::tieTo(devices_[deviceCount_], k);
+    devices_[deviceCount_++].profile = profile;
+  } else {
+    devices_[at].profile = profile;
   }
-  devices_[at].profile = d.profile;
-  if (d.ip) devices_[at].ip = d.ip;
   return Status::kOk;
 }
 
-uint8_t ProfileTable::profileOf(const uint8_t* mac, uint32_t ip) const {
-  uint8_t byAddress = kEveryoneId;
-  for (size_t i = 0; i < deviceCount_; i++) {
-    const Device& d = devices_[i];
-    if (d.hasMac && mac) {
-      if (!memcmp(d.mac, mac, 6)) return d.profile;
-    } else if (ip && d.ip == ip && (!d.hasMac || !byAddress)) {
-      byAddress = d.profile;
-    }
-  }
-  return byAddress;
+const Device* ProfileTable::match(const clients::DeviceKey& k) const {
+  const int i = ties::find(devices_, deviceCount_, k).best();
+  return i < 0 ? nullptr : &devices_[i];
 }
 
-bool ProfileTable::learn(const uint8_t* mac, uint32_t ip) {
-  if (!ip) return false;
-  Device* known = nullptr;
-  size_t plain = deviceCount_;
-  bool changed = false;
-  for (size_t i = 0; i < deviceCount_; i++) {
-    Device& d = devices_[i];
-    if (d.hasMac && !memcmp(d.mac, mac, 6)) {
-      known = &d;
-    } else if (d.ip == ip && d.hasMac) {
-      d.ip = 0;  // another device has this address now
-      changed = true;
-    } else if (d.ip == ip) {
-      plain = i;
-    }
-  }
-  if (known && known->ip != ip) {
-    known->ip = ip;
-    changed = true;
-  }
-  if (plain == deviceCount_) return changed;
-  if (known) {  // the owner chose for this MAC: the entry for its address is an older choice
-    dropDevice(plain);
-  } else {
-    memcpy(devices_[plain].mac, mac, 6);
-    devices_[plain].hasMac = true;
-  }
-  return true;
+bool ProfileTable::shared(const uint8_t* mac) const {
+  return std::any_of(devices_, devices_ + deviceCount_,
+                     [&](const Device& d) { return d.shared && d.sameMac(mac); });
+}
+
+bool ProfileTable::onlyFor(const uint8_t* mac, uint32_t ip) const {
+  return std::all_of(devices_, devices_ + deviceCount_,
+                     [&](const Device& d) { return !d.sameMac(mac) || d.madeFor == ip; });
+}
+
+bool ProfileTable::learn(const clients::DeviceKey& k, bool settled, bool dry) {
+  return k.hasMac && ties::learnIn(devices_, deviceCount_, k, settled, dry);
+}
+
+bool ProfileTable::endSharing(const uint8_t* mac) {
+  return ties::endSharingIn(devices_, deviceCount_, mac);
 }
 
 // ---- The table
@@ -306,11 +289,9 @@ size_t ProfileTable::serialize(char* out, size_t cap) const {
     });
   }
   for (size_t i = 0; i < deviceCount_; i++) {
-    const Device& d = devices_[i];
-    char mac[clients::kMacText] = "-", ip[clients::kIpText] = "-";
-    if (d.hasMac) clients::formatMac(d.mac, mac);
-    if (d.ip) clients::formatIp(d.ip, ip);
-    l.add("d %u %s %s\n", unsigned{d.profile}, mac, ip);
+    char tie[clients::DeviceList::kBanLine];
+    ties::tieText(devices_[i], tie);
+    l.add("d %u %s\n", unsigned{devices_[i].profile}, tie);
   }
   return l.size();
 }
@@ -358,13 +339,16 @@ void ProfileTable::parse(const char* text, size_t len) {
       b.end = static_cast<uint16_t>(end);
       (void)p.addBedtime(b);
     } else if (kind == "d") {
+      ties::Field f{line.data(), line.size()};
       Device d;
-      const string_view mac = word(line);
-      d.hasMac = clients::parseMac(mac.data(), mac.size(), d.mac);
-      if ((!d.hasMac && mac != "-") || (!clients::parseIp(line.data(), line.size(), d.ip) && line != "-"))
+      if (deviceCount_ == kMaxDevices || !ties::parseTie(f, d)) continue;
+      if (d.madeFor && !clients::deviceAddress(d.madeFor)) continue;
+      if (std::any_of(devices_, devices_ + deviceCount_, [&](const Device& o) {
+            return o.hasMac == d.hasMac && o.madeFor == d.madeFor && o.sameDevice(d);
+          }))
         continue;
       d.profile = static_cast<uint8_t>(id);
-      (void)assign(d);
+      devices_[deviceCount_++] = d;
     }
   }
 }

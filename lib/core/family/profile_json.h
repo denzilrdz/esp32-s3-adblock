@@ -17,7 +17,7 @@ struct ProfileInput {
   Profile profile;
   bool hasDevices = false;
   size_t devices = 0;
-  Device device[ProfileTable::kMaxDevices];
+  clients::DeviceKey device[ProfileTable::kMaxDevices];
   uint32_t ignored = 0;  // keys and, in a file, services that this firmware doesn't know
 };
 

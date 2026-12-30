@@ -46,6 +46,7 @@ void ClientDirectory::erase(size_t i) {
 void ClientDirectory::share(ClientEntry& e, uint64_t nowMs) {
   if (e.key.shared) return;
   e.key.shared = true;
+  e.sharingEnded = false;
   e.sharedMs = nowMs;
   e.listRevision = 0;
 }
@@ -61,6 +62,7 @@ bool ClientDirectory::endSharing(ClientEntry& e, uint64_t nowMs) {
     if (!o.key.sameMac(e.key)) continue;
     o.key.shared = false;
     if (&o != &e) o.key.hasMac = false;  // found out again when it asks
+    o.sharingEnded = true;
     o.listRevision = 0;
   }
   return true;

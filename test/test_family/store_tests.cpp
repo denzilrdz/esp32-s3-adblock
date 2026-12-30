@@ -36,6 +36,7 @@ struct Board {
   CapturingLogger log;
   FakeClock clock;
   std::unique_ptr<ProfileStore> store;
+  bool limited = false;
 
   Board() {
     clock.setSynced(true);
@@ -44,7 +45,7 @@ struct Board {
   }
   bool restart() {
     store.reset(new ProfileStore(fs, {}, HeapMemory::get(), lock, log, clock));
-    return store->begin();
+    return store->begin("S3adblock");
   }
   uint8_t add(const Profile& p) {
     uint8_t id = 0;
@@ -55,7 +56,11 @@ struct Board {
     dns::Query q;
     dns::RewriteAnswer rw;
     dns::makeSelfQuery("example.com", dns::kTypeA, q);
-    return e ? store->explain(id, q, rw, *e) : store->decide(id, q, rw);
+    return e ? store->explain(id, q, rw, *e) : store->decide(id, q, rw, limited);
+  }
+  uint8_t profileOf(const uint8_t* mac) {
+    clients::DeviceTie tie;
+    return store->profileOf(seenAt(mac, "10.0.0.1"), tie);
   }
   void pass(uint64_t seconds) {
     clock.advanceSeconds(seconds);
@@ -128,12 +133,12 @@ void test_pauses() {
   ASSERT_SAME(Status::kOk, b.store->pause(id, 30));
   ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
   // Profile and devices are one step.
-  const family::Device d = device("02:00:00:00:00:0a", 0);
+  const clients::DeviceKey d = key("02:00:00:00:00:0a");
   Profile withDevice = profile("Kids");
   withDevice.id = id;
   uint8_t same;
   ASSERT_SAME(Status::kOk, b.store->put(withDevice, same, &d, 1));
-  TEST_ASSERT_EQUAL(id, b.store->profileOf(kMac, 0));
+  TEST_ASSERT_EQUAL(id, b.profileOf(kMac));
   ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
   // An edit keeps it, and so does an import with a profile of this name.
   Profile p = profile("Kids");
@@ -186,7 +191,7 @@ void test_a_pause_and_a_bedtime_at_once() {
 void test_an_edit_that_cannot_be_saved_changes_nothing() {
   Board b;
   const uint8_t id = b.add(kids());
-  b.store->assign(device("02:00:00:00:00:0a", id));
+  b.store->assign(id, key("02:00:00:00:00:0a"));
   const std::string before = b.file();
   const uint32_t gen = b.store->generation();
   uint8_t other;
@@ -196,7 +201,7 @@ void test_an_edit_that_cannot_be_saved_changes_nothing() {
   ASSERT_SAME(Status::kNotSaved, b.store->remove(id, n));
   TEST_ASSERT_EQUAL(0, n);
   ASSERT_SAME(Status::kNotSaved, b.store->pause(id, 5));
-  ASSERT_SAME(Status::kNotSaved, b.store->assign(device("02:00:00:00:00:0a", 0)));
+  ASSERT_SAME(Status::kNotSaved, b.store->assign(0, key("02:00:00:00:00:0a")));
   b.fs.failOpenWrite = false;
   HeapMemory::limit = HeapMemory::used + 1000;
   ASSERT_SAME(Status::kNoMemory, b.store->remove(id, n));
@@ -204,7 +209,7 @@ void test_an_edit_that_cannot_be_saved_changes_nothing() {
   ASSERT_SAME(Status::kNotSaved, b.store->remove(id, n));
   HeapMemory::reset();
   TEST_ASSERT_EQUAL(gen, b.store->generation());
-  TEST_ASSERT_EQUAL(id, b.store->profileOf(kMac, 0));
+  TEST_ASSERT_EQUAL(id, b.profileOf(kMac));
   ASSERT_SAME(FamilyStep::kNone, b.ask(id));
   TEST_ASSERT_TRUE(before == b.file());
   ASSERT_SAME(Status::kOk, b.store->remove(id, n));
@@ -228,7 +233,6 @@ void test_a_damaged_file() {
   Status why;
   TEST_ASSERT_EQUAL(1, b.store->copy(&why)->size());
   ASSERT_SAME(Status::kNotLoaded, why);
-  TEST_ASSERT_TRUE(b.store->learn(kMac, ipOf("192.168.1.20")));
   TEST_ASSERT_TRUE(whole == b.file());
   // Readable again: the next edit has everything.
   b.fs.shortReadPath = "";
@@ -251,7 +255,7 @@ void test_no_memory_at_boot_limits_nobody_and_keeps_the_file() {
   HeapMemory::limit = HeapMemory::used + 1000;
   TEST_ASSERT_FALSE(b.restart());
   ASSERT_SAME(FamilyStep::kNone, b.ask(id));
-  TEST_ASSERT_EQUAL(0, b.store->profileOf(kMac, 0));
+  TEST_ASSERT_EQUAL(0, b.profileOf(kMac));
   uint8_t other;
   ASSERT_SAME(Status::kNoMemory, b.store->put(profile("New"), other));
   b.store->tick();
@@ -265,26 +269,43 @@ void test_no_memory_at_boot_limits_nobody_and_keeps_the_file() {
   TEST_ASSERT_EQUAL(2, b.add(profile("New")));
 }
 
-void test_learning_devices_writes_only_news() {
+void test_which_profiles_limit_what_a_device_keeps() {
   Board b;
-  const uint8_t id = b.add(profile("Kids"));
-  b.store->assign(device("192.168.1.20", id));
-  int writes = 0;
-  b.fs.onWrite = [&] { writes++; };
-  TEST_ASSERT_TRUE(b.store->learn(kMac, ipOf("192.168.1.30")));  // has no profile
-  TEST_ASSERT_EQUAL(0, writes);
-  b.fs.failOpenWrite = true;
-  TEST_ASSERT_FALSE(b.store->learn(kMac, ipOf("192.168.1.20")));
-  b.fs.failOpenWrite = false;
-  TEST_ASSERT_FALSE(b.store->learn(kMac, ipOf("192.168.1.20")));  // not again right away
-  b.clock.advanceSeconds(61);
-  TEST_ASSERT_TRUE(b.store->learn(kMac, ipOf("192.168.1.20")));
-  TEST_ASSERT_GREATER_THAN(0, writes);
-  writes = 0;
-  for (int i = 0; i < 5; i++) TEST_ASSERT_TRUE(b.store->learn(kMac, ipOf("192.168.1.20")));
-  TEST_ASSERT_EQUAL(0, writes);
-  b.restart();
-  TEST_ASSERT_EQUAL(id, b.store->profileOf(kMac, ipOf("192.168.1.77")));
+  const uint8_t none = b.add(profile("Named only")), sleeps = b.add(kids());
+  Profile p = profile("Searches");
+  p.safeSearch = true;
+  const uint8_t searches = b.add(p);
+  b.ask(none);
+  TEST_ASSERT_FALSE(b.limited);
+  b.ask(sleeps);
+  TEST_ASSERT_TRUE(b.limited);  // hours before the bedtime: what it keeps now ends in time
+  b.ask(searches);
+  TEST_ASSERT_TRUE(b.limited);
+  b.store->pause(none, ProfileStore::kUntilResumed);
+  b.ask(none);
+  TEST_ASSERT_TRUE(b.limited);
+  b.ask(99);  // removed a moment ago
+  TEST_ASSERT_FALSE(b.limited);
+}
+
+void test_the_blockers_own_name_opens_in_a_bedtime() {
+  Board b;
+  const uint8_t id = b.add(kids());
+  b.clock.setLocal(2026, 1, 2, 23, 0);
+  b.store->tick();
+  const auto ask = [&](const char* name) {
+    dns::Query q;
+    dns::RewriteAnswer rw;
+    dns::makeSelfQuery(name, dns::kTypeA, q);
+    family::Explained e;
+    const FamilyStep step = b.store->decide(id, q, rw, b.limited);
+    ASSERT_SAME(step, b.store->explain(id, q, rw, e));
+    TEST_ASSERT_TRUE(b.limited);
+    return step;
+  };
+  ASSERT_SAME(FamilyStep::kNone, ask("s3adblock"));
+  for (const char* other : {"s3adbloc", "s3adblock2", "s3adblock.example.com", "nas.home"})
+    ASSERT_SAME(FamilyStep::kPaused, ask(other));
 }
 
 }  // namespace
@@ -297,5 +318,6 @@ void runStoreTests() {
   RUN_TEST(test_an_edit_that_cannot_be_saved_changes_nothing);
   RUN_TEST(test_a_damaged_file);
   RUN_TEST(test_no_memory_at_boot_limits_nobody_and_keeps_the_file);
-  RUN_TEST(test_learning_devices_writes_only_news);
+  RUN_TEST(test_which_profiles_limit_what_a_device_keeps);
+  RUN_TEST(test_the_blockers_own_name_opens_in_a_bedtime);
 }

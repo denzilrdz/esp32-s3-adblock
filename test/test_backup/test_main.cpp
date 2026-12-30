@@ -711,7 +711,7 @@ static void test_profiles_round_trip_without_their_pauses() {
   p.pausedUntil = family::kUntilEnded;
   uint8_t id;
   in.profiles->put(p, id);
-  family::Device d;
+  clients::DeviceKey d;
   TEST_ASSERT_TRUE(family::parseDevice("02:00:00:00:00:0a", 17, d));
   TEST_ASSERT_TRUE(in.profiles->setDevices(id, &d, 1) == family::Status::kOk);
   const std::string text = write(in);
@@ -720,7 +720,7 @@ static void test_profiles_round_trip_without_their_pauses() {
   TEST_ASSERT_TRUE(out.hasProfiles);
   TEST_ASSERT_EQUAL(0, out.ignoredKeys);
   TEST_ASSERT_EQUAL_STRING(text.c_str(), write(out).c_str());
-  TEST_ASSERT_EQUAL(1, out.profiles->profileOf(d.mac, 0));
+  TEST_ASSERT_EQUAL(1, out.profiles->profileOf(d));
   TEST_ASSERT_EQUAL_INT64(0, out.profiles->at(0).pausedUntil);
   // Missing: the device keeps its own. Empty: none.
   TEST_ASSERT_TRUE(parse(wrap("\"bans\":[]"), out));

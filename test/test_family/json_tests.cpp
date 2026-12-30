@@ -160,9 +160,9 @@ void test_the_largest_profile_fits_a_request() {
     ASSERT_SAME(Status::kOk, t->put(p, id));
   }
   for (int i = 0; i < 96; i++) {
-    family::Device d = device("02:00:00:00:00:00", 1);
+    clients::DeviceKey d = key("02:00:00:00:00:00");
     d.mac[5] = static_cast<uint8_t>(i);
-    ASSERT_SAME(Status::kOk, t->assign(d));
+    ASSERT_SAME(Status::kOk, t->assign(1, d));
   }
   TEST_ASSERT_LESS_THAN(8192, write(*t, t->at(0)).size());  // web/bounded_route.h
   util::TextBlock out(HeapMemory::get());
@@ -177,17 +177,17 @@ void test_the_devices_of_a_profile() {
   uint8_t kids, guests;
   t->put(profile("Kids"), kids);
   t->put(profile("Guests"), guests);
-  const family::Device a = device("02:00:00:00:00:0a", 0), b = device("02:00:00:00:00:0b", 0),
-                       c = device("192.168.1.30", 0);
-  const family::Device first[] = {a, b}, second[] = {b, c}, third[] = {c};
+  const clients::DeviceKey a = key("02:00:00:00:00:0a"), b = key("02:00:00:00:00:0b"),
+                           c = key("192.168.1.30");
+  const clients::DeviceKey first[] = {a, b}, second[] = {b, c}, third[] = {c};
   ASSERT_SAME(Status::kNotFound, t->setDevices(9, first, 2));
   ASSERT_SAME(Status::kOk, t->setDevices(kids, first, 2));
-  t->learn(b.mac, ipOf("192.168.1.31"));
+  t->learn(seenAt(b.mac, "192.168.1.31"), true);
   ASSERT_SAME(Status::kOk, t->setDevices(kids, second, 2));
-  TEST_ASSERT_EQUAL(0, t->profileOf(a.mac, 0));
-  TEST_ASSERT_EQUAL(kids, t->profileOf(nullptr, ipOf("192.168.1.31")));  // still knows its address
-  ASSERT_SAME(Status::kOk, t->setDevices(guests, third, 1));             // moves
-  TEST_ASSERT_EQUAL(guests, t->profileOf(nullptr, c.ip));
+  TEST_ASSERT_EQUAL(0, t->profileOf(a));
+  TEST_ASSERT_EQUAL(kids, t->profileOf(key("192.168.1.31")));  // still knows its address
+  ASSERT_SAME(Status::kOk, t->setDevices(guests, third, 1));   // moves
+  TEST_ASSERT_EQUAL(guests, t->profileOf(c));
   TEST_ASSERT_EQUAL(2, t->devices());
   ASSERT_SAME(Status::kOk, t->setDevices(kids, nullptr, 0));
   TEST_ASSERT_EQUAL(1, t->devices());

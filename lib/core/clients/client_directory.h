@@ -32,6 +32,9 @@ struct ClientEntry {
   // For the owner: what the device list says, as of `listRevision`.
   bool banned = false;
   uint32_t listRevision = 0;
+  // And its profile, as of `profilesRevision`.
+  uint8_t profile = 0;
+  uint32_t profilesRevision = 0;
 
   // The last time the MAC was asked for.
   uint64_t checkedMs = 0;
@@ -48,7 +51,8 @@ struct ClientEntry {
   };
   static constexpr size_t kTrips = 4;
   Trip trips[kTrips];
-  uint64_t sharedMs = 0;  // `key.shared` since
+  uint64_t sharedMs = 0;      // `key.shared` since
+  bool sharingEnded = false;  // it was shared, and isn't any more
 
   // When it had which address, for the query log.
   struct Past {

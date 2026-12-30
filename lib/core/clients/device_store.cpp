@@ -29,8 +29,9 @@ DeviceStore::~DeviceStore() {
   memory_.release(t_);
 }
 
-bool DeviceStore::begin(IAddressChanges* changes) {
+bool DeviceStore::begin(IAddressChanges* changes, const IDeviceProfiles* profiles) {
   changes_ = changes;
+  profiles_ = profiles;
   void* p = memory_.alloc ? memory_.alloc(sizeof(Tables)) : nullptr;
   if (!p) {
     log_.log(LogLevel::kError, kTag, "out of memory for the devices: bans don't work");
@@ -108,6 +109,12 @@ const NameEntry* DeviceStore::nameOf(const DeviceKey& k) const {
              : &t_->list.name(static_cast<size_t>(i));
 }
 
+uint8_t DeviceStore::profileFor(const DeviceKey& k) const {
+  DeviceTie tie;
+  const uint8_t id = profiles_ ? profiles_->profileOf(k, tie) : 0;
+  return id && elsewhere(tie, k) ? 0 : id;
+}
+
 bool DeviceStore::learned(DeviceList::Changed c) {
   if (!c.any()) return false;
   learned_[0] += c.names;
@@ -117,11 +124,15 @@ bool DeviceStore::learned(DeviceList::Changed c) {
 }
 
 // Brings an entry up to date with the list, and the list with what is known about the device.
-void DeviceStore::refresh(ClientEntry& e, uint64_t nowMs) {
-  if (e.key.hasMac && t_->list.shared(e.key.mac)) ClientDirectory::share(e, nowMs);
+void DeviceStore::refresh(ClientEntry& e, uint64_t nowMs, uint32_t profilesRevision) {
+  if (e.key.hasMac &&
+      (t_->list.shared(e.key.mac) || (profiles_ && !e.sharingEnded && profiles_->shared(e.key.mac))))
+    ClientDirectory::share(e, nowMs);
   learned(t_->list.learn(e.key, e.settled));
   e.banned = banOf(e.key) != nullptr;
   e.listRevision = listRevision_;
+  e.profile = profileFor(e.key);
+  e.profilesRevision = profilesRevision;
 }
 
 bool DeviceStore::count(ClientEntry& e) {
@@ -131,15 +142,20 @@ bool DeviceStore::count(ClientEntry& e) {
   return true;
 }
 
-bool DeviceStore::checkBanned(uint32_t ip) {
+bool DeviceStore::checkBanned(uint32_t ip, uint8_t* profile) {
+  uint8_t none;
+  if (!profile) profile = &none;
+  *profile = 0;
   if (!t_ || ClientEntry::isStandIn(ip)) return false;
   const uint64_t now = clock_.monotonicMs();
+  const uint32_t profiles = profiles_ ? profiles_->generation() : 0;  // of before: asked again if it changes
   {
     Guard g(lock_);
     ClientEntry& e = t_->clients.obtain(ip, now);
     if (!checkDue(e, now)) {
       e.lastSeenMs = now;
-      if (e.listRevision != listRevision_) refresh(e, now);
+      if (e.listRevision != listRevision_ || e.profilesRevision != profiles) refresh(e, now, profiles);
+      *profile = e.profile;
       return count(e);
     }
   }
@@ -161,14 +177,16 @@ bool DeviceStore::checkBanned(uint32_t ip) {
     e->checkedMs = now;
     e->lastSeenMs = now;
     // Only for the device that the owner meant: another one would inherit its ban until it is back.
-    if (e->key.shared && t_->list.onlyFor(e->key.mac, ip) && t_->clients.endSharing(*e, now))
+    if (e->key.shared && t_->list.onlyFor(e->key.mac, ip) &&
+        (!profiles_ || profiles_->onlyFor(e->key.mac, ip)) && t_->clients.endSharing(*e, now))
       learned(t_->list.endSharing(e->key.mac));
     if (!e->settled && now - e->heldMs >= ClientDirectory::kSettledMs) {
       e->settled = true;
       e->listRevision = 0;
     }
     if (!e->key.hasMac) e->listRevision = 0;  // depends on where the others are
-    if (e->listRevision != listRevision_) refresh(*e, now);
+    if (e->listRevision != listRevision_ || e->profilesRevision != profiles) refresh(*e, now, profiles);
+    *profile = e->profile;
     banned = count(*e);
   }
   for (const ClientDirectory::Move& m : id.moves)
@@ -197,9 +215,31 @@ bool DeviceStore::isBanned(uint32_t ip) {
   return banOf(key) != nullptr;
 }
 
+uint8_t DeviceStore::profileOf(uint32_t ip) {
+  if (!t_) return 0;
+  Guard g(lock_);
+  DeviceKey key;
+  key.ip = ip;
+  const ClientEntry* e = t_->clients.find(ip);
+  return profileFor(e ? e->key : key);
+}
+
+bool DeviceStore::seen(size_t i, SeenDevice& out) {
+  if (!t_) return false;
+  Guard g(lock_);
+  if (i >= t_->clients.count()) return false;
+  const ClientEntry& e = t_->clients.at(i);
+  out.key = e.key;
+  if (!e.hasAddress()) out.key.ip = 0;
+  out.settled = e.settled;
+  out.sharingEnded = e.sharingEnded;
+  return true;
+}
+
 void DeviceStore::fill(const DeviceKey& k, DeviceView& out) const {
   out.key = k;
   out.banned = banOf(k) != nullptr;
+  out.profile = profileFor(k);
   if (const NameEntry* n = nameOf(k)) {
     out.type = n->type;
     memcpy(out.name, n->name, sizeof(out.name));
@@ -336,6 +376,12 @@ DeviceStatus DeviceStore::resolve(const DeviceKey& who, DeviceKey& out, bool& kn
   known = b || n;
   if (known) out = b ? b->key() : n->key();
   return DeviceStatus::kOk;
+}
+
+DeviceStatus DeviceStore::identify(const DeviceKey& who, DeviceKey& out) {
+  out = who;
+  bool known;
+  return t_ ? resolve(who, out, known) : DeviceStatus::kNoMemory;
 }
 
 DeviceStatus DeviceStore::toggleBan(const DeviceKey& who, bool& banned) {

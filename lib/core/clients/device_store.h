@@ -44,6 +44,18 @@ class IAddressChanges {
   virtual void addressChanged(uint32_t from, uint32_t to) = 0;
 };
 
+// What else goes by device: its profile (family/profile_store.h). Asked in the DNS tasks and under
+// the store's lock, so it is quick and calls nothing here.
+class IDeviceProfiles {
+ public:
+  virtual ~IDeviceProfiles() = default;
+  virtual uint32_t generation() const = 0;  // another one: the answers below may have changed
+  // 0: none. Else `tie` is how the entry knows the device.
+  virtual uint8_t profileOf(const DeviceKey& k, DeviceTie& tie) const = 0;
+  virtual bool shared(const uint8_t* mac) const = 0;                // as DeviceList
+  virtual bool onlyFor(const uint8_t* mac, uint32_t ip) const = 0;  // as DeviceList, but true without any
+};
+
 enum class DeviceStatus {
   kOk,
   kUnknown,    // no such device
@@ -59,9 +71,15 @@ struct DeviceView {
   DeviceKey key;  // ip 0 = unknown now
   bool seen = false;
   bool banned = false;
+  uint8_t profile = 0;
   uint32_t blocked = 0, allowed = 0;
   DeviceType type = DeviceType::kNone;
   char name[kMaxNameBytes + 1] = {0};
+};
+
+struct SeenDevice {
+  DeviceKey key;  // ip 0 = unknown now
+  bool settled = false, sharingEnded = false;
 };
 
 struct AddressTime {
@@ -91,14 +109,17 @@ class DeviceStore {
   DeviceStore& operator=(const DeviceStore&) = delete;
 
   // Boot. What can be read of the files applies. False: no memory, then nobody is banned or counted.
-  bool begin(IAddressChanges* changes);
+  bool begin(IAddressChanges* changes, const IDeviceProfiles* profiles = nullptr);
 
-  // DNS tasks: one call per query, adds the client. True if it is banned.
-  bool checkBanned(uint32_t ip);
+  // DNS tasks: one call per query, adds the client. True if it is banned. `profile`: that of the
+  // device, 0 = none.
+  bool checkBanned(uint32_t ip, uint8_t* profile = nullptr);
   void record(uint32_t ip, bool blocked);
 
   // Views, any task.
   bool isBanned(uint32_t ip);                   // only looks: GET /api/why
+  uint8_t profileOf(uint32_t ip);               // the same
+  bool seen(size_t i, SeenDevice& out);         // since boot, one at a time; false: no more
   bool describe(uint32_t ip, DeviceView& out);  // the device that has this address; false: unknown
   // One at a time: first those seen since boot, then the others with a name or ban. Start with
   // `cursor` 0; false: no more.
@@ -108,6 +129,10 @@ class DeviceStore {
   uint32_t totalBlocked() const { return totalBlocked_; }
   uint32_t totalAllowed() const { return totalAllowed_; }
   bool namesIncomplete() const { return namesIncomplete_; }
+
+  // The device that the owner means, as it is known now, to tie something else to it. One never
+  // seen stays as it is. Only kOk, kShared, kNoMemory.
+  DeviceStatus identify(const DeviceKey& who, DeviceKey& out);
 
   // The owner's changes. `who`: an address, or a MAC (then `ip` is 0).
   DeviceStatus toggleBan(const DeviceKey& who, bool& banned);
@@ -143,7 +168,8 @@ class DeviceStore {
 
   // The caller holds lock_ for these.
   bool checkDue(const ClientEntry& e, uint64_t nowMs) const;
-  void refresh(ClientEntry& e, uint64_t nowMs);
+  void refresh(ClientEntry& e, uint64_t nowMs, uint32_t profilesRevision);
+  uint8_t profileFor(const DeviceKey& k) const;
   bool count(ClientEntry& e);
   bool elsewhere(const DeviceTie& t, const DeviceKey& k) const;
   const BanEntry* banOf(const DeviceKey& k) const;
@@ -158,6 +184,7 @@ class DeviceStore {
   hal::ILogger& log_;
   const hal::IClock& clock_;
   IAddressChanges* changes_ = nullptr;
+  const IDeviceProfiles* profiles_ = nullptr;
   util::SafeFile banFile_, nameFile_;
   Tables* t_ = nullptr;        // from memory_, set once in begin(); its content: lock_
   uint32_t listRevision_ = 1;  // lock_; bumped whenever the list changes

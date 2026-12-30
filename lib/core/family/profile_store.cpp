@@ -10,10 +10,20 @@ using hal::LogLevel;
 using Guard = std::lock_guard<hal::ILock>;
 
 namespace {
+
 constexpr const char* kTag = "family";
+
+bool sameHost(const char* name, size_t len, const char* host) {
+  for (size_t i = 0; i < len; i++)
+    if (!host[i] || dns::asciiLower(static_cast<uint8_t>(host[i])) != static_cast<uint8_t>(name[i]))
+      return false;
+  return len && !host[len];
 }
 
-bool ProfileStore::begin() {
+}  // namespace
+
+bool ProfileStore::begin(const char* ownName) {
+  ownName_ = ownName;
   use(makeProfileTable(memory_));
   if (!table_) {
     log_.log(LogLevel::kError, kTag, "out of memory for profiles");
@@ -61,24 +71,43 @@ ProfileStore::Read ProfileStore::load(bool boot) {
 }
 
 dns::FamilyStep ProfileStore::look(uint8_t profile, const dns::Query& q, dns::RewriteAnswer& rewrite,
-                                   Explained* explained) const {
+                                   bool& limited, Explained* explained) const {
+  static const Closed kOpen;
+  limited = false;
   Guard g(lock_);
   const int at = table_ ? table_->indexOf(profile) : -1;
   if (at < 0) return dns::FamilyStep::kNone;  // removed a moment ago
   const Profile& p = table_->at(static_cast<size_t>(at));
-  const Closed& closed = states_.at[at];
+  const Closed& closed = sameHost(q.qname, q.qnameLen, ownName_) ? kOpen : closed_[at];
+  limited = p.limits() || p.bedtimes || closed.by != Closure::By::kNothing;
   return explained ? family::explain(p, closed, q.qname, q.qnameLen, rewrite, *explained)
                    : judge(p, closed.by, q.qname, q.qnameLen, rewrite);
 }
 
-uint8_t ProfileStore::profileOf(const uint8_t* mac, uint32_t ip) const {
+uint8_t ProfileStore::profileOf(const clients::DeviceKey& k, clients::DeviceTie& tie) const {
+  if (!size_) return kEveryoneId;
   Guard g(lock_);
-  return table_ ? table_->profileOf(mac, ip) : kEveryoneId;
+  const Device* d = table_->match(k);
+  if (!d) return kEveryoneId;
+  tie = *d;
+  return d->profile;
+}
+
+bool ProfileStore::shared(const uint8_t* mac) const {
+  if (!size_) return false;
+  Guard g(lock_);
+  return table_->shared(mac);
+}
+
+bool ProfileStore::onlyFor(const uint8_t* mac, uint32_t ip) const {
+  if (!size_) return true;
+  Guard g(lock_);
+  return table_->onlyFor(mac, ip);
 }
 
 Closed ProfileStore::closed(size_t index) const {
   Guard g(lock_);
-  return index < ProfileTable::kMaxProfiles ? states_.at[index] : Closed{};
+  return index < ProfileTable::kMaxProfiles ? closed_[index] : Closed{};
 }
 
 ProfileTablePtr ProfileStore::copy(Status* why) const {
@@ -89,19 +118,14 @@ ProfileTablePtr ProfileStore::copy(Status* why) const {
 
 // ---- Edits
 
-ProfileStore::States ProfileStore::reckon(const ProfileTable& t) const {
-  States s;
-  for (size_t i = 0; i < t.size(); i++) s.at[i] = closedNow(t.at(i), clock_);
-  return s;
-}
-
 void ProfileStore::use(const ProfileTablePtr& next) {
   if (!next) return;
-  const States states = reckon(*next);
+  for (size_t i = 0; i < next->size(); i++) nextClosed_[i] = closedNow(next->at(i), clock_);
   ProfileTablePtr old = next;  // freed after the lock
   Guard g(lock_);
   old.swap(table_);
-  states_ = states;
+  std::copy(nextClosed_, nextClosed_ + table_->size(), closed_);
+  size_ = table_->size();
   generation_.fetch_add(1, std::memory_order_release);
 }
 
@@ -130,7 +154,8 @@ Status ProfileStore::edit(Fn change) {
   return st == Status::kOk ? commit(next, util::SaveMode::kEdit) : st;
 }
 
-Status ProfileStore::put(const Profile& p, uint8_t& id, const Device* devices, size_t deviceCount) {
+Status ProfileStore::put(const Profile& p, uint8_t& id, const clients::DeviceKey* devices,
+                         size_t deviceCount) {
   return edit([&](ProfileTable& t) {
     const int before = p.id ? t.indexOf(p.id) : -1;
     const int64_t paused = before < 0 ? 0 : t.at(static_cast<size_t>(before)).pausedUntil;
@@ -148,8 +173,8 @@ Status ProfileStore::remove(uint8_t id, size_t& devices) {
   return st;
 }
 
-Status ProfileStore::assign(const Device& d) {
-  return edit([&](ProfileTable& t) { return t.assign(d); });
+Status ProfileStore::assign(uint8_t profile, const clients::DeviceKey& k) {
+  return edit([&](ProfileTable& t) { return t.assign(profile, k); });
 }
 
 Status ProfileStore::pause(uint8_t id, uint32_t minutes) {
@@ -207,35 +232,42 @@ void ProfileStore::tick(bool now) {
     gen = generation();
   }
   if (!table) return;
-  const States states = reckon(*table);  // hundreds of local times: not under the lock
-  {
+  reckoned_ = false;
+  checkAt_ = t + 3600;
+  for (size_t i = 0; i < table->size(); i++) {
+    const Closed c = closedNow(table->at(i), clock_);  // dozens of local times: not under the lock
+    checkAt_ = std::min(checkAt_, c.checkAt);
     Guard g(lock_);
     if (table != table_) return;  // the edit has reckoned too; the next tick looks again
-    states_ = states;
+    closed_[i] = c;
   }
   reckoned_ = true;
   reckonedFor_ = gen;
   reckonedAt_ = t;
-  checkAt_ = t + 3600;
-  for (size_t i = 0; i < table->size(); i++) checkAt_ = std::min(checkAt_, states.at[i].checkAt);
 }
 
-bool ProfileStore::learn(const uint8_t* mac, uint32_t ip) {
-  if (!table_ || !ip || file_.loadIncomplete()) return true;
-  bool news = false;
-  for (size_t i = 0; i < table_->devices() && !news; i++) {
-    const Device& d = table_->device(i);
-    const bool same = d.hasMac && !memcmp(d.mac, mac, 6);
-    news = same != (d.ip == ip);  // its own address is new, or another entry has this one
-  }
-  if (!news) return true;
-  if (retryAtMs_ && clock_.monotonicMs() < retryAtMs_) return false;
+void ProfileStore::learn(clients::DeviceStore& seen) {
+  const uint64_t now = clock_.monotonicMs();
+  if (!table_ || !table_->devices() || now < learnAtMs_ || file_.loadIncomplete()) return;
+  const auto each = [&](ProfileTable& t, bool dry) {
+    bool news = false;
+    clients::SeenDevice d;
+    for (size_t i = 0; !(dry && news) && seen.seen(i, d); i++) {
+      if (!d.key.hasMac) continue;
+      if (d.sharingEnded && t.shared(d.key.mac)) {
+        news = true;
+        if (!dry) t.endSharing(d.key.mac);
+      }
+      news |= t.learn(d.key, d.settled, dry);
+    }
+    return news;
+  };
+  if (!each(*table_, true)) return;  // almost always: without a copy
   const Status st = edit([&](ProfileTable& t) {
-    t.learn(mac, ip);
+    each(t, false);
     return Status::kOk;
   });
-  retryAtMs_ = st == Status::kOk ? 0 : clock_.monotonicMs() + kRetryMs;
-  return st == Status::kOk;
+  learnAtMs_ = now + (st == Status::kOk ? kLearnEveryMs : kRetryMs);
 }
 
 }  // namespace family
