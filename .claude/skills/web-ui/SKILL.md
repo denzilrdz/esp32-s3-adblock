@@ -67,7 +67,7 @@ The owner approved this look and turned down earlier ones as machine-made. Keep 
   `target="_blank"` with `rel="noopener noreferrer"`, or the blocker's address is passed on.
 - No dead ends: something that isn't there (charts without `/api/history`) leaves no hole and
   no "coming soon".
-- Confirm only what destroys or restarts (`ask()`), otherwise act and offer _Undo_ (`toast()`).
+- Confirm only what destroys, restarts or cuts off the device you are using (`ask()`), otherwise act and offer _Undo_ (`toast()`).
 
 ## Colours
 
@@ -93,7 +93,7 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   what can have the focus a `k` (`data-k`), so that both are found again.
 - `card()`, `btn()`, `sm()`, `rnd()` (round icon button; label required), `seg()`, `fld()` (label,
   help and error of a field), `sel()` (dropdown), `drop()` (choose or drop a file), `sheet()`/`ask()` (dialogs), `note()`, `toast()`, `table()`.
-- `label(ip)`, `dic(device)`, `mineTag(ip)` are the only places that name a device or draw its circle.
+- `label(ip)`, `dic(d)` (a row of `devices()`, not an address), `mineTag(ip)` are the only places that name a device or draw its circle.
   What a row changes goes to the device it shows: `target(d)` picks hardware or IP address, and
   `moved(d)` stops it if the address has another owner by now. Never look the device up by IP alone.
 - Every chart has its main numbers in text and a table behind the button in its corner: that is

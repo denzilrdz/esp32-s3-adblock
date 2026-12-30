@@ -26,7 +26,7 @@ pio device monitor -e esp32s3        # 115200 baud, filters: esp32_exception_dec
   2 = valid, 3 = invalid (rolled back).
 - Lines look like `[I][up] cloudflare-dot: unknown -> up (180 ms)`. Tags: `dns`, `up`
   (upstream), `bl` (blocklist), `time`, `wifi`, `web`, `ota`, `boot`.
-- Log level: dashboard _Settings → Technical details → Messages on the serial console_ (error/warn/info/debug), stored in NVS and
+- Log level: dashboard _Settings → Technical details → Messages on the serial console_ (Errors, Warnings, Normal = info, Everything = debug), stored in NVS and
   applied live. Use debug only temporarily.
 - Boot banner: `[adblock] v<version> booting (PSRAM <n> KB)`, then `[boot] hostname:`, the
   setup code (if no password is set), list size and `ready`.
@@ -121,7 +121,7 @@ retries hourly (up to 6 times a day) and the old list stays active.
 reason ...): retry N` (our own retries: 10 s, 20 s, then every 30 s; a due retry waits
   up to 30 s while associated and waiting for DHCP: `joined, waiting for an address`) and
   `reconnected after N s (N retries, rssi ...)`; after 10 minutes down the device
-  reboots. Set _Settings → Technical details → Messages on the serial console_ to **debug** for every driver event: each
+  reboots. Set _Settings → Technical details → Messages on the serial console_ to **Everything** (debug) for every driver event: each
   disconnect with its reason and RSSI, and which BSSID (mesh node) and channel it joins.
 - Common reasons: `201 NO_AP_FOUND` (router off), `210` (network seen, security doesn't
   match: a mesh router that reboots in stages), `6 NOT_AUTHED`, `200 BEACON_TIMEOUT`, `15`

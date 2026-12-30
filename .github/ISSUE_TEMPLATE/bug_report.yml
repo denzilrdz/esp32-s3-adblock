@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: Firmware version
-      description: Shown on the dashboard under Settings → Update (e.g. 0.10.0). Can't open the dashboard? Write the version you installed.
+      description: Shown on the dashboard under Settings → Technical details → Version (e.g. 0.10.0). Can't open the dashboard? Write the version you installed.
     validations:
       required: true
   - type: dropdown

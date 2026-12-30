@@ -138,8 +138,8 @@ created at boot in `startDnsService()`).
 
 Used only when every encrypted upstream is Down. Log once per transition at WARN:
 `ALL encrypted upstreams down - using PLAIN DNS via <name> (visible to ISP)`. The
-dashboard warns on every page. Clear AD on these answers. With the setting off (`up_plain`,
-`ForwarderConfig::allowPlainFallback`) → SERVFAIL instead.
+dashboard warns on _Home_ and _Settings_. Clear AD on these answers. With the setting off
+(`up_plain`, `ForwarderConfig::allowPlainFallback`) → SERVFAIL instead.
 
 ## Cache
 

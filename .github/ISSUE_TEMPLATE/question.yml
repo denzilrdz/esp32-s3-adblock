@@ -22,5 +22,5 @@ body:
     id: setup
     attributes:
       label: Your board, router and version (optional)
-      description: The version is shown on the dashboard under Settings → Update.
+      description: The version is shown on the dashboard under Settings → Technical details → Version.
       placeholder: "e.g. ESP32-S3-DevKitC-1 N16R8, router from my internet provider, v0.10.0"

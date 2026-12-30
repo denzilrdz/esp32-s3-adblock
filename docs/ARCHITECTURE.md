@@ -1398,7 +1398,7 @@ automatically. This is a circuit-breaker with exponential backoff.
 
 A standby upstream gets client queries only when the ones before it fail, so after a
 short outage its `Down`/`Degraded` state can stay on the dashboard for days. The
-**upstream test** (dashboard _Settings → Connections → Test all_, `POST /api/upstreams/test`,
+**upstream test** (dashboard _Settings → DNS provider → Connections → Test all_, `POST /api/upstreams/test`,
 `Forwarder::startProbe`) checks them on demand: `dns_up` sends one `example.com` A
 query to each upstream in chain order, one at a time, in a slot reserved for it, so
 it never takes a client's. It ignores health and the plain-fallback rule, never
@@ -1415,7 +1415,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - If every encrypted upstream is `Down` and `allow_plain_fallback` is on (the
   default, so the internet keeps working), queries go over plain UDP.
 - The device logs `[WARN] upstream: ALL encrypted upstreams down — using PLAIN DNS
-(visible to ISP)` once per transition, and the dashboard warns on every page.
+(visible to ISP)` once per transition, and the dashboard warns on _Home_ and _Settings_.
 - Each encrypted upstream keeps probing, and the chain returns to DoT as soon as
   one recovers.
 - With the option off (strict privacy), clients get SERVFAIL instead.
