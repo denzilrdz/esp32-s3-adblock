@@ -175,8 +175,8 @@ int Flow::finish(Page from) {
   if (start_.needsPress) {
     if (pausing_)
       return refuse(from,
-                    "The button was pressed, or another setup has ended, a moment ago. Wait 10 seconds, then "
-                    "send this again.");
+                    "The button was pressed, or another setup has ended, a moment ago. Wait 10 seconds "
+                    "without pressing it, then send this again.");
     press_ = Press::kWaiting;
     sinceMs_ = nowMs_;
     contested_ = false;

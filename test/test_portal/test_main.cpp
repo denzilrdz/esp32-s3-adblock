@@ -684,10 +684,11 @@ static void test_step_one_again_keeps_the_button_on() {
 static void test_searching_and_retrying_while_a_setup_waits() {
   portal::Start s = Board::failed(JoinProblem::kNotFound);
   s.needsPress = true;
-  Board b(s);
+  Board b(s, "admin", "a-strong-default");  // or "Try again" is not offered at all
   b.flow.tick(1000);
+  b.flow.home();
+  ASSERT_HAS(b.body(), "action=/retry");
   b.flow.saveWifi("", "Home", "12345678");
-  b.flow.choosePassword(b.token(), "blocker-password", "blocker-password");
   TEST_ASSERT_TRUE(b.flow.waiting());
   b.flow.tryAgain();
   ASSERT_HAS(b.body(), "Someone is already finishing the setup");
@@ -707,6 +708,22 @@ static void test_the_token_of_a_setup_that_ended_is_worth_nothing() {
   b.flow.choosePassword(token, "blocker-password", "blocker-password");
   TEST_ASSERT_FALSE(b.flow.waiting());
   ASSERT_HAS(b.body(), "Setup started over");
+}
+
+static void test_the_next_setup_waits_ten_seconds_after_one_that_expired() {
+  ResetBoard b;
+  b.submit();
+  b.tick(kWaitMs);
+  TEST_ASSERT_FALSE(b.flow.waiting());
+  for (const uint32_t after : {0u, kPauseMs - 1}) {
+    b.tick(kWaitMs + after);
+    b.submit("Stranger", "strange-password");
+    TEST_ASSERT_FALSE(b.flow.waiting());
+    ASSERT_HAS(b.body(), "Wait 10 seconds without pressing it, then send this again.");
+  }
+  b.tick(kWaitMs + kPauseMs);
+  b.submit();
+  TEST_ASSERT_TRUE(b.flow.waiting());
 }
 
 // Somebody presses because of a page that no longer shows what is going on.
@@ -1182,6 +1199,7 @@ int main(int, char**) {
   RUN_TEST(test_step_one_again_keeps_the_button_on);
   RUN_TEST(test_searching_and_retrying_while_a_setup_waits);
   RUN_TEST(test_the_token_of_a_setup_that_ended_is_worth_nothing);
+  RUN_TEST(test_the_next_setup_waits_ten_seconds_after_one_that_expired);
   RUN_TEST(test_a_press_that_does_not_count_delays_the_next_setup);
   RUN_TEST(test_sending_the_same_form_twice_is_one_setup);
   RUN_TEST(test_the_restart_does_not_need_the_phone);
