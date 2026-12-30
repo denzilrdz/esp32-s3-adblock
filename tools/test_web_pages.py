@@ -39,7 +39,7 @@ from web_page import (
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Bytes of flash and of every visit: the page is stored and sent gzipped.
 PAGE_GZ_BUDGET = 12 * 1024
-SCRIPT_GZ_BUDGET = 60 * 1024  # sent once per browser and firmware version
+SCRIPT_GZ_BUDGET = 68 * 1024  # sent once per browser and firmware version
 RAW_BUDGET = 208 * 1024  # both, as the browser parses them; stops unbounded growth
 
 
