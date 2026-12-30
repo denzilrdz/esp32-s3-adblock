@@ -204,6 +204,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   `Access-Control-Allow-Origin: *`. Boards jump straight to the latest release, so a
   release that can't be installed over the air from older versions must raise
   `installer/min-update-from` (skill `release`, step 4).
+- **A web install always clears NVS:** the factory image starts at 0x0 and fills the gap at
+  0x9000 (NVS) with 0xFF, so Wi-Fi, password and settings go even without _Erase device_.
+  LittleFS (rules, bans, rewrites, list) lies beyond the image and stays unless erased.
 - **BOOT button = GPIO 0:** held during a reset the S3 starts its flashing mode, so recovery is
   a 10 s hold while the firmware runs (`platform::bootButtonHeld()`, acts on release).
   Serial tools drive the same pin through DTR: never act on a mere low level.

@@ -67,8 +67,10 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 - [Hardware and requirements](#hardware)
 - [How it works](#how-it-works)
 - [Configuration](#configuration)
+- [Privacy](#privacy)
 - [Updating firmware](#updating-firmware)
 - [Limitations](#limitations)
+- [Stop using the blocker](#stop-using-the-blocker)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development) · [Roadmap](#roadmap) · [Support](#support) · [Credits](#credits)
 
@@ -89,15 +91,30 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 
 ## Quick start
 
-You need an **ESP32-S3-DevKitC-1 (N16R8)** (or another board with that module), a USB
-data cable, a **2.4 GHz Wi-Fi** network and **admin access to your router**.
+You need:
 
-### 1. Flash
+- An **ESP32-S3 board marked N16R8**, such as the ESP32-S3-DevKitC-1. Check the metal cover
+  of the chip before you buy: it must say **N16R8**. Boards marked N8R2 or N8R8, or
+  without an "R", won't work.
+- A USB cable that carries data (some only charge) and a computer with Chrome or Edge.
+- A **2.4 GHz Wi-Fi** network and **admin access to your router**.
 
-Open the **[web installer](https://denzilrdz.github.io/esp32-s3-adblock/)** in Chrome
-or Edge, plug the board in (DevKitC-1: the port marked **UART**), click **Install
-AdBlock** and pick the serial port (erasing the device is recommended for a first
-install). It takes about a minute.
+### 1. Install it on the board
+
+1. Open the **[web installer](https://denzilrdz.github.io/esp32-s3-adblock/)** in Chrome
+   or Edge on the computer.
+2. Plug the board in. On the DevKitC-1, use the port marked **UART**.
+3. Click the install button. A list opens: pick the entry that appears when you plug the
+   board in (its name often contains _USB_, _UART_ or _CP210x_). Nothing there? See
+   [Troubleshooting](#troubleshooting).
+4. Click the _Install_ entry. When it asks about erasing, tick **Erase device** the first
+   time, then confirm. The rest takes about a minute.
+
+> [!IMPORTANT]
+> **Already using the blocker?** Update it [from the dashboard](#updating-firmware)
+> instead. The web installer always removes the Wi-Fi details, the dashboard password and
+> the settings. With _Erase device_ ticked it also removes your rules, banned devices and
+> DNS rewrites.
 
 <details>
 <summary><b>Or build and flash from source</b> (macOS/Linux/Windows with PlatformIO)</summary>
@@ -116,44 +133,57 @@ Needs [PlatformIO](https://platformio.org/) (CLI or the VS Code extension) and P
 
 ### 2. Connect it to Wi-Fi
 
-On first boot the device opens an access point **`S3-AdBlock-XXXX`**. Join it from a
-phone; a setup page appears. Tap your network (only 2.4 GHz networks work; _Other
-network_ for a hidden one) and enter its password; the device restarts and joins it. (Or put `WIFI_SSID`/`WIFI_PASS` in `src/secrets.h`.) To
-forget Wi-Fi, hold the **BOOT** button for 10 seconds while the board is running, then let go. Once it has joined a network, it
-waits for that network at boot (retrying every 5 to 30 s) and never opens the setup
-network on its own, so a router that is slow to come back after a power cut or a
-scheduled reboot is fine. Changed the router's Wi-Fi password? Hold
-**BOOT** for 10 seconds while the board is running and let go (or use _Forget Wi-Fi_ in the dashboard) to enter the new one.
+1. On your phone, join the Wi-Fi network **`S3-AdBlock-XXXX`**. The blocker opens it when it
+   starts for the first time.
+2. A setup page opens. **No page after a few seconds?** Stay on this Wi-Fi, even if your
+   phone says it has no internet, and open **`http://192.168.4.1`** in the browser.
+3. Tap your home network and enter its password. Only 2.4 GHz networks work; for a hidden
+   one, choose _Other network_. Then **choose a dashboard password** (10 or more
+   characters). The blocker restarts and joins your Wi-Fi.
+
+The setup network has no password, so somebody nearby could listen in while you type. Do
+the setup at home. The network closes when the blocker restarts to join your Wi-Fi. If it
+couldn't join, for example because of a typing mistake, the setup network comes back after
+about 30 seconds and you can try again.
 
 ### 3. Log in to the dashboard
 
-After the Wi-Fi password, the setup page asks you to **choose a dashboard password** (10+
-characters). Once the board has joined your Wi-Fi, open `http://s3adblock.local` (or the
-device IP) and log in as `admin` with it. Mistyped the Wi-Fi password? The setup page
-comes back and you can choose the dashboard password again; once the board has joined, only
-the dashboard can change it.
+Put your phone or computer back on your normal Wi-Fi, open `http://s3adblock.local` and
+log in as `admin` with the password you chose. The page doesn't open? Look for `s3adblock`
+in your router's list of connected devices and open its address instead, for example
+`http://192.168.1.50`.
 
-**Wi-Fi set in `src/secrets.h`?** Then there is no setup page. Unless `WEB_PASS` is a real
-password, the serial console prints a **one-time setup code** (`pio device monitor`, or
-_Logs & Console_ in the web installer; press _Reset Device_ if it stays empty). Log in as
-`admin` with the code, then set a password in the banner. Until a password is set, nothing
-can be changed, so nobody else on your network can claim the device.
+<details>
+<summary><b>Built from source with Wi-Fi set in <code>src/secrets.h</code>?</b></summary>
+
+Then there is no setup page. Unless `WEB_PASS` is a real password, the serial console
+prints a **one-time setup code** (`pio device monitor`, or _Logs & Console_ in the web
+installer; press _Reset Device_ if it stays empty). Log in as `admin` with the code, then
+set a password in the banner. Until a password is set, nothing can be changed, so nobody
+else on your network can claim the blocker.
+
+</details>
 
 The dashboard always opens on a login screen and shows nothing before you log in. You
 stay logged in while it is open (up to 24 h); _Log out_ is in the top bar, and
 changing the password logs out every browser.
 
 While you're there, pick your **time zone** under _Settings → Time & scheduled reboot_
-(default UTC; the page offers your browser's zone) so the daily list update runs at
+(default UTC; the page can offer your browser's zone) so the daily list update runs at
 night for you. Restoring a board? _Device → Backup & restore → Import settings_ brings
 back everything you exported before.
 
 ### 4. Point your network at it
 
-Give the device a fixed IP: a DHCP reservation in the router or, if the router can't do
-that, a **static IP** under _Settings → IP address_ (pick one outside the router's DHCP
-range; log in at the new address within 10 minutes, or the device returns to DHCP). Then set the router's
-**DHCP DNS server** to that IP and leave the secondary DNS empty.
+1. **Write down your router's current DNS setting**, or take a photo. You need it if you ever
+   [stop using the blocker](#stop-using-the-blocker).
+2. **Give the blocker a fixed address:** reserve its address in the router's DHCP settings.
+   Router can't do that? In the dashboard, open _Settings → IP address_ and set _Mode_ to
+   _Static_. Pick an address outside the router's DHCP range, then log in at the new address
+   within 10 minutes, or the blocker goes back to an automatic one.
+3. **Set the router's DHCP DNS server** to that address and leave the second DNS field empty.
+4. **Turn Wi-Fi off and on** on each phone and computer, or restart the router. Devices keep
+   their old DNS setting until they reconnect, sometimes for a day.
 
 > [!WARNING]
 > **IPv6 (most fibre and cable routers):** the router also advertises its own IPv6
@@ -164,7 +194,18 @@ range; log in at the new address within 10 minutes, or the device returns to DHC
 
 ### 5. Check it works
 
-From any computer on the network (replace `192.168.1.50` with the device's IP):
+Open the _Clients_ tab of the dashboard. Then, on your phone, open a website you haven't
+visited today. The phone's address should appear in the table within about 10 seconds.
+(You find that address in the phone's Wi-Fi settings.) If it doesn't appear, the phone
+still uses another DNS: turn its Wi-Fi off and on, then go through
+[the router guide](docs/ROUTER_SETUP.md#3-ipv6-the-most-common-bypass).
+
+After a while, _Overview_ should show a rising share of blocked lookups.
+
+<details>
+<summary><b>Or check from a terminal</b></summary>
+
+Replace `192.168.1.50` with the blocker's address:
 
 ```console
 $ dig @192.168.1.50 doubleclick.net +short
@@ -174,8 +215,8 @@ $ dig @192.168.1.50 example.com +short
 ```
 
 The first name is blocked; the second gets a real answer, fetched over DNS-over-TLS.
-After the router change, the dashboard's _Clients_ tab should fill up with your devices
-and the _Overview_ should show a rising share of queries blocked.
+
+</details>
 
 ## Features
 
@@ -566,6 +607,34 @@ says so. _Update now_, or saving a different list URL (also by importing setting
 back to the URL and downloads its list. Saving only the update time keeps the uploaded list.
 An uploaded file isn't part of a settings export.
 
+## Privacy
+
+The blocker sees which sites every device in your home looks up. This is what it keeps and
+who can see it:
+
+- **On the board, until it restarts:** the last 4,800 or so lookups (which device asked for
+  which name, and when), and for each device its address and how many of its lookups were
+  blocked. Reading this needs the dashboard password. You can leave the device addresses out
+  of the log or turn the log off; for now that takes a command, see [Query log](#query-log).
+- **On the board, also after a restart:** settings, rules, banned devices, DNS rewrites and
+  the Wi-Fi password. The Wi-Fi password isn't encrypted there, so somebody who has the
+  board in hand could read it out. [Erase the board](#stop-using-the-blocker) before you
+  give it away. Of the dashboard password it keeps only a hash.
+- **In a backup file:** settings, rules and banned devices. No passwords and no Wi-Fi details.
+- **Cloudflare or Quad9**, or the DNS provider you set, receive the lookups that the blocker
+  can't answer itself. They are encrypted, so your internet provider can't read them. It can
+  still see that you use such a provider, and which servers your devices then connect to.
+  Only if no encrypted connection works do lookups go out unencrypted; you can turn that off
+  under _Settings → Upstream → Plain DNS as last resort_.
+- **This project** gets nothing from your board. The daily blocklist and the updates come
+  from GitHub, which sees your internet address, as any website does. The board gets the
+  time from Cloudflare's time servers or `pool.ntp.org`.
+- **Anyone on your home network** can open the login page and the
+  [health check](#health-check-for-monitoring), which shows the version and totals but no
+  sites or devices. The dashboard's connection isn't encrypted (see [Limitations](#limitations)).
+
+Tell the people in your home that lookups are logged.
+
 ## Updating firmware
 
 - **From the dashboard (v0.1.2 and later):** the dashboard checks for a newer release
@@ -586,6 +655,9 @@ or doesn't get there within 5 minutes, the device rolls back to the previous ver
 
 ## Limitations
 
+- **Your home needs the board to be on.** Devices look up every site through it. If it is
+  unplugged or broken, websites stop loading until it is back or you set your router's DNS
+  back to automatic. See [Stop using the blocker](#stop-using-the-blocker).
 - **YouTube and similar ads** come from the same domains as the videos: DNS can't
   block them without breaking the site.
 - **IPv6 DNS from the router** and **browser/OS secure DNS** (Firefox DoH set by hand,
@@ -597,24 +669,46 @@ or doesn't get there within 5 minutes, the device rolls back to the previous ver
 - **No DHCP server** (yet): your router must hand out the device as DNS.
 - DNS is served over IPv4 only.
 
+## Stop using the blocker
+
+1. In your router, set DNS back to automatic, or to what you wrote down before. If you turned
+   off IPv6 or its DNS for the blocker, turn that on again.
+2. Turn Wi-Fi off and on on your devices, so they pick up the change. If you typed the
+   blocker's address into a device by hand, set its DNS back to automatic too.
+3. Now unplug the board.
+
+**Giving the board away?** Erase it first, or the next owner gets your Wi-Fi password and
+rules: open the [web installer](https://denzilrdz.github.io/esp32-s3-adblock/), install
+again and tick **Erase device**. It then starts like new. (_Forget Wi-Fi_ and the **BOOT** button remove only
+the Wi-Fi details and a static IP.)
+
 ## Troubleshooting
 
-| Symptom                                | Fix                                                                                                                                                |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ads still show on some devices         | They use another DNS (IPv6, private DNS, hard-coded). Check the client table and [ROUTER_SETUP.md §6](docs/ROUTER_SETUP.md#6-check-that-it-works). |
-| Dashboard shows **Plain DNS in use**   | Ports 853 and 443 to 1.1.1.1/9.9.9.9 fail from your network. Check with `kdig @1.1.1.1 +tls example.com` from a computer.                          |
-| A standby upstream shows **down**      | Usually left over from a short outage: standbys are only used when the active one fails. Click _Test all upstreams_ under Upstream DNS.            |
-| "clock not synced" stays               | NTP (UDP 123) to 162.159.200.1 / pool.ntp.org is blocked; the daily update waits for the clock.                                                    |
-| Blocklist "invalid list"               | The URL isn't a format-v2 file (`tools/build_blocklist.py` output), or the download was cut off. The old list stays active.                        |
-| Dashboard asks to log in again         | Normal after 24 h, 30 min after closing the tab, or after a password change. Right after updating from v0.2.5, reload the tab once.                |
-| Can't log in, "too many failed logins" | Wait (30 s to 5 min) or use another device. Forgot the password: erase flash (`pio run -e esp32s3 -t erase`) and flash again.                      |
-| Installer finds no serial port         | Use a data USB cable, not a charge-only one. If the board's LED stays off, turn the USB-C plug over (some boards work one way round only).         |
-| Installer can't connect or fails       | Hold **BOOT**, tap **RST**, release **BOOT**, try again. Close other programs using the port (serial monitors, the Arduino IDE).                   |
-| Board boot-loops after flashing        | Wrong memory type: N16R8 must use `qio_opi` (the `esp32s3` env does).                                                                              |
-| Random reboots                         | Power: try another USB cable/port. Check the reset reason in the boot log.                                                                         |
+> [!TIP]
+> **No internet at home?** Unplug the blocker, wait 10 seconds and plug it in again. Still
+> nothing after 2 minutes? Set the router's DNS back to automatic, then turn Wi-Fi off and on
+> on your devices.
 
-More (serial logs, crash decoding, memory):
-[.claude/skills/debugging/SKILL.md](.claude/skills/debugging/SKILL.md).
+| Symptom                                 | Fix                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ads still show on some devices          | They use another DNS (IPv6, private DNS, hard-coded). Check the client table and [ROUTER_SETUP.md §6](docs/ROUTER_SETUP.md#6-check-that-it-works).                                                                                                                                                                                                                                                                                   |
+| Router changed, but nothing is blocked  | Devices keep their old DNS setting until they reconnect: turn Wi-Fi off and on on each one, or restart the router.                                                                                                                                                                                                                                                                                                                   |
+| The setup page doesn't open             | Stay on the `S3-AdBlock-XXXX` Wi-Fi, even if the phone says it has no internet, and open `http://192.168.4.1`.                                                                                                                                                                                                                                                                                                                       |
+| New router or new Wi-Fi password        | While the board is running, hold **BOOT** for 10 seconds, then let go. The setup network opens again. Your dashboard password, settings and rules stay. If you can still log in, _Device → Forget Wi-Fi_ does the same.                                                                                                                                                                                                              |
+| No setup network after a power cut      | That is intended. Once the blocker has joined a network, it waits for that one and tries again every 5 to 30 seconds.                                                                                                                                                                                                                                                                                                                |
+| Dashboard shows **Plain DNS in use**    | Ports 853 and 443 to 1.1.1.1/9.9.9.9 fail from your network. Check with `kdig @1.1.1.1 +tls example.com` from a computer.                                                                                                                                                                                                                                                                                                            |
+| A standby upstream shows **down**       | Usually left over from a short outage: standbys are only used when the active one fails. Click _Test all upstreams_ under Upstream DNS.                                                                                                                                                                                                                                                                                              |
+| "clock not synced" stays                | NTP (UDP 123) to 162.159.200.1 / pool.ntp.org is blocked; the daily update waits for the clock.                                                                                                                                                                                                                                                                                                                                      |
+| Blocklist "invalid list"                | The URL isn't a format-v2 file (`tools/build_blocklist.py` output), or the download was cut off. The old list stays active.                                                                                                                                                                                                                                                                                                          |
+| Dashboard asks to log in again          | Normal after 24 h, 30 min after closing the tab, or after a password change. Right after updating from v0.2.5, reload the tab once.                                                                                                                                                                                                                                                                                                  |
+| Can't log in, "too many failed logins"  | Wait (30 s to 5 min) or use another device.                                                                                                                                                                                                                                                                                                                                                                                          |
+| Forgot the dashboard password           | Install again with the [web installer](https://denzilrdz.github.io/esp32-s3-adblock/) and leave _Erase device_ unticked. This removes the password, the Wi-Fi details and the settings; rules, banned devices and DNS rewrites stay. Then go through the Wi-Fi setup again and import your backup if you have one.                                                                                                                   |
+| The board isn't in the installer's list | Use a USB cable that carries data. If the board's LED stays off, turn the USB-C plug over (some boards work one way round only). **Windows:** if Device Manager shows a device with a yellow mark, install the driver for the USB chip on your board (often CP2102 or CH343); close the installer's list without picking anything and it shows the links. **Linux:** add yourself to the `dialout` group, then log out and in again. |
+| Installer can't connect or fails        | Hold **BOOT**, tap **RST**, release **BOOT**, try again. Close other programs using the port (serial monitors, the Arduino IDE).                                                                                                                                                                                                                                                                                                     |
+| Board boot-loops after flashing         | Wrong memory type: N16R8 must use `qio_opi` (the `esp32s3` env does).                                                                                                                                                                                                                                                                                                                                                                |
+| Random reboots                          | Power: try another USB cable/port. Check the reset reason in the boot log.                                                                                                                                                                                                                                                                                                                                                           |
+
+Still stuck? [Ask a question or report a problem](#support).
 
 ## Development
 
@@ -624,6 +718,9 @@ pio test -e native        # unit tests on your computer, with sanitizers
 tools/coverage.sh         # coverage report
 tools/format.sh; tools/lint.sh
 ```
+
+Reading serial logs, decoding a crash and checking memory:
+[.claude/skills/debugging/SKILL.md](.claude/skills/debugging/SKILL.md).
 
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [Code of Conduct](CODE_OF_CONDUCT.md). Changes are listed in
@@ -637,8 +734,9 @@ checks.
 
 ## Support
 
-- **Questions and bugs:** [open an issue](https://github.com/denzilrdz/esp32-s3-adblock/issues/new/choose).
-  Include the boot log from the serial console and your firmware version.
+- **Questions, bugs and sites blocked by mistake:**
+  [open an issue](https://github.com/denzilrdz/esp32-s3-adblock/issues/new/choose) and pick the
+  form that fits. Issues are public, so leave out passwords and anything private.
 - **Security problems:** please don't open a public issue. Report them privately as
   described in [SECURITY.md](SECURITY.md).
 
@@ -661,6 +759,6 @@ Built by [Denzil Rodrigues](https://denzilrodrigues.dev/?ref=gh-esp32-s3-adblock
 <div align="center">
 
 <sub>If it blocks something it shouldn't, add it to the allowlist on the dashboard, or
-<a href="https://github.com/denzilrdz/esp32-s3-adblock/issues">tell us</a> so the default list improves.</sub>
+<a href="https://github.com/denzilrdz/esp32-s3-adblock/issues/new?template=blocked_by_mistake.yml">tell us</a> so the default list improves.</sub>
 
 </div>
