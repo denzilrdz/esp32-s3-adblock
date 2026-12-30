@@ -404,6 +404,8 @@ static void test_blocklist_time_is_saved_whole_or_not_at_all() {
     bool setString(const char* k, const char* v) override { return kv.setString(k, v); }
     bool getU32(const char* k, uint32_t& o) const override { return kv.getU32(k, o); }
     bool setU32(const char* k, uint32_t v) override { return strcmp(k, "bl_min") != 0 && kv.setU32(k, v); }
+    bool getBool(const char* k, bool& o) const override { return kv.getBool(k, o); }
+    bool setBool(const char* k, bool v) override { return kv.setBool(k, v); }
     bool getI64(const char* k, int64_t& o) const override { return kv.getI64(k, o); }
     bool setI64(const char* k, int64_t v) override { return kv.setI64(k, v); }
     bool getBlob(const char* k, uint8_t* o, size_t n, size_t& l) const override {
