@@ -177,8 +177,9 @@ class DnsService : private upstream::IForwarderSink {
                  bool* forwarded);
   // Every client query ends here exactly once, with the reply it gets: from the shared
   // pipeline, or from dns_up when a forwarded one is answered or fails. Returns `len`.
+  // `sent`: the full response code, when it may not fit the reply's header (BADVERS).
   size_t logged(const dns::Query& q, const ClientRef& client, diag::QueryOutcome planned,
-                const uint8_t* reply, size_t len);
+                const uint8_t* reply, size_t len, dns::Rcode sent = dns::Rcode::kNoError);
   size_t sizeLimit(const dns::Query& q, const ClientRef& client, size_t outCap) const {
     return client.origin == Origin::kTcp ? outCap : q.udpReplyLimit();
   }

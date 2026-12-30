@@ -121,7 +121,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
   clients/    ban_list.{h,cpp}    banned IPs, the only source of truth (/banned.txt)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
-              lock.h, logger.h            hardware-abstraction interfaces
+              lock.h, logger.h    hardware-abstraction interfaces
   util/       crc32, sha256 (+HMAC, PBKDF2), civil_time (+weekday, HH:MM), bytes,
               json (settings-file reader/writer), write_pacer (rests between flash writes)
 
@@ -319,18 +319,18 @@ The oldest are dropped whole. Without the buffer DNS runs as usual and the API s
 
 **One record per client query**, written by `DnsService::logged()` with the reply it gets:
 
-| Outcome     | When                                                                                                                                   |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `blocked`   | a rule or the list (`PolicyAction::kBlock`)                                                                                            |
-| `banned`    | the client is banned                                                                                                                   |
-| `rewritten` | a DNS rewrite, under the client's name; an alias looked up upstream is recorded when that answer is ready                              |
-| `local`     | a name the device answers itself, private-use names included (§5.5)                                                                    |
-| `cached`    | a cache hit                                                                                                                            |
-| `forwarded` | an upstream answered, whatever its rcode; recorded by `dns_up` when the answer is ready, with the whole duration                       |
-| `failed`    | the device had no answer: client over its share, pool full, upstream timeout, a rewrite that ends in SERVFAIL, type ANY (NOTIMP, §5.1) |
+| Outcome     | When                                                                                                                                                                                                                                               |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `blocked`   | a rule or the list (`PolicyAction::kBlock`)                                                                                                                                                                                                        |
+| `banned`    | the client is banned                                                                                                                                                                                                                               |
+| `rewritten` | a DNS rewrite, under the client's name; an alias looked up upstream is recorded when that answer is ready, with the rcode the client got (SERVFAIL for an upstream error)                                                                          |
+| `local`     | a name the device answers itself, private-use names included (§5.5)                                                                                                                                                                                |
+| `cached`    | a cache hit                                                                                                                                                                                                                                        |
+| `forwarded` | an upstream answered, whatever its rcode; recorded by `dns_up` when the answer is ready, with the whole duration                                                                                                                                   |
+| `failed`    | nobody answered (upstream timeout) or the device itself refused or gave up: client over its share, pool full, answer over 4 KB, rewrite loop or bad target, type ANY (NOTIMP), a class other than IN (REFUSED), EDNS version above 0 (BADVERS, 16) |
 
-Not recorded: the device's own lookups (127.0.0.0/8), malformed or unsupported packets,
-and sources outside the LAN.
+Not recorded: the device's own lookups (127.0.0.0/8), malformed packets, opcodes
+other than QUERY, and sources outside the LAN.
 
 - **Lock:** `dns_io`, `dns_tcp` and `dns_up` write, the web task reads. One mutex (with
   priority inheritance) is held for a single record's copy, or 1 KB of an erase. It is a

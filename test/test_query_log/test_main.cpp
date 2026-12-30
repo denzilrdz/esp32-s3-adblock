@@ -394,11 +394,13 @@ static void test_outcome_follows_the_reply_that_was_built() {
   TEST_ASSERT_EQUAL(0, rcode);
   TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kLocal), end(QueryOutcome::kLocal, 3, 12));
   TEST_ASSERT_EQUAL(3, rcode);
-  // SERVFAIL from the upstream is its answer; for a rewrite it is ours, so it failed.
+  // An upstream that answered SERVFAIL did answer, for a rewrite's target too.
   TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kForwarded), end(QueryOutcome::kForwarded, 2, 12));
-  TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kFailed), end(QueryOutcome::kRewritten, 2, 12));
+  TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kRewritten), end(QueryOutcome::kRewritten, 2, 12));
   TEST_ASSERT_EQUAL(2, rcode);
   TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kRewritten), end(QueryOutcome::kRewritten, 3, 12));
+  TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kFailed), end(QueryOutcome::kFailed, 5, 12));
+  TEST_ASSERT_EQUAL(5, rcode);
   // No reply could be built: the client got nothing.
   TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kFailed), end(QueryOutcome::kCached, 0, 0));
   TEST_ASSERT_EQUAL(2, rcode);

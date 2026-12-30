@@ -106,6 +106,12 @@ enum class ParseStatus {
   kBadVers,  // EDNS version > 0
 };
 
+// A well-formed question, even if the device refuses to answer it (class, EDNS version):
+// the query log records these, not garbage.
+constexpr bool wellFormed(ParseStatus s) {
+  return s == ParseStatus::kOk || s == ParseStatus::kRefused || s == ParseStatus::kBadVers;
+}
+
 // Validates and parses a client query. On any status other than kOk/kDrop, the
 // fields that could be parsed are filled so an error reply can be built.
 ParseStatus parseQuery(const uint8_t* pkt, size_t len, Query& out);

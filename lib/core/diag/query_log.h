@@ -24,11 +24,11 @@ namespace diag {
 enum class QueryOutcome : uint8_t {
   kBlocked,    // sinkholed by a rule or the list
   kBanned,     // the client is banned
-  kRewritten,  // a DNS rewrite, also when its target was looked up
+  kRewritten,  // a DNS rewrite, also when an upstream answered for its target
   kLocal,      // a name the device answers itself
   kCached,
   kForwarded,  // answered by an upstream, whatever its rcode
-  kFailed,     // the device had no answer: refused, timed out, unsupported
+  kFailed,     // nobody answered (timeout) or the device itself refused or gave up
 };
 constexpr uint8_t kQueryOutcomes = 7;
 
@@ -45,8 +45,8 @@ enum class QueryLogLevel : uint8_t {
 const char* queryLogLevelName(QueryLogLevel l);
 bool parseQueryLogLevel(const char* s, QueryLogLevel& out);
 
-// What to record for a reply: `planned`, or kFailed when the device had to send its own
-// SERVFAIL for a rewrite or could build no reply at all. `rcode` gets the reply's.
+// What to record for a reply: `planned`, or kFailed when no reply could be built at all.
+// `rcode` gets the code in the reply's header, whoever it came from.
 QueryOutcome finalOutcome(QueryOutcome planned, const uint8_t* reply, size_t len, uint8_t& rcode);
 
 struct QueryRecord {
@@ -72,9 +72,9 @@ class QueryLog {
  public:
   static constexpr size_t kDefaultBytes = 256 * 1024;  // ~4,800 records of typical names
 
-  // `mem` (may be null: the log is then unavailable, every call is a no-op and
-  // `lock` is never touched) must outlive the log; a power of two of it is used. `reset` should differ from
-  // boot to boot.
+  // `mem` must outlive the log; the largest power of two that fits in it is used. If it
+  // is null the log is unavailable: every call is a no-op and `lock` is never touched.
+  // `reset` should differ from boot to boot.
   QueryLog(uint8_t* mem, size_t bytes, hal::ILock& lock, const hal::IClock& clock, QueryLogLevel level,
            uint32_t reset, uint32_t firstSeq = 1);
   QueryLog(const QueryLog&) = delete;

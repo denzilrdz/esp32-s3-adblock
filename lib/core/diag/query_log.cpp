@@ -73,7 +73,6 @@ QueryOutcome finalOutcome(QueryOutcome planned, const uint8_t* reply, size_t len
     return QueryOutcome::kFailed;
   }
   rcode = reply[3] & 0x0F;
-  if (planned == QueryOutcome::kRewritten && rcode == kServFail) return QueryOutcome::kFailed;
   return planned;
 }
 

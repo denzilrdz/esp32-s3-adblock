@@ -825,11 +825,26 @@ class QueryLogTest(unittest.TestCase):
             self.assertNotIn("hal/file_system.h", text, path)
 
     def test_level_changes_apply_live(self):
-        # Both ways to change a setting (form, import) end in applyLive or a restart.
+        # Form and import: applied once the settings are saved, and before a restart the
+        # same save may need, so a stricter level erases the log at once.
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         apply = self.body(main, "void applyLiveConfig(")
         self.assertIn("gQueryLog->setLevel(c.queryLog)", apply)
         self.assertEqual(self.dash.count("ctx_.applyLive("), 2)
+        for fn in ("handleSetConfig()", "handleImportDone()"):
+            body = self.body(self.dash, f"void Dashboard::{fn}")
+            applied = body.index("ctx_.applyLive(")
+            self.assertLess(body.index("config::save("), applied, fn)
+            self.assertRegex(body[:applied], r"\*ctx_\.config = [\w.]+;\n.*\Z", fn)
+            self.assertLess(applied, body.index("platform::restart("), fn)
+
+    def test_queries_refused_before_the_policy_are_recorded(self):
+        src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+        start = src.index("if (errorRcode != dns::Rcode::kNoError)")
+        block = src[start : src.index("dns::planQuery(", start)]
+        self.assertIn("dns::wellFormed(st)", block)
+        # BADVERS (16) doesn't fit the reply's header: the code is passed along.
+        self.assertIn("out, n, errorRcode)", block)
 
     def test_every_reply_of_the_pipeline_is_recorded(self):
         src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")

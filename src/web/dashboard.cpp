@@ -636,6 +636,7 @@ void Dashboard::handleSetConfig() {
   const bool renamed = strcmp(ctx_.config->hostname, next.hostname) != 0;
   const bool restart = config::requiresRestart(*ctx_.config, next);
   *ctx_.config = next;
+  if (ctx_.applyLive) ctx_.applyLive(next);  // also before a restart: a stricter qlog erases now
   ctx_.log->log(LogLevel::kInfo, kTag, "settings saved%s", restart ? "; restarting" : "");
   if (restart) {
     if (tryIp)
@@ -652,7 +653,6 @@ void Dashboard::handleSetConfig() {
                       : renamed ? "hostname changed (dashboard)"
                                 : "DNS settings changed");
   }
-  if (ctx_.applyLive) ctx_.applyLive(next);
   sendText(200, "saved");
 }
 
@@ -1116,12 +1116,12 @@ void Dashboard::handleImportDone() {
     return;
   }
   *ctx_.config = b.settings;
+  if (ctx_.applyLive) ctx_.applyLive(b.settings);  // also before a restart, as above
   if (config::requiresRestart(before, b.settings)) {
     sendText(200, msg + "; restarting to apply DNS settings");
     delay(500);
     platform::restart("settings imported (dashboard)");
   }
-  if (ctx_.applyLive) ctx_.applyLive(b.settings);
   sendText(200, msg);
 }
 

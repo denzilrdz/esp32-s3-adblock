@@ -255,10 +255,11 @@ void DnsService::upstreamTaskEntry(void* self) {
 // Shared pipeline (dns_io and dns_tcp)
 
 size_t DnsService::logged(const dns::Query& q, const ClientRef& client, diag::QueryOutcome planned,
-                          const uint8_t* reply, size_t len) {
+                          const uint8_t* reply, size_t len, dns::Rcode sent) {
   if (!cfg_.queryLog) return len;
   uint8_t rcode = 0;
   const diag::QueryOutcome outcome = diag::finalOutcome(planned, reply, len, rcode);
+  if (sent != dns::Rcode::kNoError) rcode = static_cast<uint8_t>(sent);
   cfg_.queryLog->record(client.addr.sin_addr.s_addr, q.qname, q.qnameLen, q.qtype, outcome, rcode,
                         (nowUs() - client.arrivalUs) / 1000);
   return len;
@@ -288,8 +289,8 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
   if (errorRcode != dns::Rcode::kNoError) {
     stats_.errors++;
     const size_t n = dns::buildErrorReply(q, errorRcode, out, outCap);
-    // Only a well-formed query is logged: type ANY gets here with kOk.
-    return st == dns::ParseStatus::kOk ? logged(q, client, diag::QueryOutcome::kFailed, out, n) : n;
+    if (dns::wellFormed(st)) logged(q, client, diag::QueryOutcome::kFailed, out, n, errorRcode);
+    return n;
   }
 
   // Local names never leave the device; a private-use name can have a rewrite.
@@ -353,18 +354,17 @@ size_t DnsService::processRewrite(const dns::Query& q, const ClientRef& client, 
   const dns::RewriteAnswer& rw = work.rewrite;
   const size_t limit = sizeLimit(q, client, outCap);
   const auto done = [&](size_t len) { return logged(q, client, diag::QueryOutcome::kRewritten, out, len); };
-  if (rw.end == dns::RewriteAnswer::End::kLoop) {
+  const auto gaveUp = [&]() {
     stats_.servfail++;
-    return done(dns::buildErrorReply(q, dns::Rcode::kServFail, out, outCap));
-  }
+    return logged(q, client, diag::QueryOutcome::kFailed, out,
+                  dns::buildErrorReply(q, dns::Rcode::kServFail, out, outCap));
+  };
+  if (rw.end == dns::RewriteAnswer::End::kLoop) return gaveUp();
   if (!rw.forwards() || q.qtype == dns::kTypeCname) {
     stats_.local++;
     return done(dns::buildRewriteReply(q, rw, nullptr, 0, limit, out, outCap));
   }
-  if (!dns::rewriteTargetQuery(q, rw, work.target)) {
-    stats_.servfail++;
-    return done(dns::buildErrorReply(q, dns::Rcode::kServFail, out, outCap));
-  }
+  if (!dns::rewriteTargetQuery(q, rw, work.target)) return gaveUp();
   size_t n;
   // A private-use target without a rewrite of its own doesn't leak either.
   if (dns::classifyPrivateName(work.target, cfg_.local) != dns::LocalAnswer::kNone) {

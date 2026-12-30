@@ -522,8 +522,36 @@ static void test_replies_echo_the_question_case_exactly() {
   TEST_ASSERT_EQUAL_STRING("www.example.com", questionName(out).c_str());
 }
 
+// What the query log records of the queries refused before the policy.
+static void test_well_formed_queries_the_device_refuses() {
+  const auto wellFormed = [](const testdns::Bytes& pkt) {
+    Query q;
+    const ParseStatus st = dns::parseQuery(pkt.data(), pkt.size(), q);
+    const bool ok = dns::wellFormed(st);
+    if (ok) TEST_ASSERT_TRUE(q.hasQuestion && q.qnameLen > 0);  // there is a name to record
+    return ok;
+  };
+  testdns::QueryOpts o;
+  TEST_ASSERT_TRUE(wellFormed(makeQuery("example.com", dns::kTypeAny, o)));
+  o.qclass = 3;
+  TEST_ASSERT_TRUE(wellFormed(makeQuery("version.bind", dns::kTypeTxt, o)));
+  o = {};
+  o.edns = true;
+  o.version = 1;
+  TEST_ASSERT_TRUE(wellFormed(makeQuery("example.com", dns::kTypeA, o)));
+  o = {};
+  o.flags = 0x2000;  // OPCODE 4 (NOTIFY)
+  TEST_ASSERT_FALSE(wellFormed(makeQuery("example.com", dns::kTypeA, o)));
+  testdns::Bytes cut = makeQuery("example.com", dns::kTypeA);
+  cut.resize(cut.size() - 3);
+  TEST_ASSERT_FALSE(wellFormed(cut));
+  o.flags = 0x8100;  // a response
+  TEST_ASSERT_FALSE(wellFormed(makeQuery("example.com", dns::kTypeA, o)));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_well_formed_queries_the_device_refuses);
   RUN_TEST(test_replies_echo_the_question_case_exactly);
   RUN_TEST(test_parse_valid_query_lowercases_name);
   RUN_TEST(test_parse_root_name);
