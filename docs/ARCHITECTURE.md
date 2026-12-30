@@ -833,8 +833,6 @@ one. Nothing a device does removes an entry.
 - **Limits:** 32 bans, 96 names of up to 32 characters (UTF-8, no control characters or line
   breaks), 96 devices seen since boot.
 
----
-
 ### 5.10 "Is it working?" (`POST /api/check/start`, `GET /api/check`)
 
 Tells a browser whether its own lookups reach the blocker. The page starts a check, asks for six
@@ -879,6 +877,8 @@ which address.
 - **Trust:** ids have 62 random bits, and a wrong one gets the same NXDOMAIN whether or not a
   check runs. A LAN host can forge a sender, so the result is a hint for the owner and permits
   nothing. The board's own lookups (127.x.x.x) never count.
+
+---
 
 ## 6. Blocklist
 

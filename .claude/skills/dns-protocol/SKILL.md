@@ -10,8 +10,8 @@ Code: `lib/core/dns/message.{h,cpp}` (parse/build), `name.{h,cpp}`,
 `DnsService::processQuery()` in `src/tasks/dns_service.cpp`; the policy order is
 `dns::decidePolicy()` and the whole decision order `dns::planQuery()`, both in
 `query_policy.h` (adapter: `src/app/app_policy.h`). `GET /api/why` (`diag/why.*`) runs the
-same `planQuery()`: a new layer needs a `WhyLayer` and a read-only source there. Only the
-one-time names of "Is it working?" (`diag/dns_check.*`) are answered before all that. Tests:
+same `planQuery()`: a new layer needs a `WhyLayer` and a read-only source there. Only
+names in the zone of "Is it working?" (`diag/dns_check.*`) are answered before all that. Tests:
 `test/test_dns`, `test/test_local_zones`, `test/test_rules` (rewrites), `test/test_policy`, `test/test_why`.
 Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
 

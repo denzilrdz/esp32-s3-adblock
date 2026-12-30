@@ -40,6 +40,10 @@ pio run -e esp32s3 -t erase                  # wipes everything, see below
 pio device monitor -e esp32s3                # 115200 baud, esp32_exception_decoder
 ```
 
+**A board in use:** is its Wi-Fi or password only in the running image (`src/secrets.h`)? Then a build
+with other or placeholder values takes it offline or locks its owner out, and after a USB upload
+nothing rolls back. Check first: skill `board-test`, step 1.
+
 **Ask the owner before `-t erase`.** It removes the firmware, Wi-Fi, passwords, settings, blocklist,
 rules, bans, device names, rewrites and charts; the board does nothing until the next upload. Only
 part of that is in a settings export (skill `board-test`).
@@ -79,6 +83,8 @@ export. Normally the device downloads the list itself.
    code. Log in as `admin` with the code, set a password.
 
 ## OTA
+
+The same check as for USB comes first.
 
 - Dashboard: _Device → Install a firmware file manually → Flash firmware_ with `.pio/build/esp32s3/firmware.bin`.
 - Script: `tools/board_update.py` uploads and waits until the image is kept (skill `board-test`).

@@ -33,12 +33,13 @@ Dashboard updates skip versions: a board jumps from whatever it runs to the late
 1. **Checks** on `main`: `pio test -e native`, `tools/lint.sh`, `tools/format.sh --check`, the tool
    tests, `pio run -e esp32s3`.
 2. **Update test** from the last release on a board (skill `board-test`), on a test board or after its
-   backup steps: export the settings first. **Never on a board whose Wi-Fi comes from `src/secrets.h`:**
-   the release has no Wi-Fi there, so DNS is down and an open setup network is up. Flash the last
-   release's `firmware-esp32s3-vX.Y.Z.bin`, set rules, a ban, a rewrite and settings, then upload the
-   candidate (`tools/board_update.py`, the same upload the dashboard does). Everything must still be
-   there, without a new login password or Wi-Fi setup. Then back to the last release and forward
-   again, and restore the board.
+   backup steps: export the settings first. **Never on a board whose Wi-Fi or password comes from
+   `src/secrets.h`:** without that Wi-Fi, DNS is down and an open setup network is up; without that
+   password, the owner is locked out. Flash the last release's
+   `firmware-esp32s3-vX.Y.Z.bin`, set rules, a ban, a rewrite and settings, then upload the candidate
+   (`tools/board_update.py`, the same upload the dashboard does). Everything must still be there, without
+   a new login password or Wi-Fi setup. Then back to the last release and forward again, and restore
+   the board.
 3. On a branch `release/vX.Y.Z`: `FW_VERSION` in `platformio.ini` (`[esp32_base]`; the workflow fails if
    tag and version differ), and `CHANGELOG.md`: the `[Unreleased]` items under
    `## [X.Y.Z] - YYYY-MM-DD`, an empty `[Unreleased]`, the compare links at the bottom. No
@@ -50,6 +51,8 @@ Dashboard updates skip versions: a board jumps from whatever it runs to the late
    carries over what Pages already has. After asking, run `gh workflow run blocklist.yml` on the merged
    `main`, wait for the end (`gh run watch <id>`), then check `lists.json` on the site; else
    the new addresses give 404 until the next daily run. This deploys the texts of `main` too (see below).
+   Is only the job `check-names` red? Then the public names of "Is it working?" don't resolve; it says
+   nothing about the lists.
 6. `git switch main && git pull --ff-only`; check that `git log -1` is the release merge. Tag it (signed,
    annotated): `git tag -s vX.Y.Z -m "vX.Y.Z"`, check with `git tag -v vX.Y.Z`.
 7. **Ask the user before pushing the tag**: `git push origin vX.Y.Z` (this one tag, never `--tags`)

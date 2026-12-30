@@ -44,9 +44,11 @@ Ports and flashing: skill `build-flash`. Logs, crashes and memory: `debugging`.
    - does the running image bring the Wi-Fi or the password from `src/secrets.h`? Ask the owner, or
      look in the serial log (opening the port restarts the board) for the line
      `WiFi: connecting to "…" (secrets.h)` instead of `(provisioned)`. If so, a release or a build with
-     placeholders, as in a fresh worktree, finds no Wi-Fi: DNS is down and an open setup network is up until the rollback
-     after 10 minutes, and after a USB flash until somebody finishes the setup. Use a build with the
-     same `secrets.h`, or a test board;
+     placeholders, as in a fresh worktree, finds no Wi-Fi: DNS is down and an open setup network is
+     up until the rollback after 10 minutes, and after a USB flash until somebody finishes the setup.
+     For the password the line is `[setup] Dashboard password: WEB_PASS from src/secrets.h`. Then such
+     an image is kept, but the old login no longer works: only the setup code on the serial console
+     does, and step 4 fails. Use a build with the same `secrets.h`, or a test board;
    - have the image that runs now as a file (a release download or a copy of the build). The next
      `pio run` replaces the one in `.pio/`.
 
@@ -181,9 +183,10 @@ A script can't check phones' setup windows, a real finger on the button, or an o
 
 ## The last release and back
 
-For every change to stored data, after the backup and only if the Wi-Fi isn't from `src/secrets.h`
-(step 1): flash `firmware-esp32s3-vX.Y.Z.bin` of the last release (`gh release download`), look at rules, bans, rewrites and settings, change one of each, then
-flash the new build again. Something gets lost on the way (README, _Device names and bans_ and
+For every change to stored data, after the backup and only if no Wi-Fi or password comes from
+`src/secrets.h` (step 1): flash `firmware-esp32s3-vX.Y.Z.bin` of the last release
+(`gh release download`), look at rules, bans, rewrites and settings, change one of each, then flash
+the new build again. Something gets lost on the way (README, _Device names and bans_ and
 _DNS rewrites_), so the restore steps above belong to it.
 
 ## The dashboard's update offer without a release
