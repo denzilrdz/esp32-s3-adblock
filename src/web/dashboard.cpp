@@ -66,10 +66,12 @@ const char* updateBaseUrl() {
 
 namespace {
 
-// The dashboard page may only fetch from the device itself and the update site.
+// The dashboard page runs only the scripts it was built with (by hash) and may only fetch
+// from the device itself and the update site.
 String pageCsp() {
-  String csp =
-      "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'";
+  String csp = "default-src 'none'; script-src ";
+  csp += kPageScriptSources;
+  csp += "; style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'";
   char origin[96];
   if (auth::urlOrigin(UPDATE_BASE_URL, origin, sizeof(origin))) {
     csp += ' ';
@@ -325,6 +327,12 @@ void Dashboard::begin() {
     // plain page isn't in the firmware (curl needs --compressed).
     ctx_.server->sendHeader("Content-Encoding", "gzip");
     sendBody(reinterpret_cast<const char*>(kPageGz), sizeof(kPageGz), "text/html", true);
+  });
+  // The name changes with the content: asked for once per browser, not with every page.
+  route(kFontPath, HTTP_GET, [this]() {
+    if (!guard(Access::kPublic)) return;
+    ctx_.server->sendHeader("Cache-Control", "public, max-age=31536000, immutable");
+    sendBody(reinterpret_cast<const char*>(kFont), sizeof(kFont), "font/woff2", true);
   });
   route("/api/stats", HTTP_GET, [this]() { handleStats(); });
   route("/api/stats/settings", HTTP_GET, [this]() { handleStatsSettings(); });

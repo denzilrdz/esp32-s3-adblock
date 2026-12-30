@@ -7,7 +7,9 @@ has no internet), and that the dashboard script at least parses.
 """
 
 import ast
+import base64
 import gzip
+import hashlib
 import json
 import os
 import pathlib
@@ -17,18 +19,25 @@ import subprocess
 import tempfile
 import unittest
 
-from build_demo import inline_scripts
-from web_page import compress, dashboard, write_header
+from web_page import (
+    FONT,
+    compress,
+    dashboard,
+    font_name,
+    inline_scripts,
+    script_sources,
+    write_header,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGE_GZ_BUDGET = 40 * 1024  # bytes of flash: the page is stored and sent gzipped
 PAGE_RAW_BUDGET = 160 * 1024  # what the browser parses; stops unbounded growth
 
 
-def header_bytes(text: str) -> bytes:
-    """The byte array of the generated page_gz.h."""
-    m = re.search(r"kPageGz\[\] PROGMEM = \{(.*?)\};", text, re.S)
-    assert m, "kPageGz array not found"
+def header_bytes(text: str, name: str = "kPageGz") -> bytes:
+    """A byte array of the generated page_gz.h."""
+    m = re.search(name + r"\[\] PROGMEM = \{(.*?)\};", text, re.S)
+    assert m, name + " array not found"
     return bytes(int(v, 16) for v in re.findall(r"0x([0-9a-f]{2})", m.group(1)))
 
 
@@ -94,14 +103,55 @@ class GzippedPageTest(unittest.TestCase):
     def test_header_is_rewritten_only_when_the_page_changes(self):
         with tempfile.TemporaryDirectory() as d:
             path = pathlib.Path(d) / "page_gz.h"
-            write_header(path, "<p>one</p>")
+            write_header(path, "<p>one</p>", b"font")
             os.utime(path, (1, 1))
-            write_header(path, "<p>one</p>")
+            write_header(path, "<p>one</p>", b"font")
             self.assertEqual(path.stat().st_mtime, 1)
-            write_header(path, "<p>two</p>")
+            write_header(path, "<p>two</p>", b"font")
             self.assertNotEqual(path.stat().st_mtime, 1)
             data = header_bytes(path.read_text(encoding="utf-8"))
             self.assertEqual(gzip.decompress(data), b"<p>two</p>")
+
+    def test_csp_allows_exactly_the_scripts_of_the_page(self):
+        with tempfile.TemporaryDirectory() as d:
+            text = self.build(pathlib.Path(d)).read_text(encoding="utf-8")
+        sources = re.search(r'kPageScriptSources = "([^"]*)"', text).group(1)
+        want = [
+            "'sha256-%s'"
+            % base64.b64encode(hashlib.sha256(x.encode()).digest()).decode()
+            for x in inline_scripts(dashboard())
+        ]
+        self.assertTrue(want)
+        self.assertEqual(sources.split(" "), want)
+        self.assertNotEqual(
+            script_sources("<script>a</script>"), script_sources("<script>b</script>")
+        )
+        # A hash is no use for on...= attributes or javascript: links, so none may exist.
+        markup = re.sub(r"(?s)<(script|style)>.*?</\1>", "", dashboard())
+        self.assertNotRegex(markup, r"(?i)\son\w+\s*=|javascript:")
+
+    def test_font_is_its_own_file_that_browsers_keep(self):
+        font = FONT.read_bytes()
+        self.assertEqual(font[:4], b"wOF2")
+        self.assertLessEqual(len(font), 14 * 1024)
+        with tempfile.TemporaryDirectory() as d:
+            text = self.build(pathlib.Path(d)).read_text(encoding="utf-8")
+        self.assertEqual(header_bytes(text, "kFont"), font)
+        name = re.search(r'kFontPath = "/([^"]*)"', text).group(1)
+        self.assertEqual(name, font_name(font))
+        self.assertNotEqual(name, font_name(font + b"x"))
+        cpp = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        body = cpp[cpp.index("route(kFontPath, HTTP_GET") :]
+        body = body[: body.index("\n  });")]
+        self.assertIn("if (!guard(Access::kPublic)) return;", body)  # the Host check
+        self.assertIn("max-age=31536000, immutable", body)
+        self.assertIn(
+            "sendBody(reinterpret_cast<const char*>(kFont), sizeof(kFont)", body
+        )
+        # The licence asks to be kept with the font.
+        licence = (FONT.parent / "OFL.txt").read_text(encoding="utf-8")
+        self.assertIn("Copyright 2021 The Outfit Project Authors", licence)
+        self.assertIn("SIL OPEN FONT LICENSE Version 1.1", licence)
 
     def test_firmware_serves_only_the_compressed_page(self):
         # Any spelling of the include, from any directory (page_gz.h is the allowed one).
@@ -1247,6 +1297,16 @@ class DashboardServerTest(unittest.TestCase):
             "object-src 'none'",
         ):
             self.assertIn(d, self.src)
+        csp = self.src[self.src.index("String pageCsp()") :]
+        csp = csp[: csp.index("\n}\n")]
+        self.assertIn("\"default-src 'none'; script-src \"", csp)
+        self.assertIn("csp += kPageScriptSources;", csp)
+        # Inline style only: a style can't run code. Scripts need their hash.
+        self.assertEqual(csp.count("'unsafe-inline'"), 1)
+        self.assertIn("style-src 'unsafe-inline'", csp)
+        self.assertNotIn("unsafe-eval", csp)
+        self.assertNotIn("*", csp)
+        self.assertIn("urlOrigin(UPDATE_BASE_URL", csp)
 
 
 class BlocklistSourceTest(unittest.TestCase):
