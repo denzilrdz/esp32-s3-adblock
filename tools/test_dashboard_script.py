@@ -690,7 +690,7 @@ class DashboardScriptTest(unittest.TestCase):
         const T = Date.UTC(2026, 11, 31, 10, 1, 40);
         Date.now = () => T;
         S = {timeSynced: true, now: '2026-12-31 10:01', _at: T, clients: [
-          {ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:0f', blocked: 9, allowed: 0, banned: false}]};
+          {ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:0f', blocked: 9, allowed: 0, banned: false, seen: true}]};
         const answer = (now, hours, today) => ({now, you: '192.168.1.31', hours, today, _at: T});
         HI = answer(T / 1000, [[T / 1000 - 100, 7, 4, 1, 2, 1, 1, 41]], {since: T / 1000, names: true, devicesOn: true,
           devices: [{ip: '192.168.1.31', mac: '', n: 4, b: 1}, {ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:0f', n: 3, b: 3}],

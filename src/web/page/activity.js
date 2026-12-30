@@ -337,7 +337,8 @@ function activity() {
               [
                 ["", "All devices"],
                 ...devices()
-                  .list.sort((a, b) => ipn(a.ip) - ipn(b.ip))
+                  .list.filter((d) => !d.ip.includes(":"))
+                  .sort((a, b) => ipn(a.ip) - ipn(b.ip))
                   .map((d) => [d.ip, label(d.ip) + (isMe(d.ip) ? " (this one)" : "")]),
               ],
               st.dev,

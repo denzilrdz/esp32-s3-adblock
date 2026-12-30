@@ -611,7 +611,7 @@ const backup = work("Saving", async () => {
 const restore = (k) =>
   sheet(
     "Restore a backup",
-    "What is in the file replaces what is here: settings, sites, lasting redirects and paused devices. The blocker keeps its own name. A file with an error changes nothing. The blocker may restart afterwards.",
+    "What is in the file replaces what is here: settings, sites, lasting redirects, device names and pauses. The blocker keeps its own name. A file with an error changes nothing. The blocker may restart afterwards.",
     (x) => [
       h(
         "div",
@@ -673,7 +673,7 @@ const careCard = () =>
       { class: "set top0" },
       row(
         "Backup",
-        "Settings, sites, lasting redirects and paused devices. No passwords, Wi-Fi or name",
+        "Settings, sites, lasting redirects, device names and pauses. No passwords, Wi-Fi or name of the blocker",
         sm("Save file", backup, { k: "bk" }),
       ),
       row(

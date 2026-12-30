@@ -374,9 +374,12 @@ function yesterday({ H, now }) {
 }
 
 // ---- devices: everything that asked since the last start, with today's numbers where they are known.
+// `ip` is the hardware address for a paused device that has no address now.
+const idOf = (c) => c.ip || c.mac;
 function devices() {
-  const by = new Map();
-  for (const c of S.clients) by.set(c.ip, { ip: c.ip, mac: c.mac, off: c.banned, q: 0, b: 0 });
+  const by = new Map(),
+    known = S.clients.filter((c) => c.seen || c.banned);
+  for (const c of known) by.set(idOf(c), { ip: idOf(c), mac: c.mac, off: c.banned, q: 0, b: 0 });
   const T = HI && HI.today,
     t = T && T.devicesOn && (HI.now || T.devices.length) ? T.devices : null;
   if (t)
@@ -389,7 +392,7 @@ function devices() {
         q: d.n,
         b: d.b,
       });
-  else for (const c of S.clients) Object.assign(by.get(c.ip), { q: c.blocked + c.allowed, b: c.blocked });
+  else for (const c of known) Object.assign(by.get(idOf(c)), { q: c.blocked + c.allowed, b: c.blocked });
   return { list: [...by.values()], today: !!t };
 }
 // Since when today's names and devices are counted: a restart, clearing the log and changing what is
@@ -400,7 +403,7 @@ function sinceWords() {
   const a = there(t * 1000, zoneMs());
   return a.h + a.m ? "since " + clk(t * 1000) : "today";
 }
-const ipn = (ip) => ip.split(".").reduce((a, x) => a * 256 + +x, 0),
+const ipn = (ip) => ip.split(".").reduce((a, x) => a * 256 + +x, 0) || 2 ** 32,
   me = () => (HI && HI.you) || "",
   // The one place that turns an address into what a device is called.
   label = (ip) => ip || "unknown device",

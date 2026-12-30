@@ -259,8 +259,8 @@ const aStats = (o = {}) => ({
     cacheEntries: 5,
   },
   clients: [
-    { ip: "192.168.1.20", mac: "", blocked: 9, allowed: 91, banned: false },
-    { ip: "192.168.1.31", mac: "", blocked: 1, allowed: 9, banned: false },
+    { ip: "192.168.1.20", mac: "", blocked: 9, allowed: 91, banned: false, seen: true },
+    { ip: "192.168.1.31", mac: "", blocked: 1, allowed: 9, banned: false, seen: true },
   ],
   rules: { block: [], allow: [], allowUntil: [] },
   rulesState: {},

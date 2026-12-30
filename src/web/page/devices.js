@@ -1,7 +1,9 @@
 // Devices: who asks, how much, and pausing one.
 // The blocker only has a toggle, so what it did is compared with what was meant.
 async function pauseDevice(ip, on) {
-  const send = () => post("/api/clients/ban", { ip });
+  // By hardware address if the blocker goes by it: the other one may belong to another device by now.
+  const c = S.clients.find((x) => idOf(x) === ip),
+    send = () => post("/api/clients/ban", c && c.key === "mac" ? { mac: c.mac } : { ip });
   let r = await send();
   // Someone else had just done the same: switch it back.
   if (r.ok && (r.text === "banned") !== on) r = await send();
@@ -92,7 +94,7 @@ function devicesPage() {
         : null,
     o.map((d) => {
       const open = st.dopen === d.ip,
-        c = S.clients.find((x) => x.ip === d.ip);
+        c = S.clients.find((x) => idOf(x) === d.ip);
       return h(
         "section",
         { class: "card dv" + (d.off ? " off" : ""), "data-id": "v" + d.ip },
@@ -126,7 +128,7 @@ function devicesPage() {
               { class: "set swap" },
               d.mac ? row("Hardware address", d.mac) : null,
               c ? row("Since the last start", many(c.blocked + c.allowed, "lookup", "lookups")) : null,
-              CF && CF.qlog === "full"
+              CF && CF.qlog === "full" && !d.ip.includes(":")
                 ? row(
                     "Activity",
                     "What it asked for",

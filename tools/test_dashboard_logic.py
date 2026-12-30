@@ -263,6 +263,26 @@ class DashboardLogicTest(unittest.TestCase):
         at('devices'); reply = () => [200, 'unbanned']; await click({ip: me1, off: true}); assert.equal(SENT.length, 1);
         """)
 
+    def test_devices_that_have_no_address_now(self):
+        self.run_page(r"""
+        const mac = 'aa:bb:cc:dd:ee:0f', base = {blocked: 0, allowed: 0, name: '', type: '', key: 'mac'};
+        at('devices'); S.clients = [{...base, ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:01', allowed: 5, seen: true, banned: false},
+          {...base, ip: '', mac, seen: false, banned: true}, {...base, ip: '', mac: 'aa:bb:cc:dd:ee:10', seen: false, banned: true},
+          {...base, ip: '', mac: 'aa:bb:cc:dd:ee:11', name: 'Only a name', seen: false, banned: false}];
+        // A paused one stays in the list, or nobody could resume it. One that only has a name has nothing to show.
+        const p = devicesPage(); assert.equal(inside(p, '.dv').length, 3); assert.match(text(p), /3 at home, 2 paused/);
+        assert.deepEqual(inside(p, '.dic').map(text), ['20', '0f', '10']);
+        reply = () => [200, 'unbanned']; await press(p, 'Resume ' + mac); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
+        // By hardware address where the blocker knows it: the address may have gone to another device since.
+        at('devices'); S.clients = [{...base, ip: '192.168.1.20', mac, seen: true, banned: false}]; reply = () => [200, 'banned'];
+        await pauseDevice('192.168.1.20', true); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
+        at('devices'); S.clients = [{...base, key: 'ip', ip: '192.168.1.20', mac, seen: true, banned: false}]; reply = () => [200, 'banned'];
+        await pauseDevice('192.168.1.20', true); assert.deepEqual(SENT, [['/api/clients/ban', {ip: '192.168.1.20'}]]);
+        // Its activity can't be asked for without an address.
+        S.clients = [{...base, ip: '', mac, seen: false, banned: true}]; st.dopen = mac; assert.doesNotMatch(text(devicesPage()), /What it asked for/);
+        assert.ok(isNew());
+        """)
+
     def test_which_settings_restart_the_blocker(self):
         self.run_page(r"""
         for (const [k, v, restarts] of [['tz', 'GMT0BST', 0], ['log', 3, 0], ['rb_mode', 'daily', 0], ['blk_ttl', 60, 1], ['up_pri', 'quad9', 1],

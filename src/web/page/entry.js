@@ -766,7 +766,7 @@ function updateNote() {
 let CK = { open: 0, done: 0 };
 const others = () => devices().list.filter((d) => !isMe(d.ip) && d.q > 0);
 // Nothing has ever asked it: the router doesn't know it yet.
-const isNew = () => !S.clients.length && !((HI && HI.hours) || []).some((x) => x[1] > 20);
+const isNew = () => !S.clients.some((c) => c.seen) && !((HI && HI.hours) || []).some((x) => x[1] > 20);
 const setupNote = () =>
   keep("setup") === "later" && isNew()
     ? note(
