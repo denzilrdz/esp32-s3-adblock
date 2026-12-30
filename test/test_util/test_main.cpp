@@ -264,6 +264,12 @@ static void test_the_strictest_twin_counts() {
     TEST_ASSERT_EQUAL_STRING("home", out[0].ssid);
     TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kPsk), static_cast<int>(out[0].security));
   }
+  const util::ScanEntry open = scan("home", -30, false);
+  const util::ScanEntry openFirst[] = {open, wep}, openLast[] = {wep, open};
+  for (const util::ScanEntry* in : {openFirst, openLast}) {
+    util::pickNetworks(in, 2, out, 2);
+    TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kOther), static_cast<int>(out[0].security));
+  }
 }
 
 static void test_signal_bars_thresholds() {
