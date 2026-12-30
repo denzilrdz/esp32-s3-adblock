@@ -87,14 +87,25 @@ void Dashboard::handleProfiles() {
   sendBody(text.data(), text.size(), "application/json", false);
 }
 
+// Every change starts with it: without storage the table is empty, and "there is no such profile"
+// would be false.
+bool Dashboard::profilesWritable() {
+  if (!guard(Access::kAuth)) return false;
+  if (storageOk()) return true;
+  sendText(507, kNoStorage);
+  return false;
+}
+
 void Dashboard::sendProfileError(Status st, const char* why) {
+  // The one that is missing may be in the part that can't be read.
+  if (st == Status::kNotFound && ctx_.profiles->store().incomplete()) st = Status::kNotLoaded, why = nullptr;
   const int code = httpCode(st);
   if (code == 507) ctx_.log->log(hal::LogLevel::kError, "family", "profiles: %s", family::statusMessage(st));
   sendText(code, why && *why ? why : family::statusMessage(st));
 }
 
 void Dashboard::handleProfileSet() {
-  if (!guard(Access::kAuth)) return;
+  if (!profilesWritable()) return;
   char why[160] = "";
   uint8_t id = 0;
   Status st = Status::kNoMemory;
@@ -132,7 +143,7 @@ bool Dashboard::readProfileId(uint8_t& id, String& was, const char*& expected) {
 }
 
 void Dashboard::handleProfileRemove() {
-  if (!guard(Access::kAuth)) return;
+  if (!profilesWritable()) return;
   uint8_t id;
   String was;
   const char* expected;
@@ -151,7 +162,7 @@ void Dashboard::handleProfileRemove() {
 }
 
 void Dashboard::handleProfilePause() {
-  if (!guard(Access::kAuth)) return;
+  if (!profilesWritable()) return;
   uint8_t id;
   String was;
   const char* expected;
@@ -171,7 +182,7 @@ void Dashboard::handleProfilePause() {
 }
 
 void Dashboard::handleProfileDevice() {
-  if (!guard(Access::kAuth)) return;
+  if (!profilesWritable()) return;
   uint8_t id;
   String was;
   const char* expected;
@@ -190,7 +201,7 @@ void Dashboard::handleProfileDevice() {
 
 // The way out while the stored profiles can't be read: edits are refused until then.
 void Dashboard::handleProfilesReset() {
-  if (!guard(Access::kAuth)) return;
+  if (!profilesWritable()) return;
   using Result = family::ProfileStore::StartAgain;
   switch (ctx_.profiles->startAgain()) {
     case Result::kNotNeeded: sendText(409, "not needed: the saved profiles were read completely"); break;

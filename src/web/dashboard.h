@@ -94,6 +94,8 @@ struct DashboardContext {
 #endif
 };
 
+constexpr const char* kNoStorage = "the storage can't be read; nothing changed";  // with 507
+
 class Dashboard {
  public:
   explicit Dashboard(const DashboardContext& ctx) : ctx_(ctx) {}
@@ -167,6 +169,7 @@ class Dashboard {
   void handleProfileDevice();
   void handleProfilesReset();
   bool readProfileId(uint8_t& id, String& was, const char*& expected);
+  bool profilesWritable();  // logged in and storage there, else answered
   void sendProfileError(family::Status st, const char* why = nullptr);
   void handleWhy();  // dashboard_why.cpp
   // After an allow rule was set: what applies to the name now. "" if no query can ask for it.

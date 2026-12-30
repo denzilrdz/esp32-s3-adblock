@@ -37,10 +37,9 @@ constexpr size_t kPageSendPiece = 1436;  // one TCP segment
 constexpr uint32_t kPageSendBudgetMs = 20000;
 constexpr const char* kNotSaved = "not saved: storage is full or failing";  // with 507
 constexpr const char* kNotExported =
-    "not exported: the storage can't be read, so your rules, bans, device names and rewrites would be "
-    "missing. Unplug the blocker for a few seconds, then try again";
+    "not exported: the storage can't be read, so your rules, bans, device names, rewrites and "
+    "profiles would be missing. Unplug the blocker for a few seconds, then try again";
 constexpr const char* kUploadTooSlow = "the upload took longer than 5 minutes; nothing changed";
-constexpr const char* kNoStorage = "the storage can't be read; nothing changed";  // with 507
 constexpr const char* kNotLoaded =
     "not saved: the list on flash can't be read; restart the device, or import a settings file";  // with 507
 

@@ -1421,9 +1421,21 @@ class SchedulingTest(unittest.TestCase):
         read = self.body(src, "void Dashboard::handleProfiles()")
         self.assertRegex(read, r"^.*\n  if \(!guard\(Access::kRead\)\) return;")
         self.assertIn('sendHeader("Cache-Control", "no-store")', read)
-        for fn in ("Set", "Remove", "Pause", "Device"):
+        for fn in ("Set", "Remove", "Pause", "Device", "sReset"):
             body = self.body(src, f"void Dashboard::handleProfile{fn}()")
-            self.assertRegex(body, r"^.*\n  if \(!guard\(Access::kAuth\)\) return;")
+            self.assertRegex(body, r"^.*\n  if \(!profilesWritable\(\)\) return;")
+        # Without storage the table is empty: never "there is no such profile".
+        writable = self.body(src, "bool Dashboard::profilesWritable()")
+        self.assertRegex(
+            writable,
+            r"^.*\n  if \(!guard\(Access::kAuth\)\) return false;\n"
+            r"  if \(storageOk\(\)\) return true;\n  sendText\(507, kNoStorage\);",
+        )
+        self.assertIn(
+            "if (st == Status::kNotFound && ctx_.profiles->store().incomplete()) st = Status::kNotLoaded",
+            self.body(src, "void Dashboard::sendProfileError("),
+        )
+        self.assertRegex(dash, r'kNotExported =[^;]*rewrites and "\s+"profiles would')
         # Who has which limits is nobody's business: not in the log, not in /api/health.
         self.assertNotRegex(src, r"log\(.*(name|devices?\b)")
         # Settings file: never half of the profiles, and never dropped without a word.
