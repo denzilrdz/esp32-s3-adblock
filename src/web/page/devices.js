@@ -1,9 +1,22 @@
 // Devices: who asks, how much, and pausing one.
+// A row acts on the device it shows, by hardware address if the blocker goes by it.
+const target = ({ ip, mac }) => {
+  const c = client(ip);
+  return mac && !(c && c.key !== "mac") ? { mac } : { ip };
+};
+// Its numbers and the list of devices are two answers. If an address went to another device between
+// them, nothing is sent: both are read again, and the row shows who has it now.
+async function moved({ ip, mac }) {
+  const c = client(ip);
+  if (!c || macOf(c) === mac) return false;
+  await fresh("full", "hist");
+  toast("Another device may have this address now. Nothing was changed. Look at the list again.", null, 1);
+  return true;
+}
 // The blocker only has a toggle, so what it did is compared with what was meant.
-async function pauseDevice(ip, on) {
-  // By hardware address if the blocker goes by it: the other one may belong to another device by now.
-  const c = S.clients.find((x) => idOf(x) === ip),
-    send = () => post("/api/clients/ban", c && c.key === "mac" ? { mac: c.mac } : { ip });
+async function pauseDevice(d, on) {
+  if (await moved(d)) return;
+  const send = () => post("/api/clients/ban", target(d));
   let r = await send();
   // Someone else had just done the same: switch it back.
   if (r.ok && (r.text === "banned") !== on) r = await send();
@@ -13,12 +26,12 @@ async function pauseDevice(ip, on) {
 }
 const askPause = (d) => (e) =>
   d.off || !isMe(d.ip)
-    ? busy(e.currentTarget, "", () => pauseDevice(d.ip, !d.off))
+    ? busy(e.currentTarget, "", () => pauseDevice(d, !d.off))
     : ask(
         "Pause your own device?",
         "This is the device you’re using. It loses internet until you resume it.",
         "Pause it",
-        () => pauseDevice(d.ip, true),
+        () => pauseDevice(d, true),
         "p" + d.ip,
       );
 function devicesPage() {
@@ -94,7 +107,7 @@ function devicesPage() {
         : null,
     o.map((d) => {
       const open = st.dopen === d.ip,
-        c = S.clients.find((x) => idOf(x) === d.ip);
+        c = client(d.ip);
       return h(
         "section",
         { class: "card dv" + (d.off ? " off" : ""), "data-id": "v" + d.ip },

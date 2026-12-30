@@ -169,7 +169,7 @@ function whyActs(w) {
     case "ban":
       return main(
         "Resume " + label(r.ip),
-        then("Resuming", () => pauseDevice(r.ip, false)),
+        then("Resuming", () => pauseDevice({ ip: r.ip, mac: macOf(client(r.ip)) }, false)),
       );
     case "paused":
       return main(

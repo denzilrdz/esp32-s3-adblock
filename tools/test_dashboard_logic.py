@@ -252,15 +252,15 @@ class DashboardLogicTest(unittest.TestCase):
         const ip = '192.168.1.20', me1 = '192.168.1.31';
         // The blocker only toggles: a wrong direction is turned back.
         for (const [on, answers, sent] of [[true, ['banned'], 1], [false, ['unbanned'], 1], [true, ['unbanned', 'banned'], 2], [false, ['banned', 'unbanned'], 2]]) {
-          at('devices'); reply = () => [200, answers.shift()]; await pauseDevice(ip, on); assert.equal(SENT.length, sent, on + '');
+          at('devices'); reply = () => [200, answers.shift()]; await pauseDevice({ip, mac: ''}, on); assert.equal(SENT.length, sent, on + '');
         }
         const click = d => { const b = h('button', {}, 'x'); return askPause(d)({currentTarget: b}) };
-        at('devices'); reply = () => [200, 'banned']; await click({ip, off: false}); assert.equal(SENT.length, 1); assert.ok(!dialog());
-        at('devices'); click({ip: me1, off: false});
+        at('devices'); reply = () => [200, 'banned']; await click({ip, mac: '', off: false}); assert.equal(SENT.length, 1); assert.ok(!dialog());
+        at('devices'); click({ip: me1, mac: '', off: false});
         assert.deepEqual(SENT, []); assert.match(text(dialog()), /Pause your own device/);
         reply = () => [200, 'banned']; await press(dialog(), 'Pause it'); await flush();
         assert.deepEqual(SENT, [['/api/clients/ban', {ip: me1}]]);
-        at('devices'); reply = () => [200, 'unbanned']; await click({ip: me1, off: true}); assert.equal(SENT.length, 1);
+        at('devices'); reply = () => [200, 'unbanned']; await click({ip: me1, mac: '', off: true}); assert.equal(SENT.length, 1);
         """)
 
     def test_devices_that_have_no_address_now(self):
@@ -275,12 +275,36 @@ class DashboardLogicTest(unittest.TestCase):
         reply = () => [200, 'unbanned']; await press(p, 'Resume ' + mac); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
         // By hardware address where the blocker knows it: the address may have gone to another device since.
         at('devices'); S.clients = [{...base, ip: '192.168.1.20', mac, seen: true, banned: false}]; reply = () => [200, 'banned'];
-        await pauseDevice('192.168.1.20', true); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
+        await pauseDevice({ip: '192.168.1.20', mac}, true); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
         at('devices'); S.clients = [{...base, key: 'ip', ip: '192.168.1.20', mac, seen: true, banned: false}]; reply = () => [200, 'banned'];
-        await pauseDevice('192.168.1.20', true); assert.deepEqual(SENT, [['/api/clients/ban', {ip: '192.168.1.20'}]]);
+        await pauseDevice({ip: '192.168.1.20', mac}, true); assert.deepEqual(SENT, [['/api/clients/ban', {ip: '192.168.1.20'}]]);
         // Its activity can't be asked for without an address.
         S.clients = [{...base, ip: '', mac, seen: false, banned: true}]; st.dopen = mac; assert.doesNotMatch(text(devicesPage()), /What it asked for/);
         assert.ok(isNew());
+        """)
+
+    def test_a_row_only_acts_on_the_device_it_shows(self):
+        self.run_page(r"""
+        // Numbers and devices are two answers; the address went from :0b to :0a between them.
+        const ip = '192.168.1.20', a = 'aa:bb:cc:dd:ee:0a', b = 'aa:bb:cc:dd:ee:0b', c = {ip, mac: a, blocked: 0, allowed: 1, banned: false, seen: true, key: 'mac', name: '', type: ''};
+        const hist = (mac, you) => aHist([], {you, today: {since: 1, names: true, devicesOn: true, top: [], devices: [{ip, mac, n: 3, b: 1}]}});
+        for (const you of ['192.168.1.99', ip]) {
+          at('devices'); quiet(); S.clients = [c]; HI = hist(b, you); GET['/api/stats'] = () => aStats({clients: [{...c, mac: a}]}); GET['/api/history'] = () => hist(a, you);
+          st.dopen = ip; assert.match(text(devicesPage()), new RegExp(b)); await press(devicesPage(), 'Pause ' + ip);
+          if (dialog()) await press(dialog(), 'Pause it'); await flush();
+          assert.deepEqual(SENT, [], you); assert.match(said(), /Nothing was changed/); assert.match(text(devicesPage()), new RegExp(a));
+          // Read again, both agree.
+          reply = () => [200, 'banned']; await press(devicesPage(), 'Pause ' + ip); if (dialog()) await press(dialog(), 'Pause it'); await flush();
+          assert.deepEqual(SENT, [['/api/clients/ban', {mac: a}]]);
+        }
+        """)
+
+    def test_an_unknown_hardware_address_is_not_shown(self):
+        self.run_page(r"""
+        const ip = '192.168.1.20', mac = '00:00:00:00:00:00';
+        at('devices'); S.clients = [{ip, mac, blocked: 0, allowed: 1, banned: false, seen: true, key: 'ip', name: '', type: ''}]; st.dopen = ip;
+        for (const m of ['', mac]) { HI.today.devices = [{ip, mac: m, n: 3, b: 1}]; assert.doesNotMatch(text(devicesPage()), /00:00/) }
+        reply = () => [200, 'banned']; await press(devicesPage(), 'Pause ' + ip); assert.deepEqual(SENT, [['/api/clients/ban', {ip}]]);
         """)
 
     def test_which_settings_restart_the_blocker(self):

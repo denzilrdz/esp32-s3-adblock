@@ -375,11 +375,14 @@ function yesterday({ H, now }) {
 
 // ---- devices: everything that asked since the last start, with today's numbers where they are known.
 // `ip` is the hardware address for a paused device that has no address now.
-const idOf = (c) => c.ip || c.mac;
+const idOf = (c) => c.ip || c.mac,
+  client = (ip) => S.clients.find((c) => idOf(c) === ip),
+  // Not known yet: "" or zeros.
+  macOf = (c) => (c && c.mac !== "00:00:00:00:00:00" && c.mac) || "";
 function devices() {
   const by = new Map(),
     known = S.clients.filter((c) => c.seen || c.banned);
-  for (const c of known) by.set(idOf(c), { ip: idOf(c), mac: c.mac, off: c.banned, q: 0, b: 0 });
+  for (const c of known) by.set(idOf(c), { ip: idOf(c), mac: macOf(c), off: c.banned, q: 0, b: 0 });
   const T = HI && HI.today,
     t = T && T.devicesOn && (HI.now || T.devices.length) ? T.devices : null;
   if (t)
@@ -388,7 +391,7 @@ function devices() {
         off: false,
         ...by.get(d.ip),
         ip: d.ip,
-        mac: d.mac || (by.get(d.ip) || {}).mac,
+        mac: macOf(d) || macOf(by.get(d.ip)),
         q: d.n,
         b: d.b,
       });
