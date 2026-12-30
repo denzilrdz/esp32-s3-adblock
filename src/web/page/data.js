@@ -418,14 +418,21 @@ function sinceWords() {
   return a.h + a.m ? "since " + clk(t * 1000) : "today";
 }
 const me = () => (HI && HI.you) || "",
+  // A name as people see it: without what can't be seen, and look-alike forms of a letter as one.
+  alike = (n) =>
+    n
+      .normalize("NFKC")
+      .replace(/[\p{Default_Ignorable_Code_Point}\s]/gu, "")
+      .toLowerCase(),
   // The one place that turns an address into what a device is called. With the address if the name alone
   // could mean another one.
   label = (ip) => {
-    const n = (client(ip) || {}).name;
+    const n = (client(ip) || {}).name,
+      as = n && alike(n);
     return !n
       ? ip || "unknown device"
-      : /\d(\.\d+){3}|([\da-f]{2}:){5}/i.test(n) ||
-          S.clients.some((c) => idOf(c) !== ip && c.name && c.name.toLowerCase() === n.toLowerCase())
+      : /\d(\.\d+){3}|([\da-f]{2}:){5}/.test(as) ||
+          S.clients.some((c) => idOf(c) !== ip && c.name && alike(c.name) === as)
         ? `${n} (${ip})`
         : n;
   },

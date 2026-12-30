@@ -15,7 +15,7 @@ const KINDS = [
 // A row acts on the device it shows, by hardware address if the blocker goes by it.
 const target = ({ ip, mac }) => {
   const c = client(ip);
-  return mac && (!c || c.key === "mac") ? { mac } : { ip };
+  return mac && (!c || c.key === "mac" || !c.ip) ? { mac } : { ip };
 };
 // Its numbers and the list of devices are two answers. If an address went to another device between
 // them, nothing is sent: both are read again, and the row shows who has it now.

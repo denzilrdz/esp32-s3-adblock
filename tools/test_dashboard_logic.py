@@ -388,10 +388,21 @@ class DashboardLogicTest(unittest.TestCase):
           [[c(ip, 'TV'), c('192.168.1.21', 'tv')], 'TV (' + ip + ')'], [[c(ip, 'TV'), c('', 'TV', 'aa:bb:cc:dd:ee:01')], 'TV (' + ip + ')'],
           [[c(ip, '192.168.1.31')], '192.168.1.31 (' + ip + ')'], [[c(ip, 'x 10.0.0.1')], 'x 10.0.0.1 (' + ip + ')'], [[c(ip, 'AA:bb:cc:dd:ee:01')], 'AA:bb:cc:dd:ee:01 (' + ip + ')'],
           [[c(ip, 'Pixel 9.1')], 'Pixel 9.1'],
+          // The same to the eye: joiners, spaces, wide letters and digits. The name itself stays as it is.
+          ...['T\u200cV', 'T\u200dV', 'T V', '\uff34\uff36', 'T\u00adV', 'T\u00a0V', 'TV\ufe0f'].map(n => [[c(ip, n), c('192.168.1.21', 'tv')], n + ' (' + ip + ')']),
+          [[c(ip, '1\u200c92.168.1.31')], '1\u200c92.168.1.31 (' + ip + ')'], [[c(ip, '\uff11.2.3.4')], '\uff11.2.3.4 (' + ip + ')'],
+          [[c(ip, '\u06af\u0648\u0634\u06cc\u200c\u0647\u0627'), c('192.168.1.21', 'TV')], '\u06af\u0648\u0634\u06cc\u200c\u0647\u0627'],
         ]) { at('home'); S.clients = all; assert.equal(label(ip), want) }
         // The log keeps addresses: a line from before may be another device's.
         for (const [all, want] of [[[c(ip, 'TV')], /Asked by192\.168\.1\.20, TV has this address now/], [[c(ip, '')], /Asked by192\.168\.1\.20Last/], [[], /Asked by192\.168\.1\.20Last/]]) {
           at('activity'); S.clients = all; assert.match(text(why({id: 'x', r: {n: 'x.example', ip, o: 'b', t: NOW, x: 1, ms: 1}, data: null})), want) }
+        """)
+
+    def test_a_device_without_an_address_goes_by_its_hardware_address(self):
+        self.run_page(r"""
+        // Shared behind a repeater ("key": "ip"), but its address is not known: "" would name no device.
+        const mac = 'aa:bb:cc:dd:ee:01'; at('devices'); S.clients = [{ip: '', mac, name: '', type: '', blocked: 0, allowed: 1, banned: false, seen: false, key: 'ip'}];
+        assert.deepEqual(target({ip: idOf(S.clients[0]), mac}), {mac}); S.clients[0].ip = '192.168.1.20'; assert.deepEqual(target({ip: '192.168.1.20', mac}), {ip: '192.168.1.20'});
         """)
 
     def test_naming_a_device(self):
