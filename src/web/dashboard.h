@@ -134,6 +134,7 @@ class Dashboard {
   void handleRule(bool add);
   void handleRulesLoad();
   void handleRewrite(bool add);
+  void handleRewritesReset();
   void handleBan();
   void handlePause();
   void handleWhy();  // dashboard_why.cpp

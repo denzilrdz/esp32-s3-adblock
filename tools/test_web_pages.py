@@ -1108,30 +1108,28 @@ class SchedulingTest(unittest.TestCase):
             ("rewrites", "fileLock_"),
         ):
             header = (ROOT / f"src/app/{name}.h").read_text(encoding="utf-8")
-            code = (ROOT / f"src/app/{name}.cpp").read_text(encoding="utf-8")
+            code = ROOT / f"src/app/{name}.cpp"
+            code = code.read_text(encoding="utf-8") if code.exists() else header
             self.assertIn(f"platform::LongLock {lock};", header)
             self.assertIn(f"({lock})", code)
             # LockGuard would not compile; no bare lock() that a return could leak.
             self.assertNotIn(f"{lock}.", code)
 
     def test_small_files_rest_between_writes(self):
-        for name in ("clients", "rewrites"):
-            src = "".join(
-                (ROOT / f"src/app/{name}.{ext}").read_text(encoding="utf-8")
-                for ext in ("h", "cpp")
-            )
-            made = re.findall(r'"/\w+\.txt", platform::flashPacing\(', src)
-            self.assertEqual(len(made), 1, name)
+        src = "".join(
+            (ROOT / f"src/app/clients.{ext}").read_text(encoding="utf-8")
+            for ext in ("h", "cpp")
+        )
+        made = re.findall(r'"/\w+\.txt", platform::flashPacing\(', src)
+        self.assertEqual(len(made), 1)
+        rewrites = (ROOT / "src/app/rewrites.h").read_text(encoding="utf-8")
+        self.assertIn("store_(fs, platform::flashPacing(clock),", rewrites)
         hook = (ROOT / "src/platform/watchdog.h").read_text(encoding="utf-8")
         hook = self.body(hook, "inline void sleepFed(uint32_t ms)")
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(ms));", hook)  # blocks
         self.assertIn("feedWatchdog();", hook)  # rewrites: the maintenance task
         # The rests happen inside save(): never under the lock of the DNS tasks.
-        src = (ROOT / "src/app/rewrites.cpp").read_text(encoding="utf-8")
-        save = self.body(src, "RewriteManager::saveLocked()")
-        before = save[: save.index("file_.save(")]
-        self.assertEqual(before.count("{"), before.count("}") + 1)  # no open scope
-        self.assertNotRegex(before, r"(?m)^  platform::LockGuard")
+        # (rules::RewriteStore: test/test_rewrite_store).
         rules = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
         self.assertIn("rules_(fs, platform::flashPacing(clock),", rules)
         store = (ROOT / "lib/core/rules/rule_store.cpp").read_text(encoding="utf-8")
@@ -1147,25 +1145,43 @@ class SchedulingTest(unittest.TestCase):
             body[: body.index("\n  });")], r"vTaskDelay\(pdMS_TO_TICKS\([1-9]\d*\)\);"
         )
 
-    def test_an_import_of_rewrites_is_saved_before_it_applies(self):
-        src = (ROOT / "src/app/rewrites.cpp").read_text(encoding="utf-8")
-        body = self.body(src, "bool RewriteManager::replacePermanent(")
-        self.assertIn("platform::LongLockGuard file(fileLock_);", body)
-        self.assertIn("util::SaveMode::kReplace", body)  # also over an unreadable file
-        self.assertLess(body.index("file_.save("), body.index("*table_ = *merged"))
-        before = body[: body.index("file_.save(")]
-        self.assertNotRegex(before, r"(?m)^  platform::LockGuard")  # not under mutex_
-
     def test_the_watched_task_never_waits_for_a_rewrites_save(self):
-        src = (ROOT / "src/app/rewrites.cpp").read_text(encoding="utf-8")
-        tick = self.body(src, "void RewriteManager::tick()")
+        src = (ROOT / "src/app/rewrites.h").read_text(encoding="utf-8")
+        tick = src[src.index("  void tick() {") :]
+        tick = tick[: tick.index("\n  }\n")]
         self.assertIn("platform::TryLockGuard file(fileLock_);", tick)
-        self.assertIn("if (file) saveLocked();", tick)
+        self.assertIn("if (file) store_.saveChanges();", tick)
         self.assertNotIn("LongLockGuard", tick)
-        self.assertNotRegex(tick, r"\b(save|loaded)\(")  # these two wait
-        self.assertNotIn(
-            "LockGuard file", self.body(src, "RewriteManager::saveLocked()")
+        # Everything else that reads or writes the file takes its turn.
+        for call in (
+            "begin",
+            "add",
+            "remove",
+            "permanent",
+            "replacePermanent",
+            "startAgain",
+        ):
+            self.assertRegex(
+                src, rf"LongLockGuard file\(fileLock_\);\n    return store_\.{call}\("
+            )
+
+    def test_unreadable_rewrites_block_neither_the_backup_nor_edits_for_good(self):
+        dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        reset = self.body(dash, "void Dashboard::handleRewritesReset()")
+        self.assertIn("if (!guard(Access::kAuth)) return;", reset)
+        self.assertIn("kNotNeeded: sendText(409,", reset)
+        self.assertIn('route("/api/rewrites/reset", HTTP_POST,', dash)
+        self.assertIn('\\"incomplete\\":" << b(ctx_.rewrites &&', dash)
+        export = self.body(dash, "void Dashboard::handleExport()")
+        header = (
+            'if (noRewrites) ctx_.server->sendHeader("X-Not-Exported", "rewrites");'
         )
+        self.assertLess(export.index(header), export.index("sendBody("))
+        self.assertIn(
+            'need(!noRoom, "rewrites");', self.body(dash, "String collectLists(")
+        )
+        page = (ROOT / "src/web/page.h").read_text(encoding="utf-8")
+        self.assertIn("r.headers.get('X-Not-Exported')", page)
 
 
 class WhyAndTimedAllowTest(unittest.TestCase):

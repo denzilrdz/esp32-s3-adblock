@@ -582,6 +582,17 @@ static void test_rewrites_round_trip_without_the_timed_ones() {
   TEST_ASSERT_TRUE(out.hasRewrites && out.rewrites && out.rewrites->size() == 0);
 }
 
+static void test_a_backup_without_the_rewrites_leaves_them_alone() {
+  Backup in, out;  // no table: they can't be read
+  util::TextBlock text(HeapMemory::get());
+  config::writeBackup(in, config::BackupMeta{}, text);
+  TEST_ASSERT_TRUE(text.ok());
+  TEST_ASSERT_NULL(strstr(str(text).c_str(), "rewrites"));
+  TEST_ASSERT_TRUE(parse(str(text), out));
+  TEST_ASSERT_TRUE(out.hasSettings && out.hasBans);
+  TEST_ASSERT_FALSE(out.hasRewrites);
+}
+
 static void test_rewrites_are_checked_like_the_form() {
   const auto file = [](const std::string& entries) { return wrap("\"rewrites\":[" + entries + "]"); };
   const auto entry = [](const std::string& name, const std::string& answer) {
@@ -747,6 +758,7 @@ int main(int, char**) {
   RUN_TEST(test_query_log_level_is_exported_and_imported);
   RUN_TEST(test_reboot_settings_keys);
   RUN_TEST(test_rewrites_round_trip_without_the_timed_ones);
+  RUN_TEST(test_a_backup_without_the_rewrites_leaves_them_alone);
   RUN_TEST(test_rewrites_are_checked_like_the_form);
   RUN_TEST(test_the_largest_lists_round_trip);
   RUN_TEST(test_import_without_memory_is_refused);

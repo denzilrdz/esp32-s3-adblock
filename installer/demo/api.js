@@ -630,6 +630,7 @@
           s: r.end ? Math.max(1, f((r.end - now) / 1000)) : 0,
           wait: false,
         })),
+        incomplete: false,
       },
       clients: st.clients.map((c) => ({
         ip: c.ip,
@@ -839,6 +840,10 @@
         msg = "rewrite added";
         break;
       }
+      case "/api/rewrites/reset":
+        code = 409;
+        msg = "not needed: the saved rewrites were read completely";
+        break;
       case "/api/rewrites/remove":
         st.rewrites = st.rewrites.filter((r) => !(r.d === a.get("d") && r.t === a.get("t")));
         msg = "rewrite removed";

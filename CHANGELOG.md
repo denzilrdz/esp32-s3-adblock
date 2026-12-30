@@ -64,7 +64,9 @@ All notable changes to this project are documented here. The format follows
   nothing is lost.
 - If a start fails before Wi-Fi is up, the board starts once more without your custom rules. They
   stay stored, and the rule cards have a button that loads them again.
-- If the stored rewrites can't be read, importing a settings file that has rewrites replaces them.
+- If the stored rewrites can't be read, a settings file is still exported, without them, and says
+  so. To make them editable again, import a settings file that has rewrites, or start again with
+  those that could be read (`POST /api/rewrites/reset`).
 - A settings import names each part that could not be saved. "List full" and "invalid domain" are
   separate messages.
 

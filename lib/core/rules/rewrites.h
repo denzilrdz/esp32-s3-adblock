@@ -17,7 +17,7 @@
 //  - A permanent rewrite has no end time, so it never waits for the clock. Its expiry in
 //    the file is 0: firmware up to v0.10.0 skips such a line.
 //
-// Not thread-safe: the owner (src/app/rewrites) locks around every call. resolve() is
+// Not thread-safe: the owner (rules/rewrite_store.h) locks around every call. resolve() is
 // allocation-free (DNS hot path).
 
 #include <cstddef>
@@ -33,7 +33,8 @@ enum class TargetKind : uint8_t { kIpv4, kIpv6, kName };
 
 enum class RewriteStatus {
   kAdded,
-  kUpdated,  // same name and kind: answer/time replaced
+  kUpdated,            // same name and kind: answer/time replaced
+  kReplacedPermanent,  // the same, by one with an end: the name has none after it
   kRemoved,
   kBadDomain,
   kLocalName,  // answered locally (localhost, .local, private reverse, resolver.arpa, canaries)
@@ -44,12 +45,13 @@ enum class RewriteStatus {
   kConflict,  // address and alias for the same name
   kFull,
   kNotFound,
-  kNotLoaded,  // the saved rewrites can't be read: an edit would lose them (src/app/rewrites)
+  kNotLoaded,  // the saved rewrites can't be read: an edit would lose them (rewrite_store.h)
 };
 
 const char* rewriteStatusMessage(RewriteStatus s);
 inline bool rewriteOk(RewriteStatus s) {
-  return s == RewriteStatus::kAdded || s == RewriteStatus::kUpdated || s == RewriteStatus::kRemoved;
+  return s == RewriteStatus::kAdded || s == RewriteStatus::kUpdated ||
+         s == RewriteStatus::kReplacedPermanent || s == RewriteStatus::kRemoved;
 }
 
 constexpr size_t kRewriteTextMax = 253;  // dotted name without trailing dot
@@ -96,17 +98,17 @@ class RewriteTable {
   // GET /api/why. False if none applies.
   bool matchedBy(const char* qname, size_t len, uint64_t nowMs, char* out, size_t cap) const;
 
-  // The first active alias whose chain loops or is too long, as the user typed it. add()
-  // refuses to make one, but it can appear when the entry that ended the chain is removed
-  // or expires.
+  // The first alias whose chain loops or is too long, as the user typed it: now, or once the
+  // entries that wait for the clock are active. add() refuses to make one, but it can appear
+  // when the entry that ended the chain is removed or expires.
   bool loopingAlias(uint64_t nowMs, char* out, size_t cap) const;
 
   // For a settings file: drops the timed entries.
   void keepPermanent();
-  // Settings import: `next` (permanent entries without a loop) replaces the permanent
-  // entries. Timed ones stay unless `next` has the same name, there is no room, or an alias
-  // would loop with it. Returns how many timed ones had to go.
-  size_t replacePermanent(const RewriteTable& next, uint64_t nowMs);
+  // Settings import: becomes `next` (permanent entries without a loop) plus the timed entries
+  // of `current`, except those that `next` replaces (same name and kind, or an address against
+  // an alias), that find no room, or whose alias would loop. Returns how many were left out.
+  size_t merge(const RewriteTable& current, const RewriteTable& next, uint64_t nowMs);
 
   // Maintenance. Drops expired entries; returns how many.
   size_t purgeExpired(uint64_t nowMs);
@@ -144,10 +146,16 @@ class RewriteTable {
     bool permanent() const { return !pending && expiresMs == kNever; }
   };
 
-  bool active(const Entry& e, uint64_t nowMs) const { return !e.pending && nowMs < e.expiresMs; }
+  // `waiting`: entries that wait for the clock count as active.
+  static bool active(const Entry& e, uint64_t nowMs, bool waiting) {
+    return e.pending ? waiting : nowMs < e.expiresMs;
+  }
+  // Like the resolve() of a name that alias `i` answers, counting the hops only.
+  bool chainEnds(size_t i, uint64_t nowMs, bool waiting) const;
   // Finds the rewrite group for `name` (exact first, then the longest wildcard).
   // Fills the indices of its IPv4/IPv6/alias entries (-1 = none); false if none.
-  bool findGroup(const char* name, size_t len, uint64_t nowMs, int& v4, int& v6, int& alias) const;
+  bool findGroup(const char* name, size_t len, uint64_t nowMs, bool waiting, int& v4, int& v6,
+                 int& alias) const;
   int find(const char* domain, size_t len, bool wildcard, TargetKind kind) const;  // any state
   // Reads and checks everything but the duration.
   static RewriteStatus parseEntry(const char* domain, const char* target, Entry& e);
@@ -155,7 +163,7 @@ class RewriteTable {
   RewriteStatus insert(const Entry& e);  // after validation: duplicate/conflict/full checks
   void erase(size_t i);
 
-  Entry entries_[kMax];
+  Entry entries_[kMax + 1];  // the one after the last is where a new entry is made (saves stack)
   size_t count_ = 0;
 };
 

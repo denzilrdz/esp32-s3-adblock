@@ -655,7 +655,7 @@ static void test_permanent_and_timed_replace_each_other() {
   expectStatus(RewriteStatus::kUpdated, t->add("nas.home", "192.168.1.20", kForGood, kNow), "for good");
   TEST_ASSERT_EQUAL_STRING("nas.home", names(*t, kNow + 61 * kMin).c_str());
   expectStatus(RewriteStatus::kConflict, t->add("nas.home", "other.home", 5, kNow), "alias next to it");
-  expectStatus(RewriteStatus::kUpdated, t->add("nas.home", "192.168.1.30", 5, kNow), "timed again");
+  expectStatus(RewriteStatus::kReplacedPermanent, t->add("nas.home", "192.168.1.30", 5, kNow), "timed again");
   TEST_ASSERT_EQUAL_STRING("", names(*t, kNow + 6 * kMin).c_str());
   expectStatus(RewriteStatus::kAdded, t->add("a.home", "b.home", kForGood, kNow), "a->b");
   expectStatus(RewriteStatus::kLoop, t->add("b.home", "a.home", kForGood, kNow), "b->a");
@@ -708,6 +708,14 @@ static void test_files_of_older_and_newer_firmware() {
   TEST_ASSERT_EQUAL_STRING("a.home~ *.b.home~", names(*back).c_str());
 }
 
+template <typename Table>
+static size_t import(Table& t, const RewriteTable& next) {
+  auto merged = table();
+  const size_t leftOut = merged->merge(*t, next, kNow);
+  t = std::move(merged);
+  return leftOut;
+}
+
 static void test_import_replaces_only_the_permanent_rewrites() {
   auto next = table(), t = table();
   next->addFromFile("nas.home", "192.168.1.20");
@@ -717,15 +725,15 @@ static void test_import_replaces_only_the_permanent_rewrites() {
   t->add("nas.home", "10.0.0.3", 60, kNow);  // same name: the file wins
   t->add("nas.home", "fd00::3", 60, kNow);   // the other kind of address stays
   t->add("new.home", "10.0.0.4", 60, kNow);  // an address where the file has an alias
-  TEST_ASSERT_EQUAL(2, t->replacePermanent(*next, kNow));
-  TEST_ASSERT_EQUAL_STRING("run.home~ nas.home~ nas.home new.home", names(*t).c_str());
+  TEST_ASSERT_EQUAL(2, import(t, *next));
+  TEST_ASSERT_EQUAL_STRING("nas.home new.home run.home~ nas.home~", names(*t).c_str());
   RewriteAnswer rw;
   TEST_ASSERT_TRUE(resolve(*t, "new.home", rw));
   TEST_ASSERT_EQUAL_UINT8(20, rw.v4[3]);
   // An empty section removes the permanent ones only, and waiting entries stay waiting.
   const std::string old = "wait.home 10.0.0.9 1800000100\nkeep.home 10.0.0.8 0\n";
   TEST_ASSERT_EQUAL(2, t->parse(old.data(), old.size()));
-  TEST_ASSERT_EQUAL(0, t->replacePermanent(*table(), kNow));
+  TEST_ASSERT_EQUAL(0, import(t, *table()));
   TEST_ASSERT_EQUAL(1, t->size());
   TEST_ASSERT_TRUE(t->hasPending());
 }
@@ -735,7 +743,7 @@ static void test_import_drops_timed_rewrites_without_room_or_in_a_loop() {
   for (size_t i = 0; i < RewriteTable::kMax - 1; i++)
     next->addFromFile(("h" + std::to_string(i) + ".home").c_str(), "10.0.0.1");
   for (const char* d : {"a.test", "b.test", "c.test"}) t->add(d, "10.0.0.2", 60, kNow);
-  TEST_ASSERT_EQUAL(2, t->replacePermanent(*next, kNow));
+  TEST_ASSERT_EQUAL(2, import(t, *next));
   TEST_ASSERT_EQUAL(RewriteTable::kMax, t->size());
   RewriteAnswer rw;
   TEST_ASSERT_TRUE(resolve(*t, "a.test", rw));
@@ -745,8 +753,74 @@ static void test_import_drops_timed_rewrites_without_room_or_in_a_loop() {
   alias->addFromFile("a.home", "b.home");
   u->add("b.home", "a.home", 60, kNow);
   u->add("x.home", "10.0.0.5", 60, kNow);
-  TEST_ASSERT_EQUAL(1, u->replacePermanent(*alias, kNow));
-  TEST_ASSERT_EQUAL_STRING("x.home~ a.home", names(*u).c_str());
+  TEST_ASSERT_EQUAL(1, import(u, *alias));
+  TEST_ASSERT_EQUAL_STRING("a.home x.home~", names(*u).c_str());
+}
+
+static void test_import_ends_only_the_timed_aliases_of_the_loop() {
+  auto next = table(), t = table();
+  next->addFromFile("a.home", "b.home");
+  t->add("c.test", "d.example", 60, kNow);
+  t->add("b.home", "a.home", 60, kNow);
+  t->add("e.test", "f.example", 60, kNow);
+  TEST_ASSERT_EQUAL(1, import(t, *next));
+  TEST_ASSERT_EQUAL_STRING("a.home c.test~ e.test~", names(*t).c_str());
+  // An address that ends a chain counts, wherever it stands in the table.
+  auto wild = table();
+  wild->addFromFile("a.home", "b.home");
+  t->parse("", 0);
+  t->add("b.home", "c.lan.home", 60, kNow);
+  t->add("c.lan.home", "10.0.0.1", 60, kNow);
+  wild->addFromFile("*.lan.home", "a.home");
+  TEST_ASSERT_EQUAL(0, import(t, *wild));
+}
+
+static void test_a_rewrite_that_waits_for_the_clock_counts_in_a_loop() {
+  const std::string saved = "b.home a.home 1800000100\n";
+  auto t = table(), next = table();
+  t->parse(saved.data(), saved.size());
+  expectStatus(RewriteStatus::kLoop, t->add("a.home", "b.home", kForGood, kNow), "added");
+  TEST_ASSERT_EQUAL_STRING("b.home~", names(*t).c_str());
+  next->addFromFile("a.home", "b.home");
+  TEST_ASSERT_EQUAL(1, import(t, *next));
+  TEST_ASSERT_EQUAL_STRING("a.home", names(*t).c_str());
+  // The end of a chain that waits doesn't end it now.
+  const std::string ends = "x.lan.home 10.0.0.1 1800000100\n";
+  t->parse(ends.data(), ends.size());
+  expectStatus(RewriteStatus::kLoop, t->add("*.lan.home", "x.lan.home", kForGood, kNow), "not yet ended");
+}
+
+static void test_a_loop_behind_a_wildcard_is_found() {
+  // x.lan.home has an entry of its own: it says nothing about the other names below lan.home.
+  auto t = table();
+  t->add("x.lan.home", "10.0.0.1", kForGood, kNow);
+  expectStatus(RewriteStatus::kLoop, t->add("*.lan.home", "y.lan.home", kForGood, kNow), "wildcard");
+  TEST_ASSERT_EQUAL_STRING("x.lan.home", names(*t).c_str());
+  expectStatus(RewriteStatus::kAdded, t->add("*.lan.home", "x.lan.home", kForGood, kNow), "ends");
+}
+
+static void test_the_loop_check_agrees_with_lookups_on_long_names() {
+  // Three long names don't fit into one answer: refused, as lookups would fail.
+  const std::string l(60, 'a');
+  const auto name = [&](char c) { return l + "." + l + "." + l + "." + c + ".home"; };
+  auto t = table();
+  expectStatus(RewriteStatus::kAdded, t->add("s.home", name('1').c_str(), kForGood, kNow), "1");
+  expectStatus(RewriteStatus::kAdded, t->add(name('1').c_str(), name('2').c_str(), kForGood, kNow), "2");
+  expectStatus(RewriteStatus::kLoop, t->add(name('2').c_str(), name('3').c_str(), kForGood, kNow), "3");
+  RewriteAnswer rw;
+  TEST_ASSERT_TRUE(resolve(*t, "s.home", rw));
+  TEST_ASSERT_TRUE(rw.end == RewriteAnswer::End::kForward);
+}
+
+static void test_a_timed_rewrite_over_a_permanent_one_says_so() {
+  auto t = table();
+  t->add("nas.home", "10.0.0.1", kForGood, kNow);
+  expectStatus(RewriteStatus::kUpdated, t->add("nas.home", "10.0.0.2", kForGood, kNow), "for good");
+  const RewriteStatus st = t->add("nas.home", "10.0.0.3", 5, kNow);
+  expectStatus(RewriteStatus::kReplacedPermanent, st, "timed");
+  TEST_ASSERT_TRUE(rules::rewriteOk(st));
+  TEST_ASSERT_NOT_NULL(strstr(rules::rewriteStatusMessage(st), "no rewrite when this ends"));
+  expectStatus(RewriteStatus::kUpdated, t->add("nas.home", "10.0.0.4", 5, kNow), "timed over timed");
 }
 
 static void test_entries_of_a_file_are_checked_like_the_form() {
@@ -1230,6 +1304,11 @@ int main(int, char**) {
   RUN_TEST(test_files_of_older_and_newer_firmware);
   RUN_TEST(test_import_replaces_only_the_permanent_rewrites);
   RUN_TEST(test_import_drops_timed_rewrites_without_room_or_in_a_loop);
+  RUN_TEST(test_import_ends_only_the_timed_aliases_of_the_loop);
+  RUN_TEST(test_a_rewrite_that_waits_for_the_clock_counts_in_a_loop);
+  RUN_TEST(test_a_loop_behind_a_wildcard_is_found);
+  RUN_TEST(test_the_loop_check_agrees_with_lookups_on_long_names);
+  RUN_TEST(test_a_timed_rewrite_over_a_permanent_one_says_so);
   RUN_TEST(test_entries_of_a_file_are_checked_like_the_form);
   RUN_TEST(test_copy_for_a_settings_file_and_memory);
   RUN_TEST(test_address_replies_by_type);

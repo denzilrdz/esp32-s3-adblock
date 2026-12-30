@@ -457,7 +457,11 @@ The same works for a printer or any other device. Good endings are `.home`, `.la
   once the clock is synced (NTP), minus the time the board was off.
 - Permanent ones are in the [settings file](#backup-and-restore), the others are not.
 - Firmware up to v0.10.0 doesn't know permanent rewrites. If you go back to it, they don't
-  work there, and are lost once you change a rewrite on it.
+  work there and can be lost there at any time: export your settings first.
+- If the saved rewrites can't be read (a flash error), those that could be read work, but nothing
+  can be changed, and a settings file is exported without them. To start again with what could be
+  read: `POST /api/rewrites/reset` (same `curl` as below, without fields). Or import a settings
+  file that has rewrites.
 - Scripts: `curl -u admin:<password> -H 'X-Requested-With: adblock' -d d=nas.home -d t=192.168.1.20 -d m=60 http://s3adblock.local/api/rewrites/add`
   (`m` = minutes, 1 to 1440, or 0 for good; `/api/rewrites/remove` takes `d` and `t`).
 

@@ -388,8 +388,10 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) 
   }
   w.endArray();
 
-  w.key("rewrites");
-  w.beginArray();
+  if (b.rewrites) {
+    w.key("rewrites");
+    w.beginArray();
+  }
   for (size_t i = 0; b.rewrites && i < b.rewrites->size(); i++) {
     rules::RewriteView v;
     if (!b.rewrites->view(i, 0, v) || !v.permanent()) continue;
@@ -400,7 +402,7 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) 
     w.value(v.target);
     w.endObject();
   }
-  w.endArray();
+  if (b.rewrites) w.endArray();
   w.endObject();
   out.push('\n');
 }

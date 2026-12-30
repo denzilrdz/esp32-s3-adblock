@@ -334,6 +334,7 @@ void Dashboard::begin() {
   route("/api/rules/load", HTTP_POST, [this]() { handleRulesLoad(); });
   route("/api/rewrites/add", HTTP_POST, [this]() { handleRewrite(true); });
   route("/api/rewrites/remove", HTTP_POST, [this]() { handleRewrite(false); });
+  route("/api/rewrites/reset", HTTP_POST, [this]() { handleRewritesReset(); });
   route("/api/log", HTTP_GET, [this]() { handleLog(); });
   route("/api/log/clear", HTTP_POST, [this]() { handleLogClear(); });
   route("/api/history", HTTP_GET, [this]() { handleHistory(); });
@@ -475,7 +476,7 @@ void Dashboard::handleStats() {
         << "\",\"s\":" << r.secondsLeft << ",\"wait\":" << b(r.pending) << "}";
     }
   }
-  j << "]},\"clients\":[";
+  j << "],\"incomplete\":" << b(ctx_.rewrites && ctx_.rewrites->incomplete()) << "},\"clients\":[";
   const auto clients = ctx_.clients->snapshot();
   for (size_t i = 0; i < clients.size(); i++) {
     const app::ClientInfo& c = clients[i];
@@ -873,6 +874,31 @@ void Dashboard::handleRewrite(bool add) {
   sendText(code, msg);
 }
 
+// The way out while the stored rewrites can't be read: edits are refused until then.
+void Dashboard::handleRewritesReset() {
+  if (!guard(Access::kAuth)) return;
+  if (!ctx_.rewrites) {
+    sendText(503, "rewrites unavailable");
+    return;
+  }
+  using Result = rules::RewriteStore::StartAgain;
+  switch (ctx_.rewrites->startAgain()) {
+    case Result::kNotNeeded: sendText(409, "not needed: the saved rewrites were read completely"); break;
+    case Result::kReadable:
+      sendText(200, "the saved rewrites could be read completely this time; none is lost");
+      break;
+    case Result::kDone: {
+      const size_t n = ctx_.rewrites->list().size();
+      sendText(200, n ? "started again with the " + String(n) + " rewrite" + (n == 1 ? "" : "s") +
+                            " that could be read; the rest is lost"
+                      : String("started again without rewrites: none could be read"));
+      break;
+    }
+    case Result::kNotSaved: sendText(507, kNotSaved); break;
+    case Result::kNoMemory: sendText(507, "not enough free memory to read the saved rewrites"); break;
+  }
+}
+
 void Dashboard::handleBan() {
   if (!guard(Access::kAuth)) return;
   IPAddress ip;
@@ -1093,9 +1119,10 @@ void Dashboard::handleFirmwareUploadDone() {
 
 namespace {
 
-// Puts the rules, bans and permanent rewrites into `b`. A backup that lacks some would replace
-// the good lists when it is imported: returns the names of those that can't be loaded
-// completely.
+// Puts the rules, bans and permanent rewrites into `b`. A backup with half a list would replace
+// the good one when it is imported: returns the names of those that can't be loaded completely.
+// Rewrites that can't be read don't count: the file goes out without that section (b.rewrites
+// is null), so an import leaves them alone.
 String collectLists(const DashboardContext& ctx, config::Backup& b, bool& complete, bool& noMemory) {
   String missing;
   complete = true;
@@ -1109,7 +1136,8 @@ String collectLists(const DashboardContext& ctx, config::Backup& b, bool& comple
   need((b.allowRules = ctx.blocklist->completeRules(true, allow)) != nullptr, "allow rules");
   need(ctx.clients->completeBans(b.bans), "banned clients");
   bool noRoom = false;
-  need((b.rewrites = ctx.rewrites->permanent(noRoom)) != nullptr, "rewrites");
+  b.rewrites = ctx.rewrites->permanent(noRoom);
+  need(!noRoom, "rewrites");
   noMemory = noRoom || block == rules::RuleStatus::kNoMemory || allow == rules::RuleStatus::kNoMemory;
   return missing;
 }
@@ -1120,11 +1148,12 @@ void Dashboard::handleExport() {
   if (!guard(Access::kRead)) return;
   util::TextBlock text(platform::kLargeMemory);
   String missing;
-  bool complete, noMemory;
+  bool complete, noMemory, noRewrites;
   char file[64], looping[rules::kRewriteTextMax + 3] = "";
   {
     config::Backup b;
     missing = collectLists(ctx_, b, complete, noMemory);
+    noRewrites = !b.rewrites;
     b.settings = *ctx_.config;
     const app::BlocklistStatus bl = ctx_.blocklist->status();
     if (bl.url != app::BlocklistManager::defaultUrl()) b.blocklistUrl = bl.url.c_str();  // "" = default
@@ -1149,7 +1178,7 @@ void Dashboard::handleExport() {
     meta.exported = exported;
     // Such a file would be refused on import. It can happen when a timed or removed rewrite
     // ended the chain of a permanent alias.
-    if (complete && !b.rewrites->loopingAlias(0, looping, sizeof(looping))) {
+    if (complete && !(b.rewrites && b.rewrites->loopingAlias(0, looping, sizeof(looping)))) {
       text.reserve(config::backupTextSize(b));
       config::writeBackup(b, meta, text);
     }
@@ -1176,8 +1205,11 @@ void Dashboard::handleExport() {
   }
   ctx_.server->sendHeader("Content-Disposition", String("attachment; filename=\"") + file + "\"");
   ctx_.server->sendHeader("Cache-Control", "no-store");
+  if (noRewrites) ctx_.server->sendHeader("X-Not-Exported", "rewrites");  // the page tells the owner
   sendBody(text.data(), text.size(), "application/json", false);
-  ctx_.log->log(LogLevel::kInfo, kTag, "settings exported (%u bytes)", static_cast<unsigned>(text.size()));
+  ctx_.log->log(noRewrites ? LogLevel::kWarn : LogLevel::kInfo, kTag, "settings exported%s (%u bytes)",
+                noRewrites ? " without the rewrites, which can't be read" : "",
+                static_cast<unsigned>(text.size()));
 }
 
 // The file is collected in one PSRAM buffer (kMaxBackupBytes at most, sized from the

@@ -104,8 +104,8 @@ const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& ke
 bool saveBlocklistTime(hal::IKeyValueStore& kv, const char* hourKey, const char* minuteKey, uint8_t hour,
                        uint8_t minute, uint8_t oldHour);
 
-// Writes every section of `b` (has* flags are ignored: export is always complete). Out of
-// memory: out.ok() is false. backupTextSize() is enough room to reserve.
+// Writes every section of `b` (has* flags are ignored), but no `rewrites` without a table. Out
+// of memory: out.ok() is false. backupTextSize() is enough room to reserve.
 void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out);
 size_t backupTextSize(const Backup& b);
 
