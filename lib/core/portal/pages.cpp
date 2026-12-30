@@ -242,7 +242,8 @@ void Flow::renderNetworks(Html& out) const {
 void Flow::renderOpenTwinHelp(Html& out) const {
   out.raw("Is your network really without a password? ")
       .raw(start_.savedInFirmware ? "Then change it in src/secrets.h."
-                                  : "Hold BOOT for 10 seconds, let go, and set it up again.");
+                                  : "Hold BOOT for 10 seconds, let go, and set it up again. That also "
+                                    "removes the blocker’s password.");
 }
 
 void Flow::renderFailed(Html& out) const {

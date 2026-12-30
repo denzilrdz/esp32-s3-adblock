@@ -360,7 +360,8 @@ static void test_a_saved_password_keeps_the_name_protected() {
 
 static void test_a_really_open_network_has_a_way_out() {
   const char* const wayOut =
-      "Is your network really without a password? Hold BOOT for 10 seconds, let go, and set it up again.";
+      "Is your network really without a password? Hold BOOT for 10 seconds, let go, and set it up again. "
+      "That also removes the blocker’s password.";
   for (JoinProblem problem : {JoinProblem::kNotFound, JoinProblem::kUnclear, JoinProblem::kSecurity}) {
     Board b(Board::failed(problem), "admin", "a-strong-default");
     b.flow.home();

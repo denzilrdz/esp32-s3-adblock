@@ -719,6 +719,7 @@ void setup() {
         "check board_build.arduino.memory_type = qio_opi. DNS will not start.");
   if (!LittleFS.begin(true)) Serial.println("[ERROR] LittleFS failed");
   if (!gKv.begin()) Serial.println("[ERROR] NVS failed");
+  web::finishReset(gKv);  // before anything reads the settings or the password
   recordBootForHealth();
   config::load(gKv, gConfig);
   if (gIpTrial.onBoot(gConfig)) Serial.println("[boot] static IP not confirmed by a login: using DHCP");
@@ -741,6 +742,8 @@ void setup() {
         "[setup] Dashboard password not set. If no Wi-Fi setup page asks for it, use the one-time setup "
         "code: %s  (user: %s)\n",
         gPasswords->setupCode(), gPasswords->user());
+  else if (!gPasswords->hasStoredPassword())
+    Serial.println("[setup] Dashboard password: WEB_PASS from src/secrets.h");
 
   gHistory->load();
   gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, bootListProgress);
@@ -825,9 +828,8 @@ void loop() {
     gSaveAsked.store(false);
   }
   if (platform::bootButtonHeld()) {
-    gLog.log(hal::LogLevel::kWarn, "wifi", "BOOT held: clearing Wi-Fi and static IP");
-    web::resetNetwork(gKv);
-    saveAndRestart("BOOT held: network settings cleared");
+    gHistory->saveNow();  // first: no time for a request between the reset and the restart
+    if (web::resetAccess(gKv)) platform::restart(web::kResetReason);
   }
   static uint32_t lastSlow = 0;
   if (millis() - lastSlow > 2000) {

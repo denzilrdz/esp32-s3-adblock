@@ -1525,8 +1525,8 @@ class PortalPageTest(unittest.TestCase):
         )
         self.assertRegex(
             self.src,
-            r"if \(!platform::bootButtonHeld\(\)\) return;\s+resetNetwork\(kv\);\s+"
-            r"platform::restart\(",
+            r"if \(!platform::bootButtonHeld\(\)\) return;\s+"
+            r"if \(resetAccess\(kv\)\) platform::restart\(kResetReason\);",
         )
         reset = self.src[self.src.index("void resetNetwork(") :]
         reset = reset[: reset.index("\n}\n")]
@@ -1536,6 +1536,39 @@ class PortalPageTest(unittest.TestCase):
         )
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         self.assertIn("*gPasswords, gKv);", main)
+
+    def test_only_the_boot_button_resets_the_password(self):
+        # No route, serial command or timer: whoever can call it owns the board.
+        calls = []
+        for path in sorted((ROOT / "src").rglob("*")):
+            if path.suffix not in (".cpp", ".h") or path.name == "secrets.h":
+                continue
+            code = re.sub(r"//[^\n]*", "", path.read_text(encoding="utf-8"))
+            self.assertNotIn("eraseStored", code, path.name)
+            calls += [path.name] * len(re.findall(r"\bresetAccess\(", code))
+        # portal.h declares it; portal.cpp defines it, calls the core and the button's helper.
+        self.assertEqual(calls, ["main.cpp"] + ["portal.cpp"] * 3 + ["portal.h"])
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertRegex(
+            main,
+            r"if \(platform::bootButtonHeld\(\)\) \{\s+gHistory->saveNow\(\);[^\n]*\s+"
+            r"if \(web::resetAccess\(gKv\)\) platform::restart\(web::kResetReason\);",
+        )
+        # "Forget Wi-Fi" is for someone who is logged in: it keeps the password.
+        dashboard = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        self.assertIn("resetNetwork(*ctx_.kv);", dashboard)
+
+    def test_begun_reset_is_finished_before_anything_is_reachable(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        setup = main[main.index("\nvoid setup() {") :]
+        order = [
+            "gKv.begin()",
+            "web::finishReset(gKv);",
+            "config::load(gKv, gConfig)",
+            "new auth::PasswordStore(",
+            "web::connectWifi(",
+        ]
+        self.assertEqual(order, sorted(order, key=setup.index))
 
     def test_page_time_limit_holds_inside_a_piece(self):
         page = self.src[self.src.index("void sendPage(") :]

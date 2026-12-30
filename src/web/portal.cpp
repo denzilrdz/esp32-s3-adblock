@@ -20,6 +20,7 @@
 #include "platform/psram.h"
 #include "platform/restart_info.h"
 #include "portal/flow.h"
+#include "portal/reset.h"
 #include "portal/saved_wifi.h"
 #include "secrets.h"
 #include "util/send_deadline.h"
@@ -53,8 +54,7 @@ portal::SavedWifi savedWifi() {
 // The same reset as in loop() while the firmware runs.
 void resetIfBootHeld(hal::IKeyValueStore& kv) {
   if (!platform::bootButtonHeld()) return;
-  resetNetwork(kv);
-  platform::restart("BOOT held: network settings cleared");
+  if (resetAccess(kv)) platform::restart(kResetReason);
 }
 
 // delay() that notices the BOOT button: a board waiting for a network that is gone (or a
@@ -132,6 +132,28 @@ void resetNetwork(hal::IKeyValueStore& kv) {
   // The address first: a power cut in between must not leave it for the next network.
   if (!config::useDhcp(kv)) Serial.println("[ERROR] NVS: static IP not cleared");
   if (!portal::forgetWifi(wifiKv())) Serial.println("[ERROR] NVS: Wi-Fi details not cleared");
+}
+
+bool resetAccess(hal::IKeyValueStore& kv) {
+  switch (portal::resetAccess(kv, wifiKv())) {
+    case portal::ResetResult::kFailed:
+      Serial.println("[ERROR] BOOT held, but the login can't be erased (NVS error): nothing was changed");
+      return false;
+    case portal::ResetResult::kUnfinished:
+      Serial.println("[ERROR] BOOT held: login erased, Wi-Fi or static IP not yet; the next start retries");
+      return true;
+    default: Serial.println("[setup] BOOT held: Wi-Fi, static IP and dashboard login erased"); return true;
+  }
+}
+
+void finishReset(hal::IKeyValueStore& kv) {
+  switch (portal::finishReset(kv, wifiKv())) {
+    case portal::ResetResult::kNone: return;
+    case portal::ResetResult::kDone:
+      Serial.println("[setup] finished the reset with the BOOT button");
+      return;
+    default: Serial.println("[ERROR] NVS: the reset with the BOOT button couldn't be finished");
+  }
 }
 
 namespace {
