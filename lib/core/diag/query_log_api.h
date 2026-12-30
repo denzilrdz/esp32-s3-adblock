@@ -74,7 +74,9 @@ bool writeQueryLogJson(Buffer& out, QueryLog& log, const LogQuery& q, uint64_t n
       << ",\"ageMs\":" << (nowMs > r.atMs ? nowMs - r.atMs : uint64_t{0}) << ",\"client\":\"" << client
       << "\",\"name\":" << (r.nameLen ? util::JsonQuoted{r.name, r.nameLen} : util::JsonQuoted{".", 1})
       << ",\"qtype\":" << r.qtype << ",\"outcome\":\"" << outcomeName(r.outcome) << "\",\"rcode\":" << r.rcode
-      << ",\"ms\":" << r.durationMs << "}";
+      << ",\"ms\":" << r.durationMs;
+    if (r.reason != QueryReason::kNone) j << ",\"by\":\"" << reasonName(r.reason) << "\"";
+    j << "}";
   }
   j << "],\"more\":" << (more ? "true" : "false") << "}";
   return j.ok();

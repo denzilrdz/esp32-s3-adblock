@@ -198,6 +198,27 @@ static void test_record_keeps_every_field() {
   TEST_ASSERT_EQUAL_STRING("ads.example.com", v[0].name);
 }
 
+static void test_a_record_says_that_the_profile_of_the_device_decided() {
+  Fixture f(4096);
+  f.log.record(kPhone, "a.example", 9, 1, QueryOutcome::kFailed, 2, 1);
+  f.log.record(kPhone, "b.example", 9, 1, QueryOutcome::kBlocked, 0, 1, diag::QueryReason::kClosed);
+  f.log.record(kPhone, "c.example", 9, 1, QueryOutcome::kRewritten, 0, 1, diag::QueryReason::kProfile);
+  const auto v = all(f.log);
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryReason::kProfile), static_cast<int>(v[0].reason));
+  TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kRewritten), static_cast<int>(v[0].outcome));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryReason::kClosed), static_cast<int>(v[1].reason));
+  TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kBlocked), static_cast<int>(v[1].outcome));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryReason::kNone), static_cast<int>(v[2].reason));
+  TextBuffer out;
+  diag::writeQueryLogJson(out, f.log, diag::LogQuery{}, fakeClock.monotonicMs(), [] {});
+  TEST_ASSERT_NOT_NULL(
+      strstr(out.text.c_str(), "\"outcome\":\"rewritten\",\"rcode\":0,\"ms\":1,\"by\":\"profile\"}"));
+  TEST_ASSERT_NOT_NULL(
+      strstr(out.text.c_str(), "\"outcome\":\"blocked\",\"rcode\":0,\"ms\":1,\"by\":\"closed\"}"));
+  TEST_ASSERT_NOT_NULL(
+      strstr(out.text.c_str(), "\"outcome\":\"failed\",\"rcode\":2,\"ms\":1}"));  // as before
+}
+
 static void test_duration_saturates_and_time_passes_32_bits() {
   Fixture f(4096);
   fakeClock.advanceMs(1ull << 33);  // ~99 days up: a quiet log can hold old records
@@ -709,6 +730,7 @@ static void test_level_switch_races_with_writers() {
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_record_keeps_every_field);
+  RUN_TEST(test_a_record_says_that_the_profile_of_the_device_decided);
   RUN_TEST(test_duration_saturates_and_time_passes_32_bits);
   RUN_TEST(test_longest_and_empty_names);
   RUN_TEST(test_ring_always_holds_the_newest_whole_records);

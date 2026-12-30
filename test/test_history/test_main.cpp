@@ -608,6 +608,22 @@ void test_devices_and_names_of_today() {
   TEST_ASSERT_EQUAL_UINT32(kPhone, s.name[0].client);
 }
 
+void test_a_bedtime_is_counted_but_its_names_are_not_the_most_blocked() {
+  Board b;
+  setClock(local(2026, 12, 31, 21, 0));
+  b.h.tick();
+  b.block("ads.example", kPhone, 2);
+  for (int i = 0; i < 50; i++)
+    b.h.record(kPhone, "mail.example", 12, QueryOutcome::kBlocked, 1, diag::QueryReason::kClosed);
+  b.h.record(kPhone, "game.example", 12, QueryOutcome::kBlocked, 1, diag::QueryReason::kProfile);
+  const HistorySnapshot& s = b.shot();
+  TEST_ASSERT_EQUAL_UINT32(53, s.device[0].b);
+  TEST_ASSERT_EQUAL_UINT32(53, s.hour[s.hours - 1].t.b);
+  TEST_ASSERT_EQUAL_UINT(2, s.top);
+  TEST_ASSERT_EQUAL_STRING("ads.example", s.name[0].name);
+  TEST_ASSERT_EQUAL_STRING("game.example", s.name[1].name);
+}
+
 void test_midnight_starts_the_lists_again() {
   Board b;
   const uint32_t midnight = local(2027, 1, 1, 0);
@@ -1150,6 +1166,7 @@ int main(int, char**) {
   UNITY_BEGIN();
   top_names_tests::run();
   RUN_TEST(test_outcomes_and_answer_times);
+  RUN_TEST(test_a_bedtime_is_counted_but_its_names_are_not_the_most_blocked);
   RUN_TEST(test_hour_changes_on_time_without_a_tick);
   RUN_TEST(test_an_hour_without_lookups_is_there);
   RUN_TEST(test_a_week_and_more_keeps_the_last_192_hours);

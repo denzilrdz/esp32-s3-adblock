@@ -45,6 +45,10 @@ const char* outcomeName(QueryOutcome o) {
   return i < kQueryOutcomes ? kOutcomeNames[i] : "failed";
 }
 
+const char* reasonName(QueryReason r) {
+  return r == QueryReason::kProfile ? "profile" : r == QueryReason::kClosed ? "closed" : "";
+}
+
 bool parseOutcome(const char* s, size_t len, QueryOutcome& out) {
   for (uint8_t i = 0; i < kQueryOutcomes; i++)
     if (strlen(kOutcomeNames[i]) == len && memcmp(kOutcomeNames[i], s, len) == 0) {
@@ -100,14 +104,14 @@ void QueryLog::get(uint64_t pos, uint8_t* dst, size_t n) const {
 }
 
 void QueryLog::record(uint32_t clientIpv4, const char* name, size_t nameLen, uint16_t qtype,
-                      QueryOutcome outcome, uint8_t rcode, uint32_t durationMs) {
+                      QueryOutcome outcome, uint8_t rcode, uint32_t durationMs, QueryReason reason) {
   if (!cap_ || *reinterpret_cast<const uint8_t*>(&clientIpv4) == 127) return;
   if (nameLen > dns::kMaxNameText) nameLen = dns::kMaxNameText;
   uint8_t head[kHeader];
   const uint8_t tail = static_cast<uint8_t>(nameLen);
   const size_t size = recordBytes(nameLen);
   head[kAtNameLen] = static_cast<uint8_t>(nameLen);
-  head[kAtOutcome] = static_cast<uint8_t>(outcome);
+  head[kAtOutcome] = static_cast<uint8_t>(static_cast<uint8_t>(outcome) | static_cast<uint8_t>(reason) << 4);
   store(head + kAtTime, clock_.monotonicMs(), 6);
   store(head + kAtQtype, qtype, 2);
   store(head + kAtDuration, durationMs < 0xFFFF ? durationMs : 0xFFFF, 2);
@@ -204,7 +208,8 @@ bool QueryLog::older(Cursor& c, QueryRecord& out) {
     get(c.pos, rec, size);
   }
   out.nameLen = rec[kAtNameLen];
-  out.outcome = static_cast<QueryOutcome>(rec[kAtOutcome]);
+  out.outcome = static_cast<QueryOutcome>(rec[kAtOutcome] & 0x0F);
+  out.reason = static_cast<QueryReason>(rec[kAtOutcome] >> 4);
   out.seq = static_cast<uint32_t>(fetch(rec + kAtSeq, 4));
   out.atMs = fetch(rec + kAtTime, 6);
   memcpy(&out.client, rec + kAtClient, 4);

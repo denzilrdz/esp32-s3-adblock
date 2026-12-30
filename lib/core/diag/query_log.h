@@ -32,7 +32,15 @@ enum class QueryOutcome : uint8_t {
 };
 constexpr uint8_t kQueryOutcomes = 7;
 
+// What the profile of the device had to do with it (lib/core/family).
+enum class QueryReason : uint8_t {
+  kNone,
+  kProfile,  // a rule, a blocked service or safe search of the profile
+  kClosed,   // no internet for the profile then: a bedtime or a pause
+};
+
 const char* outcomeName(QueryOutcome o);
+const char* reasonName(QueryReason r);  // "", "profile", "closed"
 bool parseOutcome(const char* s, size_t len, QueryOutcome& out);
 
 // Setting "qlog", from least to most private.
@@ -56,6 +64,7 @@ struct QueryRecord {
   uint16_t qtype = 0;
   uint16_t durationMs = 0;  // 65535 = that or longer
   QueryOutcome outcome = QueryOutcome::kLocal;
+  QueryReason reason = QueryReason::kNone;
   uint8_t rcode = 0;
   uint8_t nameLen = 0;
   char name[dns::kMaxNameText + 1] = {0};  // lowercase, no trailing dot; "" = the root
@@ -85,7 +94,7 @@ class QueryLog {
   // Any task, one call per finished query. `name` is lowercase already (dns::Query).
   // The device's own lookups (127.0.0.0/8) are skipped.
   void record(uint32_t clientIpv4, const char* name, size_t nameLen, uint16_t qtype, QueryOutcome outcome,
-              uint8_t rcode, uint32_t durationMs);
+              uint8_t rcode, uint32_t durationMs, QueryReason reason = QueryReason::kNone);
 
   // Applies at once; a stricter level also erases the log. Not from the DNS tasks: the
   // erase overwrites the whole buffer, in short pieces.

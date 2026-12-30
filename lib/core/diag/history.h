@@ -63,7 +63,10 @@ class History {
 
   // Any task, one call per finished query. `name` is lowercase already (dns::Query). The
   // device's own lookups (127.0.0.0/8) are skipped, as in the query log.
-  void record(uint32_t clientIpv4, const char* name, size_t nameLen, QueryOutcome outcome, uint32_t us);
+  // A name that only a bedtime blocked (QueryReason::kClosed) isn't one of the most blocked: a phone
+  // without internet asks for all of its names again and again.
+  void record(uint32_t clientIpv4, const char* name, size_t nameLen, QueryOutcome outcome, uint32_t us,
+              QueryReason reason = QueryReason::kNone);
 
   // Applies at once. Any change starts today's lists again, so that `since` is true for both.
   // Not from the DNS tasks: the old names are overwritten, in short pieces.

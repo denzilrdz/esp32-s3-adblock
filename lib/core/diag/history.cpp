@@ -182,13 +182,14 @@ void History::addressChanged(uint32_t from, uint32_t to) {
   names_.changeClient(from, to);
 }
 
-void History::record(uint32_t clientIpv4, const char* name, size_t nameLen, QueryOutcome outcome,
-                     uint32_t us) {
+void History::record(uint32_t clientIpv4, const char* name, size_t nameLen, QueryOutcome outcome, uint32_t us,
+                     QueryReason reason) {
   if (!t_ || *reinterpret_cast<const uint8_t*>(&clientIpv4) == 127) return;
   const uint64_t now = clock_.monotonicMs();
   const bool blocked = outcome == QueryOutcome::kBlocked;
   if (nameLen > dns::kMaxNameText) nameLen = dns::kMaxNameText;
-  const uint32_t hash = blocked ? names_.hash(name, nameLen) : 0;
+  const bool named = blocked && reason != QueryReason::kClosed;
+  const uint32_t hash = named ? names_.hash(name, nameLen) : 0;
 
   Guard g(lock_);
   rollIfDue(now);
@@ -208,7 +209,7 @@ void History::record(uint32_t clientIpv4, const char* name, size_t nameLen, Quer
   if (level_ == QueryLogLevel::kOff) return;
   const bool full = level_ == QueryLogLevel::kFull;
   if (full) countDevice(clientIpv4, blocked);
-  if (blocked) names_.add(name, nameLen, hash, full ? clientIpv4 : 0);
+  if (named) names_.add(name, nameLen, hash, full ? clientIpv4 : 0);
 }
 
 // One name per lock: the DNS tasks wait for it.
