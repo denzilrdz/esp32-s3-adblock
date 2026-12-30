@@ -117,12 +117,28 @@ void test_refusals_say_why() {
   TEST_ASSERT_EQUAL_HEX32(bit(family::Service::kX), read.in->profile.services);
 }
 
+void test_keys_of_newer_firmware_are_skipped() {
+  Read read;
+  TEST_ASSERT_TRUE(read("{\"name\":\"K\",\"schoolHoursAllowed\":{\"x\":[1]},\"bedtimes\":[{\"days\":[1],"
+                        "\"from\":\"21:00\",\"to\":\"07:00\",\"onlyInTheSchoolHolidays\":true}],\"new\":1}",
+                        Source::kFile)
+                       .ok);
+  TEST_ASSERT_EQUAL(3, read.in->ignored);
+  TEST_ASSERT_EQUAL(1, read.in->profile.bedtimes);
+}
+
 void test_the_list_for_the_page() {
   const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
   uint8_t id;
   t->put(profile("Kids"), id);
   t->put(profile("Dana \"D\""), id);
   family::Closed closed[2];
+  closed[1].by = family::Closure::By::kPause;
+  closed[1].until = 1767301200;
+  strcpy(closed[1].untilText, "22:00");
+  closed[1].thenBedtime = true;
+  closed[1].backAt = 1767333600;
+  strcpy(closed[1].backText, "07:00");
   closed[0].by = family::Closure::By::kPause;
   closed[0].other.by = family::Closure::By::kBedtime;
   closed[0].other.until = 1767333600;
@@ -142,7 +158,13 @@ void test_the_list_for_the_page() {
   TEST_ASSERT_NOT_NULL(strstr(s.c_str(),
                               "\"devices\":[],\"state\":\"paused\",\"pause\":{},\"bedtime\":{\"until\":"
                               "1767333600,\"untilText\":\"07:00\"}},{\"id\":2,\"name\":\"Dana \\\"D\\\"\""));
-  TEST_ASSERT_NOT_NULL(strstr(s.c_str(), "\"state\":\"open\"}]}"));
+  TEST_ASSERT_NOT_NULL(strstr(s.c_str(),
+                              "\"state\":\"paused\",\"pause\":{\"until\":1767301200,\"untilText\":\"22:00\","
+                              "\"then\":{\"until\":1767333600,\"untilText\":\"07:00\"}}}]}"));
+  util::TextBlock open(HeapMemory::get());
+  util::JsonWriter again(open);
+  family::writeProfiles(again, *t, family::Now{});
+  TEST_ASSERT_NOT_NULL(strstr(compact(open).c_str(), "\"state\":\"open\"}]}"));
 }
 
 void test_the_largest_profile_fits_a_request() {
@@ -199,6 +221,7 @@ void runJsonTests() {
   RUN_TEST(test_a_profile_is_the_same_in_and_out);
   RUN_TEST(test_an_edit_changes_what_it_names);
   RUN_TEST(test_refusals_say_why);
+  RUN_TEST(test_keys_of_newer_firmware_are_skipped);
   RUN_TEST(test_the_list_for_the_page);
   RUN_TEST(test_the_largest_profile_fits_a_request);
   RUN_TEST(test_the_devices_of_a_profile);

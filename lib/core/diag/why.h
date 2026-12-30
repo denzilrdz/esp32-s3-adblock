@@ -117,6 +117,11 @@ void writeWhyVerdict(util::CompactJson<Buffer>& j, const WhyVerdict& v) {
   if (v.service[0]) j << ",\"service\":" << util::JsonQuoted{v.service, strlen(v.service)};
   if (v.closure.until) j << ",\"until\":" << v.closure.until;
   if (v.closure.untilText[0]) j << ",\"untilText\":\"" << v.closure.untilText << "\"";
+  if (!v.closure.thenBedtime) return;
+  j << ",\"then\":{";
+  if (v.closure.backAt)
+    j << "\"until\":" << v.closure.backAt << ",\"untilText\":\"" << v.closure.backText << "\"";
+  j << "}";
 }
 
 // False if the buffer could not grow.

@@ -33,6 +33,7 @@ namespace family {
 constexpr const char* kEveryone = "Everyone";
 constexpr uint8_t kEveryoneId = 0;
 constexpr int64_t kUntilEnded = -1;  // Profile::pausedUntil
+constexpr uint32_t kMaxPauseMinutes = 7 * 24 * 60;
 
 enum class Status : uint8_t {
   kOk,
@@ -59,7 +60,7 @@ const char* statusMessage(Status s);  // "" for kOk; else words for the user
 struct Profile {
   static constexpr size_t kMaxRules = 64;       // allowed and blocked together
   static constexpr size_t kMaxRuleText = 3072;  // so that any profile fits a request of 8 KB
-  static constexpr size_t kMaxBedtimes = 8;
+  static constexpr size_t kMaxBedtimes = kMaxWindows;
 
   uint8_t id = 0;
   uint8_t nameLen = 0;
@@ -179,13 +180,18 @@ struct Closure {
   By by = By::kNothing;
   int64_t until = 0;         // Unix time, 0: no end known
   char untilText[12] = {0};  // local: "07:00", a day or more away "Mon 07:00", "" for no end
+  // A pause that ends in a bedtime: the internet is back when that ends.
+  bool thenBedtime = false;
+  int64_t backAt = 0;       // as `until`
+  char backText[12] = {0};  // as `untilText`
 };
 // Both can hold at once: the one that lasts longer comes first, as the internet is back after it.
 struct Closed : Closure {
   Closure other;
   int64_t checkAt = 0;  // when to ask again
 };
-// Without the time only a pause until it is ended counts.
+// Without the time only a pause until it is ended counts. One that ends later than any can was made
+// while the clock was ahead: it is over.
 Closed closedNow(const Profile& p, const hal::IClock& clock);
 
 // Names that a device needs to notice that the network is there (without, a phone leaves the

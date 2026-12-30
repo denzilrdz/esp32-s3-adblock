@@ -382,39 +382,43 @@ ProfileTablePtr makeProfileTable(util::Memory memory, const ProfileTable* copyOf
 // ---- Decisions
 
 Closed closedNow(const Profile& p, const hal::IClock& clock) {
+  constexpr int64_t kLongestPause = int64_t{kMaxPauseMinutes} * 60 + 3600;  // the clock may go back a little
   const bool synced = clock.wallClockSynced();
   const int64_t now = synced ? clock.unixTime() : 0;
-  const auto closure = [&](Closure::By by, int64_t until) {
+  const auto inWords = [&](int64_t until, char (&out)[12]) {
     static constexpr const char* kDays[] = {"Sun ", "Mon ", "Tue ", "Wed ", "Thu ", "Fri ", "Sat "};
-    Closure c;
-    c.by = by;
-    c.until = until;
-    if (!until) return c;
+    if (!until) return;
     const util::CivilTime t = clock.localTimeAt(until);
-    snprintf(c.untilText, sizeof(c.untilText), "%s%02u:%02u",
-             until - now < 86400 ? "" : kDays[util::weekday(t)], static_cast<unsigned>(t.hour) % 24,
-             static_cast<unsigned>(t.minute) % 60);
-    return c;
+    snprintf(out, sizeof(out), "%s%02u:%02u", until - now < 86400 ? "" : kDays[util::weekday(t)],
+             static_cast<unsigned>(t.hour) % 24, static_cast<unsigned>(t.minute) % 60);
   };
   Closed c;
   c.checkAt = now + 3600;
   Closure pause, bedtime;
-  if (p.pausedUntil == kUntilEnded) {
-    pause = closure(Closure::By::kPause, 0);
-  } else if (synced && p.pausedUntil > now) {
-    pause = closure(Closure::By::kPause, p.pausedUntil);
-    c.checkAt = std::min(c.checkAt, p.pausedUntil);
-  }
+  pause.by = Closure::By::kPause;
+  bedtime.by = Closure::By::kBedtime;
+  bool paused = p.pausedUntil == kUntilEnded, closed = false;
   if (synced) {
     const BedtimeState b = bedtimeAt(p.bedtime, p.bedtimes, clock, now);
     c.checkAt = std::min(c.checkAt, b.checkAt);
-    if (b.active) bedtime = closure(Closure::By::kBedtime, b.until);
+    closed = b.active;
+    bedtime.until = b.until;
+    inWords(b.until, bedtime.untilText);
+    if (p.pausedUntil > now && p.pausedUntil - now <= kLongestPause) {
+      paused = true;
+      pause.until = p.pausedUntil;
+      inWords(pause.until, pause.untilText);
+      c.checkAt = std::min(c.checkAt, pause.until);
+      const BedtimeState then = bedtimeAt(p.bedtime, p.bedtimes, clock, pause.until);
+      pause.thenBedtime = then.active;
+      pause.backAt = then.until;
+      inWords(then.until, pause.backText);
+    }
   }
   const bool pauseFirst =
-      bedtime.by == Closure::By::kNothing ||
-      (pause.by != Closure::By::kNothing && (!pause.until || (bedtime.until && pause.until > bedtime.until)));
-  static_cast<Closure&>(c) = pauseFirst ? pause : bedtime;
-  c.other = pauseFirst ? bedtime : pause;
+      paused && (!closed || !pause.until || (bedtime.until && pause.until > bedtime.until));
+  if (pauseFirst || closed) static_cast<Closure&>(c) = pauseFirst ? pause : bedtime;
+  if (paused && closed) c.other = pauseFirst ? bedtime : pause;
   return c;
 }
 

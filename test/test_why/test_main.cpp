@@ -334,6 +334,18 @@ static void test_the_profile_of_a_device() {
       json(r).c_str());
   TEST_ASSERT_EQUAL_STRING("rule set, but Kids has no internet now (paused)", afterAllow(r).c_str());
   b.closed = family::Closed{};
+  static_cast<family::Closure&>(b.closed) = closure(By::kPause, 1767301200, "22:00");
+  b.closed.thenBedtime = true;
+  b.closed.backAt = 1767333600;
+  strcpy(b.closed.backText, "07:00");
+  r = b.why("www.tiktok.com", kPhone);
+  TEST_ASSERT_EQUAL_STRING(
+      "rule set, but Kids has no internet now (paused until 22:00, then bedtime until 07:00)",
+      afterAllow(r).c_str());
+  TEST_ASSERT_NOT_NULL(strstr(json(r).c_str(),
+                              "\"until\":1767301200,\"untilText\":\"22:00\",\"then\":{"
+                              "\"until\":1767333600,\"untilText\":\"07:00\"}"));
+  b.closed = family::Closed{};
   static_cast<family::Closure&>(b.closed) = closure(By::kBedtime, 1767333600, "07:00");
   r = b.why("www.tiktok.com", kPhone);
   TEST_ASSERT_EQUAL_STRING("rule set, but Kids has no internet now (bedtime until 07:00)",

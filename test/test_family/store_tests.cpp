@@ -2,6 +2,7 @@
 
 #include <unity.h>
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -128,7 +129,7 @@ void test_without_the_time_the_internet_stays_on() {
 void test_pauses() {
   Board b;
   const uint8_t id = b.add(profile("Kids"));
-  ASSERT_SAME(Status::kBadPause, b.store->pause(id, ProfileStore::kMaxPauseMinutes + 1));
+  ASSERT_SAME(Status::kBadPause, b.store->pause(id, family::kMaxPauseMinutes + 1));
   ASSERT_SAME(Status::kNotFound, b.store->pause(5, 30));
   ASSERT_SAME(Status::kOk, b.store->pause(id, 30));
   ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
@@ -186,6 +187,99 @@ void test_a_pause_and_a_bedtime_at_once() {
   ASSERT_SAME(FamilyStep::kPaused, b.ask(id, &e));
   ASSERT_SAME(family::Layer::kBedtime, e.trace.layer);
   TEST_ASSERT_EQUAL_STRING("07:00", e.closure.untilText);
+}
+
+void test_a_pause_that_ends_in_a_bedtime() {
+  Board b;  // 20:00
+  const uint8_t id = b.add(kids());
+  ASSERT_SAME(Status::kOk, b.store->pause(id, 120));
+  family::Closed c = b.store->closed(0);
+  ASSERT_SAME(family::Closure::By::kPause, c.by);
+  TEST_ASSERT_EQUAL_STRING("22:00", c.untilText);
+  TEST_ASSERT_TRUE(c.thenBedtime);
+  TEST_ASSERT_EQUAL_STRING("07:00", c.backText);
+  TEST_ASSERT_EQUAL_INT64(c.until + 9 * 3600, c.backAt);
+  ASSERT_SAME(Status::kOk, b.store->pause(id, 59));  // it is open for a minute
+  TEST_ASSERT_FALSE(b.store->closed(0).thenBedtime);
+  ASSERT_SAME(Status::kOk, b.store->pause(id, 60));
+  TEST_ASSERT_TRUE(b.store->closed(0).thenBedtime);
+  // A bedtime without an end lasts longer than a pause with one.
+  Profile p = profile("Kids");
+  p.id = id;
+  p.addBedtime({0x7F, 540, 540});
+  b.add(p);
+  c = b.store->closed(0);
+  ASSERT_SAME(family::Closure::By::kBedtime, c.by);
+  TEST_ASSERT_EQUAL_STRING("", c.untilText);
+  ASSERT_SAME(family::Closure::By::kPause, c.other.by);
+}
+
+void test_the_day_is_named_from_24_hours_on() {
+  Board b;  // Friday 20:00
+  const uint8_t id = b.add(profile("Kids"));
+  b.store->pause(id, 24 * 60 - 1);
+  TEST_ASSERT_EQUAL_STRING("19:59", b.store->closed(0).untilText);
+  b.store->pause(id, 24 * 60);
+  TEST_ASSERT_EQUAL_STRING("Sat 20:00", b.store->closed(0).untilText);
+}
+
+// A pause made while the clock was years ahead must not last for years.
+void test_a_pause_from_a_wrong_clock() {
+  Board b;
+  const uint8_t id = b.add(profile("Kids"));
+  b.clock.setLocal(2030, 1, 2, 20, 0);
+  ASSERT_SAME(Status::kOk, b.store->pause(id, 30));
+  ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
+  b.clock.setLocal(2026, 1, 2, 20, 0);
+  b.store->tick();
+  ASSERT_SAME(FamilyStep::kNone, b.ask(id));
+  // The longest one holds, also when the clock is corrected by a moment.
+  ASSERT_SAME(Status::kOk, b.store->pause(id, family::kMaxPauseMinutes));
+  b.clock.setLocal(2026, 1, 2, 19, 59, 58);
+  b.store->tick();
+  ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
+}
+
+// tick() reckons for a table; an edit may put another one in its place before or meanwhile.
+void test_a_tick_and_an_edit() {
+  Board b;
+  const uint8_t id = b.add(profile("Kids"));
+  b.store->tick();
+  Profile p = kids();
+  p.id = id;
+  b.clock.setLocal(2026, 1, 2, 20, 59, 59);
+  b.store->tick();
+  b.add(p);  // tick() would have looked again in an hour
+  b.pass(1);
+  ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
+
+  struct Busy final : hal::IClock {
+    uint64_t monotonicMs() const override { return 1000; }
+    bool wallClockSynced() const override { return true; }
+    int64_t unixTime() const override { return now; }
+    util::CivilTime localTimeAt(int64_t t) const override {
+      if (meanwhile) {
+        const auto f = meanwhile;
+        meanwhile = nullptr;
+        f();
+      }
+      return util::civilFromUnix(t, 0);
+    }
+    int64_t now = 1767391200;  // 22:00
+    mutable std::function<void()> meanwhile;
+  } clock;
+  ProfileStore s(b.fs, {}, HeapMemory::get(), b.lock, b.log, clock);
+  s.begin();
+  const auto closed = [&] { return s.closed(0).by != family::Closure::By::kNothing; };
+  TEST_ASSERT_TRUE(closed());
+  clock.meanwhile = [&] {
+    size_t n;
+    uint8_t other;
+    s.remove(id, n);
+    s.put(profile("Guests"), other);  // in the place of "Kids"
+  };
+  s.tick(true);
+  TEST_ASSERT_FALSE(closed());
 }
 
 void test_an_edit_that_cannot_be_saved_changes_nothing() {
@@ -389,6 +483,10 @@ void runStoreTests() {
   RUN_TEST(test_without_the_time_the_internet_stays_on);
   RUN_TEST(test_pauses);
   RUN_TEST(test_a_pause_and_a_bedtime_at_once);
+  RUN_TEST(test_a_pause_that_ends_in_a_bedtime);
+  RUN_TEST(test_the_day_is_named_from_24_hours_on);
+  RUN_TEST(test_a_pause_from_a_wrong_clock);
+  RUN_TEST(test_a_tick_and_an_edit);
   RUN_TEST(test_an_edit_that_cannot_be_saved_changes_nothing);
   RUN_TEST(test_a_damaged_file);
   RUN_TEST(test_a_file_with_other_content);

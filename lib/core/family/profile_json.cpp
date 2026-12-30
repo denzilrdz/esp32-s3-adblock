@@ -190,16 +190,25 @@ void writeRules(util::JsonWriter& w, const Profile& p, bool allow) {
   w.endArray();
 }
 
+void writeEnd(util::JsonWriter& w, int64_t until, const char* text) {
+  if (until <= 0) return;
+  w.key("until");
+  w.value(static_cast<uint32_t>(until));
+  w.key("untilText");
+  w.value(text);
+}
+
 // "pause" or "bedtime", if it holds.
 void writeClosure(util::JsonWriter& w, const Closure& c) {
   if (c.by == Closure::By::kNothing) return;
   w.key(c.by == Closure::By::kPause ? "pause" : "bedtime");
   w.beginObject();
-  if (c.until > 0) {
-    w.key("until");
-    w.value(static_cast<uint32_t>(c.until));
-    w.key("untilText");
-    w.value(c.untilText);
+  writeEnd(w, c.until, c.untilText);
+  if (c.thenBedtime) {
+    w.key("then");
+    w.beginObject();
+    writeEnd(w, c.backAt, c.backText);
+    w.endObject();
   }
   w.endObject();
 }

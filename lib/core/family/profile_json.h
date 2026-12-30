@@ -33,7 +33,8 @@ void writeProfile(util::JsonWriter& w, const ProfileTable& t, const Profile& p);
 
 // The answer to GET /api/profiles: every profile also with "id", "state":"open|paused|bedtime"
 // (the one that lasts longer) and, while they hold, "pause" and "bedtime": {"until":<Unix
-// time>,"untilText":"07:00"}, or {} without an end. `closed`: one per profile, as in the table.
+// time>,"untilText":"07:00"}, or {} without an end. A pause that ends in a bedtime has this one as
+// "then", in the same form. `closed`: one per profile, as in the table.
 struct Now {
   bool clock = false;       // the time is known
   bool incomplete = false;  // the file can't be read: see ProfileStore::startAgain()

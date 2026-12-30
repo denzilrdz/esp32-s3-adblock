@@ -24,7 +24,6 @@ namespace family {
 class ProfileStore final : public clients::IDeviceProfiles {
  public:
   static constexpr uint32_t kUntilResumed = UINT32_MAX;  // pause()
-  static constexpr uint32_t kMaxPauseMinutes = 7 * 24 * 60;
 
   // `tableLock`: the DNS tasks take it for each query of a device with a profile, so it is never
   // held across file access, logging, allocation or the reckoning of bedtimes. The device store
