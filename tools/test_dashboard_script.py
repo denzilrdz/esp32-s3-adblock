@@ -61,6 +61,7 @@ class DashboardScriptTest(unittest.TestCase):
             ["node", "-e", js],
             capture_output=True,
             text=True,
+            timeout=20,
             env={"TZ": tz, "LANG": "en_US.UTF-8", "PATH": os.environ.get("PATH", "")},
         )
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
@@ -79,12 +80,13 @@ class DashboardScriptTest(unittest.TestCase):
         }
         """,
         )
-        # Handlers are functions given by name, addresses are the page's own or checked.
+        # Handlers are functions given by name, addresses are the page's own, fixed or checked.
         for f in PAGE.glob("*.js"):
             code = f.read_text(encoding="utf-8")
             for href in re.findall(r"\bhref: ([^,}\n]*[^,}\s])", code):
                 self.assertRegex(
-                    href, r'^("#" \+ [kv]|u\.release|RB\.to|URL\.createObjectURL\(.*)$'
+                    href,
+                    r'^("#" \+ [kv]|"https://[^"]+"|u\.release|RB\.to|URL\.createObjectURL\(.*)$',
                 )
             self.assertNotRegex(code, r"""["']on\w+["']""")
         # The two that come from a reply.
@@ -350,10 +352,11 @@ class DashboardScriptTest(unittest.TestCase):
             r"""
         // Every try fails.
         const scripts = () => made.filter(e => e.tag === 'script');
-        const all1 = () => { made.length = waits.length = loads = 0; holder.kids = [];
+        const all1 = () => { made.length = waits.length = loads = 0; let t = 70; Date.now = () => t++; holder.kids = [];
           visit(); for (let i = 0; i < scripts().length; i++) scripts()[i].onerror(); };
         all1();
-        assert.deepEqual(scripts().map(e => e.src), ['/a-1.js', '/a-1.js?1', '/a-1.js?2', '/a-1.js?3']);
+        // An address that nobody can have put into the browser's cache before.
+        assert.deepEqual(scripts().map(e => e.src), ['/a-1.js', '/a-1.js?70', '/a-1.js?71', '/a-1.js?72']);
         assert.ok(scripts().every(e => e.integrity === 'sha256-x'));
         assert.ok(waits.every((w, i) => !i || w > waits[i - 1]), waits);
         assert.equal(loads, 1);

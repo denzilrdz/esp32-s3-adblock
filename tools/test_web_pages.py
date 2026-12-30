@@ -256,6 +256,13 @@ class GzippedPageTest(unittest.TestCase):
             ("X-Content-Type-Options", "nosniff"),
         ):
             self.assertIn(f'sendHeader("{name}", "{value}");', body)
+        # A missing file answers alike, or a site could try the names of known versions.
+        body = cpp[cpp.index("route(nullptr, HTTP_ANY") :]
+        body = body[: body.index("\n  });")]
+        self.assertLess(
+            body.index('sendHeader("Cross-Origin-Resource-Policy", "same-origin");'),
+            body.index("sendText(404"),
+        )
 
     def test_firmware_serves_only_the_compressed_page(self):
         # Any spelling of the include, from any directory (page_gz.h is the allowed one).
@@ -940,6 +947,8 @@ class DashboardServerTest(unittest.TestCase):
         self.assertIn("style-src 'unsafe-inline'", csp)
         self.assertNotIn("unsafe-eval", csp)
         self.assertNotIn("*", csp)
+        # Answers come from the device; only the place of the updates is added.
+        self.assertIn("connect-src 'self'\";", csp)
         self.assertIn("urlOrigin(UPDATE_BASE_URL", csp)
 
 

@@ -438,7 +438,10 @@ void Dashboard::begin() {
       "/api/firmware", HTTP_POST, [this]() { handleFirmwareUploadDone(); },
       [this]() { handleFirmwareUpload(); });
   route(nullptr, HTTP_ANY, [this]() {  // anything else, with the same body limit
-    if (guard(Access::kPublic)) sendText(404, "not found");
+    if (!guard(Access::kPublic)) return;
+    // Like the files above: how a missing one fails would tell another site which version this is.
+    ctx_.server->sendHeader("Cross-Origin-Resource-Policy", "same-origin");
+    sendText(404, "not found");
   });
 }
 

@@ -14,9 +14,9 @@
       }
     };
   // Only the script that this page was built with. Another device can have had this address before and
-  // left its own in the browser's cache; the number asks past that.
+  // left its own in the browser's cache; the time asks past that, at an address nobody could prepare.
   s.integrity = "sha256-{{sum}}";
-  s.src = "{{app}}" + (n ? "?" + n : "");
+  s.src = "{{app}}" + (n ? "?" + Date.now() : "");
   s.onload = () => round(0);
   s.onerror = () => {
     s.remove();
