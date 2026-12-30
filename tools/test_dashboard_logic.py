@@ -300,6 +300,20 @@ class DashboardLogicTest(unittest.TestCase):
         }
         """)
 
+    def test_devices_without_an_address_in_todays_numbers(self):
+        self.run_page(r"""
+        const [m1, m2] = ['aa:bb:cc:dd:ee:01', 'aa:bb:cc:dd:ee:02'], c = {ip: '', mac: m1, blocked: 0, allowed: 9, banned: false, seen: true, key: 'mac', name: '', type: ''};
+        const rows = (clients, ds) => { at('devices'); S.clients = clients; HI.today.devices = ds; return devicesPage() }, counts = p => inside(p, '.dv').map(x => text(inside(x, '.nm')));
+        // One row each, with the numbers of today, closed, and paused by hardware address.
+        for (const zero of ['', '00:00:00:00:00:00']) {
+          let p = rows([c, {...c, mac: m2}, {...c, mac: zero}], [{ip: '', mac: m1, n: 30, b: 3}, {ip: '', mac: m2, n: 20, b: 2}, {ip: '', mac: zero, n: 10, b: 1}]);
+          assert.deepEqual(counts(p), [m1 + '30 lookups, 3 blocked', m2 + '20 lookups, 2 blocked']); assert.equal(inside(p, '[aria-expanded=true]').length, 0);
+          reply = () => [200, 'banned']; await press(p, 'Pause ' + m2); assert.deepEqual(SENT, [['/api/clients/ban', {mac: m2}]]);
+        }
+        // Also when only the numbers know it.
+        assert.deepEqual(counts(rows([], [{ip: '', mac: m1, n: 30, b: 3}])), [m1 + '30 lookups, 3 blocked']);
+        """)
+
     def test_an_unknown_hardware_address_is_not_shown(self):
         self.run_page(r"""
         const ip = '192.168.1.20', mac = '00:00:00:00:00:00';

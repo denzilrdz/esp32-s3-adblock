@@ -55,9 +55,10 @@
     ["192.168.1.31", "64:1c:ae:52:9d:17", 21, 0.41, "Living room TV", "tv"],
     ["192.168.1.32", "dc:a6:32:8e:40:bb", 9, 0.33, "Kitchen tablet", "tablet"],
     ["192.168.1.40", "50:ec:50:0d:77:2a", 7, 0.47, "Speaker", "speaker"],
-    ["192.168.1.41", "d8:f1:5b:63:0c:e5", 5, 0.58],
+    ["192.168.1.41", "50:ec:50:0d:77:2a", 5, 0.58],
     ["192.168.1.47", "cc:50:e3:a1:3f:72", 3, 0.71, "Doorbell", "camera"],
     ["", "8c:85:90:2f:61:d4", 0, 0, "Old tablet", "tablet"], // has a name, but hasn't been seen
+    ["", "8c:85:90:77:0b:1e", 2, 0.12, "Guest phone", "phone"], // another device has its address now
   ];
 
   // Names for the query log: [name, blocked by the list].
@@ -464,7 +465,7 @@
   let log = [],
     logSeq = 0;
   function logRecord(seq, at) {
-    const live = st.clients,
+    const live = st.clients.filter((c) => c.ip),
       total = live.reduce((s, c) => s + c.w, 0);
     let pick = hash(seq * 1.7) * total,
       c = live[0];
@@ -602,7 +603,7 @@
       devicesOn = st.cfg.qlog === "full",
       since = Math.max(midnight, st.listsFrom),
       day = lookups(since, now),
-      live = st.clients.filter((c) => !c.banned && c.ip),
+      live = st.clients.filter((c) => !c.banned && c.w),
       share = (of) => live.reduce((s, c) => s + of(c), 0),
       allowed = (c) => c.w * (1 - c.br),
       blocked = (c) => c.w * c.br;
@@ -623,7 +624,8 @@
     const listed = NAMES.filter((x) => x[1]).map((x) => x[0]),
       weight = (i) => 1 / (i + 1.5),
       sum = listed.reduce((s, _, i) => s + weight(i), 0),
-      asker = (i) => live[f(hash(i + 0.4) * live.length)];
+      withIp = live.filter((c) => c.ip),
+      asker = (i) => withIp[f(hash(i + 0.4) * withIp.length)];
     const top = listed
       .map((d, i) => ({
         d,
@@ -874,8 +876,8 @@
         banned: c.banned,
         name: c.name || "",
         type: c.type || "",
-        key: "mac",
-        seen: !!c.ip,
+        key: isShared(c) ? "ip" : "mac",
+        seen: c.w > 0,
         ...(profileOf(c) ? { profile: profileOf(c).id } : {}),
       })),
       devicesIncomplete: false,
@@ -883,6 +885,9 @@
     };
   }
 
+  // Two devices behind a repeater have one hardware address: they go by IP address.
+  const isShared = (c) => st.clients.some((x) => x !== c && x.mac === c.mac);
+  const SHARED = "several devices share this hardware address (a repeater?): use the IP address";
   const TYPES = "phone tablet laptop tv speaker console camera printer watch other".split(" ");
   const device = (a) =>
     st.clients.find((c) => (a.has("mac") ? c.mac === a.get("mac").toLowerCase() : c.ip === a.get("ip")));
@@ -1178,6 +1183,9 @@
         if (!c) {
           code = 400;
           msg = a.has("mac") ? "invalid MAC address" : "invalid IP";
+        } else if (a.has("mac") && isShared(c)) {
+          code = 400;
+          msg = SHARED;
         } else {
           c.banned = !c.banned;
           msg = c.banned ? "banned" : "unbanned";
@@ -1196,7 +1204,8 @@
         else if (!c) {
           code = 404;
           msg = "unknown device: it has not asked for a name yet";
-        } else {
+        } else if (a.has("mac") && isShared(c)) msg = SHARED;
+        else {
           code = 200;
           c.name = name;
           if (a.has("type") || !name) c.type = type;

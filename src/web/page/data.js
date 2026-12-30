@@ -375,27 +375,29 @@ function yesterday({ H, now }) {
 
 // ---- devices: everything that asked since the last start or has a name or a pause, with today's numbers
 // where they are known. `ip` is the hardware address for a device that has no address now.
-const idOf = (c) => c.ip || c.mac,
-  client = (ip) => S.clients.find((c) => idOf(c) === ip),
+const client = (ip) => S.clients.find((c) => idOf(c) === ip),
   // Not known yet: "" or zeros.
-  macOf = (c) => (c && c.mac !== "00:00:00:00:00:00" && c.mac) || "";
+  macOf = (c) => (c && c.mac !== "00:00:00:00:00:00" && c.mac) || "",
+  idOf = (c) => c.ip || macOf(c);
 function devices() {
   const by = new Map(),
-    known = S.clients;
-  for (const c of known) by.set(idOf(c), { ...c, ip: idOf(c), mac: macOf(c), off: c.banned, q: 0, b: 0 });
-  const T = HI && HI.today,
+    T = HI && HI.today,
     t = T && T.devicesOn && (HI.now || T.devices.length) ? T.devices : null;
-  if (t)
-    for (const d of t)
-      by.set(d.ip, {
-        off: false,
-        ...by.get(d.ip),
-        ip: d.ip,
-        mac: macOf(d) || macOf(by.get(d.ip)),
-        q: d.n,
-        b: d.b,
+  for (const c of S.clients)
+    if (idOf(c))
+      by.set(idOf(c), {
+        ...c,
+        ip: idOf(c),
+        mac: macOf(c),
+        off: c.banned,
+        q: t ? 0 : c.blocked + c.allowed,
+        b: t ? 0 : c.blocked,
       });
-  else for (const c of known) Object.assign(by.get(idOf(c)), { q: c.blocked + c.allowed, b: c.blocked });
+  for (const d of t || []) {
+    const ip = idOf(d),
+      was = by.get(ip) || { off: false, q: 0, b: 0 };
+    if (ip) by.set(ip, { ...was, ip, mac: macOf(d) || macOf(was), q: was.q + d.n, b: was.b + d.b });
+  }
   return { list: [...by.values()], today: !!t };
 }
 // Since when today's names and devices are counted: a restart, clearing the log and changing what is
