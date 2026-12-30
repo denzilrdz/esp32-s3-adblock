@@ -166,7 +166,7 @@
       },
       allowUntil: [], // {d, end}: allow rules that end by themselves
       rewrites: [
-        { d: "nas.home", t: "192.168.1.20", k: "ipv4", end: now + 7 * 60 * MIN },
+        { d: "nas.home", t: "192.168.1.20", k: "ipv4", end: 0 }, // 0: for good
         { d: "*.dev.home", t: "192.168.1.23", k: "ipv4", end: now + 42 * MIN },
         { d: "staging.example.com", t: "test-box.home", k: "alias", end: now + 17 * MIN },
       ],
@@ -419,7 +419,9 @@
     if (client && !off("ban") && st.clients.some((c) => c.ip === client && c.banned))
       return v("banned", "ban");
     const rw = st.rewrites
-      .filter((r) => r.end > now && (r.d.startsWith("*.") ? name.endsWith(r.d.slice(1)) : r.d === name))
+      .filter(
+        (r) => (!r.end || r.end > now) && (r.d.startsWith("*.") ? name.endsWith(r.d.slice(1)) : r.d === name),
+      )
       .sort((a, b) => a.d.startsWith("*.") - b.d.startsWith("*.") || b.d.length - a.d.length)[0];
     if (rw && !off("rewrite")) return v("rewritten", "rewrite", rw.d);
     let out = v("forwarded", "none");
@@ -475,7 +477,7 @@
   function stats(now) {
     advance(st, now);
     if (st.paused && st.pauseUntil && now >= st.pauseUntil) st.paused = false;
-    st.rewrites = st.rewrites.filter((r) => r.end > now);
+    st.rewrites = st.rewrites.filter((r) => !r.end || r.end > now);
     endAllowances(now);
     if (st.testUntil && now >= st.testUntil) {
       st.testUntil = 0;
@@ -559,7 +561,7 @@
           d: r.d,
           t: r.t,
           k: r.k,
-          s: Math.max(0, f((r.end - now) / 1000)),
+          s: r.end ? Math.max(1, f((r.end - now) / 1000)) : 0,
           wait: false,
         })),
       },
@@ -659,6 +661,7 @@
           blocklist: { url: st.bl.url, time: st.bl.time },
           rules: st.rules,
           banned: st.clients.filter((c) => c.banned).map((c) => c.ip),
+          rewrites: st.rewrites.filter((r) => !r.end).map((r) => ({ name: r.d, answer: r.t })),
         };
         return new Response(JSON.stringify(out, null, 2), {
           headers: {
@@ -743,7 +746,7 @@
       case "/api/rewrites/add": {
         const d = (a.get("d") || "").trim().toLowerCase(),
           t = (a.get("t") || "").trim(),
-          m = Number(a.get("m")) || 60;
+          m = Number(a.get("m") || 60);
         const k = ipv4(t)
           ? "ipv4"
           : t.includes(":")
@@ -765,7 +768,7 @@
           msg = "rewrite table full";
           break;
         }
-        st.rewrites.push({ d, t, k, end: now + m * MIN });
+        st.rewrites.push({ d, t, k, end: m ? now + m * MIN : 0 });
         msg = "rewrite added";
         break;
       }
@@ -870,6 +873,17 @@
             if (LEVELS.indexOf(st.cfg.qlog) > old) eraseLog();
             if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow))
               st.rules = { block: j.rules.block, allow: j.rules.allow };
+            if (Array.isArray(j.rewrites))
+              st.rewrites = st.rewrites
+                .filter((r) => r.end && !j.rewrites.some((n) => n.name === r.d))
+                .concat(
+                  j.rewrites.map((n) => ({
+                    d: n.name,
+                    t: n.answer,
+                    k: ipv4(n.answer) ? "ipv4" : n.answer.includes(":") ? "ipv6" : "alias",
+                    end: 0,
+                  })),
+                );
             if (j.blocklist && typeof j.blocklist.url === "string") setListUrl(j.blocklist.url, now);
             if (j.blocklist && timeOk(j.blocklist.time)) st.bl.time = j.blocklist.time.padStart(5, "0");
             ok = true;

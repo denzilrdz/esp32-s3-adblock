@@ -89,7 +89,7 @@ def seeds():
         },
         "settings": {"full": json.dumps(settings, indent=2).encode()},
         "rules": {
-            "rewrites": b"\0nas.home 192.168.1.10 1767229200\n*.lab.home fd00::1 1767229200\n"
+            "rewrites": b"\0nas.home 192.168.1.10 1767229200\n*.lab.home fd00::1 0\n"
             b"www.home nas.home 1767229200\n",
             "bans": b"\x01192.168.1.50\n10.0.0.7\n",
             "domains": b"\x02*.Ads.Example.com.\n  tracker.example.net \n",

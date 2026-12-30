@@ -849,7 +849,7 @@ void Dashboard::handleRewrite(bool add) {
   rules::RewriteStatus st;
   bool writeFailed = false;
   if (add) {
-    // Whole minutes, 1..1440. toInt() reads "15abc" as 15: insist on digits only.
+    // Whole minutes, 1..1440, or 0 = for good. toInt() reads "15abc" as 15: insist on digits only.
     const String m = s.arg("m");
     bool digits = m.length() > 0 && m.length() <= 5;
     for (size_t i = 0; digits && i < m.length(); i++) digits = m[i] >= '0' && m[i] <= '9';
@@ -1090,8 +1090,9 @@ void Dashboard::handleFirmwareUploadDone() {
 
 namespace {
 
-// Puts the rules and bans into `b`. A backup that lacks some would replace the good lists
-// when it is imported: returns the names of those that can't be loaded completely.
+// Puts the rules, bans and permanent rewrites into `b`. A backup that lacks some would replace
+// the good lists when it is imported: returns the names of those that can't be loaded
+// completely.
 String collectLists(const DashboardContext& ctx, config::Backup& b, bool& complete, bool& noMemory) {
   String missing;
   complete = true;
@@ -1104,7 +1105,9 @@ String collectLists(const DashboardContext& ctx, config::Backup& b, bool& comple
   need((b.blockRules = ctx.blocklist->completeRules(false, block)) != nullptr, "block rules");
   need((b.allowRules = ctx.blocklist->completeRules(true, allow)) != nullptr, "allow rules");
   need(ctx.clients->completeBans(b.bans), "banned clients");
-  noMemory = block == rules::RuleStatus::kNoMemory || allow == rules::RuleStatus::kNoMemory;
+  bool noRoom = false;
+  need((b.rewrites = ctx.rewrites->permanent(noRoom)) != nullptr, "rewrites");
+  noMemory = noRoom || block == rules::RuleStatus::kNoMemory || allow == rules::RuleStatus::kNoMemory;
   return missing;
 }
 
@@ -1115,7 +1118,7 @@ void Dashboard::handleExport() {
   util::TextBlock text(platform::kLargeMemory);
   String missing;
   bool complete, noMemory;
-  char file[64];
+  char file[64], looping[rules::kRewriteTextMax + 3] = "";
   {
     config::Backup b;
     missing = collectLists(ctx_, b, complete, noMemory);
@@ -1141,7 +1144,9 @@ void Dashboard::handleExport() {
     meta.firmware = ctx_.version;
     meta.hostname = ctx_.hostname;
     meta.exported = exported;
-    if (complete) {
+    // Such a file would be refused on import. It can happen when a timed or removed rewrite
+    // ended the chain of a permanent alias.
+    if (complete && !b.rewrites->loopingAlias(0, looping, sizeof(looping))) {
       text.reserve(config::backupTextSize(b));
       config::writeBackup(b, meta, text);
     }
@@ -1155,6 +1160,11 @@ void Dashboard::handleExport() {
     }
     sendText(507, "not exported: the " + missing +
                       " could not be loaded completely; restart the device and try again");
+    return;
+  }
+  if (looping[0]) {
+    sendText(409, String("not exported: the permanent rewrite of ") + looping +
+                      " would loop without the other rewrites; change or remove it first");
     return;
   }
   if (!text.ok()) {
@@ -1234,7 +1244,7 @@ void Dashboard::handleImportDone() {
   }
   const uint32_t started = millis();
   config::Backup b;
-  char why[160];
+  char why[config::kMaxWhy];
   if (!config::parseBackup(reinterpret_cast<const char*>(buf.get()), len, *ctx_.config, b, why, sizeof(why),
                            platform::kLargeMemory)) {
     ctx_.log->log(LogLevel::kWarn, kTag, "settings import refused: %s", why);
@@ -1285,12 +1295,21 @@ void Dashboard::handleImportDone() {
     const bool saved = ctx_.clients->replaceBans(b.bans);
     part(String(b.bans.size()) + " banned client" + (b.bans.size() == 1 ? "" : "s"), saved);
   }
+  size_t ended = 0;
+  if (b.hasRewrites) {
+    const size_t n = b.rewrites->size();
+    bool noRoom = false;
+    const bool saved = ctx_.rewrites->replacePermanent(*b.rewrites, ended, noRoom);
+    noMemory |= noRoom;
+    part(String(n) + " rewrite" + (n == 1 ? "" : "s") + (noRoom ? ": not enough free memory" : ""), saved);
+  }
   // Each part that could not be saved stays as it was, and is named first.
   String msg = failed.length() ? (noMemory ? "not saved" : kNotSaved) + (" (" + failed + ")") : String();
   if (done.length())
     msg += (msg.length() ? "; imported " : "imported ") + done;
   else
     msg += failed.length() ? "; nothing changed" : "the file has nothing to import";
+  if (ended) msg += "; timed rewrites ended because they clashed or didn't fit: " + String(ended);
   if (b.ignoredKeys) msg += " (" + String(b.ignoredKeys) + " unknown entries skipped)";
   ctx_.log->log(failed.length() ? LogLevel::kError : LogLevel::kInfo, kTag,
                 "settings import: %s (received in %u ms, checked in %u, applied in %u)", msg.c_str(),

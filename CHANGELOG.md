@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- DNS rewrites that stay: choose _Always_ to give a device at home a name for good, such as
+  `nas.home`. They work right after a restart, also without internet, and are part of settings
+  exports and imports. Older firmware ignores them. For scripts: `m=0`.
 - Allow a name for a while: an allow rule can end by itself after 1 minute to 24 hours, so
   blocking comes back without you having to remember it. It also ends on time after a restart.
   Up to 32 at once, not part of settings exports. For scripts so far
@@ -61,6 +64,7 @@ All notable changes to this project are documented here. The format follows
   nothing is lost.
 - If a start fails before Wi-Fi is up, the board starts once more without your custom rules. They
   stay stored, and the rule cards have a button that loads them again.
+- If the stored rewrites can't be read, importing a settings file that has rewrites replaces them.
 - A settings import names each part that could not be saved. "List full" and "invalid domain" are
   separate messages.
 

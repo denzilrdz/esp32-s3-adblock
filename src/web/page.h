@@ -154,10 +154,10 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <div class=hint>Always resolves, even if the blocklist has it.</div></div></div></section>
 
 <section id=rewrites><h2>Rewrites</h2><div class=card>
-<p class="hint" style=margin-top:0>Answer a name with your own IP address or another domain for a while: a test server, a new host before its DNS changes, a LAN device. It ends on its own.</p>
+<p class="hint" style=margin-top:0>Answer a name with your own IP address or another domain: a NAS or printer at home for good, or a test server for a while.</p>
 <form id=rwForm class=row><label class=fld>Domain<input name=d placeholder="nas.home or *.example.com" autocapitalize=off autocomplete=off spellcheck=false required maxlength=260></label>
 <label class=fld>Answer with<input name=t placeholder="IP address or other domain" autocapitalize=off autocomplete=off spellcheck=false required maxlength=260></label>
-<label class=fld style="flex:0 1 130px">For<select name=m><option value=15>15 minutes<option value=30>30 minutes<option value=60 selected>1 hour<option value=120>2 hours<option value=240>4 hours<option value=480>8 hours<option value=720>12 hours<option value=1440>24 hours</select></label>
+<label class=fld style="flex:0 1 130px">For<select name=m><option value=15>15 minutes<option value=30>30 minutes<option value=60 selected>1 hour<option value=120>2 hours<option value=240>4 hours<option value=480>8 hours<option value=720>12 hours<option value=1440>24 hours<option value=0>Always</select></label>
 <button class=primary style=align-self:flex-end>Add rewrite</button></form>
 <div class=tw><table id=rwT><thead><tr><th>Domain</th><th>Answer</th><th>Ends</th><th></th></tr></thead><tbody></tbody></table></div>
 <div class=hint id=rwCount></div>
@@ -165,7 +165,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <li><code>*.example.com</code> covers every subdomain, not <code>example.com</code> itself. An exact name wins over a wildcard.</li>
 <li>An IPv4 answer makes AAAA (IPv6) lookups empty, and the other way round; a name can have one of each. A domain answer is a CNAME: the device looks that domain up for you.</li>
 <li>Adding the same name again replaces its answer and time. Rewrites beat the block and allow lists and stay on while blocking is paused; banned devices stay blocked.</li>
-<li>Answers carry a TTL of at most 30 s, but a device may keep an older answer it already had for a few minutes. They survive a reboot and resume once the clock is set.</li></ul></details>
+<li>Answers carry a TTL of at most 30 s, but a device may keep an older answer it already had for a few minutes. They survive a reboot; those with an end resume once the clock is set.</li></ul></details>
 </div></section>
 
 <section id=clients><h2>Clients</h2><div class=card><div class=row style=margin-top:0><input id=cFilter type=search placeholder="Filter by IP or MAC" aria-label="Filter clients" style="flex:0 1 260px"><span class=legend style=margin:0><span class=key><i class=sw style=background:var(--s-allowed)></i>allowed</span><span class=key><i class=sw style=background:var(--s-blocked)></i>blocked</span></span></div>
@@ -212,7 +212,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <div class=card><h3>Health</h3><div id=dev></div></div>
 <div class=card><h3>Maintenance</h3><div class=row><button id=flush>Flush DNS cache</button><button id=reboot>Reboot</button><button id=forget class=danger>Forget Wi-Fi</button></div>
 <h3 style=margin-top:14px>Change password</h3><div class=row><input id=pCur type=password placeholder=current autocomplete=current-password aria-label="Current password"><input id=pNew type=password placeholder="new (10+ characters)" autocomplete=new-password aria-label="New password"><button id=pSave>Change</button></div></div>
-<div class=card><h3>Backup &amp; restore</h3><p class=hint style=margin-top:0>One JSON file with the settings, reboot schedule, blocklist URL and time, custom rules and banned clients. Use it to restore after an erase or to set up a second board. Passwords, Wi-Fi, the device hostname and rewrites are not included.</p>
+<div class=card><h3>Backup &amp; restore</h3><p class=hint style=margin-top:0>One JSON file with the settings, reboot schedule, blocklist URL and time, custom rules, banned clients and rewrites without an end. Use it to restore after an erase or to set up a second board. Passwords, Wi-Fi and the device hostname are not included.</p>
 <div class=row><button id=exp class=primary>Export settings</button></div>
 <div class=row><input type=file id=imFile accept=".json,application/json" aria-label="Settings file"><button id=imp>Import settings</button></div>
 <div class=hint>Importing replaces what the file contains and keeps the rest. A file with an error changes nothing.</div></div>
@@ -398,7 +398,7 @@ $('exp').onclick=async()=>{try{const r=await fetch('/api/settings/export',{cache
  const blob=await r.blob(),a=el('a'),m=/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition')||'');a.href=URL.createObjectURL(blob);a.download=m?m[1]:'adblock-settings.json';
  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('Settings exported to '+a.download)}catch(e){toast('export failed: '+e.message,true)}};
 $('imp').onclick=async()=>{const f=$('imFile').files[0];if(!f)return toast('choose a settings file first',true);
- if(!confirm('Import settings from '+f.name+'?\n\nEverything in the file replaces what is on the device now: settings, reboot schedule, blocklist URL and time, custom rules and banned clients. Upstream DNS changes restart the device.'))return;
+ if(!confirm('Import settings from '+f.name+'?\n\nEverything in the file replaces what is on the device now: settings, reboot schedule, blocklist URL and time, custom rules, banned clients and rewrites without an end. Upstream DNS changes restart the device.'))return;
  const fd=new FormData();fd.append('f',f);await api('/api/settings/import',null,fd,()=>{$('imFile').value='';cfgLoaded=false;clearBlocklistEdits()})};
 let cfgLoaded=false,last=null,updChecked=false;
 // The IP fields are posted only if edited here: an old tab must not undo a return to DHCP.
@@ -529,7 +529,7 @@ const KIND={ipv4:'IPv4',ipv6:'IPv6',alias:'alias'};
 function renderRewrites(s){const rw=s.rewrites||{items:[],max:64},tb=$('rwT').tBodies[0];
  tb.replaceChildren(...rw.items.map(r=>{const tr=el('tr'),dm=el('td',undefined,'mono'),an=el('td',undefined,'mono'),ac=el('td'),b=el('button','Remove','ghost');
   dm.append(r.d);if(r.d.startsWith('*.'))dm.append(' ',el('span','subdomains','tag'));an.append(r.t,' ',el('span',KIND[r.k]||r.k,'tag'));
-  const ends=r.wait?'waiting for the clock':'in '+left(r.s)+' · '+new Date(Date.now()+r.s*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  const ends=r.wait?'waiting for the clock':!r.s?'never':'in '+left(r.s)+' · '+new Date(Date.now()+r.s*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
   b.setAttribute('aria-label','Remove rewrite '+r.d+' to '+r.t);b.onclick=()=>api('/api/rewrites/remove',{d:r.d,t:r.t});ac.append(b);
   tr.append(dm,an,el('td',ends,r.wait?'hint':undefined),ac);return tr}));
  if(!rw.items.length){const tr=el('tr'),td=el('td','No rewrites. Add one above.','hint');td.colSpan=4;tr.append(td);tb.append(tr)}

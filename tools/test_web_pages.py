@@ -173,6 +173,15 @@ class DashboardPageTest(unittest.TestCase):
         self.assertNotIn("ctx_.clients->", settings)
         self.assertNotIn("ctx_.rewrites->", settings)
 
+    def test_a_permanent_rewrite_is_told_from_a_waiting_one(self):
+        # "s":0 alone is not enough: a restored one that waits for the clock has it too.
+        self.assertIn("<option value=0>Always</select>", self.html)
+        self.assertIn("r.wait?'waiting for the clock':!r.s?'never':", self.html)
+        self.assertIn(
+            '<< r.secondsLeft << ",\\"wait\\":" << b(r.pending)',
+            (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8"),
+        )
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_a_reply_that_says_not_saved_is_shown_as_an_error(self):
         # A partial import and a rewrite that isn't on flash yet are 200 (the page must
@@ -1138,6 +1147,15 @@ class SchedulingTest(unittest.TestCase):
             body[: body.index("\n  });")], r"vTaskDelay\(pdMS_TO_TICKS\([1-9]\d*\)\);"
         )
 
+    def test_an_import_of_rewrites_is_saved_before_it_applies(self):
+        src = (ROOT / "src/app/rewrites.cpp").read_text(encoding="utf-8")
+        body = self.body(src, "bool RewriteManager::replacePermanent(")
+        self.assertIn("platform::LongLockGuard file(fileLock_);", body)
+        self.assertIn("util::SaveMode::kReplace", body)  # also over an unreadable file
+        self.assertLess(body.index("file_.save("), body.index("*table_ = *merged"))
+        before = body[: body.index("file_.save(")]
+        self.assertNotRegex(before, r"(?m)^  platform::LockGuard")  # not under mutex_
+
     def test_the_watched_task_never_waits_for_a_rewrites_save(self):
         src = (ROOT / "src/app/rewrites.cpp").read_text(encoding="utf-8")
         tick = self.body(src, "void RewriteManager::tick()")
@@ -1508,9 +1526,13 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await post('/api/rules/remove', {list: 'allow', d: 'other.example'});
   await post('/api/rules/remove', {list: 'allow', d: 'doubleclick.net'});
   out.timedRemoved = (await get('/api/stats')).rules.allowUntil.length;
-  out.exported = Object.keys((await get('/api/settings/export')).rules).sort().join();
+  const exported = await get('/api/settings/export');
+  out.exported = Object.keys(exported.rules).sort().join();
+  out.exportedRewrites = exported.rewrites;
   await post('/api/rewrites/add', {d: 'printer.home', t: '192.168.1.60', m: 15});
   out.rewrite = (await get('/api/stats')).rewrites.items.find(r => r.d === 'printer.home');
+  await post('/api/rewrites/add', {d: 'printer.home', t: '192.168.1.60', m: 0});
+  out.forGood = (await get('/api/stats')).rewrites.items.find(r => r.d === 'printer.home');
   out.ban = (await post('/api/clients/ban', {ip: '192.168.1.10'}))[1];
   const source = async () => (await get('/api/stats?view=live')).blocklist.source;
   const url = s0.blocklist.url, file = new FormData();
@@ -1669,6 +1691,11 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["timedRemoved"], 0)
         self.assertEqual(res["exported"], "allow,block")
         self.assertEqual(res["rewrite"]["k"], "ipv4")
+        self.assertEqual([res["forGood"]["s"], res["forGood"]["wait"]], [0, False])
+        # Only those without an end are in the settings file.
+        self.assertEqual(
+            res["exportedRewrites"], [{"name": "nas.home", "answer": "192.168.1.20"}]
+        )
         self.assertGreater(res["rewrite"]["s"], 14 * 60)
         self.assertEqual(res["ban"], "banned")
         self.assertEqual(res["source"], ["uploaded"] * 3 + ["url"] * 3)

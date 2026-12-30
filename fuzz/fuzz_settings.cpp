@@ -65,7 +65,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
   const config::AppConfig current;
   config::Backup b;
-  char why[160];
+  char why[config::kMaxWhy];
   if (!config::parseBackup(text, size, current, b, why, sizeof(why), kHeap)) return 0;
 
   util::TextBlock exported(kHeap);
@@ -76,7 +76,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     __builtin_trap();  // our own export must always import
   }
   if (textOf(again.blockRules) != textOf(b.blockRules) || textOf(again.allowRules) != textOf(b.allowRules) ||
-      again.bans.size() != b.bans.size() || again.blocklistUrl != b.blocklistUrl) {
+      again.bans.size() != b.bans.size() ||
+      (again.rewrites ? again.rewrites->size() : 0) != (b.rewrites ? b.rewrites->size() : 0) ||
+      again.blocklistUrl != b.blocklistUrl) {
     __builtin_trap();
   }
   return 0;

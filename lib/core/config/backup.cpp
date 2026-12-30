@@ -7,7 +7,6 @@
 #include <memory>
 #include <utility>
 
-#include "rules/rewrites.h"
 #include "rules/rule_domain.h"
 #include "util/civil_time.h"
 #include "util/json.h"
@@ -112,6 +111,8 @@ class Parser {
         ok = rules(b);
       } else if (!strcmp(key, "bans")) {
         ok = bans(b);
+      } else if (!strcmp(key, "rewrites")) {
+        ok = rewrites(b);
       } else if (!strcmp(key, "firmware") || !strcmp(key, "hostname") || !strcmp(key, "exported")) {
         ok = r_.skipValue();  // informational only
       } else {
@@ -274,6 +275,41 @@ class Parser {
     return r_.ok();
   }
 
+  // Each entry passes the checks of the dashboard's form (rules::RewriteTable::add()).
+  bool rewrites(Backup& b) {
+    if (!r_.beginArray()) return false;
+    b.hasRewrites = true;
+    b.rewrites = rules::makeRewriteTable(memory_);
+    if (!b.rewrites) {
+      noMemory_ = true;
+      return say("not enough free memory for the rewrites");
+    }
+    while (r_.nextElement())
+      if (!rewrite(b)) return false;
+    char name[rules::kRewriteTextMax + 3];
+    if (r_.ok() && b.rewrites->loopingAlias(0, name, sizeof(name)))
+      return say("rewrites: \"%.60s\": %s", name, rules::rewriteStatusMessage(rules::RewriteStatus::kLoop));
+    return r_.ok();
+  }
+
+  bool rewrite(Backup& b) {
+    char name[rules::kRewriteTextMax + 8] = "", answer[rules::kRewriteTextMax + 8] = "", key[16];
+    if (!r_.beginObject()) return false;
+    while (r_.nextKey(key, sizeof(key))) {
+      if (!strcmp(key, "name")) {
+        if (!r_.readString(name, sizeof(name))) return false;
+      } else if (!strcmp(key, "answer")) {
+        if (!r_.readString(answer, sizeof(answer))) return false;
+      } else {
+        b.ignoredKeys++;
+        if (!r_.skipValue()) return false;
+      }
+    }
+    if (!r_.ok()) return false;
+    const rules::RewriteStatus st = b.rewrites->addFromFile(name, answer);
+    return rules::rewriteOk(st) || say("rewrites: \"%.60s\": %s", name, rules::rewriteStatusMessage(st));
+  }
+
   util::JsonReader r_;
   char* why_;
   size_t cap_;
@@ -286,9 +322,10 @@ class Parser {
 }  // namespace
 
 size_t backupTextSize(const Backup& b) {
-  size_t n = 4096;  // everything but the rules
+  size_t n = 4096;  // everything but the rules and rewrites
   for (const rules::RuleListPtr* l : {&b.blockRules, &b.allowRules})
     if (*l) n += (*l)->bytes() + (*l)->count() * 10;  // each rule on its own line, in quotes
+  if (b.rewrites) n += b.rewrites->size() * (sizeof(rules::RewriteView) + 80);
   return n;
 }
 
@@ -348,6 +385,20 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) 
     char ip[16];
     snprintf(ip, sizeof(ip), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
     w.value(ip);
+  }
+  w.endArray();
+
+  w.key("rewrites");
+  w.beginArray();
+  for (size_t i = 0; b.rewrites && i < b.rewrites->size(); i++) {
+    rules::RewriteView v;
+    if (!b.rewrites->view(i, 0, v) || !v.permanent()) continue;
+    w.beginObject();
+    w.key("name");
+    w.value(v.domain);
+    w.key("answer");
+    w.value(v.target);
+    w.endObject();
   }
   w.endArray();
   w.endObject();

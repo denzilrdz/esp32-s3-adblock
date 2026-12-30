@@ -3,10 +3,11 @@
 // import it again, on the same board or a new one (ARCHITECTURE.md §8.1).
 //
 // Included: the settings form (config.h keys, the reboot schedule too), the blocklist
-// URL and update time, custom block/allow rules and banned clients. Left out on
-// purpose: passwords (dashboard, OTA), Wi-Fi credentials, device hostname (metadata only),
-// temporary DNS rewrites, statistics. A section missing from a file leaves that part of the device unchanged;
-// a section that is present replaces it completely (rules and bans too).
+// URL and update time, custom block/allow rules, banned clients and permanent DNS
+// rewrites. Left out on purpose: passwords (dashboard, OTA), Wi-Fi credentials, device
+// hostname (metadata only), rewrites and allow rules with an end, statistics. A section
+// missing from a file leaves that part of the device unchanged; a section that is present
+// replaces it completely (rules, bans and permanent rewrites too).
 //
 // parseBackup() validates the whole file before anything is applied, so a bad file
 // changes nothing.
@@ -18,6 +19,7 @@
 #include "clients/ban_list.h"
 #include "config/config.h"
 #include "hal/kv_store.h"
+#include "rules/rewrites.h"
 #include "rules/rule_list.h"
 #include "util/block.h"
 
@@ -25,9 +27,11 @@ namespace config {
 
 constexpr const char* kBackupFormat = "esp32-s3-adblock-settings";
 constexpr uint32_t kBackupVersion = 1;
-constexpr size_t kMaxBackupBytes = 640 * 1024;  // 2 x 1000 rules of up to 253 characters
+constexpr size_t kMaxBackupBytes = 640 * 1024;  // 2 x 1000 rules of up to 253 characters, 64 rewrites
 constexpr size_t kMaxBackupRules = 1000;        // per list (BlocklistManager::kMaxRules)
 constexpr size_t kMaxBlocklistUrl = 199;        // BlocklistManager keeps it in a 200-byte buffer
+
+constexpr size_t kMaxWhy = 240;  // room for the longest reason of parseBackup()
 
 struct Backup {
   bool hasSettings = false;
@@ -46,6 +50,10 @@ struct Backup {
 
   bool hasBans = false;
   clients::BanList bans;
+
+  // Permanent entries only. Null counts as empty; never null after an import that has it.
+  bool hasRewrites = false;
+  rules::RewriteTablePtr rewrites;
 
   uint32_t ignoredKeys = 0;  // unknown keys skipped (a file from newer firmware)
   bool noMemory = false;     // set by a failed parseBackup(): the file may be fine
@@ -102,7 +110,7 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out);
 size_t backupTextSize(const Backup& b);
 
 // Parses and validates `text`. Settings start from `current`, so a file with only a
-// few keys changes only those. The rule lists go into `memory`. On failure `why` explains
+// few keys changes only those. The rule lists and rewrites go into `memory`. On failure `why` explains
 // (first problem only).
 bool parseBackup(const char* text, size_t len, const AppConfig& current, Backup& out, char* why,
                  size_t whyCap, util::Memory memory);

@@ -32,7 +32,7 @@ static uint32_t ip(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
 
 static bool parse(const std::string& text, Backup& out, char* why = nullptr, size_t cap = 0,
                   const AppConfig& current = AppConfig{}) {
-  static char sink[160];
+  static char sink[config::kMaxWhy];
   if (!why) why = sink, cap = sizeof(sink);
   return config::parseBackup(text.data(), text.size(), current, out, why, cap, HeapMemory::get());
 }
@@ -64,7 +64,7 @@ static std::string wrap(const std::string& body) {
 
 static void expectError(const std::string& text, const char* fragment) {
   Backup b;
-  char why[160];
+  char why[config::kMaxWhy];
   TEST_ASSERT_FALSE_MESSAGE(parse(text, b, why, sizeof(why)), text.c_str());
   TEST_ASSERT_NOT_NULL_MESSAGE(strstr(why, fragment), why);
 }
@@ -548,6 +548,77 @@ static void test_unknown_keys_are_skipped_and_counted() {
   TEST_ASSERT_EQUAL(1, b.settings.logLevel);
 }
 
+// ---- permanent DNS rewrites -------------------------------------------------------
+
+static std::string rewritesOf(const Backup& b) {
+  std::string out;
+  rules::RewriteView v;
+  for (size_t i = 0; b.rewrites && i < b.rewrites->size(); i++)
+    if (b.rewrites->view(i, 0, v))
+      out += std::string(v.domain) + "=" + v.target + (v.permanent() ? ";" : "~;");
+  return out;
+}
+
+static void test_rewrites_round_trip_without_the_timed_ones() {
+  Backup in;
+  in.rewrites = rules::makeRewriteTable(HeapMemory::get());
+  in.rewrites->add("nas.home", "192.168.1.20", 0, 0);
+  in.rewrites->add("nas.home", "fd00::20", 0, 0);
+  in.rewrites->add("tmp.home", "192.168.1.21", 60, 0);
+  in.rewrites->add("*.dev.home", "nas.home", 0, 0);
+  const std::string text = write(in);
+  TEST_ASSERT_NULL(strstr(text.c_str(), "tmp.home"));
+  Backup out;
+  char why[config::kMaxWhy] = "";
+  TEST_ASSERT_TRUE_MESSAGE(parse(text, out, why, sizeof(why)), why);
+  TEST_ASSERT_TRUE(out.hasRewrites);
+  TEST_ASSERT_EQUAL_STRING("nas.home=192.168.1.20;nas.home=fd00::20;*.dev.home=nas.home;",
+                           rewritesOf(out).c_str());
+  TEST_ASSERT_EQUAL_STRING(text.c_str(), write(out).c_str());
+  // A file of v0.10.0 has no such section: the device keeps its rewrites.
+  TEST_ASSERT_TRUE(parse(wrap("\"bans\":[]"), out));
+  TEST_ASSERT_FALSE(out.hasRewrites);
+  TEST_ASSERT_TRUE(parse(wrap("\"rewrites\":[]"), out));
+  TEST_ASSERT_TRUE(out.hasRewrites && out.rewrites && out.rewrites->size() == 0);
+}
+
+static void test_rewrites_are_checked_like_the_form() {
+  const auto file = [](const std::string& entries) { return wrap("\"rewrites\":[" + entries + "]"); };
+  const auto entry = [](const std::string& name, const std::string& answer) {
+    return "{\"name\":\"" + name + "\",\"answer\":\"" + answer + "\"}";
+  };
+  expectError(file(entry("bad..name", "10.0.0.1")), "rewrites: \"bad..name\": invalid domain");
+  expectError(file(entry("a.local", "10.0.0.1")), "answered by the device itself");
+  expectError(file(entry("a.home", "10.0.0")), "rewrites: \"a.home\": answer must be");
+  expectError(file("{\"name\":\"a.home\"}"), "answer must be");
+  expectError(file("{\"answer\":\"10.0.0.1\"}"), "invalid domain");
+  expectError(file("{\"name\":5}"), "rewrites");
+  expectError(file("\"nas.home\""), "rewrites");
+  expectError(wrap("\"rewrites\":{}"), "rewrites");
+  expectError(file(entry("a.home", "10.0.0.1") + "," + entry("a.home", "b.home")), "remove it first");
+  expectError(file(entry("a.home", "b.home") + "," + entry("b.home", "a.home")), "would loop");
+  std::string many;
+  for (size_t i = 0; i <= rules::RewriteTable::kMax; i++)
+    many += (i ? "," : "") + entry("h" + std::to_string(i) + ".home", "10.0.0.1");
+  expectError(file(many), "rewrite list full (64)");
+
+  // The order in the file doesn't matter, and unknown keys are counted.
+  Backup b;
+  TEST_ASSERT_TRUE(parse(file(entry("*.x.home", "nas.x.home") + "," + entry("NAS.x.home.", "10.0.0.1")), b));
+  TEST_ASSERT_EQUAL_STRING("*.x.home=nas.x.home;nas.x.home=10.0.0.1;", rewritesOf(b).c_str());
+  TEST_ASSERT_TRUE(parse(file("{\"name\":\"a.home\",\"answer\":\"::1\",\"note\":[1]}"), b));
+  TEST_ASSERT_EQUAL(1u, b.ignoredKeys);
+
+  b = Backup{};  // its table would leave room
+  HeapMemory::reset();
+  HeapMemory::limit = HeapMemory::used + 1000;
+  char why[config::kMaxWhy] = "";
+  TEST_ASSERT_FALSE(parse(file(""), b, why, sizeof(why)));
+  TEST_ASSERT_TRUE(b.noMemory);
+  TEST_ASSERT_NOT_NULL(strstr(why, "not enough free memory for the rewrites"));
+  HeapMemory::reset();
+}
+
 // The largest file: both lists full of the longest names, duplicates at the end.
 static std::string longName(size_t i) {
   std::string n = std::to_string(i) + ".example.com";
@@ -566,6 +637,10 @@ static Backup fullBackup() {
     }
     *to = list;
   }
+  b.rewrites = rules::makeRewriteTable(HeapMemory::get());
+  for (size_t i = 0; i < rules::RewriteTable::kMax; i++)
+    b.rewrites->add(("*." + longName(i)).c_str(), longName(i + 100).c_str(), 0, 0);
+  TEST_ASSERT_EQUAL(rules::RewriteTable::kMax, b.rewrites->size());
   return b;
 }
 
@@ -573,11 +648,13 @@ static void test_the_largest_lists_round_trip() {
   const Backup in = fullBackup();
   const std::string text = write(in);
   TEST_ASSERT_LESS_THAN(config::kMaxBackupBytes, text.size());
+  TEST_ASSERT_LESS_OR_EQUAL(config::backupTextSize(in), text.size());
   HeapMemory::reset();
   Backup out;
   TEST_ASSERT_TRUE(parse(text, out));
   TEST_ASSERT_TRUE(textOf(in.blockRules) == textOf(out.blockRules));
   TEST_ASSERT_TRUE(textOf(in.allowRules) == textOf(out.allowRules));
+  TEST_ASSERT_TRUE(rewritesOf(in) == rewritesOf(out));
   TEST_ASSERT_LESS_THAN(40, HeapMemory::allocs);  // blocks, not one per rule
 }
 
@@ -669,6 +746,8 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_query_log_level_is_exported_and_imported);
   RUN_TEST(test_reboot_settings_keys);
+  RUN_TEST(test_rewrites_round_trip_without_the_timed_ones);
+  RUN_TEST(test_rewrites_are_checked_like_the_form);
   RUN_TEST(test_the_largest_lists_round_trip);
   RUN_TEST(test_import_without_memory_is_refused);
   RUN_TEST(test_export_without_memory_says_so);

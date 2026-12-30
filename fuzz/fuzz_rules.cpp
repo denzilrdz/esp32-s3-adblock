@@ -72,7 +72,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       const size_t sp = text.find(' ');
       if (sp != std::string::npos) {
         rules::RewriteTable t;
-        (void)t.add(text.substr(0, sp).c_str(), text.substr(sp + 1).c_str(), 60, 0);
+        (void)t.add(text.substr(0, sp).c_str(), text.substr(sp + 1).c_str(), mode & 4 ? 60 : 0, 0);
       }
       break;
     }

@@ -45,7 +45,7 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 | **Maintenance-free**                   | The blocklist updates itself daily; firmware updates are one button on the dashboard, with rollback.          |
 | **Fast**                               | Blocklist and answer cache live in RAM: repeat lookups are answered in milliseconds.                          |
 | **Dashboard**                          | `http://s3adblock.local`: live stats, clients, your own block/allow rules, pause blocking, settings.          |
-| **Temporary DNS rewrites**             | Point a name at your own IP or another domain for 15 min to 24 h (`nas.home → 192.168.1.20`); ends by itself. |
+| **DNS rewrites**                       | Point a name at your own IP or another domain, for good or for 15 min to 24 h (`nas.home → 192.168.1.20`).    |
 | **Backup and scheduled reboot**        | Export all settings and rules to one file and import them on any board; optional daily or weekly reboot.      |
 | **Secure by default**                  | Password chosen during Wi-Fi setup, login lockout, CSRF and DNS-rebinding guards.                             |
 | **Tiny and low-power**                 | Runs from any stable 5 V USB supply; no computer to keep running.                                             |
@@ -77,18 +77,18 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 
 ## How it compares
 
-|                       | **esp32-s3-adblock**                               | Pi-hole on a Raspberry Pi   | Original [esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock) |
-| --------------------- | -------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------- |
-| Hardware              | ESP32-S3 board, USB-powered                        | Pi + SD card + power supply | ESP32-C3 board                                                             |
-| Upkeep                | no OS or SD card; one-click firmware updates       | OS updates, SD card wear    | no OS or SD card                                                           |
-| Upstream DNS          | **encrypted** (DoT, DoH fallback)                  | plain by default            | plain UDP to 9.9.9.9                                                       |
-| Blocklist             | up to 900k domains, in PSRAM                       | millions, on disk           | read from flash                                                            |
-| Failed list update    | old list stays active                              | old list stays active       | can leave no list loaded                                                   |
-| Dashboard login       | login screen, hashed password, setup code, lockout | password                    | Basic Auth                                                                 |
-| Answer cache          | yes (PSRAM)                                        | yes                         | no                                                                         |
-| Local DNS records     | timed rewrites: IPv4, IPv6, CNAME, `*.` wildcards  | permanent A/AAAA and CNAME  | no                                                                         |
-| Slow upstream answer  | other queries keep flowing; SERVFAIL at 2.5 s      | other queries keep flowing  | stalls every client                                                        |
-| DHCP server, IPv6 DNS | not yet                                            | yes                         | no                                                                         |
+|                       | **esp32-s3-adblock**                                            | Pi-hole on a Raspberry Pi   | Original [esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock) |
+| --------------------- | --------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------- |
+| Hardware              | ESP32-S3 board, USB-powered                                     | Pi + SD card + power supply | ESP32-C3 board                                                             |
+| Upkeep                | no OS or SD card; one-click firmware updates                    | OS updates, SD card wear    | no OS or SD card                                                           |
+| Upstream DNS          | **encrypted** (DoT, DoH fallback)                               | plain by default            | plain UDP to 9.9.9.9                                                       |
+| Blocklist             | up to 900k domains, in PSRAM                                    | millions, on disk           | read from flash                                                            |
+| Failed list update    | old list stays active                                           | old list stays active       | can leave no list loaded                                                   |
+| Dashboard login       | login screen, hashed password, setup code, lockout              | password                    | Basic Auth                                                                 |
+| Answer cache          | yes (PSRAM)                                                     | yes                         | no                                                                         |
+| Local DNS records     | rewrites, permanent or timed: IPv4, IPv6, CNAME, `*.` wildcards | permanent A/AAAA and CNAME  | no                                                                         |
+| Slow upstream answer  | other queries keep flowing; SERVFAIL at 2.5 s                   | other queries keep flowing  | stalls every client                                                        |
+| DHCP server, IPv6 DNS | not yet                                                         | yes                         | no                                                                         |
 
 ## Quick start
 
@@ -231,7 +231,7 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 - **Network-wide blocking**: up to 900,000 domains held in PSRAM (lookups are served
   from RAM); a listed domain also blocks its subdomains; your own block and allow rules,
   also allow rules that end by themselves after 1 minute to 24 hours.
-- **Temporary DNS rewrites**: answer a name (or every subdomain with `*.example.com`)
+- **DNS rewrites**: answer a name (or every subdomain with `*.example.com`)
   with an IPv4/IPv6 address or alias it to another domain (CNAME) for 15 minutes to
   24 hours. Handy for testing a server before its DNS changes, reaching a LAN device by
   name, or pointing a site somewhere else for a while. They survive a reboot and end on
@@ -317,7 +317,7 @@ consulted (it also works while blocking is paused; banned devices stay blocked).
 rewrite answers `A` or `AAAA` and leaves the other types empty, so a real IPv6 or
 `HTTPS` answer can't slip past it. A domain rewrite answers with a CNAME and resolves
 that domain for the client, following other rewrites on the way. Answers carry a TTL
-of at most 30 seconds, so devices let go of a rewrite soon after it ends.
+of at most 30 seconds, so devices let go of a rewrite soon after it ends or you remove it.
 
 **Encrypted DNS.** Allowed queries go to Cloudflare or Quad9 over DNS-over-TLS (port
 853), connecting by IP and verifying the provider's certificate name, so no plaintext
@@ -372,7 +372,7 @@ what the page has seen since it opened (light and dark themes).
 | Query log: full, without client addresses, or off                               | full (memory only, gone after a restart)                   |
 | Custom block / allow rules, banned clients, pause                               |                                                            |
 | Allow rules for 1 min to 24 h (up to 32)                                        | none                                                       |
-| DNS rewrites (up to 64, each 15 min to 24 h)                                    | none                                                       |
+| DNS rewrites (up to 64, for good or 15 min to 24 h)                             | none                                                       |
 
 `src/secrets.h` only holds first-boot defaults (Wi-Fi, initial dashboard password, the
 network OTA password). It is gitignored.
@@ -391,13 +391,13 @@ to avoid name collisions when copying settings to a second board.
 
 _Device → Backup & restore → Export settings_ downloads one JSON file
 (`s3adblock-settings-<date>-<time>.json`) with everything in the table above except
-DNS rewrites and temporary allow rules, plus your block/allow rules and banned clients. **Passwords and Wi-Fi
+rewrites and allow rules that end by themselves, plus your block/allow rules and banned clients. **Passwords and Wi-Fi
 are never in it**, so it is safe to keep with your notes. _Import settings_ takes that
 file back, on the same board after an erase or on a second board:
 
 - The whole file is checked first; one bad value (named in the error, e.g.
   `rules.block: invalid domain "ads..com"`) and nothing changes.
-- Each section in the file replaces that part of the device (rules and bans as whole
+- Each section in the file replaces that part of the device (rules, bans and rewrites as whole
   lists); a section you delete from the file leaves that part as it is. You can edit
   the file by hand.
 - Changing the upstream DNS restarts the device; everything else applies at once.
@@ -417,9 +417,21 @@ reason shows under _Device → Health → Last restart_.
 
 ### DNS rewrites
 
-_Rewrites_ answers a name with an address or another domain for a set time. Type the
-domain, the answer (an IPv4 address, an IPv6 address or a domain name) and pick a
-duration from 15 minutes to 24 hours:
+_Rewrites_ answers a name with an address or another domain, for good or for a set time.
+Type the domain, the answer (an IPv4 address, an IPv6 address or a domain name) and pick
+_Always_ or a duration from 15 minutes to 24 hours.
+
+**Give your NAS a name:**
+
+1. Give the NAS a fixed address in your router (often called address reservation), for
+   example `192.168.1.20`. Otherwise the name points nowhere once the address changes.
+2. Under _Rewrites_, enter `nas.home`, that address, and _Always_. Then select _Add rewrite_.
+3. Open `http://nas.home` on a device that uses the blocker for DNS (add the port if your NAS
+   needs one, such as `http://nas.home:5000`). Type the `http://` too, or the browser may
+   search for the name instead.
+
+The same works for a printer or any other device. Good endings are `.home`, `.lan` and
+`.home.arpa`; `.local` doesn't work, as devices look such names up without DNS.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/rewrites-dark.png" />
@@ -436,14 +448,18 @@ duration from 15 minutes to 24 hours:
 - An exact name beats a wildcard; the longest wildcard wins. A name gets addresses or
   an alias, not both, and an alias chain (followed through your other rewrites) may be
   at most 8 names long; loops are refused when you add them.
-- Adding the same name and kind again replaces its answer and restarts its time.
+- Adding the same name and kind again replaces its answer and its time, also of a permanent
+  one.
 - Names the device answers itself (`localhost`, `.local`, private reverse lookups,
   `resolver.arpa`, the Firefox/iCloud canaries) can't be rewritten. `nas.lan` and
   `*.home.arpa` can: a rewrite wins over the local "no such name".
-- Rewrites are kept in flash with their end time. After a reboot they come back once
-  the clock is synced (NTP), minus the time the board was off.
+- Rewrites survive a restart. Permanent ones work right away; those with an end come back
+  once the clock is synced (NTP), minus the time the board was off.
+- Permanent ones are in the [settings file](#backup-and-restore), the others are not.
+- Firmware up to v0.10.0 doesn't know permanent rewrites. If you go back to it, they don't
+  work there, and are lost once you change a rewrite on it.
 - Scripts: `curl -u admin:<password> -H 'X-Requested-With: adblock' -d d=nas.home -d t=192.168.1.20 -d m=60 http://s3adblock.local/api/rewrites/add`
-  (`m` = minutes, 1 to 1440; `/api/rewrites/remove` takes `d` and `t`).
+  (`m` = minutes, 1 to 1440, or 0 for good; `/api/rewrites/remove` takes `d` and `t`).
 
 ### Why is this blocked?
 
@@ -632,8 +648,8 @@ who can see it:
 - **After a crash:** a technical crash record, which also survives a restart. It can contain a
   few of the names being looked up at that moment. The dashboard shows only its technical
   summary, without names; reading the rest takes the blocker in hand.
-- **In a backup file:** settings, the blocklist's address, rules and banned devices. Not in it:
-  passwords, Wi-Fi details, DNS rewrites, the blocker's name and a static IP.
+- **In a backup file:** settings, the blocklist's address, rules, banned devices and permanent
+  DNS rewrites. Not in it: passwords, Wi-Fi details, the blocker's name and a static IP.
 - **Cloudflare or Quad9**, or the DNS provider you set, receive the lookups that the blocker
   can't answer itself. They are encrypted, so your internet provider can't read them. It can
   still see that you use such a provider, and which servers your devices then connect to.

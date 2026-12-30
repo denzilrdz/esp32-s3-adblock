@@ -98,7 +98,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               format.{h,cpp}      v2 header, streaming + full-file validation, CRC
               index.{h,cpp}       MemoryIndex, FileIndex, IndexHolder (lock-free swap)
               matcher.{h,cpp}     custom allow/block sets + parent-domain matching
-  rules/      rewrites.{h,cpp}    timed DNS rewrites: input validation, exact/wildcard
+  rules/      rewrites.{h,cpp}    DNS rewrites: input validation, exact/wildcard
                                   matching, alias chains, loop checks, /rewrites.txt
               rule_domain.{h,cpp} normal form of custom block/allow rule domains
               rule_list.{h,cpp}   a rule list as one block of text (§11), edits, file reader
@@ -492,10 +492,10 @@ DO bit echoed, and the extended RCODE recomputed. Upstream queries carry our own
 | DNSSEC AD-flag pass-through (RFC 6840 §5.7–5.8) | **on**  | Upstream queries set AD = 1. AD from an upstream reached over a verified DoT/DoH session is trusted and passed on, but only to clients that set AD or DO in their query. The dashboard shows the share of validated answers. AD is cleared on plain-UDP fallback (unauthenticated channel), and on blocked/local answers. |
 | Strict mode (no plain fallback)                 | off     | See §7.                                                                                                                                                                                                                                                                                                                   |
 
-### 5.7 DNS rewrites (temporary local records)
+### 5.7 DNS rewrites (local records)
 
 The dashboard's _Rewrites_ tab answers a name with a fixed address or aliases it to
-another name, for 1 minute to 24 hours (the page offers 15 min … 24 h). Modelled on
+another name, for good or for 1 minute to 24 hours (the page offers 15 min … 24 h). Modelled on
 AdGuard Home's DNS rewrites and Pi-hole's local DNS / CNAME records, plus an expiry.
 Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (replies),
 `src/app/rewrites.*` (lock + file), `DnsService::processRewrite()`.
@@ -504,7 +504,8 @@ Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (repli
   name below it but not `example.com` itself. An exact entry hides every wildcard;
   among wildcards the longest wins. Names are case-insensitive.
 - **Per name:** one IPv4 and/or one IPv6 entry, or one alias (CNAME), never both (RFC
-  1034 §3.6.2). Re-adding the same name and kind replaces the answer and the time.
+  1034 §3.6.2). Re-adding the same name and kind replaces the answer and the time,
+  so a timed one also replaces a permanent one, for good.
   At most 64 entries (`RewriteTable::kMax`).
 - **Order in the pipeline:** local zones (§5.5) → banned client → **rewrite** →
   pause/blocklist → private-use names (`.lan`, `.internal`, `home.arpa`, §5.5). A
@@ -539,15 +540,21 @@ Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (repli
   SERVFAIL. The target is not checked against the blocklist: the user asked for it.
 - **TTL:** every record (synthetic or copied) is capped at
   min(30 s, time left), so clients drop a rewrite within 30 s of its removal or
-  expiry; a copied TTL above 2³¹−1 counts as 0 (RFC 2181 §8).
+  expiry (a permanent one always has the 30 s); a copied TTL above 2³¹−1 counts as 0 (RFC 2181 §8).
+- **Permanent rewrites** (`m=0`): an entry whose end is never reached, so lookups treat it like
+  any other. It doesn't wait for the clock: it answers right after a start, and is saved
+  without a clock too. In `/api/stats` it has `"s":0,"wait":false`; one that waits for the
+  clock has `"s":0,"wait":true`. In the file its expiry is `0`. Firmware up to v0.10.0 skips
+  such a line: after a rollback the name is not rewritten, and the line is lost with the next
+  save there. They are in the settings file (§8.1).
 - **Time and persistence:** expiry is kept in monotonic milliseconds, so NTP steps
   never shorten or extend a rewrite. `/rewrites.txt` stores one
   `<domain> <answer> <unix expiry>` line per entry, written with `util::SafeFile` (§8;
   `/rewrites.tmp` left by firmware up to v0.10.0 is still recovered). Entries read at boot
   stay inactive until the clock is synced, then get their remaining time back; those
   already expired, or ending more than 24 h + 60 s in the future (a clock that was
-  wrong when they were saved), are dropped. Changes made before the clock is synced
-  are saved once it is (until then their absolute end time is unknown). The file is
+  wrong when they were saved), are dropped. A timed rewrite added before the clock is synced
+  is saved once it is (until then its absolute end time is unknown). The file is
   written outside the table's mutex, so lookups never wait for flash; after a failed
   write the dashboard says "not saved yet" and it is retried every minute.
 - **Hot path:** `resolve()` is a linear scan of at most 64 entries (skipped without a
@@ -1115,16 +1122,19 @@ metadata only and never imported):
   "settings": { "up_pri": "cloudflare", "pad": true, "blk_ttl": 10, "rb_mode": "weekly" },
   "blocklist": { "url": "", "time": "02:00" },
   "rules": { "block": ["ads.example.com"], "allow": [] },
-  "bans": ["192.168.1.50"]
+  "bans": ["192.168.1.50"],
+  "rewrites": [{ "name": "nas.home", "answer": "192.168.1.20" }]
 }
 ```
 
-- **Export** (`GET /api/settings/export`, logged in): always complete: while a rule list
-  or the bans can't be read it is refused (507 `not exported: the allow rules …`), and without
+- **Export** (`GET /api/settings/export`, logged in): always complete: while a rule list,
+  the bans or the rewrites can't be read it is refused (507 `not exported: the allow rules …`), and without
   memory for them with `not exported: not enough free memory …`. `url` is empty
   for the built-in list, so a later default change still applies. An uploaded list isn't
   in it, nor that there is one. Never includes passwords, Wi-Fi credentials, rewrites
-  and allow rules with an end (temporary), statistics or the query log.
+  and allow rules with an end, statistics or the query log. Permanent aliases that loop
+  without a timed or removed rewrite are refused (409, with the name): that file couldn't be
+  imported.
 - **Import** (`POST /api/settings/import`, multipart, logged in + CSRF checks): the
   upload goes into one PSRAM buffer sized from Content-Length (at most 640 KB:
   2 × 1000 rules of 253 characters), then `parseBackup()` validates the **whole** file
@@ -1132,7 +1142,9 @@ metadata only and never imported):
   the form (starting from the current values, so a file with a few keys changes only
   those); rule domains use the same normal form as the dashboard
   (`rules/rule_domain`), duplicates collapse (found with a hash table: comparing each rule
-  with all before it read ~127 MB per full list); bans must be IPv4. If the lists don't fit
+  with all before it read ~127 MB per full list); bans must be IPv4;
+  rewrites pass the checks of the form (loops once all are read, as the order doesn't matter,
+  and at most 64). If the lists don't fit
   in PSRAM next to the file, nothing changes (507). A file with both lists doesn't need the old
   ones: after a start without the custom rules (§4.3) they are not loaded, so an import also
   works when they are too large for that (`RuleStore::replaceBoth()`). It saves the block rules,
@@ -1144,17 +1156,21 @@ metadata only and never imported):
 - **Measured** with 2 × 1000 long rules: an import takes 11 to 13 s, with DNS answers up to 155
   to 197 ms meanwhile and none lost; an export (429 KB) takes 1.6 s, right after a restart 2.6
   to 2.8 s. About 144 KB of internal heap stay free.
-- **Semantics:** a section present replaces that part (rules and bans as whole lists);
+- **Semantics:** a section present replaces that part (rules, bans and permanent rewrites
+  as whole lists);
   a missing section leaves it unchanged. Allow rules with an end (§6.1) are in no section:
   running ones survive an import and override an imported block rule until they end, unless
-  the file allows the same name for good. `format` and `version` are required; a higher
+  the file allows the same name for good. Timed rewrites are kept in the same way, but for those
+  whose name is in the file, that would make a loop with it, or that no longer fit into the 64;
+  the reply says how many ended. `/rewrites.txt` that can't be read refuses edits, and an
+  import with a `rewrites` section replaces it (`RewriteManager::replacePermanent()`). `format` and `version` are required; a higher
   `version` is refused (newer firmware), unknown keys are skipped and counted, so a
   file from newer firmware with only new keys still imports.
 - **Parser limits** (hostile input): strict RFC 8259 syntax, nesting depth 16,
   unsigned integers only, strings longer than their field are errors (never
   truncated), `\u0000` and lone surrogates rejected, values decoded before validation.
 - **Apply order:** settings are saved to NVS first; if that fails nothing else changes.
-  Then blocklist URL/time, rules, bans. A rule list or the bans that can't be saved stay
+  Then blocklist URL/time, rules, bans, rewrites. A rule list, the bans or the rewrites that can't be saved stay
   as they were and the reply names them (`not saved: … (3 allow rules); imported …`; 507 if
   nothing at all was imported, else 200). An upstream change restarts the device.
 
@@ -1313,7 +1329,7 @@ other settings are kept.
   visible; a change in device identity or a decrease in uptime also triggers a full
   refresh. Hidden tabs poll live statistics once a minute to retain chart history
   (subject to browser background throttling). Client
-  counters, timed rewrites, upstream tests and blocklist update status remain live.
+  counters, rewrites, upstream tests and blocklist update status remain live.
   Authenticated clients can also request only the omitted fields with
   `GET /api/stats/settings`. The built-in dashboard uses the combined response when
   both views are due, avoiding a second HTTP request.

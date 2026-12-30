@@ -111,8 +111,8 @@ rules::RewriteStatus RewriteManager::add(const String& domain, const String& tar
     retryAtMs_ = 0;  // a fresh change retries a failed save at once
   }
   if (rules::rewriteOk(st))
-    log_.log(LogLevel::kInfo, kTag, "%s -> %s for %u min", domain.c_str(), target.c_str(),
-             static_cast<unsigned>(minutes));
+    log_.log(LogLevel::kInfo, kTag, minutes ? "%s -> %s for %u min" : "%s -> %s for good", domain.c_str(),
+             target.c_str(), static_cast<unsigned>(minutes));
   writeFailed = save() == SaveResult::kFailed && rules::rewriteOk(st);
   return st;
 }
@@ -136,10 +136,65 @@ rules::RewriteStatus RewriteManager::remove(const String& domain, const String& 
 std::vector<rules::RewriteView> RewriteManager::list() {
   std::vector<rules::RewriteView> v;
   if (!table_) return v;
+  v.resize(count_.load());  // not under mutex_; only this task adds entries
   platform::LockGuard g(mutex_);
-  v.resize(table_->size());
   v.resize(table_->list(v.data(), v.size(), clock_.monotonicMs()));
   return v;
+}
+
+rules::RewriteTablePtr RewriteManager::permanent(bool& noMemory) {
+  noMemory = false;
+  if (!table_ || !loaded()) return nullptr;
+  rules::RewriteTablePtr copy = rules::makeRewriteTable(platform::kLargeMemory);
+  noMemory = !copy;
+  if (!copy) return nullptr;
+  {
+    platform::LockGuard g(mutex_);
+    *copy = *table_;
+  }
+  copy->keepPermanent();
+  return copy;
+}
+
+bool RewriteManager::replacePermanent(const rules::RewriteTable& next, size_t& dropped, bool& noMemory) {
+  dropped = 0;
+  platform::LongLockGuard file(fileLock_);
+  // If the file can be read by now, its timed rewrites stay.
+  if (table_ && file_.loadIncomplete()) load(false);
+  const rules::RewriteTablePtr merged = rules::makeRewriteTable(platform::kLargeMemory);
+  const platform::LargeBuffer buf = platform::makeLargeBuffer(rules::RewriteTable::kMaxTextBytes);
+  noMemory = !table_ || !merged || !buf;
+  if (noMemory) {
+    log_.log(LogLevel::kError, kTag, "out of memory importing rewrites");
+    return false;
+  }
+  {
+    platform::LockGuard g(mutex_);
+    *merged = *table_;
+  }
+  // Only this task adds or removes entries. What tick() starts or ends in the table until the
+  // copy replaces it, the next tick() does again.
+  const uint64_t now = clock_.monotonicMs();
+  const size_t gone = merged->replacePermanent(next, now);
+  const bool synced = clock_.wallClockSynced();
+  size_t n = 0;
+  const bool complete =
+      merged->serialize(reinterpret_cast<char*>(buf.get()), rules::RewriteTable::kMaxTextBytes, n, now,
+                        synced, synced ? clock_.unixTime() : 0);
+  if (!file_.save(buf.get(), n, util::SaveMode::kReplace)) {
+    log_.log(LogLevel::kError, kTag, "cannot save %s", kLivePath);
+    return false;
+  }
+  {
+    platform::LockGuard g(mutex_);
+    *table_ = *merged;
+    count_ = table_->size();
+    changes_++;
+    (complete ? saved_ : savedPart_) = changes_;
+    retryAtMs_ = 0;
+  }
+  dropped = gone;
+  return true;
 }
 
 void RewriteManager::tick() {
@@ -176,10 +231,12 @@ RewriteManager::SaveResult RewriteManager::saveLocked() {
   platform::LargeBuffer buf;
   size_t n = 0;
   uint32_t gen;
+  bool complete;
   if (file_.loadIncomplete()) return SaveResult::kWaiting;
   {
     platform::LockGuard g(mutex_);
     if (changes_ == saved_) return SaveResult::kSaved;
+    if (changes_ == savedPart_ && !clock_.wallClockSynced()) return SaveResult::kWaiting;
     if (retryAtMs_ && clock_.monotonicMs() < retryAtMs_) return SaveResult::kFailed;
   }
   buf = platform::makeLargeBuffer(rules::RewriteTable::kMaxTextBytes);  // not under mutex_
@@ -195,9 +252,8 @@ RewriteManager::SaveResult RewriteManager::saveLocked() {
     platform::LockGuard g(mutex_);
     const uint64_t now = clock_.monotonicMs();
     const bool synced = clock_.wallClockSynced();
-    if (!table_->serialize(reinterpret_cast<char*>(buf.get()), rules::RewriteTable::kMaxTextBytes, n, now,
-                           synced, synced ? clock_.unixTime() : 0))
-      return SaveResult::kWaiting;  // expiry times unknown until the clock syncs: tick() retries
+    complete = table_->serialize(reinterpret_cast<char*>(buf.get()), rules::RewriteTable::kMaxTextBytes, n,
+                                 now, synced, synced ? clock_.unixTime() : 0);
     gen = changes_;
   }
   const bool ok = file_.save(buf.get(), n);
@@ -205,13 +261,13 @@ RewriteManager::SaveResult RewriteManager::saveLocked() {
     platform::LockGuard g(mutex_);
     if (ok) {
       retryAtMs_ = 0;
-      saved_ = gen;  // a change made meanwhile keeps changes_ != saved_: saved next time
+      (complete ? saved_ : savedPart_) = gen;  // a change made meanwhile is saved next time
     } else {
       retryAtMs_ = clock_.monotonicMs() + 60000;
     }
   }
   if (!ok) log_.log(LogLevel::kError, kTag, "cannot save %s (retrying in a minute)", kLivePath);
-  return ok ? SaveResult::kSaved : SaveResult::kFailed;
+  return !ok ? SaveResult::kFailed : complete ? SaveResult::kSaved : SaveResult::kWaiting;
 }
 
 }  // namespace app

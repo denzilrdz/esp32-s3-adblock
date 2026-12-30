@@ -1,6 +1,6 @@
 #pragma once
-// Temporary DNS rewrites (dashboard "Rewrites", ARCHITECTURE.md §5.7): answer a name with
-// a fixed IPv4/IPv6 address or alias it to another name, for 1 minute to 24 hours.
+// DNS rewrites (dashboard "Rewrites", ARCHITECTURE.md §5.7): answer a name with a fixed
+// IPv4/IPv6 address or alias it to another name, for 1 minute to 24 hours or for good.
 //
 //  - Domain: an exact name ("nas", "app.example.com") or a wildcard "*.example.com"
 //    that covers every subdomain but not example.com itself. An exact entry wins over
@@ -14,14 +14,18 @@
 //  - Times are monotonic milliseconds, so a wall-clock jump never ends a rewrite early.
 //    The file stores absolute Unix expiry times; entries loaded from it wait ("pending")
 //    until the clock is synced, then get their remaining time back or are dropped.
+//  - A permanent rewrite has no end time, so it never waits for the clock. Its expiry in
+//    the file is 0: firmware up to v0.10.0 skips such a line.
 //
 // Not thread-safe: the owner (src/app/rewrites) locks around every call. resolve() is
 // allocation-free (DNS hot path).
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 #include "dns/rewrite_reply.h"
+#include "util/block.h"
 
 namespace rules {
 
@@ -56,19 +60,31 @@ struct RewriteView {
   char target[kRewriteTextMax + 1] = {0};  // canonical IP text or name
   TargetKind kind = TargetKind::kIpv4;
   bool pending = false;      // loaded from flash, waiting for the clock
-  uint32_t secondsLeft = 0;  // rounded up; 0 while pending
+  uint32_t secondsLeft = 0;  // rounded up; 0 while pending, and for a permanent one
+  bool permanent() const { return !pending && secondsLeft == 0; }
 };
 
 class RewriteTable {
  public:
   static constexpr size_t kMax = 64;
   static constexpr uint32_t kMaxMinutes = 24 * 60;
+  static constexpr uint32_t kForGood = 0;  // `minutes` of a permanent rewrite
   // One line per entry: "<domain> <target> <unix expiry>\n".
   static constexpr size_t kMaxTextBytes = kMax * (kRewriteTextMax + 2 + 1 + kRewriteTextMax + 1 + 20 + 1);
   // A loaded entry with more time left than this has a bad clock behind it: dropped.
   static constexpr int64_t kMaxLoadSeconds = static_cast<int64_t>(kMaxMinutes) * 60 + 60;
 
+  RewriteTable() = default;
+  RewriteTable(const RewriteTable&) = delete;
+  RewriteTable& operator=(const RewriteTable& other);  // copies the entries in use only
+
+  // Replaces an entry with the same name and kind, a permanent one too. The minutes are
+  // 1..kMaxMinutes or kForGood.
   RewriteStatus add(const char* domain, const char* target, uint32_t minutes, uint64_t nowMs);
+  // One permanent rewrite of a settings file: the checks of add(), except for loops. Their
+  // result depends on the order in the file, so the caller checks once at the end
+  // (loopingAlias()).
+  RewriteStatus addFromFile(const char* domain, const char* target);
   RewriteStatus remove(const char* domain, const char* target);
   void clear() { count_ = 0; }
 
@@ -80,6 +96,18 @@ class RewriteTable {
   // GET /api/why. False if none applies.
   bool matchedBy(const char* qname, size_t len, uint64_t nowMs, char* out, size_t cap) const;
 
+  // The first active alias whose chain loops or is too long, as the user typed it. add()
+  // refuses to make one, but it can appear when the entry that ended the chain is removed
+  // or expires.
+  bool loopingAlias(uint64_t nowMs, char* out, size_t cap) const;
+
+  // For a settings file: drops the timed entries.
+  void keepPermanent();
+  // Settings import: `next` (permanent entries without a loop) replaces the permanent
+  // entries. Timed ones stay unless `next` has the same name, there is no room, or an alias
+  // would loop with it. Returns how many timed ones had to go.
+  size_t replacePermanent(const RewriteTable& next, uint64_t nowMs);
+
   // Maintenance. Drops expired entries; returns how many.
   size_t purgeExpired(uint64_t nowMs);
   // Gives pending entries their remaining time once the clock is synced; drops those
@@ -87,17 +115,21 @@ class RewriteTable {
   size_t activate(uint64_t nowMs, int64_t unixNow);
   bool hasPending() const;
 
-  // Whole lines only. False (nothing written) if an active entry exists and the clock
-  // is not synced: its absolute expiry is unknown. Expired entries are left out.
+  // Whole lines only. False if active timed entries were left out because the clock is not
+  // synced: their absolute expiry is unknown. The rest is written. Expired entries are left out.
   bool serialize(char* out, size_t cap, size_t& written, uint64_t nowMs, bool synced, int64_t unixNow) const;
-  // Replaces the table with the file's valid lines, all pending. Malformed, duplicate,
-  // conflicting and excess lines are skipped. Returns the number loaded.
+  // Replaces the table with the file's valid lines; the timed ones are pending. Malformed,
+  // duplicate, conflicting and excess lines are skipped. Returns the number loaded.
   size_t parse(const char* text, size_t len);
 
   size_t list(RewriteView* out, size_t max, uint64_t nowMs) const;
+  // Entry `i` < size(). False if it has expired.
+  bool view(size_t i, uint64_t nowMs, RewriteView& out) const;
   size_t size() const { return count_; }
 
  private:
+  static constexpr uint64_t kNever = UINT64_MAX;  // expiresMs of a permanent entry
+
   struct Entry {
     char domain[kRewriteTextMax + 1];  // without "*."
     uint8_t domainLen;
@@ -109,6 +141,7 @@ class RewriteTable {
     bool pending;
     uint64_t expiresMs;   // active entries
     int64_t expiresUnix;  // pending entries
+    bool permanent() const { return !pending && expiresMs == kNever; }
   };
 
   bool active(const Entry& e, uint64_t nowMs) const { return !e.pending && nowMs < e.expiresMs; }
@@ -116,12 +149,19 @@ class RewriteTable {
   // Fills the indices of its IPv4/IPv6/alias entries (-1 = none); false if none.
   bool findGroup(const char* name, size_t len, uint64_t nowMs, int& v4, int& v6, int& alias) const;
   int find(const char* domain, size_t len, bool wildcard, TargetKind kind) const;  // any state
+  // Reads and checks everything but the duration.
+  static RewriteStatus parseEntry(const char* domain, const char* target, Entry& e);
+  bool conflicts(const Entry& e) const;  // an address and an alias for the same name
   RewriteStatus insert(const Entry& e);  // after validation: duplicate/conflict/full checks
   void erase(size_t i);
 
   Entry entries_[kMax];
   size_t count_ = 0;
 };
+
+// A table in `memory` (~35 KB); null if there is no room.
+using RewriteTablePtr = std::shared_ptr<RewriteTable>;
+RewriteTablePtr makeRewriteTable(util::Memory memory);
 
 // Input parsing (exposed for tests and the dashboard).
 // Lowercases and trims; strips one trailing dot; "*." prefix -> wildcard (if allowed).
