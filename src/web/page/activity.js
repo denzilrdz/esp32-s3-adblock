@@ -198,6 +198,8 @@ function whyActs(w) {
       );
     }
     case "ban": {
+      // The Devices page says why, and what to do.
+      if (S.bansIncomplete) return main("Go to Devices", see("devices"));
       // The device that is named here, by the list the page has now.
       const d = { ip: r.ip, mac: macOf(client(r.ip)) };
       return main(

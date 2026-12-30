@@ -124,31 +124,51 @@ const hwRow = (d) =>
               : null,
         ],
   );
-const damaged = () =>
+// Saved things that can't be read completely: nothing can be changed until the owner starts again with
+// what is left. what: their names in the first sentence.
+const broken1 = (path, what, text, q, lost) =>
   note(
-    "dv",
+    path,
     0,
     "warn",
-    [
-      B("Some device names couldn’t be read,"),
-      " so no name can be changed. Restart the blocker first, under Settings. If this stays, start again with the names that are left.",
-    ],
+    [B(what + " couldn’t be read,"), " " + text],
     sm(
       "Start again",
       () =>
         ask(
-          "Start again with the names that are left?",
-          "Names shown on this page stay. The others are lost.",
+          q,
+          lost,
           "Start again",
           async () => {
-            const r = await act("/api/devices/reset", {});
+            const r = await post(`/api/${path}/reset`, {});
+            LAST.prof = 0;
+            await settle(r);
             if (r.ok && !r.bad) toast(plain(r.text));
           },
-          "dz",
+          "z" + path,
+          1,
         ),
-      { k: "dz" },
+      { k: "z" + path },
     ),
   );
+const damaged = () => [
+  S.devicesIncomplete &&
+    broken1(
+      "devices",
+      "Some device names",
+      "so no name can be changed. Restart the blocker first, under Settings. If this stays, start again with the names that are left.",
+      "Start again with the names that are left?",
+      "Names shown on this page stay. The others are lost.",
+    ),
+  S.bansIncomplete &&
+    broken1(
+      "bans",
+      "Some pauses",
+      "so a device you paused may be online again. Pausing and resuming don’t work until this is solved. Restart the blocker first, under Settings. If this stays, start again with the pauses that are left.",
+      "Start again with the pauses that are left?",
+      "Devices shown as paused here stay paused. All others are online: pause them again afterwards.",
+    ),
+];
 function devicesPage() {
   const { list, today } = devices(),
     // Which profile it has, and whether that has no internet now.
@@ -201,7 +221,7 @@ function devicesPage() {
     ),
     profiles(),
     profs().length && !noStore() ? h("div", { class: "pg sec" }, h("h2", {}, "All devices"), order) : null,
-    S.devicesIncomplete && !noStore() ? damaged() : null,
+    noStore() ? null : damaged(),
     list.length > 12 || q || inUse("dq")
       ? h(
           "div",
@@ -264,8 +284,8 @@ function devicesPage() {
                     : `${inP(d).name}: ${shutWords(inP(d))}`,
             ),
           ),
-          // Pauses and names can't be saved then, and the blocker refuses both.
-          noStore()
+          // Pauses can't be saved then, and the blocker refuses them.
+          noStore() || S.bansIncomplete
             ? null
             : rnd(
                 d.off ? "play" : "pause",

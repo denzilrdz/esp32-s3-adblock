@@ -70,6 +70,7 @@ function plain(t) {
       "Several devices share this hardware address. They can’t be told apart until this one has an address again.",
     )
     .replace(/(meanwhile): reload the page$/, "$1")
+    .replace(/\bbans\b/g, "pauses")
     .replace("ban list full", "too many paused devices")
     .replace("unban a client", "resume a device")
     .replace("is banned: every name stays blocked for it", "is paused, so it gets no answers")

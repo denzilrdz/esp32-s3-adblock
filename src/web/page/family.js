@@ -246,27 +246,12 @@ function profiles() {
   ];
 }
 const damagedP = () =>
-  note(
-    "pd",
-    0,
-    "warn",
-    [
-      B("Not all saved profiles could be read,"),
-      " so limits may be missing. The ones below apply. Restart the blocker first, under Settings. If that doesn’t help, start again with these.",
-    ],
-    sm(
-      "Start again",
-      () =>
-        ask(
-          "Start again with these profiles?",
-          "What can’t be read is lost. Check the limits and devices afterwards.",
-          "Start again",
-          () => tellP("/reset", {}, "Check the limits and devices now"),
-          "pz",
-          1,
-        ),
-      { k: "pz" },
-    ),
+  broken1(
+    "profiles",
+    "Some profiles or limits",
+    "so limits may be missing. The ones below apply. Restart the blocker first, under Settings. If this stays, start again with these.",
+    "Start again with these profiles?",
+    "What can’t be read is lost. Check the limits and devices afterwards.",
   );
 
 // ---- making and changing one. e: what is chosen; only what differs from p is sent, so a change made

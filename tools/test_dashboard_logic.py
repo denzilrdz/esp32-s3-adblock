@@ -781,13 +781,13 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(home1({profiles: []}), /Limits for some devices.*All other devices stay as they are\.New profile/); assert.doesNotMatch(page(), /Everyone else|All devices/); assert.ok(!card1(1));
         st.dopen = '192.168.1.12'; home1({profiles: []}); assert.ok(!words().some(w => /^Profile of/.test(w))); st.dopen = '';
         // Not completely read: what is left is shown, nothing can be changed, and starting again is a question.
-        home1({incomplete: true}); assert.match(page(), /Not all saved profiles could be read.*The ones below apply/); assert.deepEqual(words().filter(w => /Edit|New profile|internet of/.test(w)), []);
+        home1({incomplete: true}); assert.match(page(), /Some profiles or limits couldn’t be read.*The ones below apply/); assert.deepEqual(words().filter(w => /Edit|New profile|internet of/.test(w)), []);
         st.dopen = '192.168.1.12'; draw(); assert.ok(!inside(document.querySelector('#app'), 'select').some(s => /^Profile of/.test(s.at['aria-label']))); st.dopen = '';
         press(document.body, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /What can’t be read is lost\. Check the limits and devices afterwards/); assert.equal(text(document.activeElement), 'Cancel');
         await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT[0], ['/api/profiles/reset', {}]);
         home1({incomplete: true, profiles: []}); assert.doesNotMatch(page(), /Limits for some devices/);
         // Without storage only the notice about it, and no "none yet".
-        home1({incomplete: true, profiles: []}, {storage: 'unreadable'}); assert.match(page(), /any limits and bedtimes of profiles/); assert.doesNotMatch(page(), /Limits for some devices|Not all saved profiles|New profile/);
+        home1({incomplete: true, profiles: []}, {storage: 'unreadable'}); assert.match(page(), /any limits and bedtimes of profiles/); assert.doesNotMatch(page(), /Limits for some devices|Some profiles|New profile/);
         // No answer yet, no memory, and firmware without profiles.
         home1(); PR = null; draw(); assert.ok(!card1(1)); assert.ok(document.querySelector('.wait'));
         GET['/api/profiles'] = () => 503; await fresh('prof'); assert.match(page(), /profiles can’t be shown right now/); assert.ok(!st.busy && !st.lost);
@@ -911,6 +911,16 @@ class DashboardLogicTest(unittest.TestCase):
         S.family = {profiles: 1}; pauseBox(); assert.match(text(dialog()), /Bedtimes and limits of profiles stay on/); dialog().close(); S.family = {profiles: 0}; pauseBox(); assert.doesNotMatch(text(dialog()), /profiles/); dialog().close();
         for (const c of ['profiles_incomplete']) { S.storage = 'unreadable'; HL = {issues: [c]}; assert.ok(!issues().includes(c)); S.storage = 'ok'; assert.ok(issues().includes(c)) }
         at('settings'); draw(); assert.match(page(), /device names, pauses and profiles\. No passwords/); restore('re'); assert.match(text(dialog()), /replaces what is here:.*pauses and profiles/);
+        """)
+
+    def test_pauses_that_cannot_be_read_completely(self):
+        self.run_page(self.FAMILY + r"""
+        const off = {clients: C.map((c, i) => ({...c, banned: !i})), bansIncomplete: true}; home1({}, off);
+        assert.match(page(), /Some pauses couldn’t be read, so a device you paused may be online again\./); assert.ok(!words().some(w => /^(Pause|Resume) (Sam|Laptop|192)/.test(w))); assert.ok(words().includes('Pause the internet of Kids'));
+        press(document.body, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /shown as paused here stay paused\. All others are online/); assert.equal(text(document.activeElement), 'Cancel');
+        reply = () => [200, 'started again with the bans that could be read; the rest is lost']; await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT, [['/api/bans/reset', {}]]); assert.match(said(), /Started again with the pauses that could be read; the rest is lost\./);
+        const w = {id: 'x', r: {n: 'a.example', ip: '192.168.1.12', o: 'p', t: NOW}, data: {by: 'ban', outcome: 'banned'}}; assert.deepEqual(words([whyActs(w)]), ['Go to Devices']); S.bansIncomplete = false; assert.deepEqual(words([whyActs(w)]), ['Resume Sam']);
+        assert.doesNotMatch(home1({}, {bansIncomplete: true, storage: 'unreadable'}), /Some pauses/); assert.doesNotMatch(home1(), /Some pauses/); assert.ok(words().includes('Pause Sam'));
         """)
 
     def test_storage_that_cannot_be_read_is_one_message(self):
