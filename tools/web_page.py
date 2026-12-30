@@ -1,6 +1,14 @@
-"""The dashboard page: read from src/web/page.h (the only hand-edited copy) and
-gzipped for the firmware, with its font and the hashes its CSP needs. Used by the build
-pre-script (embed_page.py), the demo (build_demo.py) and the page tests. Stdlib only.
+"""The dashboard, made from the readable sources in src/web/page/: the page (index.html
+with page.css and two small scripts), its script (SCRIPT, joined into one file) and its
+font. Used by the build pre-script (embed_page.py), the demo (build_demo.py) and the page
+tests. Stdlib only.
+
+Script and font are files of their own whose names change with their content. Browsers
+keep them, so opening the page again only transfers the page itself.
+
+index.html names what goes into it (`// head.js`, `/* page.css */`). Comments and white
+space are taken out; names and code stay as written, so an error shown by the browser is
+easy to find here.
 """
 
 import base64
@@ -11,16 +19,135 @@ import io
 import pathlib
 import re
 
-WEB = pathlib.Path(__file__).resolve().parent.parent / "src/web"
-PAGE_H = WEB / "page.h"
-FONT = WEB / "page/outfit.woff2"
+PAGE = pathlib.Path(__file__).resolve().parent.parent / "src/web/page"
+FONT = PAGE / "outfit.woff2"
+# One scope, in this order.
+SCRIPT = "ui data parts entry home activity devices blocking settings main".split()
+
+_WORD = re.compile(r"[\w$]")
+# After one of these a slash starts a regular expression, not a division.
+_BEFORE_REGEX = set("(,=:[!&|?{};+-*%<>~^") | {""}
+_KEYWORDS_BEFORE_REGEX = re.compile(r"(?<![\w$.])(return|typeof|case|in|of|void)$")
 
 
-def dashboard(path: pathlib.Path = PAGE_H) -> str:
-    m = re.search(r'R"HTML\((.*)\)HTML"', path.read_text(encoding="utf-8"), re.S)
-    if not m:
-        raise SystemExit("kPage raw string not found in %s" % path)
-    return m.group(1)
+def _quoted(text: str, i: int) -> int:
+    """The end of the string literal that starts at i."""
+    quote, i = text[i], i + 1
+    while text[i] != quote:
+        i += 2 if text[i] == "\\" else 1
+    return i + 1
+
+
+def _regex(text: str, i: int) -> int:
+    """The end of the regular expression (without its flags) that starts at i."""
+    i, in_class = i + 1, False
+    while in_class or text[i] != "/":
+        if text[i] == "\\":
+            i += 1
+        elif text[i] == "[":
+            in_class = True
+        elif text[i] == "]":
+            in_class = False
+        i += 1
+    return i + 1
+
+
+def _script(text: str, i: int, in_template: bool) -> tuple[str, int]:
+    out: list[str] = []
+    gap = False
+    depth = 0
+
+    def put(token: str) -> None:
+        nonlocal gap
+        # A space only where two words, or + + and - -, would run together.
+        if gap and out:
+            a, b = out[-1][-1], token[0]
+            if (_WORD.match(a) and _WORD.match(b)) or (a == b and a in "+-"):
+                out.append(" ")
+        out.append(token)
+        gap = False
+
+    while i < len(text):
+        c = text[i]
+        if c.isspace():
+            gap, i = True, i + 1
+        elif text.startswith("//", i):
+            i = text.index("\n", i)
+        elif text.startswith("/*", i):
+            gap, i = True, text.index("*/", i) + 2
+        elif c in "\"'":
+            end = _quoted(text, i)
+            put(text[i:end])
+            i = end
+        elif c == "`":
+            token, i = "`", i + 1
+            while text[i] != "`":
+                if text.startswith("${", i):
+                    code, i = _script(text, i + 2, True)
+                    token += "${" + code + "}"
+                else:
+                    n = 2 if text[i] == "\\" else 1
+                    token += text[i : i + n]
+                    i += n
+            put(token + "`")
+            i += 1
+        elif c == "/" and (
+            (out[-1][-1] if out else "") in _BEFORE_REGEX
+            or _KEYWORDS_BEFORE_REGEX.search("".join(out[-12:]))
+        ):
+            end = _regex(text, i)
+            put(text[i:end])
+            i = end
+        elif c == "}" and in_template and depth == 0:
+            return "".join(out), i + 1
+        else:
+            depth += (c == "{") - (c == "}")
+            put(c)
+            i += 1
+    return "".join(out), i
+
+
+def small_script(text: str) -> str:
+    """Without comments, line ends and indentation. The sources end every statement with a
+    semicolon (prettier), so no line end is needed; a missing one is a syntax error that
+    test_web_pages.py finds."""
+    return _script(text + "\n", 0, False)[0]
+
+
+def small_style(text: str) -> str:
+    text = re.sub(r'("[^"]*")|/\*.*?\*/', lambda m: m[1] or "", text, flags=re.S)
+    return "".join(
+        x if x.startswith('"') else _small_rules(x)
+        for x in re.split(r'("[^"]*")', text)
+    ).strip()
+
+
+def _small_rules(text: str) -> str:
+    text = re.sub(r"\s+", " ", text)
+    # Not around ":" (".pan :focus" is a descendant) nor "+", "-", "*" (calc needs them).
+    text = re.sub(r"\s*([{};,>])\s*", r"\1", text)
+    text = re.sub(r"(?<=[;{])([\w-]+): ", r"\1:", text)  # a declaration, not a selector
+    text = text.replace("( ", "(").replace(" )", ")")
+    return text.replace(";}", "}")
+
+
+def _read(name: str) -> str:
+    return (PAGE / name).read_text(encoding="utf-8")
+
+
+def app_script() -> str:
+    """The script of the page."""
+    return small_script("\n".join(_read(name + ".js") for name in SCRIPT))
+
+
+def dashboard() -> str:
+    """The document that the firmware serves at /."""
+    css = _read("page.css").replace("{{font}}", "/" + font_name(FONT.read_bytes()))
+    text = re.sub(r">\s+<", "><", _read("index.html"))
+    text = re.sub(r"\s+/>", ">", text)
+    text = re.sub(r"\s*// (\w+\.js)\s*", lambda m: small_script(_read(m[1])), text)
+    text = re.sub(r"\s*/\* page\.css \*/\s*", lambda _: small_style(css), text)
+    return text.replace("{{app}}", "/" + script_name(app_script())).strip()
 
 
 def compress(data: bytes) -> bytes:
@@ -72,9 +199,17 @@ def script_sources(page: str) -> str:
     )
 
 
-def font_name(font: bytes) -> str:
+def _versioned(name: str, data: bytes) -> str:
     """Changes with the content, so browsers may keep the file for a year."""
-    return "f-%s.woff2" % hashlib.sha256(font).hexdigest()[:10]
+    return name % hashlib.sha256(data).hexdigest()[:10]
+
+
+def font_name(font: bytes) -> str:
+    return _versioned("f-%s.woff2", font)
+
+
+def script_name(script: str) -> str:
+    return _versioned("a-%s.js", script.encode("utf-8"))
 
 
 def _array(name: str, data: bytes) -> str:
@@ -85,28 +220,31 @@ def _array(name: str, data: bytes) -> str:
     return "const uint8_t %s[] PROGMEM = {\n%s};\n" % (name, rows)
 
 
-def header(page: str, font: bytes) -> str:
+def header(page: str, script: str, font: bytes) -> str:
     return (
         "#pragma once\n"
-        "// Generated from src/web/ by tools/embed_page.py: do not edit.\n"
+        "// Generated from src/web/page/ by tools/embed_page.py: do not edit.\n"
         "#include <pgmspace.h>\n"
         "#include <stdint.h>\n\n"
         "namespace web {\n\n"
         'constexpr const char* kPageScriptSources = "%s";\n'
+        'constexpr const char* kScriptPath = "/%s";\n'
         'constexpr const char* kFontPath = "/%s";\n'
-        "%s%s\n"
+        "%s%s%s\n"
         "}  // namespace web\n"
     ) % (
         script_sources(page),
+        script_name(script),
         font_name(font),
         _array("kPageGz", compress(page.encode("utf-8"))),
+        _array("kScriptGz", compress(script.encode("utf-8"))),
         _array("kFont", font),
     )
 
 
-def write_header(path: pathlib.Path, page: str, font: bytes) -> None:
+def write_header(path: pathlib.Path, page: str, script: str, font: bytes) -> None:
     """Rewrites the header only when it changes, so an unchanged page isn't rebuilt."""
-    text = header(page, font)
+    text = header(page, script, font)
     try:
         current = path.read_text(encoding="utf-8")
     except OSError:

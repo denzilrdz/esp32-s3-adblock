@@ -1,5 +1,6 @@
-"""Guards for the web pages (skill web-ui): the dashboard in src/web/page.h, the setup
+"""Guards for the web pages (skill web-ui): the dashboard in src/web/page/, the setup
 portal in lib/core/portal and src/web/portal.cpp, and the installer site in installer/.
+What the script of the dashboard does is tested in test_dashboard_script.py.
 
 They check the rules a browser won't flag until it is too late: the flash size budget,
 no innerHTML, nothing loaded from other sites (the CSPs forbid it, and the setup portal
@@ -21,17 +22,25 @@ import unittest
 
 from web_page import (
     FONT,
+    PAGE,
+    SCRIPT,
+    app_script,
     compress,
     dashboard,
     font_name,
     inline_scripts,
+    script_name,
     script_sources,
+    small_script,
+    small_style,
     write_header,
 )
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAGE_GZ_BUDGET = 40 * 1024  # bytes of flash: the page is stored and sent gzipped
-PAGE_RAW_BUDGET = 160 * 1024  # what the browser parses; stops unbounded growth
+# Bytes of flash and of every visit: the page is stored and sent gzipped.
+PAGE_GZ_BUDGET = 12 * 1024
+SCRIPT_GZ_BUDGET = 46 * 1024  # sent once per browser and firmware version
+RAW_BUDGET = 160 * 1024  # both, as the browser parses them; stops unbounded growth
 
 
 def header_bytes(text: str, name: str = "kPageGz") -> bytes:
@@ -96,6 +105,8 @@ class GzippedPageTest(unittest.TestCase):
         self.assertEqual(first, second)
         data = header_bytes(first)
         self.assertEqual(gzip.decompress(data), dashboard().encode())
+        script = header_bytes(first, "kScriptGz")
+        self.assertEqual(gzip.decompress(script), app_script().encode())
         self.assertEqual(data[:4], b"\x1f\x8b\x08\x00")  # no file name (flags 0)
         self.assertEqual(data[4:8], bytes(4))  # mtime 0
         self.assertEqual(data[8], 2)  # level 9
@@ -103,14 +114,17 @@ class GzippedPageTest(unittest.TestCase):
     def test_header_is_rewritten_only_when_the_page_changes(self):
         with tempfile.TemporaryDirectory() as d:
             path = pathlib.Path(d) / "page_gz.h"
-            write_header(path, "<p>one</p>", b"font")
+            write_header(path, "<p>one</p>", "1", b"font")
             os.utime(path, (1, 1))
-            write_header(path, "<p>one</p>", b"font")
+            write_header(path, "<p>one</p>", "1", b"font")
             self.assertEqual(path.stat().st_mtime, 1)
-            write_header(path, "<p>two</p>", b"font")
+            write_header(path, "<p>two</p>", "1", b"font")
             self.assertNotEqual(path.stat().st_mtime, 1)
             data = header_bytes(path.read_text(encoding="utf-8"))
             self.assertEqual(gzip.decompress(data), b"<p>two</p>")
+            os.utime(path, (1, 1))
+            write_header(path, "<p>two</p>", "2", b"font")
+            self.assertNotEqual(path.stat().st_mtime, 1)
 
     def test_csp_allows_exactly_the_scripts_of_the_page(self):
         with tempfile.TemporaryDirectory() as d:
@@ -129,6 +143,26 @@ class GzippedPageTest(unittest.TestCase):
         # A hash is no use for on...= attributes or javascript: links, so none may exist.
         markup = re.sub(r"(?s)<(script|style)>.*?</\1>", "", dashboard())
         self.assertNotRegex(markup, r"(?i)\son\w+\s*=|javascript:")
+
+    def test_script_is_its_own_file_that_browsers_keep(self):
+        with tempfile.TemporaryDirectory() as d:
+            text = self.build(pathlib.Path(d)).read_text(encoding="utf-8")
+        path = re.search(r'kScriptPath = "([^"]*)"', text).group(1)
+        self.assertEqual(path, "/" + script_name(app_script()))
+        self.assertNotEqual(script_name("a"), script_name("b"))
+        # The page asks for this one, with the only thing that may load a script.
+        self.assertEqual(dashboard().count(f'"{path}"'), 1)
+        self.assertEqual(dashboard().count('createElement("script")'), 1)
+        self.assertNotIn('createElement("script")', app_script())
+        cpp = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        body = cpp[cpp.index("route(kScriptPath, HTTP_GET") :]
+        body = body[: body.index("\n  });")]
+        self.assertIn("if (!guard(Access::kPublic)) return;", body)  # the Host check
+        self.assertIn("max-age=31536000, immutable", body)
+        self.assertIn('sendHeader("Content-Encoding", "gzip")', body)
+        self.assertIn(
+            "sendBody(reinterpret_cast<const char*>(kScriptGz), sizeof(kScriptGz)", body
+        )
 
     def test_font_is_its_own_file_that_browsers_keep(self):
         font = FONT.read_bytes()
@@ -177,39 +211,110 @@ class GzippedPageTest(unittest.TestCase):
 class DashboardPageTest(unittest.TestCase):
     def setUp(self):
         self.html = dashboard()
+        self.app = app_script()
+        self.all = self.html + self.app
 
     def test_fits_budgets(self):
-        raw = self.html.encode()
-        self.assertLessEqual(len(raw), PAGE_RAW_BUDGET)
-        self.assertLessEqual(len(compress(raw)), PAGE_GZ_BUDGET)
+        page, script = self.html.encode(), self.app.encode()
+        self.assertLessEqual(len(page) + len(script), RAW_BUDGET)
+        self.assertLessEqual(len(compress(page)), PAGE_GZ_BUDGET)
+        self.assertLessEqual(len(compress(script)), SCRIPT_GZ_BUDGET)
 
-    def test_no_innerhtml_or_external_resources(self):
-        self.assertNotIn("innerHTML", self.html)
-        self.assertNotIn("outerHTML", self.html)
-        self.assertNotIn("insertAdjacentHTML", self.html)
+    def test_is_made_of_every_source_file(self):
+        names = {f.stem for f in PAGE.glob("*.js")}
+        self.assertEqual(names, {"head", "load", *SCRIPT})
+        self.assertNotIn("{{", self.html)
+        self.assertNotRegex(self.html, r"// \w+\.js|/\*")
+
+    def test_text_never_becomes_markup_or_code(self):
+        for word in (
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "setHTML",
+            "document.write",
+            "createContextualFragment",
+            "DOMParser",
+            "srcdoc",
+            "javascript:",
+        ):
+            self.assertNotIn(word, self.all)
+        self.assertNotRegex(self.all, r"\beval\(|\bFunction\(|\bimport\(")
+        self.assertNotRegex(self.all, r"set(Timeout|Interval)\(\s*[\"'`]")
+
+    def test_loads_nothing_from_other_sites(self):
         self.assertEqual(external_loads(self.html), [])
         self.assertNotIn("<link", self.html)
+        # Its own API, and update.json with the file it names.
+        calls = re.findall(r"\bfetch\((.{0,60})", self.app)
+        for c in calls:
+            self.assertRegex(
+                c, r'^(path,|"/api/|S\.updateUrl\+"update\.json"|new URL\(want\.)'
+            )
+        self.assertEqual(len(calls), 4)
+        self.assertNotRegex(self.all, r"WebSocket|EventSource|sendBeacon")
 
-    def test_every_change_goes_through_api(self):
-        # api() is the only place that POSTs, and it always adds the CSRF header.
-        self.assertEqual(self.html.count("method:'POST'"), 1)
-        self.assertIn("'X-Requested-With':'adblock'", self.html)
+    def test_every_change_goes_through_post(self):
+        # post() is the only place that POSTs, and it always adds the CSRF header.
+        self.assertEqual(self.all.count("XMLHttpRequest("), 1)
+        self.assertEqual(self.all.count('.open("POST"'), 1)
+        self.assertNotRegex(self.all, r"method\s*:|\.submit\(|requestSubmit")
+        body = self.app[self.app.index("function post(") :]
+        body = body[: body.index("x.send(")]
+        self.assertIn('x.setRequestHeader("X-Requested-With","adblock")', body)
 
-    def test_light_and_dark_tokens(self):
-        self.assertIn("prefers-color-scheme:dark", self.html)
-        self.assertIn(":root[data-theme=dark]", self.html)
+    def test_light_and_dark(self):
+        self.assertIn("light-dark(", self.html)
+        self.assertIn(':root[data-theme="light"]{color-scheme:light}', self.html)
+        self.assertIn(':root[data-theme="auto"]{color-scheme:light dark}', self.html)
+        self.assertIn("prefers-reduced-motion", self.html)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_script_parses(self):
+    def test_scripts_parse(self):
         scripts = inline_scripts(self.html)
-        self.assertEqual(len(scripts), 1)
-        with tempfile.TemporaryDirectory() as d:
-            f = pathlib.Path(d) / "page.js"
-            f.write_text(scripts[0], encoding="utf-8")
-            r = subprocess.run(
-                ["node", "--check", str(f)], capture_output=True, text=True
-            )
-            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(scripts), 2)
+        for script in (*scripts, self.app):
+            with tempfile.TemporaryDirectory() as d:
+                f = pathlib.Path(d) / "page.js"
+                f.write_text(script, encoding="utf-8")
+                r = subprocess.run(
+                    ["node", "--check", str(f)], capture_output=True, text=True
+                )
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_making_it_small_changes_nothing(self):
+        script = r"""
+// a comment with 'quotes' and `ticks`
+const a = "two  spaces // no comment", b = 'it\'s /* none */', re = /[/"'] +\/\/x/g; /* gone */
+const t = `line  one // kept
+  ${[1, 2].map((x) => `<${x + 1}>`).join("  ")} two`;
+let n = 8 / 2 / 2, i = 1;
+const c = n - -i, d = n + +i, e = typeof a, f = (x) => { return x; };
+console.log(JSON.stringify([a, b, re.source, re.flags, t, n, c, d, e, f(1), "a  // b".replace(/ +\/\/ /, "-")]));
+"""
+        small = small_script(script)
+        self.assertLess(len(small), len(script) - 60)
+        self.assertNotIn("gone", small)
+        out = [
+            subprocess.run(["node", "-e", x], capture_output=True, text=True)
+            for x in (script, small)
+        ]
+        self.assertEqual(out[0].returncode, 0, out[0].stderr)
+        self.assertEqual(out[1].returncode, 0, out[1].stderr + small)
+        self.assertEqual(out[0].stdout, out[1].stdout)
+        css = small_style('a  >  b { content: "x  /* y */"; width: calc(1px + 2px); }')
+        self.assertIn('"x  /* y */"', css)
+        self.assertIn("calc(1px + 2px)", css)
+        self.assertEqual(small_style('a { b: "x" ; /* " */ c: d; }'), 'a{b:"x";c:d}')
+
+    def test_a_permanent_rewrite_is_told_from_a_waiting_one(self):
+        # "s":0 alone is not enough: a restored one that waits for the clock has it too.
+        # What the page makes of it: test_dashboard_script.py.
+        self.assertIn(
+            '<< r.secondsLeft << ",\\"wait\\":" << b(r.pending)',
+            (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8"),
+        )
 
     def test_settings_only_endpoint_uses_auth_and_skips_live_snapshots(self):
         src = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
@@ -224,550 +329,6 @@ class DashboardPageTest(unittest.TestCase):
         self.assertNotIn("ctx_.dns->", settings)
         self.assertNotIn("ctx_.clients->", settings)
         self.assertNotIn("ctx_.rewrites->", settings)
-
-    def test_a_permanent_rewrite_is_told_from_a_waiting_one(self):
-        # "s":0 alone is not enough: a restored one that waits for the clock has it too.
-        self.assertIn("<option value=0>Always</select>", self.html)
-        self.assertIn("r.wait?'waiting for the clock':!r.s?'never':", self.html)
-        self.assertIn(
-            '<< r.secondsLeft << ",\\"wait\\":" << b(r.pending)',
-            (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8"),
-        )
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_a_reply_that_says_not_saved_is_shown_as_an_error(self):
-        # A partial import and a rewrite that isn't on flash yet are 200 (the page must
-        # still refresh), but the user has to notice them.
-        api = self.html[
-            self.html.index("async function api(") : self.html.index("// Login:")
-        ]
-        js = (
-            r"""
-        const assert = require('node:assert/strict');
-        let reply, shown, refreshed = 0;
-        const toast = (t, bad) => shown = [t, !!bad];
-        const post = async () => ({status:reply[0],ok:reply[0]===200,statusText:'',text:async()=>reply[1]});
-        const load = () => refreshed++, requestFullStats = () => {}, setAuth = () => {};
-        """
-            + api
-            + r"""
-        (async () => {
-          for (const [status, text, bad] of [
-            [200, 'ok', false],
-            [200, 'saved', false],
-            [200, 'not saved: storage is full or failing (3 allow rules); imported settings', true],
-            [200, 'rewrite added; not saved yet: storage is full or failing', true],
-            [507, 'not saved: storage is full or failing', true],
-            [400, 'invalid domain', true],
-          ]) {
-            reply = [status, text]; refreshed = 0;
-            assert.equal(await api('/x'), status === 200);
-            assert.deepEqual(shown, [text, bad]);
-            assert.equal(refreshed, status === 200 ? 1 : 0);
-          }
-        })().catch(e => {console.error(e);process.exit(1)});
-        """
-        )
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_a_refused_export_shows_the_reason_and_downloads_nothing(self):
-        exp = self.html[
-            self.html.index("$('exp').onclick=") : self.html.index("$('imp').onclick=")
-        ]
-        js = (
-            r"""
-        const assert = require('node:assert/strict');
-        const why = "not exported: the allow rules could not be loaded completely";
-        const fields = {exp:{}}, $ = id => fields[id], shown = [];
-        const toast = (t, bad) => shown.push([t, !!bad]), setAuth = () => assert.fail('logged out');
-        const el = () => assert.fail('download started');
-        const fetch = async () => ({status:507,ok:false,statusText:'',text:async()=>why});
-        """
-            + exp
-            + r"""
-        fields.exp.onclick().then(() => assert.deepEqual(shown, [['export failed: ' + why, true]]))
-          .catch(e => {console.error(e);process.exit(1)});
-        """
-        )
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_blocklist_save_and_import_clear_edits_before_refresh(self):
-        api = self.html[
-            self.html.index("async function api(") : self.html.index("// Login:")
-        ]
-        imp = self.html[
-            self.html.index("$('imp').onclick=") : self.html.index("let cfgLoaded=")
-        ]
-        save = self.html[
-            self.html.index("function clearBlocklistEdits(") : self.html.index(
-                "$('blNow').onclick"
-            )
-        ]
-        js = (
-            r"""
-        const assert = require('node:assert/strict');
-        const fields = {blUrl: {value:'unsaved',dataset:{dirty:1}}, blTime:{dataset:{dirty:1}},
-                        imFile:{files:[{name:'backup.json'}],value:'backup.json'}, imp:{}, blSave:{}};
-        const $ = id => fields[id];
-        const tpGet = () => '02:00', confirm = () => true;
-        class FormData {append(){}}
-        let cfgLoaded = true, success = false, loads = 0, requests = 0;
-        const toast = () => {}, requestFullStats = () => requests++;
-        const post = async () => ({status:success?200:400,ok:success,text:async()=>''});
-        function load(){
-          assert.equal(fields.blUrl.dataset.dirty,undefined);
-          assert.equal(fields.blTime.dataset.dirty,undefined);
-          loads++;
-        }
-        """
-            + api
-            + imp
-            + save
-            + r"""
-        (async()=>{
-          await fields.blSave.onclick();
-          assert.equal(fields.blUrl.dataset.dirty,1);
-          assert.equal(loads,0);
-          success=true;
-          await fields.blSave.onclick();
-          assert.equal(loads,1);
-          fields.blUrl.dataset.dirty=fields.blTime.dataset.dirty=1;
-          await fields.imp.onclick();
-          assert.equal(cfgLoaded,false);
-          assert.equal(fields.imFile.value,'');
-          assert.equal(requests,2);
-          assert.equal(loads,2);
-        })().catch(e=>{console.error(e);process.exitCode=1});
-        """
-        )
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_unsaved_settings_survive_session_expiry_and_login(self):
-        # Exercise the actual save, 401, login and reload handlers together.
-        auth = self.html[
-            self.html.index("async function api(") : self.html.index(
-                "$('logout').onclick"
-            )
-        ]
-        config = self.html[
-            self.html.index("let cfgLoaded=") : self.html.index(
-                "// One outstanding refresh"
-            )
-        ]
-        stats = self.html[
-            self.html.index("let fullRequested=") : self.html.index(
-                "let renderedRules="
-            )
-        ]
-        submit = re.search(r"^\$\('cfg'\)\.onsubmit=.*$", self.html, re.M).group(0)
-        js = (
-            r"""
-        const assert = require('node:assert/strict');
-        const host = {name:'hostname',type:'text',value:''};
-        const tz = {name:'tz',type:'text',value:''};
-        const rb = {name:'rb_time',type:'hidden',value:''};
-        const enabled = {name:'pad',type:'checkbox',checked:false};
-        const ip = Object.fromEntries(['ip_mode','ip_addr','ip_mask','ip_gw'].map(
-            name=>[name,{name,type:'text',value:''}]));
-        const elements = [host,tz,rb,enabled,...Object.values(ip)];
-        Object.assign(elements,{hostname:host,tz,rb_time:rb,pad:enabled},ip);
-        const location = {}, setTimeout = fn => fn();
-        const fields = {cfg:{elements}, loginErr:{}, ipf:{}, offline:{},
-                        loginForm:{user:{value:'admin',focus(){}},
-                                   pass:{value:'password',select(){}},
-                                   querySelector:()=>({})}};
-        const $ = id => fields[id], document = {hidden:false,body:{dataset:{auth:'in'}}};
-        let expired = false, configReads = 0, posted, picker = '';
-        const toast = () => {}, record = () => {}, render = () => {};
-        const checkUpdate = () => {}, syncTz = () => {}, syncRb = () => {};
-        const setVal = (i,v) => {i.value=v};
-        const tpSet = (_,v) => {picker=v}, tpGet = () => picker;
-        let answer = '';
-        const response = status => ({status,ok:status===200,text:async()=>answer});
-        async function post(path,data){
-            if(path==='/api/login'){expired=false;return response(200)}
-            assert.equal(path,'/api/config');
-            posted=data;
-            return response(expired?401:200);
-        }
-        async function fetchStats(path){
-            if(path==='/api/config'){
-                configReads++;
-                return {hostname:'s3adblock',tz:'UTC0',rb_time:'04:00',pad:false,
-                        ip_mode:'dhcp',ip_addr:'192.168.1.23',ip_mask:'255.255.255.0',
-                        ip_gw:'192.168.1.1'};
-            }
-            return {hostname:'s3adblock',rules:{},blocklist:{},uptimeSec:120};
-        }
-        function load(){return loadStats()}
-        """
-            + auth
-            + config
-            + stats
-            + "\n"
-            + submit
-            + r"""
-        (async()=>{
-            await load();
-            assert.equal(configReads,1);
-            assert.equal(host.value,'s3adblock');
-            assert.equal(picker,'04:00');
-            host.value='adblock-02';tz.value='GMT0BST';enabled.checked=true;picker='05:15';
-            expired=true;
-            const event={preventDefault(){}};
-            await fields.cfg.onsubmit(event);
-            assert.equal(document.body.dataset.auth,'out');
-            await fields.loginForm.onsubmit({...event,target:fields.loginForm});
-            assert.equal(document.body.dataset.auth,'in');
-            assert.equal(configReads,1);
-            assert.equal(host.value,'adblock-02');
-            assert.equal(tz.value,'GMT0BST');
-            assert.equal(enabled.checked,true);
-            assert.equal(picker,'05:15');
-            await fields.cfg.onsubmit(event);
-            assert.deepEqual(posted,{hostname:'adblock-02',tz:'GMT0BST',
-                                     rb_time:'05:15',pad:'1'});
-            // The address is sent only when edited here: a tab left open across a
-            // return to DHCP must not switch static back on.
-            assert.equal(ip.ip_addr.value,'192.168.1.23');  // the lease, to start from
-            assert.equal(ip.ip_addr.disabled,true);
-            assert.equal(location.href,undefined);
-            ip.ip_mode.value='static';fields.ipf.oninput();
-            assert.equal(ip.ip_addr.disabled,false);
-            ip.ip_addr.value='192.168.1.50';
-            answer='saved';  // nothing changed on the board (or the demo): stay here
-            await fields.cfg.onsubmit(event);
-            assert.equal(location.href,undefined);
-            fields.ipf.oninput();
-            answer='saved; restarting. Log in at http://192.168.1.50 within 10 minutes to keep';
-            await fields.cfg.onsubmit(event);
-            assert.equal(posted.ip_mode,'static');
-            assert.equal(posted.ip_addr,'192.168.1.50');
-            assert.equal(location.href,'http://192.168.1.50');
-            await fields.cfg.onsubmit(event);
-            assert.equal('ip_mode' in posted,false);
-        })().catch(e=>{console.error(e);process.exitCode=1});
-        """
-        )
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_dashboard_polling_is_serial_and_visibility_aware(self):
-        start = self.html.index("let pollTimer=")
-        end = self.html.index("async function fetchStats", start)
-        js = (
-            r"""
-        const assert = require('node:assert/strict');
-        let timer, delay, onVisibility, calls = 0, finish;
-        const document = {hidden: false, body: {dataset: {auth: 'in'}},
-            addEventListener: (_, fn) => onVisibility = fn};
-        const setTimeout = (fn, ms) => {timer = fn; delay = ms; return 1};
-        const clearTimeout = () => {timer = null;};
-        let last = {upstreamTest: false}, fullRequests = 0;
-        const requestFullStats = () => {fullRequests++};
-        const loadStats = () => {calls++; return new Promise(r => finish = r)};
-        """
-            + self.html[start:end]
-            + r"""
-        (async () => {
-            const first = load();
-            assert.equal(calls, 1);
-            assert.equal(load(), first);
-            assert.equal(calls, 1);
-            finish();
-            await Promise.resolve();
-            assert.equal(calls, 2);
-            finish();
-            await first;
-            assert.equal(delay, 10000);
-            document.hidden = true;
-            onVisibility();
-            assert.equal(delay, 60000);
-            last.upstreamTest = true;
-            timer();
-            assert.equal(calls, 3);
-            finish();
-            await refresh;
-            assert.equal(delay, 60000);
-            document.hidden = false;
-            onVisibility();
-            assert.equal(calls, 4);
-            assert.equal(fullRequests, 1);
-            last.upstreamTest = true;
-            finish();
-            await refresh;
-            assert.equal(delay, 1000);
-            document.body.dataset.auth = 'out';
-            timer();
-            finish();
-            await refresh;
-            assert.equal(timer, null);
-        })().catch(e => {console.error(e); process.exitCode = 1});
-        """
-        )
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_rules_that_do_not_apply_are_never_shown_as_none(self):
-        note = self.html[
-            self.html.index("function rulesNote(") : self.html.index(
-                "let renderedRules="
-            )
-        ]
-        self.assertIn(":note.length?[]:[el('span','No rules yet','hint')]", self.html)
-        js = (
-            r"""
-        const assert = require('node:assert/strict');
-        const calls = [], sent = [], api = (p, b) => {calls.push(p); sent.push(b)};
-        const el = (tag, text, cls) => ({tag, text, cls, style: {}, kids: [],
-            append(...k) {this.kids.push(...k)}});
-        """
-            + note
-            + r"""
-        for (const list of ['block', 'allow']) {
-            assert.deepEqual(rulesNote({}, list), []);
-            const [off] = rulesNote({skipped: true}, list);
-            assert.match(off.kids[0].text, /switched off after a failed start.*still stored/);
-            off.kids[1].onclick();
-        }
-        assert.deepEqual(calls, ['/api/rules/load', '/api/rules/load']);
-        // Only the card that warns about it lets go of timed rules.
-        const both = {allowIncomplete: true, blockIncomplete: true, timedIncomplete: true};
-        for (const list of ['block', 'allow']) rulesNote(both, list)[0].kids[1].onclick();
-        assert.deepEqual(sent, [{}, {}, {}, {timed: 1}]);
-        assert.equal(rulesNote({allowIncomplete: true}, 'block').length, 0);
-        assert.match(rulesNote({allowIncomplete: true}, 'allow')[0].kids[0].text, /completely/);
-        const timed = {stale: /can't start yet: out of memory/, timedIncomplete: /removes what still can't be read/};
-        for (const [name, text] of Object.entries(timed)) {
-            assert.equal(rulesNote({[name]: true}, 'block').length, 0);
-            assert.match(rulesNote({[name]: true}, 'allow')[0].kids[0].text, text);
-            const both = rulesNote({[name]: true, allowIncomplete: true}, 'allow')[0].kids[0].text;
-            assert.match(both, text);
-            assert.match(both, /This list could not be read completely/);
-        }
-        """
-        )
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_live_stats_refresh_preserves_settings_and_detects_reboot(self):
-        start = self.html.index("let fullRequested=")
-        end = self.html.index("async function loadStats", start)
-        js = (
-            r"""
-        const assert = require('node:assert/strict');
-        let last = null, now = 100000, uptime = 120, calls = [], rule = 'old.example';
-        Date.now = () => now;
-        const document = {hidden:false};
-        async function fetchStats(path) {
-            calls.push(path);
-            const s = {hostname: 's3adblock', version: '0.9.0', uptimeSec: uptime,
-                       blocklist: {entries: uptime}, clients: [{allowed: uptime}],
-                       rewrites: {items: [{s: uptime}]}};
-            if (!path.includes('view=live')) {
-                s.rules = {block: [rule], allow: []};
-                s.blocklist.url = 'https://example.org/list';
-                s.blocklist.time = '02:00';
-                s.updateUrl = 'https://example.org/update';
-                s.restart = {summary: 'boot'};
-            }
-            return s;
-        }
-        """
-            + self.html[start:end]
-            + r"""
-        (async () => {
-            const full = '/api/stats', live = full + '?view=live';
-            last = await readStats();
-            assert.deepEqual(calls, [full]);
-            const rules = last.rules;
-            now += 10000; uptime++;
-            last = await readStats();
-            assert.deepEqual(calls, [full, live]);
-            assert.equal(last.rules, rules);
-            assert.equal(last.blocklist.url, 'https://example.org/list');
-            assert.equal(last.blocklist.time, '02:00');
-            assert.equal(last.restart.summary, 'boot');
-            assert.equal(last.clients[0].allowed, uptime);
-            assert.equal(last.rewrites.items[0].s, uptime);
-            rule = 'new.example';
-            requestFullStats();
-            last = await readStats();
-            assert.equal(calls.at(-1), full);
-            assert.deepEqual(last.rules.block, [rule]);
-            document.hidden = true;
-            now += 60000; uptime += 60;
-            last = await readStats();
-            assert.equal(calls.at(-1), live);
-            now += 60000; uptime += 60;
-            last = await readStats();
-            assert.equal(calls.at(-1), live);
-            document.hidden = false;
-            last = await readStats();
-            assert.equal(calls.at(-1), full);
-            now += 10000; uptime = 2;
-            last = await readStats();
-            assert.deepEqual(calls.slice(-2), [live, full]);
-            assert.equal(last.uptimeSec, 2);
-            // Authentication loss/first load never uses stale cached details.
-            last = null;
-            last = await readStats();
-            assert.equal(calls.at(-1), full);
-        })().catch(e => {console.error(e); process.exitCode = 1});
-        """
-        )
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_blocklist_card_for_an_uploaded_list(self):
-        fn = re.search(
-            r"^function blocklistInfo\(.*?^(?=\S)", self.html, re.M | re.S
-        ).group(0)
-        js = (
-            r"""
-        const fmt = String;
-        const el = (tag, text, cls) => ({tag, text, cls, kids: [],
-            append(...k) {this.kids.push(...k)}});
-        const words = n => typeof n === 'string' ? [n]
-            : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)];
-        """
-            + fn
-            + r"""
-        const bl = {entries: 5, inMemory: true, built: 'b', time: '02:00', lastOk: true,
-                    lastAttempt: 'l', lastResult: 'updated'};
-        const show = source => blocklistInfo({...bl, source}).flatMap(words).join('|');
-        console.log(JSON.stringify([show('url'), show('uploaded'), show(undefined)]));
-        """
-        )
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        url, uploaded, old = json.loads(r.stdout)
-        self.assertIn("Next update|daily at 02:00", url)
-        self.assertNotIn("Uploaded list", url)
-        self.assertEqual(old, url)
-        self.assertNotIn("Next update", uploaded)
-        self.assertIn("Uploaded list: daily updates are off", uploaded)
-        self.assertIn("Update now", uploaded)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_time_ticks_are_round_and_distinct(self):
-        # Regression: a 4 s span used to print the same second twice on the x-axis.
-        fn = re.search(r"^function timeTicks\(.*$", self.html, re.M).group(0)
-        js = fn + r"""
-        const out = [];
-        for (const [span, max] of [[4e3, 5], [37e3, 6], [9e5, 5], [18e5, 6]]) {
-          const t0 = Date.UTC(2026, 9, 18, 15, 43, 56, 321), r = timeTicks(t0, t0 + span, max);
-          out.push({ step: r.step, n: r.ticks.length, ok: r.ticks.every(t => t >= t0 && t <= t0 + span && t % r.step === 0) });
-        }
-        console.log(JSON.stringify(out));"""
-        r = subprocess.run(
-            ["node", "-e", js],
-            capture_output=True,
-            text=True,
-            env={"TZ": "UTC", "PATH": os.environ.get("PATH", "")},
-        )
-        self.assertEqual(r.returncode, 0, r.stderr)
-        res = json.loads(r.stdout)
-        self.assertEqual([x["step"] for x in res], [1000, 10000, 300000, 300000])
-        for (span, max_), x in zip([(4e3, 5), (37e3, 6), (9e5, 5), (18e5, 6)], res):
-            self.assertTrue(x["ok"], x)
-            self.assertLessEqual(x["n"], max_ + 1)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_rates_ignore_samples_taken_a_moment_apart(self):
-        # Regression: a login or button press records a sample right after a poll; 30
-        # queries in that second showed as an 1,800/min spike in the chart.
-        start = self.html.index("function rates(){")
-        fn = self.html[
-            start : self.html.index("return out}", start) + len("return out}")
-        ]
-        js = fn + r"""
-        let hist = [{t: 0, q: 100, b: 10}, {t: 1000, q: 130, b: 12}];
-        const early = rates();
-        for (let k = 1; k <= 10; k++) hist.push({t: 1000 + 4000 * k, q: 130 + 4 * k, b: 12 + k});
-        hist.push({t: 41500, q: 175, b: 23});  // a button press right after a poll
-        console.log(JSON.stringify({early, later: rates()}));"""
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        res = json.loads(r.stdout)
-        self.assertEqual(res["early"], [])
-        later = res["later"]
-        self.assertTrue(later)
-        for p in later:
-            self.assertLess(p["a"] + p["b"], 200, p)  # real rate: about 60 per minute
-        self.assertEqual(sorted(p["t"] for p in later), [p["t"] for p in later])
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_old_tab_does_not_undo_a_rename(self):
-        # Regression: the form is filled once, so a tab opened before a rename posted the
-        # old hostname with any other setting and renamed the board back.
-        start = self.html.index("let hostSeen=")
-        end = self.html.index("return data}", start) + len("return data}")
-        submit = re.search(r"^\$\('cfg'\)\.onsubmit=.*$", self.html, re.M).group(0)
-        js = (
-            r"""
-        const host = {name: "hostname", type: "text", value: ""};
-        const elements = [host, {name: "log", type: "select-one", value: "3"}];
-        elements.hostname = host;
-        elements.rb_time = {};
-        const form = {elements}, $ = () => form, tpGet = () => "04:00";
-        let posted, saveOk = true, ipEdited = false;
-        const api = async (path, data) => { posted = data; return saveOk; };
-        """
-            + self.html[start:end]
-            + "\n"
-            + submit
-            + r"""
-        const save = async () => { await form.onsubmit({preventDefault() {}}); return posted; };
-        (async () => {
-        const out = {};
-        syncHost("s3adblock");
-        host.value = "s3adblock";
-        out.unedited = cfgData();
-        syncHost("adblock-02");  // renamed from another device
-        out.followed = host.value;
-        out.stale = cfgData();
-        host.value = " AdBlock-03 ";
-        syncHost("adblock-02");  // a poll keeps what the user is typing
-        out.edited = cfgData();
-        syncHost("adblock-03");  // saved and restarted
-        out.saved = cfgData();
-        syncHost("adblock-04");
-        out.renamedAgain = [host.value, cfgData()];
-        host.value = "adblock-05";
-        saveOk = false;
-        await save();
-        out.retry = await save();  // a failed save keeps the edit
-        saveOk = true;
-        out.sent = await save();
-        syncHost("adblock-06");  // renamed elsewhere before this tab saw its own rename
-        out.missedOwn = [host.value, await save()];
-        console.log(JSON.stringify(out));
-        })();"""
-        )
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        res = json.loads(r.stdout)
-        self.assertEqual(res["unedited"], {"log": "3"})
-        self.assertEqual(res["followed"], "adblock-02")
-        self.assertEqual(res["stale"], {"log": "3"})
-        self.assertEqual(res["edited"], {"hostname": " AdBlock-03 ", "log": "3"})
-        self.assertEqual(res["saved"], {"log": "3"})
-        self.assertEqual(res["renamedAgain"], ["adblock-04", {"log": "3"}])
-        self.assertEqual(res["retry"], {"hostname": "adblock-05", "log": "3"})
-        self.assertEqual(res["sent"], {"hostname": "adblock-05", "log": "3"})
-        self.assertEqual(res["missedOwn"], ["adblock-06", {"log": "3"}])
-        self.assertIn("if(cfgLoaded)syncHost(s.hostname)", self.html)
 
 
 class DashboardServerTest(unittest.TestCase):
@@ -1301,6 +862,9 @@ class DashboardServerTest(unittest.TestCase):
         csp = csp[: csp.index("\n}\n")]
         self.assertIn("\"default-src 'none'; script-src \"", csp)
         self.assertIn("csp += kPageScriptSources;", csp)
+        # Only what those scripts load themselves, never a <script src> in the markup.
+        self.assertIn("\" 'strict-dynamic'; style-src", csp)
+        self.assertNotRegex(csp, r"script-src[^;]*('self'|https?:|data:|blob:)")
         # Inline style only: a style can't run code. Scripts need their hash.
         self.assertEqual(csp.count("'unsafe-inline'"), 1)
         self.assertIn("style-src 'unsafe-inline'", csp)
@@ -1562,8 +1126,8 @@ class SchedulingTest(unittest.TestCase):
         self.assertIn(
             'need(!noRoom, "rewrites");', self.body(dash, "String collectLists(")
         )
-        page = (ROOT / "src/web/page.h").read_text(encoding="utf-8")
-        self.assertIn("r.headers.get('X-Not-Exported')", page)
+        page = (ROOT / "src/web/page/settings.js").read_text(encoding="utf-8")
+        self.assertIn('r.headers.get("X-Not-Exported")', page)
 
 
 class WhyAndTimedAllowTest(unittest.TestCase):
@@ -2222,7 +1786,9 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
     && Object.keys(settings.blocklist).length === 3;
   out.version = s0.version;
   out.updateUrl = s0.updateUrl;
-  out.hist = JSON.parse(store['ab.hist']).s.length;
+  out.lastAttempt = s0.blocklist.lastAttempt;
+  const health = await get('/api/health');
+  out.health = health.ok && health.issues.length === 0 && health.version === s0.version;
   out.blockedShare = s0.dns.blocked / s0.dns.queries;
   out.sumOk = s0.dns.blocked + s0.dns.cacheHits + s0.dns.forwarded + s0.dns.local <= s0.dns.queries;
   out.config = Object.keys(await get('/api/config')).length;
@@ -2382,6 +1948,17 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   const c2 = await get('/api/check?id=' + c1.id);
   out.checkSeen = [c2.asked, c2.seen, c2.same, c2.other, c2.names.join(), c2.via.length, c2.blocking, c2.banned];
   out.checkUnknown = await get('/api/check?id=aaaaaaaaaaaa');
+  // The page posts with XMLHttpRequest, to see how far an upload is.
+  out.xhr = await new Promise(done => {
+    const x = new XMLHttpRequest(), parts = [];
+    x.upload.onprogress = e => parts.push(e.loaded / e.total);
+    x.open('POST', '/api/firmware');
+    x.setRequestHeader('X-Requested-With', 'adblock');
+    x.onload = () => done([x.status, parts.length > 3 && parts.at(-1) === 1, !!x.responseText]);
+    const fd = new FormData();
+    fd.append('f', new Blob(['0123456789']), 'firmware.bin');
+    x.send(fd);
+  });
   await post('/api/logout');
   out.loggedOut = await get('/api/stats');
   out.loggedOutLive = await get('/api/stats?view=live');
@@ -2422,9 +1999,15 @@ class DemoSiteTest(unittest.TestCase):
             html.index("<script src=api.js>"), html.index("<script src=app.js>")
         )
         self.assertEqual(external_loads(html), [])
-        page_script = inline_scripts(dashboard())[0]
         app = (self.out / "app.js").read_text(encoding="utf-8")
-        self.assertEqual(app.strip(), page_script.strip())
+        self.assertEqual(app.strip(), app_script())
+        head = (self.out / "head.js").read_text(encoding="utf-8")
+        self.assertEqual(head.strip(), inline_scripts(dashboard())[0].strip())
+        # The page is in a folder there: the font next to it, no address from the root.
+        name = font_name(FONT.read_bytes())
+        self.assertIn(f"url({name})", re.sub("[\"']", "", html))
+        self.assertEqual((self.out / name).read_bytes(), FONT.read_bytes())
+        self.assertNotRegex(html, r"""(src|href)=["']?/|url\(["']?/""")
 
     def test_deployed_and_linked(self):
         script = (ROOT / "tools/build_site.sh").read_text(encoding="utf-8")
@@ -2446,7 +2029,8 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(
             res["updateUrl"], "https://example.github.io/esp32-s3-adblock/"
         )
-        self.assertGreater(res["hist"], 400)  # 30 min of 4 s samples for the chart
+        self.assertTrue(res["health"])
+        self.assertRegex(res["lastAttempt"], r"^\d{4}-\d\d-\d\d \d\d:\d\d")
         self.assertTrue(0.1 < res["blockedShare"] < 0.4, res)
         self.assertTrue(res["sumOk"])
         self.assertGreater(res["config"], 15)
@@ -2585,6 +2169,7 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["loggedOutHistory"], 401)
         self.assertEqual(res["loggedOutLog"], 401)
         self.assertEqual(res["firmware"], 400)  # never pretends to flash
+        self.assertEqual(res["xhr"], [400, True, True])
         self.assertTrue(res["rebootReset"])
         self.assertEqual(res["loggedOut"], 401)
         self.assertEqual(res["loggedOutLive"], 401)

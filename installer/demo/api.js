@@ -1,7 +1,7 @@
 // Simulated device API for the dashboard demo on GitHub Pages (tools/build_demo.py).
 //
-// Loaded before the real dashboard script (src/web/page.h, unchanged), it answers the
-// page's fetch('/api/...') calls in the browser, so the demo always shows the dashboard
+// Loaded before the real dashboard script (src/web/page/, unchanged), it answers the page's
+// '/api/...' calls (fetch and XMLHttpRequest) in the browser, so the demo always shows the dashboard
 // the firmware ships. Nothing leaves the browser. The traffic model follows a household
 // of about ten devices: quiet nights, busy evenings, ~20 % blocked, bursts when an app
 // opens. State lives in sessionStorage so a reload continues where it left off.
@@ -449,22 +449,7 @@
   if (!st || !st.n) {
     const now = Date.now();
     st = fresh(now);
-    // Fill the browser-side history the dashboard keeps, so the live chart and the
-    // latency sparklines start with the last 30 minutes instead of "Collecting data…".
-    const hist = [],
-      lat = {};
-    let next = now - 30 * MIN;
-    advance(st, now, (s) => {
-      if (s.t < next) return;
-      next += 4000;
-      hist.push({ t: s.t, q: Math.floor(s.n.q), b: Math.floor(s.n.b) });
-      if (now - s.t < 160000)
-        for (const u of s.ups.filter((u) => u.state === "up"))
-          (lat[u.name] = lat[u.name] || []).push(u.latencyMs);
-    });
-    try {
-      sessionStorage.setItem("ab.hist", JSON.stringify({ s: hist, l: lat }));
-    } catch (e) {}
+    advance(st, now);
   }
   const save = () => {
     try {
@@ -901,6 +886,34 @@
   const device = (a) =>
     st.clients.find((c) => (a.has("mac") ? c.mac === a.get("mac").toLowerCase() : c.ip === a.get("ip")));
 
+  // GET /api/health: the parts that the dashboard reads. Always well.
+  function healthAnswer(now) {
+    const s = stats(now);
+    return json({
+      ok: true,
+      issues: [],
+      version: VERSION,
+      uptimeS: Math.floor((now - st.boot) / 1000),
+      blocking: s.blocking,
+      blocklist: {
+        entries: st.bl.entries,
+        lastOk: true,
+        successAgeH: f((now - st.bl.lastAttempt) / (60 * MIN)),
+        lastResult: "updated",
+      },
+      heapFree: s.heap,
+      psramFree: s.psram,
+      sockets: { used: 7, max: 16 },
+      fsUsedPct: 34,
+      wifiReconnects: 0,
+      bootCount: 12,
+      crashCount: 0,
+      otaPending: false,
+      otaRolledBack: false,
+      build: "demo",
+    });
+  }
+
   // A restart: counters, client table and cache start over, like on the board.
   function restart(why, now) {
     advance(st, now);
@@ -948,7 +961,7 @@
     const now = Date.now(),
       view = params.get("view");
     if (method === "GET") {
-      if (st.out) return text("login required", 401);
+      if (st.out && path !== "/api/health") return text("login required", 401);
       if (path === "/api/stats") {
         const s = stats(now);
         s.uptimeSec = Math.floor((now - st.boot) / 1000);
@@ -971,6 +984,7 @@
           rules: s.rules,
         });
       }
+      if (path === "/api/health") return healthAnswer(now);
       if (path === "/api/log") return logAnswer(now, params);
       if (path === "/api/history") return historyAnswer(now);
       if (path === "/api/why") {
@@ -1370,17 +1384,52 @@
     return text(msg, code);
   }
 
+  // A short delay, like a request to the board over Wi-Fi.
+  const answer = (url, method, body) =>
+    new Promise((r) => setTimeout(r, 40 + 60 * Math.random())).then(() =>
+      handle(url.pathname, method, body, url.searchParams),
+    );
+  const mine = (url) => url.origin === location.origin && url.pathname.startsWith("/api/");
   window.fetch = function (input, init) {
-    const url = new URL(typeof input === "string" ? input : input.url, location.href);
+    const url = new URL(typeof input === "string" ? input : input.url || input, location.href);
     if (url.hostname.endsWith(CHECK_ZONE)) {
       for (const c of checks) if (c.names.includes(url.hostname)) c.asked.add(url.hostname);
       return Promise.reject(new TypeError("Failed to fetch"));
     }
-    if (url.origin !== location.origin || !url.pathname.startsWith("/api/")) return realFetch(input, init);
-    const method = ((init && init.method) || "GET").toUpperCase();
-    // A short delay, like a request to the board over Wi-Fi.
-    return new Promise((r) => setTimeout(r, 40 + 60 * Math.random())).then(() =>
-      handle(url.pathname, method, init && init.body, url.searchParams),
-    );
+    if (!mine(url)) return realFetch(input, init);
+    return answer(url, ((init && init.method) || "GET").toUpperCase(), init && init.body);
+  };
+  // The page sends its changes with XMLHttpRequest, to show how far an upload is.
+  window.XMLHttpRequest = class {
+    upload = {};
+    status = 0;
+    responseText = "";
+    open(method, path) {
+      this.method = method;
+      this.url = new URL(path, location.href);
+    }
+    setRequestHeader() {}
+    getResponseHeader(name) {
+      return this.headers ? this.headers.get(name) : null;
+    }
+    abort() {
+      this.gone = true;
+      if (this.onabort) this.onabort();
+    }
+    async send(body) {
+      const file = body instanceof FormData ? body.get("f") : null;
+      for (let i = 1; file && this.upload.onprogress && i <= 10; i++) {
+        await new Promise((r) => setTimeout(r, 120));
+        if (this.gone) return;
+        this.upload.onprogress({ loaded: (file.size * i) / 10, total: file.size });
+      }
+      const r = mine(this.url) ? await answer(this.url, this.method, body) : null;
+      if (this.gone) return;
+      if (!r) return this.onerror && this.onerror();
+      this.headers = r.headers;
+      this.responseText = await r.text();
+      this.status = r.status;
+      if (this.onload) this.onload();
+    }
   };
 })();

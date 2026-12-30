@@ -3,11 +3,13 @@
 
     python3 tools/build_demo.py <out-dir> <version>
 
-Takes the real dashboard from src/web/page.h, so the demo is always the page the
+Takes the real dashboard from src/web/page/, so the demo is always the page the
 firmware serves, and writes into <out-dir>:
 
   index.html  the dashboard, plus a demo banner and a strict CSP
-  app.js      its script, moved out of the page (Pages CSP: script-src 'self')
+  head.js     the small script of its head, moved out of it (Pages CSP: script-src 'self')
+  app.js      its script, as the firmware serves it
+  f-….woff2   its font
   api.js      installer/demo/api.js: a simulated device that answers /api/* in the
               browser, loaded first; __VERSION__ becomes <version>
 
@@ -18,18 +20,19 @@ import pathlib
 import re
 import sys
 
-from web_page import dashboard, inline_scripts
+from web_page import FONT, app_script, dashboard, font_name, inline_scripts
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; "
-    "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
 )
 
 BANNER_CSS = (
-    ".demo{background:var(--accent);color:var(--accent-ink);font-size:14px;padding:8px 16px;"
-    "text-align:center;line-height:1.4}.demo a{color:inherit;font-weight:650}"
+    ".demo{background:var(--in);color:var(--ink);font-size:14.5px;padding:10px 16px;"
+    "text-align:center;line-height:1.4}.demo a{color:inherit;text-decoration:underline;"
+    "text-underline-offset:3px}"
 )
 
 BANNER = (
@@ -46,10 +49,12 @@ def build(out: pathlib.Path, version: str) -> None:
         raise SystemExit(f"bad version: {version}")
     html = dashboard()
     scripts = inline_scripts(html)
-    if len(scripts) != 1:
+    if len(scripts) != 2:
         raise SystemExit(
-            f"expected one inline script in the dashboard, found {len(scripts)}"
+            f"expected two inline scripts in the dashboard, found {len(scripts)}"
         )
+    head, load = scripts
+    font = FONT.read_bytes()
 
     def swap(old: str, new: str) -> None:
         nonlocal html
@@ -59,26 +64,31 @@ def build(out: pathlib.Path, version: str) -> None:
             )
         html = html.replace(old, new)
 
+    swap("<script>" + head + "</script>", "<script src=head.js></script>")
+    # The loader asks the device for the script; here both files are next to the page.
     swap(
-        "<script>" + scripts[0] + "</script>",
+        "<script>" + load + "</script>",
         "<script src=api.js></script><script src=app.js></script>",
     )
+    swap("/" + font_name(font), font_name(font))
     swap(
-        "<head><meta charset=utf-8>",
-        '<head><meta charset=utf-8><meta http-equiv=Content-Security-Policy content="'
+        '<meta charset="utf-8">',
+        '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'
         + CSP
         + '">',
     )
-    swap("<title>AdBlock</title>", "<title>AdBlock dashboard demo</title>")
+    swap("<title>S3 AdBlock</title>", "<title>S3 AdBlock, demo</title>")
     swap("</style>", BANNER_CSS + "</style>")
-    swap("<body data-auth=wait>", "<body data-auth=wait>" + BANNER)
+    swap("<body>", "<body>" + BANNER)
 
     api = (ROOT / "installer/demo/api.js").read_text(encoding="utf-8")
     if api.count("__VERSION__") != 1:
         raise SystemExit("installer/demo/api.js: __VERSION__ placeholder missing")
     out.mkdir(parents=True, exist_ok=True)
     (out / "index.html").write_text(html, encoding="utf-8")
-    (out / "app.js").write_text(scripts[0].strip() + "\n", encoding="utf-8")
+    (out / "head.js").write_text(head + "\n", encoding="utf-8")
+    (out / "app.js").write_text(app_script() + "\n", encoding="utf-8")
+    (out / font_name(font)).write_bytes(font)
     (out / "api.js").write_text(api.replace("__VERSION__", version), encoding="utf-8")
 
 

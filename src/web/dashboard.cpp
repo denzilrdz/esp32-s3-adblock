@@ -11,7 +11,7 @@
 #include <ctime>
 
 #include "diag/health.h"
-#include "page_gz.h"  // generated from web/page.h (tools/embed_page.py)
+#include "page_gz.h"  // generated from web/page/ (tools/embed_page.py)
 #include "platform/arp_probe.h"
 #include "platform/restart_info.h"
 #include "platform/watchdog.h"
@@ -66,12 +66,13 @@ const char* updateBaseUrl() {
 
 namespace {
 
-// The dashboard page runs only the scripts it was built with (by hash) and may only fetch
-// from the device itself and the update site.
+// The dashboard page runs only the scripts it was built with (by hash), plus the one file they
+// load ('strict-dynamic'; a <script> in the markup still can't run), and may only fetch from the
+// device itself and the update site.
 String pageCsp() {
   String csp = "default-src 'none'; script-src ";
   csp += kPageScriptSources;
-  csp += "; style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'";
+  csp += " 'strict-dynamic'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'";
   char origin[96];
   if (auth::urlOrigin(UPDATE_BASE_URL, origin, sizeof(origin))) {
     csp += ' ';
@@ -328,7 +329,13 @@ void Dashboard::begin() {
     ctx_.server->sendHeader("Content-Encoding", "gzip");
     sendBody(reinterpret_cast<const char*>(kPageGz), sizeof(kPageGz), "text/html", true);
   });
-  // The name changes with the content: asked for once per browser, not with every page.
+  // These names change with the content: asked for once per browser, not with every page.
+  route(kScriptPath, HTTP_GET, [this]() {
+    if (!guard(Access::kPublic)) return;
+    ctx_.server->sendHeader("Cache-Control", "public, max-age=31536000, immutable");
+    ctx_.server->sendHeader("Content-Encoding", "gzip");
+    sendBody(reinterpret_cast<const char*>(kScriptGz), sizeof(kScriptGz), "text/javascript", true);
+  });
   route(kFontPath, HTTP_GET, [this]() {
     if (!guard(Access::kPublic)) return;
     ctx_.server->sendHeader("Cache-Control", "public, max-age=31536000, immutable");

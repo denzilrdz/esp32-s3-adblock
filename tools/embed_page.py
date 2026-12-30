@@ -1,6 +1,6 @@
-"""PlatformIO pre-script: writes page_gz.h, the gzipped dashboard page from
-src/web/page.h, which GET / serves with Content-Encoding: gzip, with its font and the
-script hashes for its CSP.
+"""PlatformIO pre-script: writes page_gz.h, the gzipped dashboard page and its
+script from src/web/page/, which are served with Content-Encoding: gzip, with the font and
+the script hashes for the CSP.
 
 Like fw_build.h (fw_build_info.py) the header lives in the build directory and is
 rewritten only when its content changes.
@@ -19,6 +19,9 @@ import web_page  # noqa: E402
 out_dir = pathlib.Path(env.subst("$BUILD_DIR")) / "web_page"  # noqa: F821
 out_dir.mkdir(parents=True, exist_ok=True)
 web_page.write_header(
-    out_dir / "page_gz.h", web_page.dashboard(), web_page.FONT.read_bytes()
+    out_dir / "page_gz.h",
+    web_page.dashboard(),
+    web_page.app_script(),
+    web_page.FONT.read_bytes(),
 )
 env.Append(CPPPATH=[str(out_dir)])  # noqa: F821
