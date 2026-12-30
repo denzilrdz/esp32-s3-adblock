@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -46,6 +47,27 @@ class StdLock final : public hal::ILock {
 
  private:
   std::mutex m_;
+};
+
+// Another task that gets the lock right after an unlock(): `then` runs there, outside the lock.
+class HookLock final : public hal::ILock {
+ public:
+  void lock() override {
+    TEST_ASSERT_FALSE(held_);
+    held_ = true;
+  }
+  void unlock() override {
+    held_ = false;
+    if (!then || busy_) return;
+    busy_ = true;
+    then(++unlocks);
+    busy_ = false;
+  }
+  std::function<void(int)> then;
+  int unlocks = 0;
+
+ private:
+  bool held_ = false, busy_ = false;
 };
 
 uint32_t ip(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
@@ -303,6 +325,71 @@ void test_wrong_clock_does_not_lose_hours() {
   }
 }
 
+// What was counted while the clock was a day ahead is not there when that day comes, also not
+// after a restart in between.
+void test_hours_of_a_clock_that_was_ahead_do_not_come_back() {
+  for (const bool restart : {false, true}) {
+    setUp();
+    const uint32_t ten = local(2026, 12, 20, 10);
+    std::unique_ptr<Board> b(new Board);
+    setClock(ten);
+    b->h.tick();
+    b->ask(7);
+    fakeClock.setUnix(ten + 86400 + 60);
+    b->h.tick();
+    b->ask(500);
+    fakeClock.setUnix(ten + 120);
+    b->h.tick();
+    b->ask(1);
+    if (restart) {
+      std::vector<uint8_t> file(History::kFileBytes);
+      const size_t len = b->h.save(file.data());
+      b.reset(new Board);
+      TEST_ASSERT_TRUE(b->h.restore(file.data(), len));
+      b->h.tick();
+    }
+    run(*b, 86400, 60);
+    b->ask(3);
+    const auto h = b->hours();
+    TEST_ASSERT_EQUAL_UINT32(8, h.at(ten));
+    TEST_ASSERT_EQUAL_UINT32(3, h.at(ten + 86400));
+    TEST_ASSERT_EQUAL_UINT(25, h.size());
+  }
+}
+
+// The same when the tick sees the new hour before record() does (the clock was put forward by
+// a second), and with a clock that was wrong from the start.
+void test_ahead_hours_with_a_drifting_clock() {
+  Board b;
+  const uint32_t ten = local(2026, 12, 20, 10);
+  setClock(ten + 3 * kHour);
+  b.h.tick();
+  b.ask(500);
+  fakeClock.setUnix(ten);
+  b.h.tick();
+  run(b, 3 * kHour - 2);
+  fakeClock.setUnix(ten + 3 * kHour);
+  b.h.tick();
+  b.ask(3);
+  TEST_ASSERT_EQUAL_UINT32(3, b.hours().at(ten + 3 * kHour));
+}
+
+// Put back to the right time, the hour that was running before goes on.
+void test_a_clock_behind_for_a_while_keeps_the_running_hour() {
+  Board b;
+  const uint32_t ten = local(2026, 12, 20, 10);
+  setClock(ten + 600);
+  b.h.tick();
+  b.ask(40);
+  fakeClock.setUnix(ten - 30 * 86400);
+  b.h.tick();
+  run(b, 600);
+  fakeClock.setUnix(ten + 1200);
+  b.h.tick();
+  b.ask(2);
+  TEST_ASSERT_EQUAL_UINT32(42, b.hours().at(ten));
+}
+
 // Central Europe 2026: 29 March 01:00 UTC forward, 25 October 01:00 UTC back.
 int32_t berlin(int64_t t) {
   return t >= 1774746000 && t < 1792890000 ? 7200 : 3600;
@@ -318,6 +405,11 @@ int32_t cairo(int64_t t) {
 // A day whose last hour comes twice: 24:00 -> 23:00.
 int32_t lastHourTwice(int64_t t) {
   return t < 1776981600 ? 7200 : 3600;
+}
+
+// Azores, 25 October 2026, 01:00 UTC: 01:00 -> 00:00, so the day has two midnights.
+int32_t azores(int64_t t) {
+  return t < 1792890000 ? 0 : -3600;
 }
 
 struct Day {
@@ -368,6 +460,15 @@ void test_clock_changes_at_midnight() {
   TEST_ASSERT_EQUAL_UINT32(1, c.sinces.at(change + kHour));
 }
 
+// The first of two midnights counts, and nothing is forgotten at the second.
+void test_midnight_that_comes_twice() {
+  const uint32_t midnight = 1792886400;
+  const Day d = runDays(azores, midnight - kHour, 27);
+  TEST_ASSERT_EQUAL_UINT32(25, d.sinces.at(midnight));
+  TEST_ASSERT_EQUAL_UINT32(1, d.sinces.at(midnight + 25 * kHour));
+  TEST_ASSERT_EQUAL_UINT(3, d.sinces.size());  // and the hour of the day before
+}
+
 void test_half_hour_clock_change() {
   Board b;
   fakeClock.setOffsetRule(lordHowe);
@@ -409,6 +510,65 @@ void test_time_zone_changed_in_the_settings() {
     TEST_ASSERT_EQUAL_UINT32(44, sum);
     const uint32_t last = h.rbegin()->first;
     TEST_ASSERT_EQUAL_UINT32(0, (last + zone) % kHour);  // a full hour in the new zone
+  }
+}
+
+// ---- other tasks in between ----
+
+// The lists are cleared while the web task copies them: it starts again, or the answer would
+// have names without devices.
+void test_a_reader_starts_again_when_the_lists_change() {
+  HookLock lock;
+  std::vector<uint64_t> mem((History::bytes() + 7) / 8);
+  History h(mem.data(), lock, fakeClock, QueryLogLevel::kFull, 1);
+  setClock(local(2026, 12, 31, 10));
+  h.tick();
+  h.record(kPhone, "a.example", 9, QueryOutcome::kBlocked, 1);
+  std::unique_ptr<HistorySnapshot> s(new HistorySnapshot);
+  lock.then = [&](int n) {
+    if (n == 1) h.clearLists();
+  };
+  TEST_ASSERT_TRUE(h.snapshot(*s));
+  TEST_ASSERT_EQUAL_UINT(0, s->devices);
+  TEST_ASSERT_EQUAL_UINT(0, s->top);
+  // Somebody who clears them all the time does not keep it busy for ever.
+  lock.then = [&](int) { h.clearLists(); };
+  TEST_ASSERT_TRUE(h.snapshot(*s));
+}
+
+// The first clock comes after so long that all places are taken by hours counted by uptime. A
+// lookup that begins a new hour takes one of them while they are being placed, at any moment.
+void test_a_new_hour_while_early_hours_are_placed() {
+  bool more = true;
+  for (int at = 1; more; at++) {
+    setUp();
+    HookLock lock;
+    std::vector<uint64_t> mem((History::bytes() + 7) / 8);
+    History h(mem.data(), lock, fakeClock, QueryLogLevel::kOff, 1);
+    for (size_t i = 0; i < History::kSlots + 20; i++) {
+      h.record(kPhone, "a", 1, QueryOutcome::kLocal, 1);
+      fakeClock.advanceSeconds(kHour);
+    }
+    const uint32_t eleven = local(2026, 12, 31, 11);
+    setClock(eleven - 1);
+    lock.unlocks = 0;
+    lock.then = [&](int n) {
+      if (n != at) return;
+      fakeClock.advanceSeconds(2);
+      for (int i = 0; i < 5; i++) h.record(kPhone, "a", 1, QueryOutcome::kLocal, 1);
+    };
+    h.tick();
+    more = lock.unlocks >= at;
+    lock.then = nullptr;
+    if (!more) {
+      TEST_ASSERT_GREATER_THAN(static_cast<int>(History::kSlots), at);
+      break;
+    }
+    std::unique_ptr<HistorySnapshot> s(new HistorySnapshot);
+    h.tick();
+    TEST_ASSERT_TRUE(h.snapshot(*s));
+    TEST_ASSERT_EQUAL_UINT32(eleven, s->hour[s->hours - 1].start);
+    TEST_ASSERT_EQUAL_UINT32(5, s->hour[s->hours - 1].t.n);
   }
 }
 
@@ -951,7 +1111,13 @@ int main(int, char**) {
   RUN_TEST(test_wrong_clock_does_not_lose_hours);
   RUN_TEST(test_days_of_23_and_25_hours);
   RUN_TEST(test_clock_changes_at_midnight);
+  RUN_TEST(test_midnight_that_comes_twice);
   RUN_TEST(test_half_hour_clock_change);
+  RUN_TEST(test_hours_of_a_clock_that_was_ahead_do_not_come_back);
+  RUN_TEST(test_ahead_hours_with_a_drifting_clock);
+  RUN_TEST(test_a_clock_behind_for_a_while_keeps_the_running_hour);
+  RUN_TEST(test_a_reader_starts_again_when_the_lists_change);
+  RUN_TEST(test_a_new_hour_while_early_hours_are_placed);
   RUN_TEST(test_time_zone_changed_in_the_settings);
   RUN_TEST(test_no_overflow_at_1000_a_second_for_8_days);
   RUN_TEST(test_devices_and_names_of_today);

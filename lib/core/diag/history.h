@@ -14,8 +14,12 @@
 //     their middle once the clock is set. If that takes over an hour, they can be up to half
 //     an hour off.
 //   - After a step of the clock, counting goes on in the hour that is right now, a new one or
-//     one that exists. Nothing is deleted: hours a wrong clock made fall outside the 8 days
-//     that are shown, or stay where they were counted.
+//     one that exists. Nothing is deleted then, because the new time may be the wrong one.
+//     Hours a wrong clock made fall outside the 8 days that are shown, or stay where they
+//     were counted.
+//   - An hour that begins because time passed starts from zero. What is there already was
+//     counted while the clock was ahead. Only a clock put back by a few seconds may enter the
+//     same hour twice.
 //   - Today's lists start again if they reach back to before today's midnight.
 
 #include <cstddef>
@@ -84,7 +88,7 @@ class History {
 
   void startUptimeHours();
   size_t find(uint32_t start) const;
-  void countIn(uint32_t start);
+  void countIn(uint32_t start, bool begins);
   void rollIfDue(uint64_t nowMs);
   void restartLists(uint64_t fromMs);
   void countDevice(uint32_t ip, bool blocked);
@@ -104,6 +108,7 @@ class History {
   size_t next_ = 0;           // slot for the next new hour (the oldest one)
   uint64_t hourEndMs_ = 0;    // when the running hour ends (monotonic) ...
   uint32_t nextStart_ = 0;    // ... and the start of the hour after it
+  uint32_t again_ = 0;        // an hour that may begin twice: the clock was put back a little
   bool dayEnds_ = false;      // with it a day ends too
   bool clocked_ = false;      // false: hours are counted by uptime
   bool early_ = true;         // there may be hours counted by uptime

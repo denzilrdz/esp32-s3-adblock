@@ -1066,10 +1066,19 @@ class SchedulingTest(unittest.TestCase):
         body = self.body(self.main, "void wifiSupervisorTask(void*)")
         self.assertRegex(
             body,
-            r"superviseNetwork\(\);[^{}]*for \(int i = 0; i < 4; i\+\+\) \{\s*"
+            r"superviseNetwork\(true\);[^{}]*for \(int i = 0; i < 4; i\+\+\) \{\s*"
             r"platform::feedWatchdog\(\);\s*vTaskDelay\(pdMS_TO_TICKS\(500\)\);\s*\}",
         )
         self.assertEqual(body.count("vTaskDelay("), 1)
+
+    def test_a_restart_without_wifi_saves_the_counters_in_either_task(self):
+        # The supervisor's stack is too small for a file, so it asks the maintenance task. If
+        # that one supervises itself nobody would answer: it saves directly.
+        save = self.body(self.main, "void saveFromSupervisor(bool ownTask)")
+        self.assertRegex(save, r"if \(!ownTask\) \{\s*gHistory->saveNow\(\);\s*return;")
+        self.assertLess(save.index("return;"), save.index("gSaveAsked.store(true)"))
+        self.assertIn("superviseNetwork(false);", self.body(self.main, "void loop()"))
+        self.assertEqual(self.main.count("superviseNetwork(true);"), 1)
 
     def test_self_check_feeds_between_its_waits(self):
         body = self.body(self.main, "bool dashboardAnswers()")
@@ -1245,7 +1254,7 @@ class WhyAndTimedAllowTest(unittest.TestCase):
         # calls do is tested natively (test_rule_store).
         tick = "gBlocklist->tickTimedAllows();"
         self.assertEqual(self.main.count(tick), 1)
-        self.assertIn(tick, self.body(self.main, "void superviseNetwork()"))
+        self.assertIn(tick, self.body(self.main, "void superviseNetwork(bool ownTask)"))
         # In that watched task: no lock that is held across a write.
         self.assertIn("void tickTimedAllows() { rules_.tickTimed(); }", self.header)
         body = self.body(self.store, "void RuleStore::tickTimed()")

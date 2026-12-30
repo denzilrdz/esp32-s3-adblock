@@ -266,9 +266,14 @@ void createQueryLog() {
 
 // The Wi-Fi supervisor restarts the board after 10 min without Wi-Fi, but its stack is too small
 // for a file: the maintenance task saves for it. That one may be busy for minutes, so the
-// supervisor waits 2 s at most. Up to an hour of counts is lost then.
+// supervisor waits 2 s at most. Up to an hour of counts is lost then. As long as that task
+// could not be created the maintenance task supervises itself, and saves directly.
 std::atomic<bool> gSaveAsked{false};
-void saveInMaintenance() {
+void saveFromSupervisor(bool ownTask) {
+  if (!ownTask) {
+    gHistory->saveNow();
+    return;
+  }
   gSaveAsked.store(true);
   for (int i = 0; i < 10 && gSaveAsked.load(); i++) platform::sleepFed(200);
 }
@@ -532,7 +537,7 @@ void watchWifiEvents() {
 // Arduino's auto-reconnect stops for good on some reasons, so we retry ourselves
 // (util::WifiSupervisor: 10 s, 20 s, then every 30 s) and reboot after 10 minutes down
 // (a never-configured device still gets the setup portal).
-void superviseWifi() {
+void superviseWifi(bool ownTask) {
   const util::WifiStep st = gWifiSup.tick(WiFi.status() == WL_CONNECTED, gWifiAssociated.load(), millis());
   const uint16_t reason = gWifiReason.load();
   static bool heldLogged = false;
@@ -558,7 +563,7 @@ void superviseWifi() {
   } else if (st.action == util::WifiAction::kReboot) {
     gLog.log(hal::LogLevel::kError, "wifi", "down for 10 min (last reason %u %s): rebooting", reason,
              wifiReasonName(reason));
-    saveInMaintenance();
+    saveFromSupervisor(ownTask);
     delay(200);
     platform::restart("Wi-Fi down for 10 min");
   }
@@ -567,8 +572,8 @@ void superviseWifi() {
 // Wi-Fi and the checker must keep being supervised while loopTask is blocked
 // downloading or validating a list (up to five minutes). Keep their work separate
 // from filesystem and HTTP operations, with an independent hardware watchdog.
-void superviseNetwork() {
-  superviseWifi();
+void superviseNetwork(bool ownTask) {
+  superviseWifi(ownTask);
   gBlocklist->tickTimedAllows();  // here, so that a download doesn't let one run on
   static uint32_t lastResolverFix = 0;
   if (millis() - lastResolverFix > 60000) {
@@ -585,7 +590,7 @@ void superviseNetwork() {
 void wifiSupervisorTask(void*) {
   esp_task_wdt_add(nullptr);
   while (true) {
-    superviseNetwork();
+    superviseNetwork(true);
     // Every 2 s, but fed every 500 ms: busier tasks may then keep this one waiting for
     // 4.5 s before the 5 s watchdog restarts the board, not just for 3 s.
     for (int i = 0; i < 4; i++) {
@@ -830,7 +835,7 @@ void loop() {
     gClients.resolvePendingMacs();
     gHistory->tick();
     if (!gWifiSupervisorStarted) {
-      superviseNetwork();  // no concurrent owner until task creation succeeds
+      superviseNetwork(false);  // no concurrent owner until task creation succeeds
       startWifiSupervisor();
     }
     if (gIpTrial.expired(millis())) {

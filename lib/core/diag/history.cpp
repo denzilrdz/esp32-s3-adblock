@@ -17,7 +17,7 @@ constexpr uint64_t kHourMs = 3600 * 1000;
 // Starts below this are not unix time but uptime in seconds, plus one (0 = slot not used).
 constexpr uint32_t kMinUnix = 1000000000;
 // Today's lists may begin this much before midnight: a clock that drifts, or is put right by
-// a few seconds, must not empty them.
+// a few seconds, must not empty them. The same limit tells such a step from a wrong clock.
 constexpr int64_t kSlackS = 300;
 
 constexpr uint8_t kMagic[4] = {'A', 'D', 'H', 'T'};
@@ -87,7 +87,7 @@ History::History(void* mem, hal::ILock& lock, const hal::IClock& clock, QueryLog
 
 void History::startUptimeHours() {
   const uint64_t now = clock_.monotonicMs();
-  countIn(static_cast<uint32_t>(now / 1000) + 1);
+  countIn(static_cast<uint32_t>(now / 1000) + 1, true);
   nextStart_ = t_->starts[run_] + kHourS;
   hourEndMs_ = now + kHourMs;
 }
@@ -98,13 +98,16 @@ size_t History::find(uint32_t start) const {
   return kSlots;
 }
 
-// Makes `start` the running hour: the one there is, or a new one in place of the oldest.
-void History::countIn(uint32_t start) {
+// Makes `start` the running hour: the one there is, or a new one in place of the oldest. If it
+// `begins` now, nothing can have been counted in it, except by a clock that was ahead.
+void History::countIn(uint32_t start, bool begins) {
   size_t i = find(start);
   if (i == kSlots) {
     i = next_;
     next_ = (next_ + 1) % kSlots;
     t_->starts[i] = start;
+    t_->hours[i] = HourTotals{};
+  } else if (begins && start != again_) {
     t_->hours[i] = HourTotals{};
   }
   run_ = i;
@@ -123,7 +126,7 @@ void History::rollIfDue(uint64_t nowMs) {
   dayEnds_ = false;  // of the hour after it only tick() knows
   // More than one hour only if nothing at all happened for that long.
   const uint64_t missed = (nowMs - hourEndMs_) / kHourMs;
-  countIn(nextStart_ + static_cast<uint32_t>(missed) * kHourS);
+  countIn(nextStart_ + static_cast<uint32_t>(missed) * kHourS, true);
   nextStart_ = t_->starts[run_] + kHourS;
   hourEndMs_ += (missed + 1) * kHourMs;
 }
@@ -230,6 +233,9 @@ uint32_t History::dayStart(int64_t at) const {
   util::CivilTime zero = t;
   zero.hour = zero.minute = zero.second = 0;
   start -= util::unixFromCivil(clock_.localTimeAt(start), 0) - util::unixFromCivil(zero, 0);
+  // 01:00 became 00:00: this is the second midnight of the day, go back to the first.
+  const util::CivilTime before = clock_.localTimeAt(start - 1);
+  if (before.dateKey() == t.dateKey()) start -= before.hour * 3600 + before.minute * 60 + before.second + 1;
   return static_cast<uint32_t>(start);
 }
 
@@ -254,9 +260,13 @@ void History::tick() {
     if (!clocked_) {
       clocked_ = true;
       clockedMs_ = nowMs;
-      countIn(hour);
-    } else if (hour > running || running > now) {
-      countIn(hour);
+      countIn(hour, false);
+    } else if (hour > running) {
+      // Begins now if it was due anyway, else the clock was put forward into it.
+      countIn(hour, hour == nextStart_ && hourEndMs_ - nowMs <= kSlackS * 1000);
+    } else if (running > now) {
+      if (running - now <= kSlackS) again_ = running;
+      countIn(hour, false);
     }  // else: this hour, or a new time zone whose hour began before the running one
     nextStart_ = static_cast<uint32_t>(hourEnd);
     hourEndMs_ = nowMs + static_cast<uint64_t>(hourEnd - now) * 1000;
