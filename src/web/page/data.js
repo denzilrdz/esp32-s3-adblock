@@ -575,7 +575,7 @@ const ISS = {
   storage_unreadable: [
     "The blocker can’t read its storage.",
     () =>
-      "Nothing is blocked, and your own sites, pauses and redirects are off. " +
+      "Nothing is blocked. Your own sites, pauses and redirects are off, and any limits and bedtimes of profiles. " +
       (S.storage === "broken"
         ? "Erasing it failed too, so its memory is probably defective."
         : "Nothing was erased. Unplug the blocker for a few seconds first."),

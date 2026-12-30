@@ -738,7 +738,7 @@ class DashboardLogicTest(unittest.TestCase):
         const to = (v, storage) => { quiet(); if (dialog()) dialog().close(); at(v); S = {...aStats(), _at: NOW, storage, rulesState: all, devicesIncomplete: true, rewrites: {max: 64, items: [], incomplete: true}}; HL = {issues: codes}; draw(); return text(document.querySelector('#app')) };
         for (const [storage, words, not] of [['unreadable', /Nothing was erased\. Unplug the blocker for a few seconds first/, /defective/], ['broken', /Erasing it failed too, so its memory is probably defective/, /Nothing was erased/]]) {
           for (const v of ['home', 'activity', 'devices', 'blocking', 'settings']) {
-            const t = to(v, storage); assert.equal(t.split('can’t read its storage').length, 2, v); assert.match(t, words); assert.doesNotMatch(t, not);
+            const t = to(v, storage); assert.equal(t.split('can’t read its storage').length, 2, v); assert.match(t, words); assert.doesNotMatch(t, not); assert.match(t, /redirects are off, and any limits and bedtimes of profiles\./);
             assert.doesNotMatch(t, /couldn’t be read|switched off after|No blocklist loaded|Blocking is on/, v); assert.deepEqual(issues(), ['storage_unreadable', 'wifi_weak']);
           }
         }
@@ -746,7 +746,7 @@ class DashboardLogicTest(unittest.TestCase):
         // Fine, and firmware that doesn't say: as before, whatever the older list of problems has.
         for (const ok of ['ok', undefined]) { assert.doesNotMatch(to('blocking', ok), /can’t read its storage/); assert.match(to('blocking', ok), /switched off after/); assert.ok(!issues().includes('storage_unreadable')); assert.ok(issues().includes('blocklist_empty')) }
         // Erasing is only asked for after a question that names what is lost.
-        const go = async (...a) => { to('blocking', 'unreadable'); reply = () => a; press(document.body, 'Start empty'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Unplug the blocker for a few seconds first\..*still can’t be read.*blocklist, own sites, pauses, redirects, device names and history are lost/); assert.equal(text(document.activeElement), 'Cancel'); assert.ok(!button(dialog(), 'Restart').at.disabled); assert.equal(text(button(dialog(), 'Restart')), 'Restart and erase'); await press(dialog(), 'Restart and erase'); await flush(); assert.deepEqual(SENT, [['/api/storage/reset', undefined]]) };
+        const go = async (...a) => { to('blocking', 'unreadable'); reply = () => a; press(document.body, 'Start empty'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Unplug the blocker for a few seconds first\..*still can’t be read.*blocklist, own sites, pauses, redirects, profiles, device names and history are lost/); assert.equal(text(document.activeElement), 'Cancel'); assert.ok(!button(dialog(), 'Restart').at.disabled); assert.equal(text(button(dialog(), 'Restart')), 'Restart and erase'); await press(dialog(), 'Restart and erase'); await flush(); assert.deepEqual(SENT, [['/api/storage/reset', undefined]]) };
         await go(200, 'restarting; if the storage still can\'t be read, it starts empty'); assert.equal(st.ph, 'rst'); assert.ok(!dialog());
         await go(409, 'the storage works; nothing was erased'); assert.equal(st.ph, 'in'); assert.ok(!dialog()); assert.match(said(), /The storage works; nothing was erased\./);
         await go(500, 'could not save the request; nothing changed'); assert.ok(dialog()); assert.match(said(), /Could not save the request/);
