@@ -54,20 +54,27 @@ DeviceStatus DeviceStore::load(bool bans, bool boot) {
     noMemory = !text.reserve(cap) || !text.append(p, n);
     return !noMemory;
   });
-  const bool ok = r != util::LoadResult::kFailed;
-  incomplete_[bans] = !ok;
-  if (!ok)
+  if (r == util::LoadResult::kMissing) return DeviceStatus::kOk;  // boot: the list is empty
+  bool ok = r != util::LoadResult::kFailed;
+  const size_t len = !text.size() ? 0 : ok ? text.size() : util::wholeLines(text.data(), text.size());
+  DeviceListPtr read, next;
+  if (ok || boot || len > readBytes_[bans]) {
+    read = makeDeviceList(memory_);
+    next = copy();
+    if (!read || !next) {
+      ok = false;
+      noMemory = true;
+    }
+  }
+  if (!ok) {
+    f.markIncomplete();
     log_.log(LogLevel::kError, kTag,
              noMemory ? "out of memory reading %s" : "cannot read all of %s: some may be missing",
              what(bans));
-  if (ok || boot) {
-    const DeviceListPtr read = makeDeviceList(memory_), next = copy();
-    if (!read || !next) {
-      f.markIncomplete();
-      incomplete_[bans] = true;
-      return DeviceStatus::kNoMemory;
-    }
-    const size_t len = !text.size() ? 0 : ok ? text.size() : util::wholeLines(text.data(), text.size());
+  }
+  incomplete_[bans] = !ok;
+  if (read && next) {
+    readBytes_[bans] = len;
     const char* data = len ? text.data() : "";
     if (bans) {
       read->parseBans(data, len);

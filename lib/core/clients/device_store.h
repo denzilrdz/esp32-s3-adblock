@@ -160,6 +160,8 @@ class DeviceStore {
   };
   // Which file, and its part of the list.
   util::SafeFile& file(bool bans) { return bans ? banFile_ : nameFile_; }
+  // Into the list: all of the file or, at boot, what could be read of it. Later only if that is more
+  // than before.
   DeviceStatus load(bool bans, bool boot);
   DeviceListPtr copy();
   DeviceListPtr complete(util::SafeFile& f, bool bans, DeviceStatus& why);
@@ -195,6 +197,7 @@ class DeviceStore {
   uint64_t saveAtMs_ = 0;                                    // saveLearned() only
   std::atomic<uint32_t> totalBlocked_{0}, totalAllowed_{0};
   std::atomic<bool> incomplete_[2] = {{false}, {false}};  // names, bans
+  size_t readBytes_[2] = {0, 0};  // names, bans: how much of the file the list was read from
 };
 
 }  // namespace clients

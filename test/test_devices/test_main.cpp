@@ -1235,6 +1235,73 @@ static void test_starting_again_finds_a_file_that_can_be_read_after_all() {
   TEST_ASSERT_TRUE(n.again(ip(21)));  // at once
 }
 
+static const std::string kThreeBans = "192.168.1.20\n192.168.1.21\n192.168.1.22\n";
+static const std::string kThreeNames =
+    "- 192.168.1.20 192.168.1.20 - - a\n- 192.168.1.21 192.168.1.21 - - b\n"
+    "- 192.168.1.22 192.168.1.22 - - c\n";
+
+// Starts again with the bans or names of a damaged file, of which `readable` bytes can be read.
+static void startAgainAt(Net& n, bool bans, size_t readable) {
+  const char* path = bans ? kBans : kNames;
+  n.fs.shortReadPath = path;
+  n.fs.shortReadAt = readable;
+  n.fs.onChange = [&n, path] {  // the damage is in the old file only
+    if (!n.fs.files().count(path)) n.fs.shortReadPath.clear();
+  };
+  bool all = true;
+  TEST_ASSERT_TRUE(n.store->startAgain(bans, all) == DeviceStatus::kOk);
+  TEST_ASSERT_FALSE(all || n.store->bansIncomplete() || n.store->namesIncomplete());
+}
+
+static void test_starting_again_keeps_the_read_that_got_further() {
+  for (const bool bans : {true, false}) {
+    const std::string& text = bans ? kThreeBans : kThreeNames;
+    const char* path = bans ? kBans : kNames;
+    const size_t line = text.size() / 3;
+    const std::string two = text.substr(0, 2 * line);
+    const char* const shown = bans ? "20!? 21!?" : "20=a? 21=b?";
+    for (const bool later : {true, false}) {
+      Net n(bans ? text : "", bans ? "" : text);
+      n.fs.shortReadPath = path;
+      n.fs.shortReadAt = later ? 5 : 2 * line + 5;
+      n.boot();
+      TEST_ASSERT_EQUAL_STRING(later ? "" : shown, n.all().c_str());
+      startAgainAt(n, bans, later ? 2 * line + 5 : 5);
+      TEST_ASSERT_EQUAL_STRING(shown, n.all().c_str());
+      TEST_ASSERT_EQUAL_STRING(two.c_str(), n.file(path).c_str());
+    }
+  }
+}
+
+// Wherever the memory ran out at boot: the reset must not take the lists for empty.
+static void test_starting_again_after_a_boot_without_memory() {
+  for (const bool bans : {true, false}) {
+    const std::string& text = bans ? kThreeBans : kThreeNames;
+    const char* path = bans ? kBans : kNames;
+    const size_t line = text.size() / 3;
+    int incomplete = 0;
+    for (size_t room = sizeof(DeviceList); room < 6 * sizeof(DeviceList); room += 512) {
+      Net n(bans ? text : "", bans ? "" : text);
+      n.store.reset(new DeviceStore(n.fs, {}, HeapMemory::get(), n.lock, n.arp, n.log, n.clock));
+      HeapMemory::limit = HeapMemory::used + room;
+      const bool begun = n.store->begin(nullptr);
+      HeapMemory::limit = SIZE_MAX;
+      if (!begun) continue;
+      if (!(bans ? n.store->bansIncomplete() : n.store->namesIncomplete())) {
+        TEST_ASSERT_EQUAL_STRING(bans ? "20!? 21!? 22!?" : "20=a? 21=b? 22=c?", n.all().c_str());
+        continue;
+      }
+      incomplete++;
+      TEST_ASSERT_EQUAL_STRING("", n.all().c_str());
+      TEST_ASSERT_EQUAL_STRING(text.c_str(), n.file(path).c_str());
+      startAgainAt(n, bans, 2 * line + 5);
+      TEST_ASSERT_EQUAL_STRING(text.substr(0, 2 * line).c_str(), n.file(path).c_str());
+      TEST_ASSERT_EQUAL_STRING(bans ? "20!? 21!?" : "20=a? 21=b?", n.all().c_str());
+    }
+    TEST_ASSERT_GREATER_THAN(20, incomplete);  // no room for the text, the read list or the next one
+  }
+}
+
 static void test_bans_that_could_be_read_hold_while_the_file_is_damaged() {
   const std::string bans =
       "192.168.1.20\n192.168.1.21\n#02:00:00:00:00:01 192.168.1.20 192.168.1.20 -\n"
@@ -1557,6 +1624,8 @@ int main() {
   RUN_TEST(test_unreadable_files_are_not_saved_over);
   RUN_TEST(test_starting_again_without_what_cannot_be_read);
   RUN_TEST(test_starting_again_finds_a_file_that_can_be_read_after_all);
+  RUN_TEST(test_starting_again_keeps_the_read_that_got_further);
+  RUN_TEST(test_starting_again_after_a_boot_without_memory);
   RUN_TEST(test_bans_that_could_be_read_hold_while_the_file_is_damaged);
   RUN_TEST(test_a_line_cut_short_bans_nobody_else);
   RUN_TEST(test_without_memory_bans_count_as_incomplete);
