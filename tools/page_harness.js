@@ -313,3 +313,31 @@ const aHist = (hours, o = {}) => ({
   today: { since: Math.floor(NOW / 864e5) * 86400, names: true, devicesOn: true, top: [], devices: [] },
   ...o,
 });
+// Two profiles: Kids with two devices, one of them only known by its address, and an empty one.
+const aProfile = (o = {}) => ({
+  id: 1,
+  name: "Kids",
+  safeSearch: true,
+  youtube: "moderate",
+  services: ["tiktok"],
+  bedtimes: [{ days: [0, 1, 2, 3, 4], from: "21:00", to: "07:00" }],
+  allow: ["school.example"],
+  block: [],
+  devices: ["aa:bb:cc:dd:ee:12", "192.168.1.20"],
+  state: "open",
+  ...o,
+});
+const someProfiles = (o = {}, ...p) => ({
+  clock: true,
+  incomplete: false,
+  limits: { profiles: 8, devices: 96, rules: 64, bedtimes: 8 },
+  services: [
+    { id: "youtube", name: "YouTube" },
+    { id: "tiktok", name: "TikTok" },
+    { id: "xbox", name: "Xbox" },
+  ],
+  profiles: p.length
+    ? p
+    : [aProfile(), aProfile({ id: 2, name: "Guests", services: [], bedtimes: [], devices: [] })],
+  ...o,
+});

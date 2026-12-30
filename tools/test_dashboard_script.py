@@ -467,8 +467,8 @@ class DashboardScriptTest(unittest.TestCase):
           answer(200, '{}'); await backup();
           assert.deepEqual(files, [['x-1.json', '{}']]); assert.equal(shown.at(-1)[1], false);
           for (const [header, words] of [['rewrites', 'your redirects'], ['device names', 'the device names'],
-            ['rewrites, device names', 'your redirects and the device names'], ['profiles', 'profiles'],
-            ['rewrites, device names, profiles', 'your redirects, the device names, and profiles']]) {
+            ['rewrites, device names', 'your redirects and the device names'], ['profiles', 'the profiles'],
+            ['rewrites, device names, profiles', 'your redirects, the device names, and the profiles']]) {
             globalThis.fetch = async () => ({status: 200, ok: true, text: async () => '{}', headers: new Map([['X-Not-Exported', header]])});
             await backup();
             assert.equal(shown.at(-1)[0], `Backup saved, but without ${words}: not everything could be read.`); assert.equal(shown.at(-1)[1], true);

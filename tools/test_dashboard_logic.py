@@ -270,7 +270,7 @@ class DashboardLogicTest(unittest.TestCase):
           {...base, ip: '', mac, seen: false, banned: true}, {...base, ip: '', mac: 'aa:bb:cc:dd:ee:10', seen: false, banned: true},
           {...base, ip: '', mac: 'aa:bb:cc:dd:ee:11', name: 'Only a name', seen: false, banned: false}];
         // They stay in the list, or nobody could resume them or take their name away.
-        const p = devicesPage(); assert.equal(inside(p, '.dv').length, 4); assert.match(text(p), /4 devices, 2 paused/);
+        const p = devicesPage(); assert.equal(inside(p, '.dv').length, 4); assert.match(text(p), /4 devices, 2 without internet/);
         assert.deepEqual(inside(p, '.dic').map(text), ['11', '20', '0f', '10']);
         assert.match(text(inside(p, '.dv')[0]), /Only a name.*Not seen since the last start/);
         reply = () => [200, 'unbanned']; await press(p, 'Resume ' + mac); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
@@ -730,6 +730,187 @@ class DashboardLogicTest(unittest.TestCase):
         await pick1(file('firmware.bin')); assert.match(text(dialog()), /Install this file\?.*doesn’t say which version/);
         press(dialog(), 'Install'); await flush(); assert.deepEqual(SENT, [['/api/firmware', 'file']]); assert.equal(st.ph, 'rst');
         await pick1(file('factory.bin', new Uint8Array(40))); assert.deepEqual(SENT, []); assert.ok(!dialog()); assert.equal(st.ph, 'refused');
+        """)
+
+    # The Devices page with profiles. home(o, stats, ...profiles) draws it; sent() is what went out as JSON.
+    FAMILY = r"""
+        const C = [{ip: '192.168.1.12', mac: 'aa:bb:cc:dd:ee:12', key: 'mac', name: 'Sam', profile: 1, blocked: 1, allowed: 9, seen: true}, {ip: '192.168.1.20', mac: '02:bb:cc:dd:ee:20', key: 'ip', profile: 1, blocked: 1, allowed: 5, seen: true},
+          {ip: '192.168.1.31', mac: 'aa:bb:cc:dd:ee:31', key: 'mac', name: 'Laptop', blocked: 0, allowed: 3, seen: true}];
+        const page = () => text(document.querySelector('#app')), card1 = id => inside(document.querySelector('#app'), 'section').find(c => c.dataset.id === 'pf' + id);
+        const words = e => inside(e || document.querySelector('#app'), 'button').map(b => b.at['aria-label'] || text(b));
+        const home1 = (o, s, ...p) => { quiet(); if (dialog()) dialog().close(); at('devices'); const f = someProfiles(o, ...p), n = f.profiles.length; const all = () => aStats({clients: C, family: {profiles: n, incomplete: !!f.incomplete}, ...s});
+          GET['/api/stats'] = GET['/api/stats?view=live'] = all; GET['/api/profiles'] = () => f; S = {...all(), _at: NOW}; PR = f; draw(); return page() };
+        const save = async (word = 'Save') => { const F = inside(dialog(), 'form')[0]; await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(dialog(), word)}); await flush() };
+        const tick = (word, on) => { const l = inside(dialog(), 'label').find(x => text(x).startsWith(word)), i = inside(l, 'input')[0]; assert.ok(i, word); i.onchange({target: {checked: on}}) };
+        const sent = () => SENT.filter(x => x[0] === '/api/profiles').map(x => JSON.parse(x[1]));
+        const bed = {until: NOW / 1000 + 3600 * 4, untilText: '19:30'};
+    """
+
+    def test_who_has_internet_and_until_when(self):
+        self.run_page(self.FAMILY + r"""
+        for (const [p, big1, say1, buttons] of [
+          [{}, /^KidsEditOnuntil 9:00 PMInternet is on until the next bedtime\./, /TikTok blocked, safe search, and YouTube filtered\./, ['Pause the internet of Kids']],
+          [{bedtimes: []}, /EditOnInternet is on, without a bedtime\./, /Sam192\.168\.1\.20/, ['Pause the internet of Kids']],
+          [{bedtimes: [{days: [4], from: '01:15', to: '02:00'}]}, /Onuntil tomorrow 1:15 AM/, /Kids/, ['Pause the internet of Kids']],
+          [{bedtimes: [{days: [3], from: '15:30', to: '16:00'}, {days: [6], from: '08:00', to: '09:00'}]}, /Onuntil Sat 8:00 AM/, /Kids/, ['Pause the internet of Kids']],
+          [{bedtimes: [{days: [3], from: '15:00', to: '16:00'}]}, /Onuntil Wed 3:00 PM/, /Kids/, ['Pause the internet of Kids']],
+          [{state: 'bedtime', bedtime: bed}, /EditOffuntil 7:30 PMIt is bedtime\./, /Kids/, ['Keep off longer: Kids']],
+          [{state: 'bedtime', bedtime: {}}, /EditOffIt is bedtime\./, /Kids/, ['Keep off longer: Kids']],
+          [{state: 'paused', pause: {}}, /EditOffPaused until you resume it\./, /Kids/, ['Resume the internet of Kids']],
+          [{state: 'paused', pause: {until: 1, untilText: '22:00'}}, /Offuntil 10:00 PMPaused\./, /Kids/, ['Resume the internet of Kids']],
+          [{state: 'paused', pause: {until: 1, untilText: '22:00', then: {until: 2, untilText: 'Thu 07:00'}}, bedtime: bed}, /Offuntil Thu 7:00 AMPaused until 10:00 PM, then bedtime until Thu 7:00 AM\./, /End the pauseBedtime goes on until 7:30 PM\./, ['Resume the internet of Kids']],
+          [{state: 'bedtime', pause: {until: 1, untilText: '16:00'}, bedtime: bed}, /Offuntil 7:30 PMIt is bedtime\./, /Bedtime goes on until 7:30 PM\./, ['Resume the internet of Kids']],
+        ]) {
+          home1({}, {}, aProfile(p)); const t = text(card1(1)); assert.match(t, big1); assert.match(t, say1); assert.deepEqual(words(card1(1)).slice(1), buttons);
+        }
+        // Everything without internet counts, however it lost it.
+        assert.match(home1({}, {clients: [C[0], C[1], {...C[2], banned: true}]}, aProfile({state: 'paused', pause: {}})), /3 devices, 3 without internet/);
+        assert.match(page(), /SamKids: Paused until you resume it/); assert.match(home1(), /3 devices\. Counted/); assert.match(page(), /SamKids: No lookups today/);
+        assert.match(page(), /Everyone else1device/); assert.match(text(card1(2)), /No devices yet/);
+        // No clock: said once, and no time that nobody knows.
+        assert.match(home1({clock: false}), /doesn’t know the time yet\. Bedtimes start once it does\. Until then the internet stays on/); assert.doesNotMatch(text(card1(1)), /until/);
+        assert.doesNotMatch(home1({clock: false}, {}, aProfile({bedtimes: []})), /doesn’t know the time/);
+        // A hardware address that several devices share names none of them.
+        home1({}, {}, aProfile({devices: ['02:bb:cc:dd:ee:20']})); assert.match(text(card1(1)), /02:bb:cc:dd:ee:20/);
+        // Eight is the most.
+        home1({}, {}, ...[1, 2, 3, 4, 5, 6, 7, 8].map(id => aProfile({id, name: 'P' + id, devices: []}))); assert.ok(!words().includes('New profile')); assert.match(page(), /can’t be more than 8 profiles/);
+        """)
+
+    def test_profiles_before_there_are_any_and_when_they_cannot_be_read(self):
+        self.run_page(self.FAMILY + r"""
+        assert.match(home1({profiles: []}), /Limits for some devices.*All other devices stay as they are\.New profile/); assert.doesNotMatch(page(), /Everyone else|All devices/); assert.ok(!card1(1));
+        st.dopen = '192.168.1.12'; home1({profiles: []}); assert.ok(!words().some(w => /^Profile of/.test(w))); st.dopen = '';
+        // Not completely read: what is left is shown, nothing can be changed, and starting again is a question.
+        home1({incomplete: true}); assert.match(page(), /Not all saved profiles could be read.*The ones below apply/); assert.deepEqual(words().filter(w => /Edit|New profile|internet of/.test(w)), []);
+        st.dopen = '192.168.1.12'; draw(); assert.ok(!inside(document.querySelector('#app'), 'select').some(s => /^Profile of/.test(s.at['aria-label']))); st.dopen = '';
+        press(document.body, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /What can’t be read is lost\. Check the limits and devices afterwards/); assert.equal(text(document.activeElement), 'Cancel');
+        await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT[0], ['/api/profiles/reset', {}]);
+        home1({incomplete: true, profiles: []}); assert.doesNotMatch(page(), /Limits for some devices/);
+        // Without storage only the notice about it, and no "none yet".
+        home1({incomplete: true, profiles: []}, {storage: 'unreadable'}); assert.match(page(), /any limits and bedtimes of profiles/); assert.doesNotMatch(page(), /Limits for some devices|Not all saved profiles|New profile/);
+        // No answer yet, no memory, and firmware without profiles.
+        home1(); PR = null; draw(); assert.ok(!card1(1)); assert.ok(document.querySelector('.wait'));
+        GET['/api/profiles'] = () => 503; await fresh('prof'); assert.match(page(), /profiles can’t be shown right now/); assert.ok(!st.busy && !st.lost);
+        PR = null; delete S.family; draw(); assert.doesNotMatch(page(), /profile/i);
+        // Asked for on this page only, and gone after signing out.
+        assert.equal(wants('home').prof, 0); assert.ok(wants('devices').prof); PR = someProfiles(); forget(); assert.equal(PR, null);
+        """)
+
+    def test_pausing_a_profile(self):
+        self.run_page(self.FAMILY + r"""
+        const go = async (p, word, o, ...button1) => { home1(o, {}, aProfile(p)); await press(document.querySelector('#app'), word); if (!button1.length) return; await press(dialog(), ...button1); await flush() };
+        for (const [word, minutes] of [['30 minutes', 30], ['1 hour', 60], ['2 hours', 120], ['Until morning', 930], ['Until I resume it', 'until_resumed']]) {
+          await go({}, 'Pause the internet of Kids', {}, word); assert.deepEqual(SENT, [['/api/profiles/pause', {id: 1, was: 'Kids', minutes}]]); assert.ok(!dialog());
+        }
+        await go({}, 'Pause the internet of Kids'); assert.match(text(dialog()), /already running can go on for a while\. Mobile data and VPNs aren’t affected/); assert.doesNotMatch(text(dialog()), /device you’re using/);
+        // The device in the hand loses it too.
+        await go({devices: ['aa:bb:cc:dd:ee:31']}, 'Pause the internet of Kids'); assert.match(text(dialog()), /device you’re using is one of them/);
+        // In a bedtime only what lasts longer.
+        await go({state: 'bedtime', bedtime: bed}, 'Keep off longer: Kids'); assert.match(text(dialog()), /Keep “Kids” offline after the bedtime\?The bedtime lasts until 7:30 PM\. A pause can last longer/); assert.doesNotMatch(text(dialog()), /30 minutes/);
+        await press(dialog(), '1 hour longer'); await flush(); assert.deepEqual(SENT[0][1], {id: 1, was: 'Kids', minutes: 300});
+        await go({state: 'bedtime', bedtime: {}}, 'Keep off longer: Kids'); assert.deepEqual(words(dialog()), ['Until I resume it', 'Cancel']);
+        // Without the time a pause can't have an end.
+        await go({}, 'Pause the internet of Kids', {clock: false}); assert.deepEqual(words(dialog()), ['Until I resume it', 'Cancel']);
+        // Ending it, and what that brings.
+        await go({state: 'paused', pause: {}}, 'Resume the internet of Kids'); await flush(); assert.deepEqual(SENT, [['/api/profiles/pause', {id: 1, was: 'Kids', minutes: 0}]]); assert.match(said(), /“Kids” has internet again/);
+        await go({state: 'paused', pause: {}, bedtime: bed}, 'Resume the internet of Kids'); await flush(); assert.match(said(), /The pause is over, but it is bedtime for “Kids” until 7:30 PM/);
+        // Refused: the reason, and the question stays.
+        home1(); reply = () => [409, 'this profile was changed or replaced meanwhile: reload the page']; await press(document.querySelector('#app'), 'Pause the internet of Kids'); GOT.length = 0; await press(dialog(), '1 hour'); await flush();
+        assert.match(said(), /This profile was changed or replaced meanwhile\./); assert.ok(dialog()); assert.ok(GOT.includes('/api/profiles'));
+        """)
+
+    def test_a_new_profile_needs_only_a_name(self):
+        self.run_page(self.FAMILY + r"""
+        home1(); press(document.querySelector('#app'), 'New profile'); assert.ok(inside(dialog(), 'details').every(d => !('open' in d.at))); assert.match(text(dialog()), /harder, not impossible/);
+        await save('Create'); assert.match(text(dialog()), /Give the profile a name/); assert.deepEqual(SENT, []);
+        dialog().querySelector('#fn').value = 'x'.repeat(33); await save('Create'); assert.match(text(dialog()), /up to 32 characters/);
+        dialog().querySelector('#fn').value = ' Teens '; await save('Create'); assert.deepEqual(sent(), [{name: 'Teens', services: [], safeSearch: false, youtube: 'any', bedtimes: [], allow: [], block: []}]); assert.ok(!dialog()); assert.match(said(), /“Teens” is ready/);
+        // With everything. What is chosen stands next to each part.
+        home1(); press(document.querySelector('#app'), 'New profile'); const d = dialog(); d.querySelector('#fn').value = 'Teens';
+        tick('Xbox', true); assert.match(text(d), /servicesXbox.*Minecraft Education/); tick('YouTube', true); tick('Xbox', false); assert.doesNotMatch(text(d), /Minecraft Education/);
+        press(d, 'Add a bedtime'); assert.match(text(d), /BedtimesSun to Thu, 9:00 PM to 7:00 AM/); press(d, 'Sunday'); press(d, 'Add another'); assert.match(text(d), /BedtimesMon to Thu, 9:00 PM to 7:00 AM; Fri and Sat, 10:00 PM to 7:00 AM/); press(d, 'Remove bedtime 2');
+        press(d, 'Safe search'); inside(d, 'select').find(s => s.at['aria-label'] === 'YouTube').onchange({target: {value: 'strict'}}); assert.match(text(d), /Safe search on, YouTube strictly filtered/);
+        tick('Laptop', true); tick('Sam', true); assert.match(text(d), /SamNow in “Kids”/); tick('Sam', false); tick('192.168.1.20', true); assert.match(text(d), /192\.168\.1\.20: private Wi-Fi address/);
+        const i = d.querySelector('#fs'); i.value = 'nonsense'; press(d, 'Block'); assert.match(text(d), /Enter a web address/); i.value = 'https://Games.example/x'; press(d, 'Block'); assert.equal(i.value, ''); i.value = 'games.example'; press(d, 'Allow'); i.value = 'a.example'; press(d, 'Block');
+        i.value = 'left.example'; await save('Create'); assert.deepEqual(sent(), []); assert.match(text(d), /Choose “Block” or “Allow” for this site/); i.value = '';
+        await save('Create'); assert.deepEqual(sent(), [{name: 'Teens', services: ['youtube'], safeSearch: true, youtube: 'strict', bedtimes: [{days: [1, 2, 3, 4], from: '21:00', to: '07:00'}], allow: ['games.example'], block: ['a.example'], devices: ['aa:bb:cc:dd:ee:31', '192.168.1.20']}]);
+        // A bedtime without an evening is none.
+        home1({}, {}, aProfile({bedtimes: [{days: [1], from: '21:00', to: '07:00'}]})); press(document.querySelector('#app'), 'Edit the profile Kids'); press(dialog(), 'Monday'); assert.match(text(dialog()), /Bedtimesnot complete/); await save(); assert.deepEqual(sent(), []); assert.match(said(), /at least one evening/);
+        for (const [x, w] of [[[0, 1, 2, 3, 4, 5, 6], 'Every day'], [[0, 6], 'Sat and Sun'], [[0, 5, 6], 'Fri to Sun'], [[1, 3], 'Mon and Wed'], [[1], 'Mon'], [[0, 1, 3], 'Mon, Wed, and Sun']]) assert.equal(dayWords(x), w);
+        """)
+
+    def test_an_edit_sends_only_what_was_changed(self):
+        self.run_page(self.FAMILY + r"""
+        const edit1 = (...a) => { home1(...a); press(document.querySelector('#app'), 'Edit the profile Kids'); return dialog() };
+        edit1(); await save(); assert.deepEqual(sent(), [{id: 1, was: 'Kids'}]);
+        let d = edit1(); d.querySelector('#fn').value = 'Children'; tick('Xbox', true); await save(); assert.deepEqual(sent(), [{name: 'Children', services: ['tiktok', 'xbox'], id: 1, was: 'Kids'}]);
+        // Own sites go together or not at all.
+        d = edit1(); press(d, 'Remove school.example'); await save(); assert.deepEqual(sent(), [{allow: [], block: [], id: 1, was: 'Kids'}]);
+        // Devices: put into the list that is there by then, so one that was added elsewhere stays.
+        d = edit1(); tick('Sam', false); tick('Laptop', true); GET['/api/profiles'] = () => someProfiles({}, aProfile({devices: ['aa:bb:cc:dd:ee:12', '192.168.1.20', 'aa:bb:cc:dd:ee:99']}));
+        await save(); assert.deepEqual(sent(), [{devices: ['192.168.1.20', 'aa:bb:cc:dd:ee:99', 'aa:bb:cc:dd:ee:31'], id: 1, was: 'Kids'}]);
+        // An address that another device has by now: nothing is sent.
+        const other = [C[0], {...C[1], profile: undefined}, C[2]]; d = edit1({}, {clients: other}, aProfile({devices: []})); tick('192.168.1.20', true); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [C[0], {...C[1], mac: 'aa:00:00:00:00:77'}], family: {profiles: 1}});
+        await save(); assert.deepEqual(sent(), []); assert.match(said(), /Another device may have this address now/); assert.ok(dialog());
+        // A stored device that the list doesn't have is shown by its address and can be taken out.
+        d = edit1({}, {}, aProfile({devices: ['02:00:00:00:00:77']})); assert.match(text(d), /02:00:00:00:00:77: private Wi-Fi address/); tick('02:00', false); await save(); assert.deepEqual(sent()[0].devices, []);
+        // Closing changes nothing in the list on the page.
+        d = edit1(); press(d, 'Remove school.example'); press(d, 'Remove bedtime 1'); press(d, 'Cancel'); assert.equal(PR.profiles[0].allow.length, 1); assert.equal(PR.profiles[0].bedtimes.length, 1); assert.deepEqual(SENT, []);
+        """)
+
+    def test_two_browsers_change_a_profile(self):
+        self.run_page(self.FAMILY + r"""
+        home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); dialog().querySelector('#fn').value = 'Mine'; tick('Xbox', true);
+        reply = () => [409, 'this profile was changed or replaced meanwhile: reload the page']; GET['/api/profiles'] = () => someProfiles({}, aProfile({name: 'Theirs', devices: ['aa:bb:cc:dd:ee:99']})); await save();
+        // The answer, the new state, and what was typed.
+        assert.ok(dialog()); assert.match(text(dialog()), /changed elsewhere and is “Theirs” now\. Nothing was saved\. Save again to replace it/); assert.match(text(dialog()), /servicesTikTok and Xbox/); assert.equal(dialog().querySelector('#fn').value, 'Mine'); assert.match(page(), /Theirs/); assert.match(said(), /changed or replaced meanwhile\./);
+        SENT = []; reply = () => [200, '{"id":1}']; await save(); let j = sent()[0]; assert.equal(j.was, 'Theirs'); assert.equal(j.id, 1); assert.equal(j.name, 'Mine'); assert.equal(j.bedtimes.length, 1); assert.equal(j.youtube, 'moderate');
+        assert.deepEqual(j.devices.sort(), ['192.168.1.20', 'aa:bb:cc:dd:ee:12']);
+        // Deleted: as a new one.
+        home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); reply = () => [404, 'this profile no longer exists']; GET['/api/profiles'] = () => someProfiles({profiles: []}); await save(); assert.match(text(dialog()), /was deleted elsewhere\. Save again to create it anew/);
+        SENT = []; reply = () => [200, '{"id":1}']; await save(); j = sent()[0]; assert.ok(!('id' in j) && !('was' in j)); assert.deepEqual(j.devices.sort(), ['192.168.1.20', 'aa:bb:cc:dd:ee:12']); assert.equal(j.name, 'Kids');
+        // A name that is taken is another 409: only the reason.
+        home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); reply = () => [409, 'there is already a profile with this name']; await save(); assert.match(said(), /There is already a profile with this name/); assert.doesNotMatch(text(dialog()), /elsewhere/);
+        // Deleting says what happens to the devices.
+        home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); press(dialog(), 'Delete this profile'); assert.match(text(dialog()), /Delete “Kids”\?2 devices go back to Everyone, without limits/); assert.equal(text(document.activeElement), 'Cancel'); assert.deepEqual(SENT, []); reply = () => [200, 'x']; await press(dialog(), 'Delete'); await flush(); assert.deepEqual(SENT, [['/api/profiles/remove', {id: 1, was: 'Kids'}]]);
+        """)
+
+    def test_a_device_moves_to_a_profile(self):
+        self.run_page(self.FAMILY + r"""
+        const move = async (ip, v) => { const s = inside(document.querySelector('#app'), 'select').find(x => /^Profile of/.test(x.at['aria-label'])); assert.ok(s, ip); s.onchange({target: {value: v}}); await flush() };
+        for (const [ip, v, data] of [['192.168.1.12', '2', {device: 'aa:bb:cc:dd:ee:12', id: '2', was: 'Guests'}], ['192.168.1.12', '0', {device: 'aa:bb:cc:dd:ee:12', id: '0'}], ['192.168.1.20', '2', {device: '192.168.1.20', id: '2', was: 'Guests'}]]) {
+          st.dopen = ip; home1(); reply = () => [200, 'the device now belongs to Guests']; await move(ip, v); assert.deepEqual(SENT, [['/api/profiles/device', data]]); assert.match(said(), /The device now belongs to Guests\./);
+        }
+        // Someone else has the address by now.
+        home1(); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [{...C[1], mac: 'aa:00:00:00:00:77'}], family: {profiles: 2}}); await move('192.168.1.20', '2'); assert.deepEqual(SENT, []); assert.match(said(), /Another device may have this address now/);
+        // The hardware address turns out to stand for several devices: by its address then.
+        st.dopen = '192.168.1.12'; home1(); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [{...C[0], key: 'ip'}], family: {profiles: 2}}); reply = (p, d) => d.device.includes(':') ? [400, 'several devices share this hardware address (a repeater?): use the IP address'] : [200, 'ok'];
+        await move('192.168.1.12', '2'); assert.deepEqual(SENT.map(x => x[1].device), ['aa:bb:cc:dd:ee:12', '192.168.1.12']);
+        """)
+
+    def test_why_names_the_profile(self):
+        self.run_page(self.FAMILY + r"""
+        home1(); at('activity'); const w = y => ({id: 'x', r: {n: 'a.example', ip: '192.168.1.12', o: 'q', t: NOW}, data: {profile: 'Kids', profileId: 1, outcome: 'blocked', ...y}});
+        for (const [y, t] of [
+          [{by: 'bedtime', until: 1, untilText: '07:00'}, 'Bedtime of Kids until 7:00 AM.'], [{by: 'bedtime'}, 'Bedtime of Kids.'],
+          [{by: 'profile_pause', untilText: '22:00', then: {untilText: '07:00'}}, 'The internet of Kids is paused until 10:00 PM, then bedtime until 7:00 AM.'], [{by: 'profile_pause'}, 'The internet of Kids is paused.'],
+          [{by: 'profile_block', rule: 'example'}, 'The profile Kids blocks example, which covers every name under it.'], [{by: 'profile_allow', rule: 'a.example', outcome: 'forwarded'}, 'The profile Kids allows a.example.'],
+          [{by: 'service', service: 'Instagram, Facebook and Messenger'}, 'Instagram, Facebook and Messenger is blocked for Kids.'],
+          [{by: 'safe_search', outcome: 'rewritten'}, 'Kids gets it with safe search.'], [{by: 'safe_search'}, 'It has no safe search, so it is blocked for Kids.'],
+          [{by: 'private_relay'}, 'Apple’s Private Relay is off for Kids, because lookups would get past the limits.'],
+        ]) { assert.equal(text(because(w(y))), t); const a = words([whyActs(w(y))].flat().filter(Boolean)); assert.deepEqual(a, y.by === 'private_relay' ? [] : ['Go to profiles'], y.by) }
+        assert.match(text(because(w({by: 'none', outcome: 'forwarded', profilesIncomplete: true}))), /Not on any list.*Limits of this device may be missing, because the saved profiles can’t be read\./);
+        // In the list: one word for each, and "Let through" has none of the blocked ones.
+        const rec = (name, outcome, by, i) => ({seq: i, name, client: '192.168.1.12', outcome, by, ageMs: i, ms: 1});
+        const R = stamped({records: [rec('a.example', 'blocked', 'closed', 1), rec('b.example', 'blocked', 'profile', 2), rec('c.example', 'rewritten', 'profile', 3), rec('d.example', 'blocked', undefined, 4), rec('e.example', 'forwarded', undefined, 5)]});
+        assert.deepEqual(group(R).map(g => OUT[g.o][2]), ['Bedtime or pause', 'Blocked by profile', 'Safe search', 'Blocked', 'Sent on']);
+        LG.rows = R; st.flt = 'ok'; assert.deepEqual(shown().map(g => g.n), ['c.example', 'e.example']); st.flt = 'all';
+        // A bedtime isn't news on Home.
+        at('home'); JB = R; const t = text(justBlocked('all')); assert.doesNotMatch(t, /a\.example/); assert.match(t, /b\.example/);
+        // Pausing blocking leaves the limits.
+        S.family = {profiles: 1}; pauseBox(); assert.match(text(dialog()), /Bedtimes and limits of profiles stay on/); dialog().close(); S.family = {profiles: 0}; pauseBox(); assert.doesNotMatch(text(dialog()), /profiles/); dialog().close();
+        for (const c of ['profiles_incomplete']) { S.storage = 'unreadable'; HL = {issues: [c]}; assert.ok(!issues().includes(c)); S.storage = 'ok'; assert.ok(issues().includes(c)) }
+        at('settings'); draw(); assert.match(page(), /device names, pauses and profiles\. No passwords/); restore('re'); assert.match(text(dialog()), /replaces what is here:.*pauses and profiles/);
         """)
 
     def test_storage_that_cannot_be_read_is_one_message(self):

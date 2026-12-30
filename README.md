@@ -566,15 +566,17 @@ address and the type of browser.
 ### Profiles for some devices
 
 A profile limits the devices you put in it; all others are at _Everyone_, without limits. There are up
-to 8 profiles for 96 devices. A profile can have:
+to 8 profiles for 96 devices. _Devices → New profile_ makes one; only a name is needed. The page then shows for
+each profile whether it has internet, until when, and a button to pause it. A profile can have:
 
 - **Bedtimes**: no internet on the days and between the times you choose. They start once the blocker
   knows the time, so after a power cut the internet can be open for a moment.
 - **Blocked services**: YouTube, TikTok, Roblox, ChatGPT and others.
-- **Safe search** for Google, Bing, DuckDuckGo, Brave, Ecosia and Pixabay, and YouTube's restricted mode.
+- **Safe search** for Google, Bing, DuckDuckGo, Brave, Ecosia and Pixabay, and YouTube's restricted mode
+  (_Filtered_ or _Strictly filtered_).
   If you made a DNS rewrite for such a name, your rewrite counts instead.
 - **Rules of its own**: allow or block a domain for these devices only.
-- **A pause**: no internet for a while, or until you end it.
+- **A pause**: no internet for a while, or until you end it. If a bedtime runs by then, it goes on.
 
 Pausing ad blocking doesn't lift these limits. A change applies to new lookups at once, but devices with a
 profile keep answers for up to a minute, and films, games and calls that are running can go on for a while.

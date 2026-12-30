@@ -1,7 +1,7 @@
 // Activity: the lookups, and why one was answered the way it was.
 let WY = null; // the open row's answer: {id, r, data | err, did: what was done here, undo, note}
 // Lines that match "Let through" are picked here, the blocker filters the rest.
-const shown = () => group(LG.rows).filter((g) => st.flt !== "ok" || !"bpf".includes(g.o));
+const shown = () => group(LG.rows).filter((g) => st.flt !== "ok" || !"bpfcq".includes(g.o));
 // A name breaks at its dots; the part people recognise stands out. Names like shop.co.uk have three.
 function nm(n) {
   const p = n.split("."),
@@ -86,7 +86,12 @@ function because({ data: y, r }) {
     return "Nothing is blocked right now, because the blocker can’t read its storage.";
   if (y.rulesOff)
     return "Your own sites are switched off after a failed start, so only the blocklist decides.";
-  return {
+  const who = B(y.profile),
+    // Not another word about a name that isn't blocked: a limit may be missing.
+    less = y.profilesIncomplete
+      ? " Limits of this device may be missing, because the saved profiles can’t be read."
+      : "";
+  const t = {
     none:
       r.o === "m"
         ? "Asked for a moment ago, so the blocker still knew the answer."
@@ -108,7 +113,18 @@ function because({ data: y, r }) {
     blocklist: covers
       ? ["Your blocklist has ", rule, covers, "."]
       : ["This name is ", B("on your blocklist"), "."],
+    bedtime: ["Bedtime of ", who, `${til(y)}.`],
+    profile_pause: ["The internet of ", who, ` is paused${til(y)}${thenBed(y)}.`],
+    profile_allow: ["The profile ", who, " allows ", rule, covers, "."],
+    profile_block: ["The profile ", who, " blocks ", rule, covers, "."],
+    service: [B(y.service), " is blocked for ", who, "."],
+    safe_search:
+      y.outcome === "rewritten"
+        ? [who, " gets it with safe search."]
+        : ["It has no safe search, so it is blocked for ", who, "."],
+    private_relay: ["Apple’s Private Relay is off for ", who, ", because lookups would get past the limits."],
   }[y.by];
+  return t && [t, less];
 }
 const RETRY = [
   "Try the page again. If it still fails, ",
@@ -202,6 +218,14 @@ function whyActs(w) {
       );
     case "rewrite":
       return main("Go to Redirects", see("blocking"));
+    // Allowing the name wouldn't help against these; the profile has what decides.
+    case "bedtime":
+    case "profile_pause":
+    case "profile_allow":
+    case "profile_block":
+    case "service":
+    case "safe_search":
+      return main("Go to profiles", see("devices"));
     case "none": {
       const o = { list: "block", d };
       return main("Block this name", did("Blocked by you", A, o, [X, o]));
@@ -211,7 +235,7 @@ function whyActs(w) {
 function why(w) {
   const { r, data: y } = w,
     g = shown().find((x) => x.id === w.id) || r,
-    was = g.o === "b" || g.o === "p",
+    was = "bpcq".includes(g.o),
     now = y ? /^(block|bann)/.test(y.outcome) : was;
   return h(
     "div",

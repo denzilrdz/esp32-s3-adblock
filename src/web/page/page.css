@@ -2727,3 +2727,113 @@ details > ul > li {
     animation: none;
   }
 }
+/* Profiles */
+.pf .chips {
+  align-items: center;
+}
+.pf .chips + .sub {
+  margin-top: 10px;
+}
+.pf .acts {
+  align-items: center;
+}
+.pf .hb {
+  margin-top: 14px;
+}
+.pf .chips .pill {
+  white-space: normal;
+}
+.sec {
+  padding-top: 18px;
+}
+.sec h2 {
+  font-size: 28px;
+  font-weight: 300;
+  letter-spacing: -0.015em;
+}
+.pts {
+  margin-top: 14px;
+}
+.pts > details {
+  border-bottom: 1px solid var(--track);
+}
+.pts summary {
+  min-height: 62px;
+  padding: 8px 0;
+}
+.pts summary .sub {
+  display: block;
+  margin: 0;
+  line-height: 1.3;
+}
+.pts .in {
+  padding-bottom: 16px;
+}
+.ck .sub {
+  display: block;
+  margin: 0;
+}
+.cks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+.cks .ck {
+  line-height: 1.2;
+}
+.bt1 {
+  padding-bottom: 16px;
+}
+.days {
+  display: flex;
+  gap: 4px;
+}
+.days button {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border-radius: 22px;
+  background: var(--in);
+  text-align: center;
+}
+.days [aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--card);
+}
+.tm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+.tm .fld {
+  min-width: 112px;
+  margin-top: 10px;
+}
+.tm .msg {
+  display: none;
+}
+.tm input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+.pts .sub {
+  margin-left: 0;
+  margin-right: 0;
+}
+.pts .inp {
+  margin-top: 0;
+}
+@media (min-width: 900px) {
+  .lim {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 0 40px;
+  }
+  .lim .hd {
+    width: 100%;
+  }
+  .lim .say {
+    flex: 1;
+    max-width: none;
+  }
+}

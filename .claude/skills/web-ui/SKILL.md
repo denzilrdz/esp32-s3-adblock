@@ -31,7 +31,7 @@ wrong line into the page and run them: something has to fail.
 `tools/web_page.py` into one scope (so names must be unique): `ui.js` (DOM, motion, colour
 menu), `data.js` (asking the blocker, time, words; no drawing), `parts.js` (cards, fields,
 dialogs), `entry.js` (login, restart, update, first steps), `check.js` ("Is it working?"), `home.js`, `activity.js`,
-`devices.js`, `blocking.js`, `settings.js`, `main.js` (page change, start).
+`family.js` (profiles, shown on Devices), `devices.js`, `blocking.js`, `settings.js`, `main.js` (page change, start).
 
 `tools/embed_page.py` minifies and gzips them into a generated `page_gz.h`. Three files go out:
 
@@ -131,6 +131,10 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   so. Leave the button out and give the reason once; show no number that nobody knows then.
 - Before something is sent that goes by an IP address or replaces an uploaded list, read the state again with
   `sure()` and send nothing if that fails.
+- Profiles (`family.js`): show the blocker's `untilText`, never a time converted from `until`; always send `was`
+  (the name as it was read). The form sends only what was changed. After a 409 for `was` it keeps what is typed, and
+  the next save sends everything that it shows. A profile is JSON: `post()` sends a string as such.
+  Never offer _Allow_ against a limit, and no text may sound like full protection.
 - A 200 whose text says "not saved" or "not applied" is an error to the user (`isBad()`).
 
 ## Security (also security-checklist)

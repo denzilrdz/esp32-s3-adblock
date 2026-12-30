@@ -2176,7 +2176,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.moved = (await get('/api/stats')).clients.filter(c => c.profile).map(c => [c.ip, c.profile]);
   out.exportedProfile = Object.keys((await get('/api/settings/export')).profiles[0]).sort().join();
   out.toEveryone = (await pform('device', {id: 0, device: '192.168.1.12'}))[1];
-  out.removed = [(await pform('remove', {id: 1, was: 'Kids'}))[1], (await pform('remove', {id: 2, was: 'Guests'}))[1]];
+  out.removed = [(await pform('remove', {id: 1, was: 'Kids'}))[1], (await pform('remove', {id: 3, was: 'Guests'}))[1]];
   out.family = (await get('/api/stats')).family;
   const source = async () => (await get('/api/stats?view=live')).blocklist.source;
   const url = s0.blocklist.url, file = new FormData();
@@ -2436,8 +2436,11 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["whyBedtime"][1:3], ["blocked", "bedtime"])
         self.assertEqual(res["endless"], {})
         self.assertEqual(res["profileErrors"], [409, 404, 409, 400, 400, 400, 409])
-        self.assertEqual(res["profileNew"], [200, '{"id":2}'])
-        self.assertEqual(res["moved"], [["192.168.1.12", 2], ["192.168.1.32", 1]])
+        self.assertEqual(res["profileNew"], [200, '{"id":3}'])
+        self.assertEqual(
+            res["moved"],
+            [["192.168.1.12", 3], ["192.168.1.31", 2], ["192.168.1.32", 1]],
+        )
         self.assertEqual(
             res["exportedProfile"],
             "allow,bedtimes,block,devices,name,safeSearch,services,youtube",
@@ -2450,7 +2453,7 @@ class DemoSiteTest(unittest.TestCase):
                 "Guests removed",
             ],
         )
-        self.assertEqual(res["family"], {"profiles": 0, "incomplete": False})
+        self.assertEqual(res["family"], {"profiles": 1, "incomplete": False})
         self.assertEqual(res["source"], ["uploaded"] * 3 + ["url"] * 3)
         # As on the board: the time is checked before the URL is saved, "" = the default.
         self.assertEqual(res["badTime"], 400)

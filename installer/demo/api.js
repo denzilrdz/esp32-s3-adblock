@@ -223,6 +223,18 @@
           devices: ["a6:83:e7:3b:5f:90", "dc:a6:32:8e:40:bb"],
           pausedUntil: 0, // -1: until it is ended
         },
+        {
+          id: 2,
+          name: "Living room",
+          safeSearch: false,
+          youtube: "strict",
+          services: ["tiktok"],
+          bedtimes: [{ days: [0, 1, 2, 3, 4, 5, 6], from: "23:30", to: "06:00" }],
+          allow: [],
+          block: [],
+          devices: ["64:1c:ae:52:9d:17"],
+          pausedUntil: 0,
+        },
       ],
       rewrites: [
         { d: "nas.home", t: "192.168.1.20", k: "ipv4", end: 0 }, // 0: for good

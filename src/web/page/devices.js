@@ -31,7 +31,10 @@ const whoNow = async (d) => !!target(d).mac || sure("live");
 // Sends a change for this device. If its hardware address turns out to stand for several devices, once
 // more by IP address, but only if that is still this one's.
 async function tell(path, d, x) {
-  const send = () => post(path, { ...target(d), ...x });
+  const send = () => {
+    const t = target(d);
+    return post(path, { ...(/profiles/.test(path) ? { device: t.mac || t.ip } : t), ...x });
+  };
   const r = await send();
   if (r.status !== 400 || !/^several devices/.test(r.text)) return r;
   if (!(await sure("live"))) return { moved: 1 };
@@ -104,19 +107,19 @@ const hwRow = (d) =>
   row(
     "Hardware address",
     !d.mac
-      ? "Not known, so name and pause go by the address."
+      ? "Not known, so name, pause and profile go by the address."
       : [
           d.mac,
           d.key === "ip"
             ? [
                 h("br"),
-                "Several devices share it, probably behind a repeater. Name and pause go by the address.",
+                "Several devices share it, probably behind a repeater. Name, pause and profile go by the address.",
               ]
             : // The second digit says that the device made it up.
-              /^.[26ae]/i.test(d.mac)
+              private1(d.mac)
               ? [
                   h("br"),
-                  "This is a private address. If the device changes it, it shows up as a new one, without its name and pause.",
+                  "This is a private address. If the device changes it, it shows up as a new one, without its name, pause and profile.",
                 ]
               : null,
         ],
@@ -148,7 +151,10 @@ const damaged = () =>
   );
 function devicesPage() {
   const { list, today } = devices(),
-    off = list.filter((d) => d.off).length,
+    // Which profile it has, and whether that has no internet now.
+    inP = (d) => profOf(d.profile),
+    shut = (d) => d.off || (inP(d) && inP(d).state !== "open"),
+    off = list.filter(shut).length,
     q = st.dq || "",
     o = list
       .filter((d) => [d.name, d.ip, d.mac].some((x) => (x || "").toLowerCase().includes(q)))
@@ -160,23 +166,8 @@ function devicesPage() {
         ? `${many(d.q, "lookup", "lookups")}, ${d.b ? f(d.b) : "none"} blocked`
         : d.seen === false
           ? "Not seen since the last start"
-          : "No lookups " + day;
-  return [
-    h(
-      "div",
-      { class: "pg" },
-      h(
-        "div",
-        {},
-        h("h1", {}, "Devices"),
-        h(
-          "p",
-          {},
-          list.length
-            ? `${many(list.length, "device", "devices")}, ${noStore() ? "pauses are off" : off ? off + " paused" : "none paused"}. Counted ${day}`
-            : "Everything that uses the blocker",
-        ),
-      ),
+          : "No lookups " + day,
+    order =
       list.length > 1
         ? sel(
             "Sort",
@@ -189,8 +180,27 @@ function devicesPage() {
             (v) => go("sort", v),
             "so",
           )
-        : null,
+        : null;
+  return [
+    h(
+      "div",
+      { class: "pg" },
+      h(
+        "div",
+        {},
+        h("h1", {}, "Devices"),
+        h(
+          "p",
+          {},
+          list.length
+            ? `${many(list.length, "device", "devices")}${noStore() ? ", pauses are off" : off ? `, ${off} without internet` : ""}. Counted ${day}`
+            : "Everything that uses the blocker",
+        ),
+      ),
+      profs().length ? null : order,
     ),
+    profiles(),
+    profs().length && !noStore() ? h("div", { class: "pg sec" }, h("h2", {}, "All devices"), order) : null,
     S.devicesIncomplete && !noStore() ? damaged() : null,
     list.length > 12 || q || inUse("dq")
       ? h(
@@ -242,7 +252,17 @@ function devicesPage() {
               onclick: () => go("dopen", open ? "" : d.ip),
             },
             h("h2", { class: "brk" }, label(d.ip), mineTag(d.ip)),
-            h("span", { class: "sub tn" }, d.off ? "Internet paused" : asked(d)),
+            h(
+              "span",
+              { class: "sub tn brk" },
+              d.off
+                ? "Internet paused"
+                : !inP(d)
+                  ? asked(d)
+                  : inP(d).state === "open"
+                    ? [inP(d).name, ": ", asked(d)]
+                    : `${inP(d).name}: ${shutWords(inP(d))}`,
+            ),
           ),
           // Pauses and names can't be saved then, and the blocker refuses both.
           noStore()
@@ -254,7 +274,7 @@ function devicesPage() {
                 "p" + d.ip,
               ),
         ),
-        d.off ? h("div", { class: "hb hatch", "data-id": "h" }) : hb(d, mx),
+        shut(d) ? h("div", { class: "hb hatch", "data-id": "h" }) : hb(d, mx),
         open
           ? h(
               "ul",
@@ -272,6 +292,7 @@ function devicesPage() {
                   )
                 : null,
               c && d.name ? row("Address", c.ip || "None at the moment") : null,
+              c ? profRow(d) : null,
               c ? hwRow(d) : null,
               c ? row("Since the last start", many(c.blocked + c.allowed, "lookup", "lookups")) : null,
               CF && CF.qlog === "full" && !d.ip.includes(":")

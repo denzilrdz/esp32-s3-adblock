@@ -606,9 +606,14 @@ const backup = work("Saving", async () => {
     if (less)
       toast(
         `Backup saved, but without ${new Intl.ListFormat("en").format(
-          less
-            .split(/, */)
-            .map((x) => ({ rewrites: "your redirects", "device names": "the device names" })[x] || x),
+          less.split(/, */).map(
+            (x) =>
+              ({
+                rewrites: "your redirects",
+                "device names": "the device names",
+                profiles: "the profiles",
+              })[x] || x,
+          ),
         )}: not everything could be read.`,
         null,
         1,
@@ -646,7 +651,7 @@ async function checkBackup(file) {
 const restore = (k) =>
   sheet(
     "Restore a backup",
-    "What is in the file replaces what is here: settings, sites, lasting redirects, device names and pauses. The blocker keeps its own name. A file with an error changes nothing. The blocker may restart afterwards.",
+    "What is in the file replaces what is here: settings, sites, lasting redirects, device names, pauses and profiles. The blocker keeps its own name. A file with an error changes nothing. The blocker may restart afterwards.",
     (x) => [
       h(
         "div",
@@ -711,7 +716,7 @@ const careCard = () =>
         : [
             row(
               "Backup",
-              "Settings, sites, lasting redirects, device names and pauses. No passwords, Wi-Fi or name of the blocker",
+              "Settings, sites, lasting redirects, device names, pauses and profiles. No passwords, Wi-Fi or name of the blocker",
               sm("Save file", backup, { k: "bk" }),
             ),
             row(

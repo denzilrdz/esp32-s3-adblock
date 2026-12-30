@@ -639,7 +639,7 @@ function listCard(cls) {
     tried = when(b.lastAttempt),
     next = S.timeSynced && b.url && b.time && !own ? daily(b.time) : "",
     used = HL && HL.fsUsedPct;
-  if (!b.entries || noStore())
+  if (!b.entries)
     return card(
       cls + " c-in",
       head("Your blocklist"),
@@ -679,7 +679,8 @@ function listCard(cls) {
 }
 function justBlocked(cls) {
   if (CF && CF.qlog === "off") return null;
-  const g = JB ? group(JB).slice(0, wide() ? 6 : 4) : [];
+  // A bedtime blocks everything: that says nothing about a name.
+  const g = JB ? group(JB.filter((r) => r.by !== "closed")).slice(0, wide() ? 6 : 4) : [];
   return card(
     cls,
     head("Just blocked", to("All activity", "activity")),
@@ -694,18 +695,25 @@ function justBlocked(cls) {
         : grey(54, 88, 70),
   );
 }
+// Seconds until seven in the morning, by the clock of the person who asks.
+const tillMorning = () => {
+  const at = new Date();
+  return ((31 - at.getHours()) % 24 || 24) * 3600 - at.getMinutes() * 60;
+};
 const pauseBox = () => {
-  const at = new Date(),
-    // Until seven in the morning, by the clock of the person who asks.
-    morning = ((31 - at.getHours()) % 24 || 24) * 3600 - at.getMinutes() * 60,
-    set = (sec, x) =>
-      work("Pausing", async () => {
-        const r = await act("/api/blocking/pause", { s: sec });
-        if (r.ok) x();
-      });
+  const set = (sec, x) =>
+    work("Pausing", async () => {
+      const r = await act("/api/blocking/pause", { s: sec });
+      if (r.ok) x();
+    });
   return sheet(
     "Pause blocking",
-    ["Ads come back for ", B("every device"), ". For one site, allow just that site instead."],
+    [
+      "Ads come back for ",
+      B("every device"),
+      ". For one site, allow just that site instead.",
+      S.family && S.family.profiles ? " Bedtimes and limits of profiles stay on." : "",
+    ],
     (x) => [
       h(
         "div",
@@ -714,7 +722,7 @@ const pauseBox = () => {
           ["5 minutes", 300],
           ["30 minutes", 1800],
           ["2 hours", 7200],
-          ["Until morning", morning],
+          ["Until morning", tillMorning()],
         ].map(([l, sec]) =>
           h(
             "button",

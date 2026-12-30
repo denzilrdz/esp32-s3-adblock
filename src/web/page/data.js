@@ -24,7 +24,8 @@ async function get(path, ms = st.first ? 10000 : 15000) {
 function post(path, data, progress, stop) {
   return new Promise((done) => {
     const x = new XMLHttpRequest(),
-      file = data instanceof FormData;
+      file = data instanceof FormData,
+      json = typeof data === "string";
     let idle;
     const end = (status, text) => {
         clearTimeout(idle);
@@ -37,6 +38,7 @@ function post(path, data, progress, stop) {
       };
     x.open("POST", path);
     x.setRequestHeader("X-Requested-With", "adblock");
+    if (json) x.setRequestHeader("Content-Type", "application/json");
     x.onload = () => end(x.status, x.responseText);
     x.onerror = () => end(0, "");
     x.onabort = () => end(0, stop && stop.now ? "stopped" : "");
@@ -47,7 +49,7 @@ function post(path, data, progress, stop) {
       };
     if (stop) stop.go = () => ((stop.now = 1), x.abort());
     alive();
-    x.send(file ? data : new URLSearchParams(data || {}));
+    x.send(file || json ? data : new URLSearchParams(data || {}));
   });
 }
 // What an "allow" really did. "" = just that; otherwise something else still decides, and it has to be said.
@@ -67,6 +69,7 @@ function plain(t) {
       /^several devices share.*/,
       "Several devices share this hardware address. They can’t be told apart until this one has an address again.",
     )
+    .replace(/(meanwhile): reload the page$/, "$1")
     .replace("ban list full", "too many paused devices")
     .replace("unban a client", "resume a device")
     .replace("is banned: every name stays blocked for it", "is paused, so it gets no answers")
@@ -112,6 +115,7 @@ const wants = (v) => ({
   // Nothing moves under the finger: no new lines while one is open or the page is scrolled down.
   log: v === "home" ? 60 : v !== "activity" || (LG.key === logKey() && (st.open || scrollY > 600)) ? 0 : 20,
   // A list that is being loaded is worth a look at every beat, but not for ever.
+  prof: v === "devices" ? 30 : 0,
   live: DL && Date.now() - DL < 36e4 ? 10 : v === "activity" ? 60 : 30,
 });
 // The most overdue kind, or "" if nothing is due. `force`: only what is needed now.
@@ -150,6 +154,14 @@ const ASK = {
     HL = await get("/api/health");
   },
   log: () => readLog(),
+  prof: async () => {
+    try {
+      PR = await get("/api/profiles");
+    } catch (e) {
+      if (e.status) PR ||= { err: e.status };
+      throw e;
+    }
+  },
 };
 async function stats(path) {
   const was = S,
@@ -539,6 +551,9 @@ const OUT = {
   l: ["s-in", "home", "Answered here"],
   r: ["s-in", "next", "Redirected"],
   p: ["s-in", "pause", "Device paused"],
+  c: ["s-in", "pause", "Bedtime or pause"],
+  q: ["s-or", "devices", "Blocked by profile"],
+  e: ["s-in", "search", "Safe search"],
   f: ["s-in", "warn", "No answer"],
 };
 const KIND = {
@@ -555,7 +570,10 @@ const KIND = {
 function group(rows) {
   const by = new Map();
   for (const r of rows) {
-    const o = KIND[r.outcome] || "f",
+    const o =
+        r.by === "closed"
+          ? "c"
+          : (r.by === "profile" && { blocked: "q", rewritten: "e" }[r.outcome]) || KIND[r.outcome] || "f",
       id = [r.client, r.name, o === "m" ? "s" : o, Math.floor(r.at / 3e5)].join("|"),
       g = by.get(id);
     if (g) g.x++;

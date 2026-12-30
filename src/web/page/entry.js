@@ -340,7 +340,7 @@ async function begin() {
   Object.assign(st, { ph: "in", first: 1, lost: 0, busy: 0 });
   rest = fails = 0; // a wait from before the login is over
   for (const k in LAST) if (k !== "full" || !S) LAST[k] = 0;
-  HI = HL = CF = JB = null;
+  HI = HL = CF = JB = PR = null;
   draw();
   await refresh();
   if (st.ph !== "in" || st.first) return;
@@ -360,7 +360,7 @@ async function begin() {
 // Whoever sits here next must not find names and devices in this page.
 function forget() {
   endCheck();
-  S = HI = HL = CF = JB = WY = TR = null;
+  S = HI = HL = CF = JB = WY = TR = PR = null;
   Object.assign(st, { open: "", dopen: "", q: "", dq: "", rq: "", dev: "", busy: 0, lost: 0 });
   Object.assign(LG, { rows: [], reset: null });
 }

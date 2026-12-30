@@ -238,6 +238,8 @@ const form = (go, ...k) =>
           await go(F.elements, e.submitter || $(".main", F));
         } finally {
           F._busy = 0;
+          // While it was busy it wasn't redrawn.
+          if (F.isConnected) draw();
         }
       },
     },
