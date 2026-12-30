@@ -979,6 +979,7 @@ class RouteAccessTest(unittest.TestCase):
         "GET /api/log": "kRead",
         "GET /api/history": "kRead",
         "GET /api/settings/export": "kRead",
+        "GET /api/profiles": "kRead",
         # Changing something: login, own password and the header other sites can't send.
         "POST /api/password": "kAuthDuringSetup",
         "POST /api/config": "kAuth",
@@ -1004,6 +1005,11 @@ class RouteAccessTest(unittest.TestCase):
         "POST /api/selftest": "kAuth",  # not in released firmware
         "POST /api/reboot": "kAuth",
         "POST /api/storage/reset": "kAuth",
+        "POST /api/profiles": "kAuth",
+        "POST /api/profiles/remove": "kAuth",
+        "POST /api/profiles/pause": "kAuth",
+        "POST /api/profiles/device": "kAuth",
+        "POST /api/profiles/reset": "kAuth",
         "POST /api/settings/import": "kAuth",
         "POST /api/firmware": "kAuth",
     }
@@ -1011,6 +1017,7 @@ class RouteAccessTest(unittest.TestCase):
     GUARDS = (
         r"if \(!guard\(Access::(\w+)\)\) return;",
         r"if \(!uploadDoneAllowed\(\)\)()",
+        r"if \(!profilesWritable\(\)\) return;()",  # asks for kAuth first (its own test)
     )
 
     def setUp(self):

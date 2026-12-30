@@ -598,6 +598,11 @@ const ISS = {
   fs_low: ["Not enough storage for the next blocklist.", "Choose a smaller list.", "Choose a list"],
   temp_high: ["The blocker is too hot.", "Give it some air."],
   rules_incomplete: ["Some of your own sites couldn’t be read.", "The Blocking page says which.", "Show"],
+  profiles_incomplete: [
+    "Limits of some devices may be missing.",
+    "The saved profiles couldn’t be read completely. Restart the blocker first.",
+    "Restart",
+  ],
   blocklist_stale: ["The blocklist is more than 2 days old.", "Blocking still works.", "Update now"],
   blocklist_update_failed: [
     "The last blocklist update failed.",
@@ -636,7 +641,7 @@ function issues() {
   c[mute() ? "add" : "delete"]("dns_down");
   c[noStore() ? "add" : "delete"]("storage_unreadable");
   // One cause, one message.
-  if (noStore()) for (const k of c) if (/^(blocklist|rules|devices|fs)_/.test(k)) c.delete(k);
+  if (noStore()) for (const k of c) if (/^(blocklist|rules|devices|profiles|fs)_/.test(k)) c.delete(k);
   return Object.keys(ISS).filter((k) => c.has(k));
 }
 const issWords = (c) => [ISS[c][0], typeof ISS[c][1] === "function" ? ISS[c][1]() : ISS[c][1], ISS[c][2]];

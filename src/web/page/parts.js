@@ -394,6 +394,7 @@ const until = () => clk(S._at + S.resumeIn * 1000),
     );
 const FIX = {
   dns_down: () => restart("idns_down"),
+  profiles_incomplete: () => restart("iprofiles_incomplete"),
   storage_unreadable: () =>
     ask(
       "Start with empty storage?",

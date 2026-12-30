@@ -220,7 +220,7 @@
           bedtimes: [{ days: [0, 1, 2, 3, 4], from: "21:00", to: "07:00" }],
           allow: ["wikipedia.org"],
           block: ["weather.com"],
-          devices: ["a4:83:e7:3b:5f:90", "dc:a6:32:8e:40:bb"],
+          devices: ["a6:83:e7:3b:5f:90", "dc:a6:32:8e:40:bb"],
           pausedUntil: 0, // -1: until it is ended
         },
       ],
