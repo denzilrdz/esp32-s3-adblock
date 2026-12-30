@@ -1,0 +1,556 @@
+// Blocking: the list, what was turned away, own sites, redirects.
+const HINT = "A name or a pasted web address.",
+  covers = (v) => ["Covers ", B(v), " and everything under it."];
+
+// ---- own sites
+const rule = (add, list, d, x) => act("/api/rules/" + (add ? "add" : "remove"), { list, d, ...x });
+async function addSite(F, list) {
+  const i = F.elements.nr,
+    box = i.closest(".fld"),
+    v = site(i.value),
+    verb = list === "block" ? "blocked" : "allowed",
+    put = async (n) => {
+      if ((S.rules[list] || []).includes(n)) return bad(i, `${n} is already ${verb}.`);
+      const r = await rule(1, list, n);
+      if (!r.ok) return;
+      // One name, one answer: the opposite rule would win or be left behind.
+      const other = list === "block" ? "allow" : "block";
+      if (
+        (S.rules[other] || []).includes(n) ||
+        (list === "block" && S.rules.allowUntil.some((x) => x.d === n))
+      )
+        await rule(0, other, n);
+      i.value = "";
+      if (!r.bad)
+        msg(
+          box,
+          "ok",
+          list === "block"
+            ? `${n} is blocked now.`
+            : `${n} is allowed now. If the site still fails, close and reopen the page.`,
+        );
+    };
+  if (!v) return bad(i, plain("invalid domain"));
+  const w = v.replace(/^www\./, "");
+  if (w === v || !site(w)) return put(v);
+  sheet(
+    (list === "block" ? "Block" : "Allow") + " the whole site?",
+    "Most sites use more names than the one with www.",
+    (x) =>
+      [
+        ["All of " + w, w, "main wd"],
+        ["Only " + v, v, "wd"],
+      ].map(([t, n, cls]) =>
+        btn(
+          h("span", { class: "brk" }, t),
+          work("Saving", () => put(n).then(x)),
+          { cls },
+        ),
+      ),
+    "nr",
+  );
+}
+const removeSite = (n, list, left) =>
+  work("", async () => {
+    const r = await rule(0, list, n);
+    if (r.ok && !r.bad)
+      toast(`Removed ${n}.`, () => rule(1, list, n, left ? { s: Math.max(60, Math.min(86400, left)) } : {}));
+  });
+// Problems with the stored lists. What a button gives up is said before the click.
+function ruleNotes() {
+  const p = S.rulesState,
+    again = (k, d) =>
+      sm(
+        "Try again",
+        work("Loading", () => act("/api/rules/load", d, "Loaded again")),
+        { k },
+      ),
+    box = (k, t, b) => note("r" + k, 0, "warn", t, b),
+    part = "couldn’t be read completely. Only the ones shown here apply.";
+  if (p.skipped)
+    return box(
+      0,
+      [B("Your own sites are switched off after a failed start."), " They are still stored."],
+      again("rl0"),
+    );
+  return [
+    p.blockIncomplete ? box(1, [B("Your blocked sites"), " " + part], again("rl1")) : null,
+    p.allowIncomplete || p.timedIncomplete || p.stale
+      ? box(
+          2,
+          [
+            p.allowIncomplete ? [B("Your allowed sites"), ` ${part} `] : null,
+            p.timedIncomplete
+              ? [
+                  B("Some sites allowed for a while couldn’t be read."),
+                  " Try again reads them once more, and removes what still can’t be read. ",
+                ]
+              : null,
+            p.stale
+              ? [
+                  B("A site allowed for a while can’t start yet:"),
+                  " the blocker is out of memory. It keeps trying.",
+                ]
+              : null,
+          ],
+          again("rl2", p.timedIncomplete ? { timed: 1 } : {}),
+        )
+      : null,
+  ];
+}
+function rulesCard() {
+  const R = S.rules,
+    all = [
+      ...R.allowUntil.map((x) => [
+        x.d,
+        "allow",
+        x.wait ? "Allowed for a while, waiting for the clock" : `Allowed until ${clk(S._at + x.s * 1000)}`,
+        x.s,
+      ]),
+      ...R.block.map((d) => [d, "block", "Blocked"]),
+      ...R.allow.map((d) => [d, "allow", "Allowed"]),
+    ],
+    q = st.rq || "",
+    hit = all.filter(([d]) => d.includes(q)),
+    cut = st.all || hit.length <= 50 ? hit : hit.slice(0, 50),
+    wideOne = R.block.find((d) => !d.includes("."));
+  return card(
+    "x7",
+    h("span", { id: "rules" }),
+    head("Allowed and blocked sites"),
+    ruleNotes(),
+    wideOne
+      ? note(
+          "w",
+          0,
+          "warn",
+          [
+            B(`Blocking ${wideOne} covers every site that ends in .${wideOne}.`),
+            " Remove it to make them work again.",
+          ],
+          null,
+        )
+      : null,
+    all.length > 12
+      ? fld({
+          id: "rq",
+          label: "Find a site",
+          type: "search",
+          ph: "Part of a name",
+          icon: "search",
+          clear: 1,
+          val: q,
+          oninput: (e) => go("rq", e.target.value.trim().toLowerCase()),
+        })
+      : null,
+    all.length
+      ? h(
+          "ul",
+          { class: "set top0" },
+          cut.map(([d, k, t, left]) =>
+            h(
+              "li",
+              { "data-id": "r" + k + (left != null) + d },
+              h(
+                "span",
+                { class: "dot " + (k === "block" ? "s-or" : "s-ye") },
+                ic(k === "block" ? "blocking" : "ok"),
+              ),
+              h("div", { class: "l brk gr" }, d, h("span", {}, t)),
+              rnd("x", "Remove " + d, removeSite(d, k, left), "x" + k + d),
+            ),
+          ),
+        )
+      : say("None yet. Allow a site that the blocklist breaks, or block one more."),
+    q && !hit.length ? sub("No site fits.") : null,
+    cut.length < hit.length ? acts(sm(`Show all ${f(hit.length)}`, () => go("all", 1), { k: "ra" })) : null,
+    h(
+      "form",
+      {
+        class: "inp",
+        novalidate: true,
+        onsubmit: (e) => {
+          e.preventDefault();
+          const b = e.submitter || $("button.main", e.currentTarget),
+            F = e.currentTarget;
+          if (site(F.elements.nr.value)) busy(b, "", () => addSite(F, b.value));
+          else addSite(F, b.value);
+        },
+      },
+      fld({
+        id: "nr",
+        label: "Add a site",
+        ph: "shop.example",
+        clear: 1,
+        hint: HINT,
+        max: 2000,
+        oninput: (e) => {
+          const v = site(e.target.value);
+          msg(e.target.closest(".fld"), "", v ? covers(v) : HINT);
+        },
+      }),
+      h(
+        "div",
+        { class: "b2" },
+        h("button", { class: "btn main", value: "block" }, "Block"),
+        h("button", { class: "btn", value: "allow" }, "Allow"),
+      ),
+    ),
+  );
+}
+
+// ---- redirects (the firmware calls them rewrites)
+const FOR = [
+  [0, "Always"],
+  [15, "For 15 minutes"],
+  [30, "For 30 minutes"],
+  [60, "For 1 hour"],
+  [120, "For 2 hours"],
+  [240, "For 4 hours"],
+  [480, "For 8 hours"],
+  [720, "For 12 hours"],
+  [1440, "For 24 hours"],
+];
+const lasts = (r) => (r.wait ? "waiting for the clock" : r.s ? "until " + clk(S._at + r.s * 1000) : "always");
+// The name part may start with *. here: that covers everything under it, but not the name itself.
+const rname = (v) => {
+  const star = v.trim().startsWith("*."),
+    n = site(v);
+  return n && (star ? "*." : "") + n;
+};
+function redirect(r, k) {
+  // A timed one stays timed, rounded up to the next choice; it never turns into "Always" by itself.
+  const left = r && (r.s || (r.wait && 3600));
+  let sure = "",
+    m = left ? (FOR.find(([v]) => v * 60 >= left) || FOR[8])[0] : 0;
+  sheet(
+    r ? "Change this redirect" : "Add a redirect",
+    r ? null : "Give something at home a short name, or send a name somewhere else.",
+    (x) =>
+      form(
+        async (el, b) => {
+          const d = rname(el.rd.value),
+            t = el.rt.value.trim();
+          if (!d) return bad(el.rd, "Try something like nas.home, or *.example.com for everything under it.");
+          if (!t) return bad(el.rt, "Enter where this name should lead.");
+          const kind = /^[\d.]+$/.test(t) ? "ipv4" : t.includes(":") ? "ipv6" : "alias",
+            always = S.rewrites.items.some((i) => i.d === d && i.k === kind && !i.s && !i.wait);
+          if (m && always && !(r && r.d === d) && sure !== d) {
+            sure = d;
+            return bad(el.rd, `${d} is there for good already. Save again to replace it with this one.`);
+          }
+          const res = await busy(b, "Saving", async () => {
+            const a = await post("/api/rewrites/add", { d, t, m });
+            // A new name or target is a new redirect: the old one goes once the new one is stored.
+            if (
+              a.ok &&
+              r &&
+              (r.d !== d || (r.t !== t && S.rewrites.items.some((i) => i.d === r.d && i.t === r.t)))
+            )
+              await post("/api/rewrites/remove", { d: r.d, t: r.t });
+            return a;
+          });
+          if (res.status === 401) return signedOut();
+          if (!res.ok) return bad(/answer|alias|duration/.test(res.text) ? el.rt : el.rd, plain(res.text));
+          if (isBad(res)) toast(plain(res.text), null, 1);
+          else if (/replaces/.test(res.text)) toast(plain(res.text));
+          else toast(`${d} leads to ${t}.`);
+          x();
+          fresh("full");
+        },
+        fld({ id: "rd", label: "Name", ph: "nas.home", val: r && r.d, max: 260, clear: 1 }),
+        fld({
+          id: "rt",
+          label: "Leads to",
+          ph: "192.168.1.20",
+          val: r && r.t,
+          max: 260,
+          clear: 1,
+          hint: "An address, or another name.",
+        }),
+        h(
+          "div",
+          { class: "fr" },
+          h("span", { class: "lab" }, "How long"),
+          sel("How long", FOR, m, (v) => (m = +v), "rm"),
+        ),
+        two("Cancel", submit("Save"), x),
+      ),
+    k,
+  );
+}
+const dropRedirect = (r) =>
+  work("", async () => {
+    const x = await act("/api/rewrites/remove", { d: r.d, t: r.t });
+    if (x.ok && !x.bad)
+      toast(`Removed ${r.d}.`, () =>
+        act("/api/rewrites/add", {
+          d: r.d,
+          t: r.t,
+          m: r.s || r.wait ? Math.max(1, Math.min(1440, Math.round(r.s / 60) || 60)) : 0,
+        }),
+      );
+  });
+const mendRedirects = () =>
+  ask(
+    "Keep what can be read?",
+    "The blocker reads the stored redirects once more. What still can’t be read is removed for good; a backup file can bring back those that last always.",
+    "Keep the rest",
+    async () => {
+      const r = await act("/api/rewrites/reset");
+      if (r.ok && !r.bad) toast(plain(r.text));
+      return r.ok;
+    },
+    "re0",
+  );
+function redirectsCard() {
+  // Their stored file can't be read: the blocker then refuses changes until the user gives it up.
+  const w = S.rewrites || { items: [], max: 0 },
+    lost = w.incomplete;
+  return card(
+    "x7",
+    head("Redirects"),
+    say("Short names for things at home. Experts call them DNS rewrites."),
+    lost
+      ? h(
+          "div",
+          { class: "note bad", role: "alert" },
+          ic("warn"),
+          h(
+            "span",
+            { class: "nx" },
+            B("Some of your redirects couldn’t be read."),
+            " Nothing can be added or removed now.",
+          ),
+          sm("Keep what can be read", mendRedirects, { k: "re0" }),
+        )
+      : null,
+    w.items.length
+      ? h(
+          "ul",
+          { class: "set" },
+          w.items.map((r) =>
+            row(
+              r.d,
+              `${r.t}, ${lasts(r)}`,
+              lost
+                ? null
+                : h(
+                    "div",
+                    { class: "b2" },
+                    sm("Edit", () => redirect(r, "e" + r.d + r.t), { k: "e" + r.d + r.t, l: "Edit " + r.d }),
+                    rnd("x", "Remove " + r.d, dropRedirect(r), "q" + r.d + r.t),
+                  ),
+              "q" + r.d + "|" + r.t,
+            ),
+          ),
+        )
+      : null,
+    lost ? null : acts(btn("Add a redirect", () => redirect(null, "ar"), { k: "ar" })),
+    h(
+      "details",
+      {},
+      h("summary", {}, "How redirects work"),
+      h(
+        "ul",
+        {},
+        [
+          "*.example.com covers every name under example.com, but not example.com itself. An exact name wins.",
+          "With an address like 192.168.1.20, lookups for the newer kind of address (IPv6) stay empty, and the other way round. A name can have one of each.",
+          "Redirects win over your blocklist and your own sites, also while blocking is off. Paused devices get no answers at all.",
+          "A device may keep an older answer for a few minutes.",
+        ].map((t) => h("li", {}, t)),
+      ),
+    ),
+  );
+}
+
+// ---- keeping the list up to date
+let LW = 0; // since when an update that was asked for here is watched
+function watchList(was) {
+  if (!LW) return;
+  const b = S.blocklist;
+  if (b.lastAttempt === was.lastAttempt && b.lastResult === was.lastResult && b.lastOk === was.lastOk) {
+    if (Date.now() - LW > 180000) LW = 0;
+    return;
+  }
+  LW = 0;
+  LAST.full = 0;
+  const bad = listWords(b.lastResult);
+  toast(
+    bad
+      ? bad + " The old list stays active."
+      : b.lastResult.startsWith("unchanged")
+        ? "The blocklist is already the newest one."
+        : `The blocklist is up to date: ${f(b.entries)} names.`,
+    null,
+    bad,
+  );
+}
+const updateList = async () => {
+  const r = await act("/api/blocklist/update");
+  if (r.ok) LW = Date.now();
+};
+const hostOf = (u) => {
+  try {
+    return new URL(u).hostname;
+  } catch {
+    return u;
+  }
+};
+const listSource = (k) =>
+  sheet(
+    "Where the list comes from",
+    "Only lists made for this blocker work. If a download fails, the current list stays.",
+    (x) =>
+      form(
+        async (el, b) => {
+          const o = {},
+            u = el.bu.value.trim(),
+            t = el.bt.value;
+          if (!/^\d\d:\d\d$/.test(t)) return bad(el.bt, "Enter a time, like 02:00.");
+          if (u !== (S.blocklist.url || "")) o.u = u;
+          if (t !== S.blocklist.time) o.t = t;
+          if (!Object.keys(o).length) return x();
+          const r = await busy(b, "Saving", () => post("/api/blocklist/settings", o));
+          if (r.status === 401) return signedOut();
+          if (!r.ok) return bad(/time/i.test(r.text) ? el.bt : el.bu, plain(r.text));
+          toast(isBad(r) ? plain(r.text) : "Saved", null, isBad(r));
+          x();
+          fresh("full");
+        },
+        fld({
+          id: "bu",
+          label: "Address of the list",
+          type: "url",
+          val: S.blocklist.url,
+          max: 300,
+          clear: 1,
+        }),
+        fld({
+          id: "bt",
+          label: "Every day at",
+          type: "time",
+          val: S.blocklist.time,
+          hint: "By the blocker’s clock, up to 10 minutes later.",
+        }),
+        two("Cancel", submit("Save"), x),
+      ),
+    k,
+  );
+function updatesCard() {
+  const b = S.blocklist,
+    err = listWords(b.lastResult),
+    tried = when(b.lastAttempt),
+    none1 = !tried;
+  return card(
+    "x7",
+    head("List updates"),
+    h(
+      "ul",
+      { class: "set top0" },
+      row(
+        "Newest version",
+        LW
+          ? "Looking for a newer list. This can take a minute."
+          : none1
+            ? "Not asked yet since the clock was set."
+            : (err ? err + " Tried " : b.lastResult.startsWith("unchanged") ? "Nothing new " : "Updated ") +
+              tried +
+              ".",
+        sm("Update now", work("Starting", updateList), { k: "un" }),
+      ),
+      row(
+        "From the web",
+        b.source === "uploaded"
+          ? "Off while your own file is in use. “Update now” goes back to the web."
+          : (b.url ? hostOf(b.url) : "No address set") + (b.time ? `, every day at ${ti(b.time)}` : ""),
+        sm("Change", () => listSource("ls"), { k: "ls", l: "Change where the list comes from" }),
+      ),
+    ),
+    fill(),
+    h(
+      "div",
+      { class: "gap" },
+      drop({
+        label: "Use your own list",
+        hint: "A blocklist.bin file. Choose it, or drop it here.",
+        accept: ".bin",
+        done: "The list is in use",
+        check: (file) => (file.size < 16 ? "This file is empty." : ""),
+        send: async (file, progress, stop) => {
+          const r = await upload("/api/blocklist/upload", file, progress, stop);
+          if (r.status === 401) return (signedOut(), " ");
+          if (r.text === "stopped") return "Stopped. The current list stays active.";
+          if (r.ok) fresh("full", "health");
+          if (!isBad(r)) return "";
+          return /^updated/.test(r.text)
+            ? "The list is in use, but couldn’t be stored. A restart may replace it."
+            : /^(invalid|not enough|filesystem|install|network|http|no url)/.test(r.text)
+              ? listWords(r.text) + " The current list stays active."
+              : plain(r.text);
+        },
+      }),
+    ),
+  );
+}
+function topCard() {
+  const t = HI && HI.today;
+  if (!t || !t.names || !(HI.now || t.top.length)) return null;
+  const N = t.top,
+    day = sinceWords(),
+    mx = N.length ? N[0].n : 1;
+  return card(
+    "x5 tall",
+    head(day === "today" ? "Turned away most today" : "Turned away most"),
+    N.length
+      ? [
+          say(
+            B(N[0].d),
+            " was asked for most",
+            N[0].ip ? [", mainly by ", label(N[0].ip)] : null,
+            day === "today" ? "." : `, counted ${day}.`,
+          ),
+          h(
+            "ul",
+            // Spread over the height of the card, but never far apart.
+            { class: "tops", style: `max-height:${Math.min(10, N.length) * 76}px` },
+            N.slice(0, 10).map((x) =>
+              h(
+                "li",
+                { "data-id": "t" + x.d },
+                h(
+                  "div",
+                  { class: "sb" },
+                  h("span", { class: "brk" }, x.d),
+                  h("span", { class: "tn" }, f(x.n)),
+                ),
+                h(
+                  "div",
+                  { class: "hb", "aria-hidden": "true" },
+                  h("i", { class: "s-or", style: `transform:translateX(-${100 - (x.n / mx) * 100}%)` }),
+                ),
+              ),
+            ),
+          ),
+        ]
+      : say(B(`Nothing blocked ${day}.`)),
+  );
+}
+const blocking = () => {
+  const t = topCard();
+  return [
+    h(
+      "div",
+      { class: "pg" },
+      h("div", {}, h("h1", {}, "Blocking"), h("p", {}, "What gets no answer at home")),
+    ),
+    listCard("x5"),
+    updatesCard(),
+    t,
+    [rulesCard(), redirectsCard()].map((c) => {
+      if (!t) c.className = "card x6";
+      return c;
+    }),
+  ];
+};

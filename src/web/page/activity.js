@@ -1,0 +1,412 @@
+// Activity: the lookups, and why one was answered the way it was.
+let WY = null; // the open row's answer: {id, r, data | err, did: what was done here, undo, note}
+// Lines that match "Let through" are picked here, the blocker filters the rest.
+const shown = () => group(LG.rows).filter((g) => st.flt !== "ok" || !"bpf".includes(g.o));
+// A name breaks at its dots; the part people recognise stands out. Names like shop.co.uk have three.
+function nm(n) {
+  const p = n.split("."),
+    c = p.length > 2 && p[p.length - 1].length === 2 && p[p.length - 2].length < 4 ? 3 : 2,
+    u = p.slice(0, -c);
+  return h(
+    "span",
+    { class: "n brk" },
+    u.length
+      ? h(
+          "span",
+          {},
+          u.map((q) => [q + ".", h("wbr")]),
+        )
+      : null,
+    h("b", {}, p.slice(-c).join(".") || "."),
+  );
+}
+const ago = (t) =>
+  (new Date(t).toDateString() === new Date().toDateString() ? "" : df.format(t) + ", ") + clk(t);
+function logRow(r, home) {
+  const [c, i, l] = OUT[r.o],
+    open = st.open === r.id && !home,
+    inline = !home && !wide(),
+    who = r.ip ? label(r.ip) : "";
+  return h(
+    "button",
+    {
+      type: "button",
+      class: "lg",
+      "data-k": "o" + r.id,
+      "aria-expanded": home ? null : String(open),
+      onclick: (e) => {
+        if (!home) return openRow(open ? "" : r.id, r);
+        WY = { id: r.id, r };
+        see("activity", { open: r.id, flt: "b" })(e);
+        askWhy(WY);
+      },
+    },
+    h("span", { class: "dot " + c }, ic(i)),
+    h(
+      "span",
+      {},
+      nm(r.n),
+      h(
+        "span",
+        { class: "sub" },
+        [inline && l, who, r.x > 1 && (inline ? r.x + "×" : r.x + " times")].filter(Boolean).join(", "),
+      ),
+    ),
+    h("span", { class: "e tn" }, home || inline ? null : [l, h("br")], h("span", { class: "sub" }, clk(r.t))),
+  );
+}
+function openRow(id, r) {
+  st.open = id;
+  WY = id ? { id, r } : null;
+  draw();
+  if (id) askWhy(WY);
+}
+async function askWhy(w) {
+  try {
+    const q = new URLSearchParams({ name: w.r.n });
+    if (w.r.ip) q.set("client", w.r.ip);
+    w.data = await get("/api/why?" + q);
+    w.err = "";
+  } catch (e) {
+    if (e.status === 401) return signedOut();
+    w.err = plain(e.status ? e.message : "");
+  }
+  if (WY === w) draw();
+}
+// What decides about this name now, in words, by the layer that /api/why names.
+function because({ data: y, r }) {
+  const rule = B(y.rule || r.n),
+    covers = y.rule && y.rule !== r.n ? ", which covers every name under it" : "",
+    own = "The blocker answers this name itself.";
+  if (y.rulesOff)
+    return "Your own sites are switched off after a failed start, so only the blocklist decides.";
+  return {
+    none:
+      r.o === "m"
+        ? "Asked for a moment ago, so the blocker still knew the answer."
+        : "Not on any list, so the blocker looked it up.",
+    own,
+    local: own,
+    private: ["A name for use at home. ", own],
+    ban: [B(label(r.ip)), " is paused, so it gets no answers."],
+    rewrite: ["You redirect ", rule, "."],
+    paused: "Blocking is off right now, so every name gets an answer.",
+    allow: ["You always allow ", rule, covers, "."],
+    allow_until: [
+      "You allow ",
+      rule,
+      covers,
+      y.secondsLeft ? ` until ${clk(Date.now() + y.secondsLeft * 1000)}.` : ".",
+    ],
+    block: ["You block ", rule, covers, "."],
+    blocklist: covers
+      ? ["Your blocklist has ", rule, covers, "."]
+      : ["This name is ", B("on your blocklist"), "."],
+  }[y.by];
+}
+const RETRY = [
+  "Try the page again. If it still fails, ",
+  B("close and reopen it"),
+  ": some devices remember the old answer for a minute.",
+];
+function whyActs(w) {
+  const { data: y, r } = w,
+    d = r.n,
+    A = "/api/rules/add",
+    X = "/api/rules/remove",
+    main = (t, on) => btn(t, on, { cls: "bk", k: "a1" }),
+    // One change, with its way back.
+    did = (text, path, data, back) =>
+      work("Saving", async () => {
+        const x = await act(path, data);
+        if (x.bad || !x.ok) return;
+        Object.assign(w, { did: text, undo: back });
+        await askWhy(w);
+      }),
+    then = (text, job) => work(text, async () => (await job(), await askWhy(w)));
+  if (w.did)
+    return main(
+      "Undo",
+      work("Undoing", async () => {
+        const x = await act(...w.undo);
+        if (x.bad || !x.ok) return;
+        w.did = "";
+        await askWhy(w);
+      }),
+    );
+  if (y.rulesOff) return main("Go to Blocking", see("blocking"));
+  const allow = (s) => {
+    const o = { list: "allow", d };
+    return did(
+      s ? "Allowed for 1 hour" : "Always allowed",
+      A,
+      { ...o, ...(s && { s }), ...(r.ip && { client: r.ip }) },
+      [X, o],
+    );
+  };
+  switch (y.by) {
+    case "blocklist":
+      return [main("Allow for 1 hour", allow(3600)), btn("Always allow", allow(0), { cls: "ol", k: "a2" })];
+    case "block":
+    case "allow":
+    case "allow_until": {
+      const o = { list: y.by === "block" ? "block" : "allow", d: y.rule },
+        left = y.by === "allow_until" && { s: Math.max(60, Math.min(86400, y.secondsLeft || 3600)) },
+        verb = y.by === "block" ? "blocking " : "allowing ";
+      return main(
+        "Stop " + verb + (y.rule === d ? "it" : y.rule),
+        did(y.by === "block" ? "No longer blocked by you" : "No longer allowed by you", X, o, [
+          A,
+          { ...o, ...left },
+        ]),
+      );
+    }
+    case "ban":
+      return main(
+        "Resume " + label(r.ip),
+        then("Resuming", () => pauseDevice(r.ip, false)),
+      );
+    case "paused":
+      return main(
+        "Turn blocking on",
+        then("Turning on", () => act("/api/blocking/resume")),
+      );
+    case "rewrite":
+      return main("Go to Redirects", see("blocking"));
+    case "none": {
+      const o = { list: "block", d };
+      return main("Block this name", did("Blocked by you", A, o, [X, o]));
+    }
+  }
+}
+function why(w) {
+  const { r, data: y } = w,
+    g = shown().find((x) => x.id === w.id) || r,
+    was = g.o === "b" || g.o === "p",
+    now = y ? /^(block|bann)/.test(y.outcome) : was;
+  return h(
+    "div",
+    {
+      "data-id": "y" + w.id,
+      class: "why " + (now ? "c-or" : "c-ye"),
+      role: "region",
+      "aria-label": "About this lookup",
+    },
+    h(
+      "div",
+      { class: "hd" },
+      h("h3", {}, w.did || OUT[g.o][2]),
+      rnd(
+        "x",
+        "Close",
+        () => {
+          const k = "o" + st.open;
+          openRow("");
+          fo(k);
+        },
+        "cl",
+        "inv",
+      ),
+    ),
+    h("h2", { class: "brk" }, r.n),
+    h(
+      "p",
+      { class: "say brk" },
+      w.err
+        ? w.err
+        : !y
+          ? "Asking the blocker…"
+          : w.did && was && !now
+            ? RETRY
+            : because(w) || "The blocker gave no reason.",
+      // What it was and what it would be now can differ: a rule or the list changed since.
+      y && !w.did && was !== now
+        ? now
+          ? " It would be blocked now."
+          : " It would get an answer now."
+        : null,
+    ),
+    y ? acts(whyActs(w)) : null,
+    h(
+      "dl",
+      { class: "fx tn" },
+      [
+        ["Asked by", g.ip ? label(g.ip) : "not stored"],
+        ["Last asked", ago(g.t)],
+        ["Times asked", f(g.x)],
+        ["Answer took", took(g.ms)],
+      ].map(([a, q]) => h("div", {}, h("dt", {}, a), h("dd", { class: "brk" }, q))),
+    ),
+  );
+}
+let typing;
+function filter(o) {
+  Object.assign(st, o, { open: "", help: 0 });
+  WY = null;
+  draw();
+  fresh("log");
+}
+const older = work("Loading", async () => {
+  const n = shown().length;
+  if (running) await running;
+  try {
+    // "Let through" is picked in the page: read on until something fits, but not without an end.
+    for (let i = 0; i < 4 && LG.more && LG.rows.length < LOGMAX; i++) {
+      await readLog(1);
+      if (shown().length >= n + 10) break;
+    }
+  } catch (e) {
+    if (e.status === 401) signedOut();
+    else toast(plain(e.status ? e.message : ""), null, 1);
+  }
+});
+const clearLog = (k) =>
+  ask(
+    "Clear the activity?",
+    "All stored lookups are removed. The counters on Home stay.",
+    "Clear",
+    async () => {
+      const r = await act("/api/log/clear", {}, "The activity is cleared");
+      JB = null;
+      LG.reset = null;
+      await fresh("log");
+      return r.ok;
+    },
+    k,
+  );
+function activity() {
+  const w = wide(),
+    L = shown(),
+    open = WY && WY.id === st.open ? WY : null,
+    ready = LG.key === logKey() && LG.reset != null,
+    off = CF && CF.qlog === "off",
+    anon = CF && CF.qlog === "anon",
+    title = h(
+      "div",
+      {},
+      h("h1", {}, "Activity"),
+      h(
+        "p",
+        {},
+        st.help
+          ? "Open the broken page again, then allow the name that fits it."
+          : "Every lookup your devices made",
+      ),
+    );
+  if (off)
+    return [
+      h("div", { class: "pg" }, title),
+      card(
+        "all",
+        none(
+          "eye",
+          "Nothing is stored",
+          "The activity page stays empty, because the activity log is off. ",
+          link("Change it under Privacy", "settings"),
+        ),
+      ),
+    ];
+  return [
+    h(
+      "div",
+      { class: "pg" },
+      title,
+      h(
+        "div",
+        { class: "flt" },
+        seg(
+          "Show",
+          [
+            ["all", "All"],
+            ["b", "Blocked"],
+            ["ok", "Let through"],
+          ],
+          st.flt,
+          (v) => filter({ flt: v }),
+          "f",
+        ),
+        anon
+          ? null
+          : sel(
+              "Device",
+              [
+                ["", "All devices"],
+                ...devices()
+                  .list.sort((a, b) => ipn(a.ip) - ipn(b.ip))
+                  .map((d) => [d.ip, label(d.ip) + (isMe(d.ip) ? " (this one)" : "")]),
+              ],
+              st.dev,
+              (v) => filter({ dev: v }),
+              "dv",
+            ),
+      ),
+    ),
+    h(
+      "section",
+      { class: "card " + (w ? "x7" : "all"), "data-id": "log" },
+      fld({
+        id: "sq",
+        label: "Find a name",
+        type: "search",
+        ph: "Part of a name, like shop",
+        icon: "search",
+        clear: 1,
+        max: 100,
+        val: st.q,
+        oninput: (e) => {
+          const v = e.target.value.trim().toLowerCase();
+          clearTimeout(typing);
+          typing = setTimeout(() => v !== st.q && st.v === "activity" && filter({ q: v }), 350);
+        },
+      }),
+      !ready
+        ? grey(54, 88, 70)
+        : L.length
+          ? h(
+              "ul",
+              { class: "list" },
+              L.map((r) =>
+                h(
+                  "li",
+                  { "data-id": "l" + r.id },
+                  logRow(r),
+                  !w && open && open.id === r.id ? why(open) : null,
+                ),
+              ),
+            )
+          : none(
+              "search",
+              "Nothing here",
+              LG.available === false
+                ? "The blocker has no memory left for the activity."
+                : st.flt === "b"
+                  ? "No blocked names for this choice, so the blocker isn’t what stops the site."
+                  : st.flt === "all" && !st.dev && !st.q
+                    ? "Lookups show up here as soon as a device asks for a name."
+                    : "No lookups fit this choice.",
+            ),
+      ready && (LG.more || L.length)
+        ? h(
+            "div",
+            { class: "acts end" },
+            LG.more && LG.rows.length < LOGMAX ? btn("Show older", older, { k: "old" }) : null,
+            btn("Clear", () => clearLog("clr"), { k: "clr", l: "Clear the activity" }),
+          )
+        : null,
+      anon ? sub("Names only: the privacy setting leaves out which device asked.") : null,
+    ),
+    w
+      ? h(
+          "div",
+          { class: "x5" },
+          open
+            ? why(open)
+            : h(
+                "div",
+                { "data-id": "y", class: "why card" },
+                none("activity", "Choose a lookup", "See why it was blocked, and allow it from here."),
+              ),
+        )
+      : null,
+  ];
+}
