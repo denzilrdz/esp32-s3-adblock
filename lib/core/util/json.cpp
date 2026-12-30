@@ -197,7 +197,16 @@ bool JsonReader::continueContainer(bool object) {
 bool JsonReader::nextKey(char* key, size_t cap) {
   if (!continueContainer(true)) return false;
   if (p_ >= end_ || *p_ != '"') return fail("expected a key");
-  return parseString(key, cap, nullptr) && expect(':');
+  const char* const start = p_;
+  size_t n = 0;
+  if (!parseString(nullptr, 0, &n)) return false;
+  if (key && n >= cap) {
+    key[0] = 0;
+  } else if (key) {
+    p_ = start;
+    if (!parseString(key, cap, nullptr)) return false;
+  }
+  return expect(':');
 }
 
 bool JsonReader::nextElement() {

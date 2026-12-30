@@ -279,10 +279,20 @@ static void test_reader_string_longer_than_buffer_is_an_error() {
   TEST_ASSERT_TRUE(fits.readString(s, sizeof(s)));
   TEST_ASSERT_EQUAL_STRING("abcde", s);
   char key[3];
-  JsonReader k = reader("{\"long\":1}");
+  // A key is not: newer files may have longer ones.
+  JsonReader k = reader("{\"long\":[1],\"ab\":2,\"\\u0061bc\":3}");
   TEST_ASSERT_TRUE(k.beginObject());
+  TEST_ASSERT_TRUE(k.nextKey(key, sizeof(key)));
+  TEST_ASSERT_EQUAL_STRING("", key);
+  TEST_ASSERT_TRUE(k.skipValue());
+  TEST_ASSERT_TRUE(k.nextKey(key, sizeof(key)));
+  TEST_ASSERT_EQUAL_STRING("ab", key);
+  TEST_ASSERT_TRUE(k.skipValue());
+  TEST_ASSERT_TRUE(k.nextKey(key, sizeof(key)));
+  TEST_ASSERT_EQUAL_STRING("", key);
+  TEST_ASSERT_TRUE(k.skipValue());
   TEST_ASSERT_FALSE(k.nextKey(key, sizeof(key)));
-  TEST_ASSERT_FALSE(k.ok());
+  TEST_ASSERT_TRUE(k.ok());
 }
 
 static void test_reader_limits_nesting_depth() {

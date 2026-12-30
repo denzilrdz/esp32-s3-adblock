@@ -55,7 +55,8 @@ class JsonReader {
 
   bool beginObject();
   // Next key of the current object into key (NUL-terminated). False at '}' (consumed)
-  // or on an error; check ok() to tell them apart.
+  // or on an error; check ok() to tell them apart. A key that doesn't fit is none that the
+  // caller knows: it becomes "", to be skipped like any other unknown one.
   bool nextKey(char* key, size_t cap);
   bool beginArray();
   // True if another element follows; false at ']' (consumed) or on an error.
