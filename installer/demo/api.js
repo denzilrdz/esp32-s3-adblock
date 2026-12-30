@@ -697,6 +697,10 @@
     downloadList(now, "updated");
   }
 
+  // "Is it working?": the names are never looked up, asking for one counts as seen.
+  const CHECK_ZONE = ".check." + new URL(DEFAULT_LIST).host;
+  const checks = [];
+
   // ---- request handling -----------------------------------------------------------
   const text = (body, status = 200, headers = {}) =>
     new Response(body, { status, headers: Object.assign({ "Content-Type": "text/plain" }, headers) });
@@ -742,6 +746,24 @@
         const w = why(params.get("name") || "", client || "", now);
         return w ? json(w) : text("invalid name", 400);
       }
+      if (path === "/api/check") {
+        const c = checks.find((x) => x.id === params.get("id") && now - x.at < MIN);
+        if (!c) return text("no such check, or it is over", 404);
+        const seen = c.names.filter((n) => c.asked.has(n)).length;
+        return json({
+          id: c.id,
+          asked: c.names.length,
+          seen,
+          same: seen,
+          other: 0,
+          tcp: 0,
+          names: c.names.map((n) => (c.asked.has(n) ? "same" : "none")),
+          via: [],
+          leftMs: MIN - (now - c.at),
+          blocking: !st.paused,
+          banned: false,
+        });
+      }
       if (path === "/api/config") return json(st.cfg);
       if (path === "/api/settings/export") {
         const { hostname, ...config } = st.cfg;
@@ -783,6 +805,13 @@
     if (st.out) return text("login required", 401);
     advance(st, now);
     fillLog(now); // what was asked until now, under the old rules and level
+    if (path === "/api/check/start") {
+      const id = Array.from({ length: 12 }, () => f(Math.random() * 36).toString(36)).join("");
+      const names = [1, 2, 3, 4, 5, 6].map((n) => id + "-" + n + CHECK_ZONE);
+      checks.push({ id, names, at: now, asked: new Set() });
+      if (checks.length > 4) checks.shift();
+      return json({ id, names, waitMs: 6000 });
+    }
     let msg = "ok",
       code = 200;
     switch (path) {
@@ -1042,6 +1071,10 @@
 
   window.fetch = function (input, init) {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
+    if (url.hostname.endsWith(CHECK_ZONE)) {
+      for (const c of checks) if (c.names.includes(url.hostname)) c.asked.add(url.hostname);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    }
     if (url.origin !== location.origin || !url.pathname.startsWith("/api/")) return realFetch(input, init);
     const method = ((init && init.method) || "GET").toUpperCase();
     // A short delay, like a request to the board over Wi-Fi.

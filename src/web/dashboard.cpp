@@ -54,6 +54,14 @@ constexpr const char* kTimedNotRemoved =
 #define UPDATE_BASE_URL "https://denzilrdz.github.io/esp32-s3-adblock/"
 #endif
 
+}  // namespace
+
+const char* updateBaseUrl() {
+  return UPDATE_BASE_URL;
+}
+
+namespace {
+
 // The dashboard page may only fetch from the device itself and the update site.
 String pageCsp() {
   String csp =
@@ -325,6 +333,8 @@ void Dashboard::begin() {
   route("/api/rules/add", HTTP_POST, [this]() { handleRule(true); });
   route("/api/rules/remove", HTTP_POST, [this]() { handleRule(false); });
   route("/api/why", HTTP_GET, [this]() { handleWhy(); });
+  route("/api/check/start", HTTP_POST, [this]() { handleCheckStart(); });
+  route("/api/check", HTTP_GET, [this]() { handleCheck(); });
   route("/api/rules/load", HTTP_POST, [this]() { handleRulesLoad(); });
   route("/api/rewrites/add", HTTP_POST, [this]() { handleRewrite(true); });
   route("/api/rewrites/remove", HTTP_POST, [this]() { handleRewrite(false); });

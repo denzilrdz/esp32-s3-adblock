@@ -23,6 +23,7 @@
 
 #include "cache/response_cache.h"
 #include "clients/inflight_limiter.h"
+#include "diag/dns_check.h"
 #include "diag/history.h"
 #include "diag/latency_ring.h"
 #include "diag/liveness.h"
@@ -59,6 +60,7 @@ struct DnsServiceConfig {
   size_t replyCap = upstream::Forwarder::kMaxAnswer;  // per slot; >= 1232
   diag::QueryLog* queryLog = nullptr;                 // one record per client query. Optional.
   diag::History* history = nullptr;                   // the same queries, counted. Optional.
+  diag::DnsCheck* check = nullptr;                    // "Is it working?" (§5.9). Optional.
   // Software watchdog for the upstream task (its TLS I/O feeds the hardware one per
   // socket call): beaten once per loop. Optional.
   diag::LivenessMonitor* liveness = nullptr;
@@ -164,7 +166,8 @@ class DnsService : private upstream::IForwarderSink {
     uint8_t* scratch;
     size_t scratchCap;
     dns::RewriteAnswer rewrite;
-    dns::Query target;  // a rewrite's alias target
+    dns::Query target;       // a rewrite's alias target
+    bool uncounted = false;  // out: the reply is one of the check's (cfg_.check)
   };
 
   // Shared pipeline. Returns the length of an immediate reply written to `out`, or

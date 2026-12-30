@@ -143,6 +143,7 @@ class BuildBlocklistTests(unittest.TestCase):
             "dns.quad9.net",
             "pool.ntp.org",
             "denzilrdz.github.io",
+            "check.denzilrdz.github.io",  # "Is it working?" (lib/core/diag/dns_check.h)
         ):
             self.assertTrue(build_blocklist.blocks_protected(name), name)
         root = pathlib.Path(__file__).resolve().parent.parent

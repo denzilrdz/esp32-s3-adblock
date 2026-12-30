@@ -39,3 +39,28 @@ jobs:
     with:
       rebuild-blocklist: true
       accept-size-jump: ${{ inputs.accept-size-jump || 'none' }}
+
+  # The dashboard's "Is it working?" asks for random names below check.<owner>.github.io.
+  # They must exist publicly, or Firefox with secure DNS gets "no such name", asks the
+  # blocker after all, and the check says "works" wrongly (docs/ARCHITECTURE.md §5.9). Red, so
+  # that somebody is told if GitHub Pages stops answering for them.
+  check-names:
+    name: the names of the dashboard's check resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {} # only looks up a name
+    concurrency:
+      group: blocklist-check-names
+      cancel-in-progress: false
+    steps:
+      - name: Look up a random name
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          for _ in 1 2 3 4; do
+            name="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')-1.check.$OWNER.github.io."
+            getent ahostsv4 "$name" && exit 0
+            sleep 20
+          done
+          echo "::error::$name does not resolve: the dashboard's check can say 'works' wrongly in Firefox (docs/ARCHITECTURE.md §5.9)"
+          exit 1

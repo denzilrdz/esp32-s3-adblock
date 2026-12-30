@@ -50,6 +50,8 @@ test/
                                  steps, last moment, limit, failed saves
   test_why/test_main.cpp         GET /api/why on every layer; report vs real queries over
                                  random rule sets
+  test_dns_check/test_main.cpp   "Is it working?": names, addresses, expiry, floods, JSON; whole
+                                 devices with two servers, a router, secure DNS, losses
   test_rewrite_store/test_main.cpp DNS rewrites with their file: no clock, damaged, no memory
   test_safe_file/test_main.cpp   rules/bans/rewrites on flash: failed writes, a power cut at
                                  every step, failed loads never saved over

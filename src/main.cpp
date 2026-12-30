@@ -28,6 +28,7 @@
 #include "auth/auth.h"
 #include "config/config.h"
 #include "diag/boot_record.h"
+#include "diag/dns_check.h"
 #include "diag/liveness.h"
 #include "diag/ota_health.h"
 #include "diag/query_log.h"
@@ -83,6 +84,7 @@ app::ClientTable gClients(gFs, gClock, gLog);
 app::BlocklistManager* gBlocklist = nullptr;
 app::RewriteManager* gRewrites = nullptr;
 app::AppPolicy* gPolicy = nullptr;
+diag::DnsCheck* gCheck = nullptr;  // null if there was no memory for its lock
 app::DnsService* gDns = nullptr;
 diag::QueryLog* gQueryLog = nullptr;      // never null once setup() has made it
 app::HistoryManager* gHistory = nullptr;  // the same
@@ -316,6 +318,7 @@ void startDnsService() {
   cfg.forwarder.query.requestAd = gConfig.passAd;
   cfg.queryLog = gQueryLog;
   cfg.history = &gHistory->counters();
+  cfg.check = gCheck;
   cfg.liveness = &gLiveness;
   cfg.livenessId = gUpstreamAlive;
 #ifdef ADBLOCK_SELFTEST
@@ -767,6 +770,8 @@ void setup() {
   watchWifiEvents();
   if (MDNS.begin(gHostname)) MDNS.addService("http", "tcp", 80);
 
+  static platform::HalLock checkLock;
+  if (checkLock.ensure()) gCheck = new diag::DnsCheck(web::updateBaseUrl(), gClock, gRandom, checkLock);
   startDnsService();
   startTimeSync();
 
@@ -778,6 +783,7 @@ void setup() {
   ctx.dns = gDns;
   ctx.queryLog = gQueryLog;
   ctx.history = &gHistory->counters();
+  ctx.check = gCheck;
   ctx.beforeRestart = []() { gHistory->saveNow(); };
   ctx.passwords = gPasswords;
   ctx.logins = &gLogins;

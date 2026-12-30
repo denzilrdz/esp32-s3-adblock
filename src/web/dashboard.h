@@ -21,6 +21,7 @@
 #include "auth/auth.h"
 #include "config/backup.h"
 #include "config/config.h"
+#include "diag/dns_check.h"
 #include "diag/history.h"
 #include "diag/liveness.h"
 #include "diag/query_log.h"
@@ -34,6 +35,9 @@
 #include "util/write_pacer.h"
 
 namespace web {
+
+// Where the page looks for updates (UPDATE_BASE_URL, dashboard.cpp).
+const char* updateBaseUrl();
 
 // What GET /api/health reads besides the DNS service and blocklist: values measured
 // elsewhere (the maintenance task, once a minute) or once at boot. Atomics: written by
@@ -62,6 +66,7 @@ struct DashboardContext {
   app::DnsService* dns = nullptr;
   diag::QueryLog* queryLog = nullptr;  // never null once set up; may be unavailable
   diag::History* history = nullptr;    // the same
+  diag::DnsCheck* check = nullptr;     // null: no memory for its lock at boot
   auth::PasswordStore* passwords = nullptr;
   auth::LoginGuard* logins = nullptr;
   auth::SessionStore* sessions = nullptr;
@@ -143,6 +148,8 @@ class Dashboard {
   void handleWhy();  // dashboard_why.cpp
   // After an allow rule was set: what applies to the name now. "" if no query can ask for it.
   String allowedText(const String& domain, uint32_t client);  // dashboard_why.cpp
+  void handleCheckStart();                                    // dashboard_check.cpp
+  void handleCheck();                                         // dashboard_check.cpp
   void handleLog();                                           // dashboard_log.cpp
   void handleLogClear();                                      // dashboard_log.cpp
   void handleHistory();                                       // dashboard_history.cpp

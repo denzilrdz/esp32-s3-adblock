@@ -63,6 +63,7 @@ PROTECTED = {
     "github.com",
     "api.github.com",
     "denzilrdz.github.io",
+    "check.denzilrdz.github.io",  # "Is it working?" (lib/core/diag/dns_check.h)
     "raw.githubusercontent.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",

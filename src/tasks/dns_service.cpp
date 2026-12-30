@@ -269,14 +269,18 @@ size_t DnsService::logged(const dns::Query& q, const ClientRef& client, diag::Qu
 size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef& client, Work& work,
                                 uint8_t* out, size_t outCap, bool* forwarded) {
   if (forwarded) *forwarded = false;
+  work.uncounted = false;
+  dns::Query q;
+  const bool lan = isPrivateSource(client.addr);
+  const dns::ParseStatus st = lan ? dns::parseQuery(pkt, len, q) : dns::ParseStatus::kDrop;
+  // "Is it working?" (ARCHITECTURE.md §5.9): before the policy, so that it also works while
+  // blocking is paused or the client banned, and not a query for any counter or the log.
+  if (st == dns::ParseStatus::kOk && cfg_.check && cfg_.check->inZone(q)) {
+    work.uncounted = true;
+    return cfg_.check->answer(q, client.addr.sin_addr.s_addr, client.origin == Origin::kTcp, out, outCap);
+  }
   stats_.queries++;
   if (client.origin == Origin::kTcp) stats_.tcpQueries++;
-  if (!isPrivateSource(client.addr)) {
-    stats_.dropped++;
-    return 0;
-  }
-  dns::Query q;
-  const dns::ParseStatus st = dns::parseQuery(pkt, len, q);
   dns::Rcode errorRcode = dns::Rcode::kNoError;
   switch (st) {
     case dns::ParseStatus::kOk: break;
@@ -470,7 +474,7 @@ void DnsService::ioLoop() {
       const size_t r = processQuery(udpRx_, static_cast<size_t>(n), c, udpWork_, udpOut_, sizeof(udpOut_));
       if (r) {
         sendto(udpFd_, udpOut_, r, 0, reinterpret_cast<const struct sockaddr*>(&c.addr), sizeof(c.addr));
-        recordAnswer(c.arrivalUs);
+        if (!udpWork_.uncounted) recordAnswer(c.arrivalUs);
       }
     }
     if (handled == kMaxDatagramsPerWake) vTaskDelay(1);  // more waiting: let core 1's other tasks run
@@ -583,7 +587,7 @@ void DnsService::tcpProcessBuffered(uint8_t i) {
       c.inFlight++;
       tcpPending_++;
     }
-    if (r && tcpWrite(i, tcpOut_ + 2, r)) recordAnswer(ref.arrivalUs);
+    if (r && tcpWrite(i, tcpOut_ + 2, r) && !tcpWork_.uncounted) recordAnswer(ref.arrivalUs);
   }
   if (c.fd >= 0) c.partialSince = c.rxLen ? (c.partialSince ? c.partialSince : clock_.monotonicMs()) : 0;
 }

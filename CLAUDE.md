@@ -251,6 +251,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   `tools/build_blocklist.py`): live + download copies must fit LittleFS. The builder's
   `PROTECTED` set must cover every host the firmware needs (upstreams, NTP,
   `UPDATE_BASE_URL`): extend it when one changes (`test_build_blocklist.py` checks).
+- **"Is it working?" names** (ARCHITECTURE.md §5.9) are below `check.<host of UPDATE_BASE_URL>` and
+  must resolve publicly: never move them to a reserved zone (.test, .internal), or Firefox with
+  secure DNS shows "works" wrongly.
 - **DNS rewrites** (ARCHITECTURE.md §5.7) run before the blocklist and skip the
   device's own lookups (127.0.0.1): test them from another LAN host
   (`dig @<board-ip> nas.home`), never from the board. Replies they build must keep AD

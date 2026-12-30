@@ -528,6 +528,13 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
 - If the saved names can't be read (`devicesIncomplete` in `/api/stats`), restart the board first.
   `POST /api/devices/reset` starts again with those that could be read; the others are lost.
 
+### Is it working?
+
+The device can tell a browser whether its lookups arrive (`POST /api/check/start`, then
+`GET /api/check?id=…`; there is no dashboard page for this yet). The browser asks for six names that
+are used only once. If its lookups bypass the blocker, it asks GitHub Pages for these random
+names instead; they contain nothing about you or your network.
+
 ### Why is this blocked?
 
 A site is broken: scripts can ask what the board does with a name and which rule decides
@@ -780,7 +787,7 @@ Tell the people in your home that lookups are logged.
   when it opens (since v0.2.0; older versions: _Device → Check for updates_) and shows
   a banner when there is one. _Device → Download & install_ fetches it into the
   browser from this project's GitHub Pages site and installs it through the normal
-  upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`.
+  upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`. With a domain of your own, also add a DNS record for `*.check.<your domain>` ([why](docs/ARCHITECTURE.md#59-is-it-working-post-apicheckstart-get-apicheck)).
 - **Manual file:** _Device → Install a firmware file manually → Flash firmware_ with
   **`firmware-esp32s3-vX.Y.Z.bin`** from a [release](https://github.com/denzilrdz/esp32-s3-adblock/releases) (not the larger
   `factory-…` image, which is for first installs; the board rejects it). Settings, Wi-Fi

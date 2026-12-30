@@ -1414,6 +1414,78 @@ class QueryLogTest(unittest.TestCase):
             self.assertLess(body.index("logged("), body.index("completeSlot("), fn)
 
 
+class DnsCheckTest(unittest.TestCase):
+    """ "Is it working?" (lib/core/diag/dns_check, ARCHITECTURE.md §5.9)."""
+
+    dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+    service = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+
+    def body(self, src: str, name: str) -> str:
+        src = src[src.index(name) :]
+        return src[: src.index("\n}\n")]
+
+    def test_a_check_leaves_no_trace_and_ignores_the_policy(self):
+        body = self.body(self.service, "size_t DnsService::processQuery(")
+        answer = body.index("cfg_.check->answer(")
+        # Only for devices of this network, like every query...
+        self.assertLess(body.index("isPrivateSource("), answer)
+        self.assertIn("cfg_.check && cfg_.check->inZone(q)", body[:answer])
+        # ...and before anything counts, logs, blocks or forwards it.
+        for later in ("stats_.", "logged(", "dns::planQuery(", "cache_->", "forward("):
+            self.assertGreater(body.index(later), answer, later)
+        self.assertEqual(self.service.count("cfg_.check->answer("), 1)
+
+    def test_a_check_is_not_in_the_answer_times(self):
+        body = self.body(self.service, "size_t DnsService::processQuery(")
+        self.assertLess(
+            body.index("work.uncounted = false;"), body.index("work.uncounted = true;")
+        )
+        # The two places that send a reply of processQuery(); the others send upstream's.
+        self.assertIn(
+            "if (!udpWork_.uncounted) recordAnswer(c.arrivalUs);", self.service
+        )
+        self.assertIn(
+            "if (r && tcpWrite(i, tcpOut_ + 2, r) && !tcpWork_.uncounted) "
+            "recordAnswer(ref.arrivalUs);",
+            self.service,
+        )
+        self.assertEqual(self.service.count(" recordAnswer(p.client.arrivalUs);"), 2)
+
+    def test_the_routes(self):
+        for route in (
+            'route("/api/check/start", HTTP_POST, [this]() { handleCheckStart(); });',
+            'route("/api/check", HTTP_GET, [this]() { handleCheck(); });',
+        ):
+            self.assertIn(route, self.dash)
+        web = (ROOT / "src/web/dashboard_check.cpp").read_text(encoding="utf-8")
+        for fn, access in (("CheckStart", "kAuth"), ("Check", "kRead")):
+            body = self.body(web, f"void Dashboard::handle{fn}()")
+            self.assertEqual(
+                body.splitlines()[1].strip(), f"if (!guard(Access::{access})) return;"
+            )
+            self.assertIn('sendHeader("Cache-Control", "no-store")', body)
+        self.assertNotIn("log->", web)
+
+    def test_the_zone_comes_from_the_update_address(self):
+        self.assertIn("return UPDATE_BASE_URL;", self.dash)
+        self.assertIn("new diag::DnsCheck(web::updateBaseUrl(), ", self.main)
+        # One table for the DNS tasks and the dashboard, there before both.
+        made = self.main.index("gCheck = new diag::DnsCheck(")
+        self.assertIn("cfg.check = gCheck;", self.main)
+        self.assertLess(made, self.main.index("\n  startDnsService();"))
+        self.assertLess(made, self.main.index("ctx.check = gCheck;"))
+
+    def test_somebody_is_told_when_the_names_stop_resolving(self):
+        # Firefox's secure DNS would then ask the blocker, and the check say "works" wrongly.
+        daily = (ROOT / ".github/workflows/blocklist.yml").read_text(encoding="utf-8")
+        job = daily[daily.index("  check-names:") :]
+        self.assertIn("check.$OWNER.github.io.", job)
+        self.assertIn("OWNER: ${{ github.repository_owner }}", job)
+        self.assertIn("exit 1", job)
+        self.assertNotIn("needs:", job)  # neither job waits for the other
+
+
 class FirmwareTlsTest(unittest.TestCase):
     """The distrusted-root filter (src/platform/ca_bundle.*) must not be bypassed."""
 
@@ -1924,6 +1996,15 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.firmware = (await post('/api/firmware'))[0];
   await post('/api/reboot');
   out.rebootReset = (await get('/api/stats')).dns.queries < s0.dns.queries;
+  const c1 = JSON.parse((await post('/api/check/start'))[1]);
+  out.checkStart = [c1.names.length, c1.names.every((n, i) => n.startsWith(c1.id + '-' + (i + 1) + '.check.')), c1.waitMs];
+  out.checkNone = (await get('/api/check?id=' + c1.id)).seen;
+  // The demo sends nothing: the stand-in for the network throws another error.
+  out.checkFetch = (await Promise.all(c1.names.map(n =>
+    fetch('http://' + n + '/', {mode: 'no-cors'}).then(() => 'answer', e => e.message)))).every(m => m === 'Failed to fetch');
+  const c2 = await get('/api/check?id=' + c1.id);
+  out.checkSeen = [c2.asked, c2.seen, c2.same, c2.other, c2.names.join(), c2.via.length, c2.blocking, c2.banned];
+  out.checkUnknown = await get('/api/check?id=aaaaaaaaaaaa');
   await post('/api/logout');
   out.loggedOut = await get('/api/stats');
   out.loggedOutLive = await get('/api/stats?view=live');
@@ -2012,6 +2093,12 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["whyRewrite"][1:4], ["rewritten", "rewrite", "nas.home"])
         self.assertEqual(res["whyBan"][1:], ["banned", "ban", "", "none"])
         self.assertEqual(res["whyBad"], [400, 400, 400])
+        self.assertEqual(res["checkStart"], [6, True, 6000])
+        self.assertEqual(res["checkNone"], 0)
+        self.assertTrue(res["checkFetch"])
+        same = ",".join(["same"] * 6)
+        self.assertEqual(res["checkSeen"], [6, 6, 6, 0, same, 0, True, False])
+        self.assertEqual(res["checkUnknown"], 404)
         self.assertEqual(res["timed"], [200, "doubleclick.net is allowed for 1 h"])
         self.assertEqual(
             res["whyTimed"],
