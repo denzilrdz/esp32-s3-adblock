@@ -93,8 +93,9 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   what can have the focus a `k` (`data-k`), so that both are found again.
 - `card()`, `btn()`, `sm()`, `rnd()` (round icon button; label required), `seg()`, `fld()` (label,
   help and error of a field), `sel()` (dropdown), `drop()` (choose or drop a file), `sheet()`/`ask()` (dialogs), `note()`, `toast()`, `table()`.
-- `label(ip)`, `dic(ip)`, `mineTag(ip)` are the only places that name a device or draw its circle:
-  names and icons go there later.
+- `label(ip)`, `dic(device)`, `mineTag(ip)` are the only places that name a device or draw its circle.
+  What a row changes goes to the device it shows: `target(d)` picks hardware or IP address, and
+  `moved(d)` stops it if the address has another owner by now. Never look the device up by IP alone.
 - Every chart has its main numbers in text and a table behind the button in its corner: that is
   the way for keyboards and screen readers, the chart itself takes only pointers.
 - Dropdowns for anything with a known set of values; an unknown stored value is added as

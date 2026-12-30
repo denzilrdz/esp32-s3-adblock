@@ -365,7 +365,7 @@ survives updates):
 - **Home:** how much was blocked today and this week, compared with yesterday, how lookups
   were answered and how long that took, and which devices ask most.
 - **Activity:** every lookup, with the reason why it was blocked or answered.
-- **Devices:** what each device asks for; pause one.
+- **Devices:** what each device asks for; name one, pause one.
 - **Blocking:** the blocklist, your own allowed and blocked sites, and redirects.
 - **Settings:** everything else, including the colours (six accents, dark or light, kept in
   each browser).
@@ -487,7 +487,9 @@ The same works for a printer or any other device. Good endings are `.home`, `.la
 
 ### Device names and bans
 
-A name says more than `192.168.1.23`. For now a command sets it:
+A name says more than `192.168.1.23`. Under _Devices_, tap a device, then _Name_; the kind of
+device sets its icon. _Pause_ there is the ban: the device gets no answers until you resume it.
+With a command:
 
 ```bash
 curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --data-urlencode "name=Dana's phone" -d type=phone http://s3adblock.local/api/devices/set
@@ -537,8 +539,8 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
   banned device whose address has gone to another one is not banned there. Behind a repeater the
   ban can be on the wrong device at that moment, and v0.10.0 keeps it there if you change any ban.
   Check your bans, also after coming back.
-- If the saved names can't be read (`devicesIncomplete` in `/api/stats`), restart the board first.
-  `POST /api/devices/reset` starts again with those that could be read; the others are lost.
+- If the saved names can't be read, the dashboard says so (`devicesIncomplete` in `/api/stats`).
+  Restart the board first. _Start again_ under _Devices_ (`POST /api/devices/reset`) starts again with those that could be read; the others are lost.
 
 ### Is it working?
 
