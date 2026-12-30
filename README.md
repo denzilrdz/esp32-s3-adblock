@@ -505,8 +505,11 @@ curl -u admin:<password> http://s3adblock.local/api/history
 - `hours`: start (unix time), all lookups, blocked, answered from memory, sent on, and the summed
   answer times of these three in milliseconds. Hours in which the board was off are missing.
 - `today`: `devices` and `top` (most blocked names), counted since `since`: midnight, or later if
-  the board started, the log was cleared or its setting changed after that. With more than 512
-  different blocked names a day the counts in `top` can be slightly too high.
+  the board started, the log was cleared or its setting changed after that. Up to 256
+  different blocked names a day the counts in `top` are exact. With more they can be too low, but
+  never too high, and a name that is asked for rarely may be missing. A device that asks for
+  thousands of made-up names doesn't push the usual ones out, unless it asks for each of them
+  several times; the counts are lower on such a day, though.
 - The hourly totals are numbers only. They are saved once an hour and survive a restart.
   Names and devices are kept in memory only and follow the query log setting below.
 

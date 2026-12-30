@@ -1,5 +1,6 @@
 #include "diag/top_names.h"
 
+#include <algorithm>
 #include <cstring>
 #include <type_traits>
 #include <utility>
@@ -8,11 +9,11 @@ namespace diag {
 
 namespace {
 
-constexpr size_t kChains = 1024;
+constexpr size_t kChains = 512;
 constexpr uint16_t kNone = 0xFFFF;
 // More names than this in one chain are not kept, so that a search stays short whatever
-// somebody asks for. By chance alone (512 names in 1024 chains) that is about one table in
-// 300,000.
+// somebody asks for. By chance alone (256 names in 512 chains) that is about one table in
+// 600,000.
 constexpr size_t kMaxChain = 8;
 
 }  // namespace
@@ -34,7 +35,7 @@ struct TopNames::Table {
   };
   uint32_t size;
   uint16_t chains[kChains];  // first item
-  Rank ranks[kNames];        // sorted, highest count first; [0, size) in use
+  Rank ranks[kNames];        // [0, size) in use; the first kRanked sorted, highest count first
   Item items[kNames];        // [0, size) in use
 };
 
@@ -83,7 +84,8 @@ void TopNames::raise(size_t item) {
   Table::Rank* r = t_->ranks;
   const size_t from = t_->items[item].rank;
   const uint32_t count = r[from].count;
-  size_t lo = 0, hi = from;  // the first place with this count
+  // The first place with this count, or `from` if all that are sorted have more.
+  size_t lo = 0, hi = std::min(from, kRanked);
   while (lo < hi) {
     const size_t mid = (lo + hi) / 2;
     if (r[mid].count > count)
@@ -91,12 +93,21 @@ void TopNames::raise(size_t item) {
     else
       hi = mid;
   }
+  if (lo == kRanked) lo = from;
   if (lo != from) {
     std::swap(r[lo], r[from]);
     t_->items[r[from].item].rank = static_cast<uint16_t>(from);
     t_->items[item].rank = static_cast<uint16_t>(lo);
   }
   r[lo].count = count + 1;
+}
+
+// The place in the ranking that a new name gets when all are taken: any but the first kRanked.
+size_t TopNames::victim() {
+  random_ ^= random_ << 13;
+  random_ ^= random_ >> 17;
+  random_ ^= random_ << 5;
+  return kRanked + random_ % (kNames - kRanked);
 }
 
 void TopNames::add(const char* name, size_t len, uint32_t hash, uint32_t client) {
@@ -111,7 +122,9 @@ void TopNames::add(const char* name, size_t len, uint32_t hash, uint32_t client)
       t_->items[i].rank = static_cast<uint16_t>(i);
       t_->size++;
     } else {
-      i = t_->ranks[kNames - 1].item;  // keeps its count
+      Table::Rank& r = t_->ranks[victim()];
+      r.count = 0;
+      i = r.item;
       unlink(i);
     }
     Item& it = t_->items[i];

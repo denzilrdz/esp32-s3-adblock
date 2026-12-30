@@ -129,7 +129,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               history.{h,cpp}     counters behind the charts: hours, today's lists (§4.5)
               history_file.{h,cpp}  the hourly totals on flash
               history_api.h       GET /api/history: the JSON
-              top_names.{h,cpp}   the names seen most often in fixed memory (Space-Saving)
+              top_names.{h,cpp}   the names seen most often in fixed memory
   clients/    ban_list.{h,cpp}    banned IPs, the only source of truth (/banned.txt)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
@@ -417,23 +417,46 @@ other than QUERY, and sources outside the LAN.
 - **Today**, since local midnight: lookups and blocked ones per device, and the most blocked
   names. 96 devices are counted, the 32 busiest shown; if more addresses than that turn up in a
   day, a new one replaces the quietest.
-- **Most blocked names** (`diag::TopNames`): Space-Saving with 512 counters. Up to 512
-  different blocked names a day every count is exact. Beyond that a count is never too low, and
-  too high by at most a 512th of the day's blocked lookups (39 at 20,000), and each name above
-  that share is in the table. "Who asked most" uses the same method with 4 places per name, so
-  it can be wrong when many devices ask for one name. Names that share a hash chain (at most 8
-  are kept, the hash is seeded at boot) can't make a lookup slow.
+- **Most blocked names** (`diag::TopNames`): 256 names, the first 64 of them ranked by count. Up
+  to 256 different blocked names a day every count is exact. After that a new name replaces a
+  random one below the first 64 and counts from 1, so a count is never too high; it is too low by
+  what came before the name got its place for the last time. The usual method (Space-Saving: a new
+  name goes on from the smallest count) was replaced because a flood of made-up names filled the
+  list with false counts. "Who asked most" still uses it, with 4 places per name, so it can be
+  wrong when many devices ask for one name. Names that share a hash chain (at most 8 are kept, the
+  hash is seeded at boot) can't make a lookup slow.
+
+  Under a flood of made-up names, simulated with 5,000 ordinary blocked lookups a day, 30 runs
+  each; "shown" is the lowest part of its true count that one of the five most blocked names had,
+  the average of the runs and the worst one:
+
+  | Made-up lookups a day      | Of the ten names shown, made up | The real first five                      |
+  | -------------------------- | ------------------------------- | ---------------------------------------- |
+  | 100,000, each name once    | 0                               | all there, shown 98% (94%)               |
+  | 850,000, each name once    | 0                               | all there, shown 80% (64%)               |
+  | 300,000, each name twice   | 0.5                             | 1 of 150 missing, shown 65%              |
+  | 300,000, each name 3 times | 4                               | 10 of 150 missing, shown 38%             |
+  | 850,000, each name 3 times | 7                               | about half missing: the list says little |
+
+  The made-up names shown there are real counts too: they were asked for that often.
 
 **Hot path.** Counting could not move to a slower task: the log's ring holds 5 s at 1,000
 queries a second, and the maintenance task can be busy for minutes. So `record()` does bounded
 work under its own leaf lock: two cache lines of the hour, a scan of at most 96 addresses, and
-for a blocked name one chain (≤ 8), a binary search (≤ 9 steps) and one swap. It never asks for
+for a blocked name one chain (≤ 8), a binary search (≤ 7 steps) and one swap. It never asks for
 the wall clock: `tick()` (maintenance task, every 2 s) works out beforehand when the hour ends
-and whether the day ends with it, so an hour changes on time while that task is busy. At
-midnight one query more than usual clears the lists' indexes (3 KB). Everybody else (the
-answer, the file, overwriting erased names) takes the lock for one entry at a time. Cost, estimated from the
-PSRAM cache lines touched and not yet measured on the board: 1–4 µs per query, about 13 µs
-for a blocked name when nothing it needs is in the cache.
+and whether the day ends with it, so an hour changes on time while that task is busy.
+
+Most other holders take the lock for one entry at a time (the hours and devices of the answer,
+the file, overwriting erased names). Two do more in one go: `snapshot()` copies the ten names
+shown (up to 2.5 KB, usually a few hundred bytes), or one that rises meanwhile would be there
+twice, and `restartLists()` clears the lists' indexes (2.2 KB) at midnight, inside a query, or
+when they are cleared or the level changes. A DNS task waits for that.
+
+Cost: not measured in cycles yet. The PSRAM cache lines touched suggest 1–4 µs per query, and
+about 13 µs for a blocked name when nothing it needs is in the cache. That estimate leaves out
+taking and giving the mutex, reading the uptime and hashing the name, so the true cost is higher.
+On the board the DNS latency was the same with and without the counters.
 
 **Clock.** Hours are identified by the unix time of their start; that time and midnight come
 from the time zone rules, so half-hour zones and days of 23 or 25 hours need no special case.
@@ -1597,9 +1620,9 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)           |
 | Stats, client table (96 clients)                                            | < 0.2 MB                                                                                                                                                                                                              |
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                |
-| Chart counters (§4.5), allocated at boot                                    | 172 KB: names 154, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                              |
+| Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                            |
-| **Free**                                                                    | about 0.35 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
+| **Free**                                                                    | about 0.43 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
 
 ### Sockets (lwIP: `CONFIG_LWIP_MAX_SOCKETS = 16`, fixed in the prebuilt libs)
 

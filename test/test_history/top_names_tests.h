@@ -50,18 +50,18 @@ inline void test_exact_while_the_table_has_room() {
   for (size_t i = 0; i < v.size(); i++) {
     TEST_ASSERT_EQUAL_UINT32(truth[v[i].name], v[i].count);
     TEST_ASSERT_EQUAL_UINT(strlen(v[i].name), v[i].len);
-    if (i) TEST_ASSERT_TRUE(v[i - 1].count >= v[i].count);
+    if (i) TEST_ASSERT_TRUE(v[std::min(i, TopNames::kRanked) - 1].count >= v[i].count);
   }
 }
 
-// Many more different names than counters: the promised bounds hold for every name.
-inline void test_error_bound_with_far_more_names_than_counters() {
+// Many more different names than places: no count is above the truth, and the names that stand
+// out are there with nearly all of their lookups.
+inline void test_never_too_high_with_far_more_names_than_places() {
   for (uint32_t seed = 1; seed <= 4; seed++) {
     Names t(seed);
     std::mt19937 rnd(seed);
     std::map<std::string, uint32_t> truth;
-    const uint32_t total = 60000;
-    for (uint32_t i = 0; i < total; i++) {
+    for (uint32_t i = 0; i < 60000; i++) {
       // Half of it a long tail of 20,000 names, half of it 40 popular ones.
       const std::string n = rnd() % 2 ? "tail" + std::to_string(rnd() % 20000) + ".example"
                                       : "top" + std::to_string(rnd() % 40 * (rnd() % 40) / 40) + ".example";
@@ -69,23 +69,82 @@ inline void test_error_bound_with_far_more_names_than_counters() {
       t.add(n);
     }
     TEST_ASSERT_GREATER_THAN(10000, truth.size());
-    const uint32_t bound = total / TopNames::kNames;
     const auto v = t.all();
     TEST_ASSERT_EQUAL_UINT(TopNames::kNames, v.size());
     std::map<std::string, uint32_t> got;
-    uint64_t sum = 0;
     for (size_t i = 0; i < v.size(); i++) {
       TEST_ASSERT_TRUE(got.emplace(v[i].name, v[i].count).second);  // no name twice
-      TEST_ASSERT_TRUE(v[i].count >= truth[v[i].name]);
-      TEST_ASSERT_TRUE(v[i].count <= truth[v[i].name] + bound);
-      if (i) TEST_ASSERT_TRUE(v[i - 1].count >= v[i].count);
-      sum += v[i].count;
+      TEST_ASSERT_TRUE(v[i].count >= 1 && v[i].count <= truth[v[i].name]);
+      // Sorted where it matters, and nothing after that is above it.
+      if (i) TEST_ASSERT_TRUE(v[std::min(i, TopNames::kRanked) - 1].count >= v[i].count);
     }
-    TEST_ASSERT_TRUE(sum == total);  // nothing lost: what makes the bound hold
-    for (const auto& n : truth)
-      if (n.second > bound) TEST_ASSERT_EQUAL_UINT(1, got.count(n.first));
-    // The ten most often are right when they stand out by more than the error.
+    for (size_t i = 0; i < 10; i++) {
+      TEST_ASSERT_EQUAL_INT(0, strncmp(v[i].name, "top", 3));
+      TEST_ASSERT_TRUE(v[i].count >= truth[v[i].name] * 95 / 100);
+    }
     TEST_ASSERT_EQUAL_STRING("top0.example", v[0].name);
+  }
+}
+
+// Somebody asks for made-up names all day (a broken app, a device that tests the blocker with
+// random names) next to 5,000 ordinary blocked lookups. The board showed ten names that
+// nobody had asked for more than once, each with a count of 1,670.
+struct Flood {
+  size_t madeUp = 0;     // of the ten shown
+  size_t leaders = 0;    // the real first five among the ten shown
+  double lowest = 1;     // shown / true of those five, the worst one (0 = missing)
+  bool tooHigh = false;  // any count above the truth
+};
+inline Flood flood(uint32_t seed, uint32_t madeUpLookups, uint32_t timesEach) {
+  Names t(seed);
+  std::mt19937 rnd(seed);
+  std::vector<double> share;
+  for (int i = 0; i < 300; i++) share.push_back(1.0 / (i + 1));
+  std::discrete_distribution<int> ordinary(share.begin(), share.end());
+  std::map<std::string, uint32_t> truth;
+  uint32_t made = 0, left = 0;
+  const uint32_t total = 5000 + madeUpLookups;
+  for (uint32_t i = 0; i < total; i++) {
+    std::string n;
+    if (rnd() % total < 5000) {
+      n = "real" + std::to_string(ordinary(rnd)) + ".example";
+    } else {
+      if (!left) {
+        made++;
+        left = timesEach;
+      }
+      left--;
+      n = "x" + std::to_string(made) + ".example";
+    }
+    truth[n]++;
+    t.add(n);
+  }
+  Flood f;
+  const auto v = t.all();
+  for (const auto& e : v) f.tooHigh |= e.count > truth[e.name];
+  for (size_t i = 0; i < 10; i++) f.madeUp += v[i].name[0] == 'x';
+  for (int i = 0; i < 5; i++) {
+    const std::string n = "real" + std::to_string(i) + ".example";
+    double part = 0;
+    for (size_t k = 0; k < 10; k++)
+      if (n == v[k].name) part = static_cast<double>(v[k].count) / truth[n];
+    f.leaders += part > 0;
+    f.lowest = std::min(f.lowest, part);
+  }
+  return f;
+}
+inline void test_flood_of_made_up_names() {
+  for (uint32_t seed = 1; seed <= 3; seed++) {
+    for (const uint32_t lookups : {100000u, 850000u}) {
+      if (lookups == 850000 && seed > 1) continue;  // slow with the sanitizers
+      const Flood f = flood(seed, lookups, 1);
+      TEST_ASSERT_FALSE(f.tooHigh);
+      TEST_ASSERT_EQUAL_UINT(0, f.madeUp);
+      TEST_ASSERT_EQUAL_UINT(5, f.leaders);
+      TEST_ASSERT_TRUE(f.lowest > (lookups == 100000 ? 0.85 : 0.5));
+    }
+    // Asked for again and again they do count, but never for more than they were asked.
+    TEST_ASSERT_FALSE(flood(seed, 100000, 3).tooHigh);
   }
 }
 
@@ -119,9 +178,16 @@ inline void test_a_replaced_name_leaves_nothing_behind() {
   t.add("new.example", 2);
   TopNames::Entry e;
   t.top.top(0, e);
-  TEST_ASSERT_EQUAL_STRING("new.example", e.name);
-  TEST_ASSERT_EQUAL_UINT32(2, e.count);  // 1 taken over: within N / kNames
-  TEST_ASSERT_EQUAL_UINT32(2, e.client);
+  TEST_ASSERT_EQUAL_UINT32(1, e.count);
+  size_t found = 0;
+  for (const TopNames::Entry& n : t.all()) {
+    if (strcmp(n.name, "new.example") != 0) continue;
+    found++;
+    TEST_ASSERT_EQUAL_UINT32(1, n.count);
+    TEST_ASSERT_EQUAL_UINT32(2, n.client);
+  }
+  TEST_ASSERT_EQUAL_UINT(1, found);
+  TEST_ASSERT_EQUAL_UINT(TopNames::kNames, t.top.size());
 }
 
 inline void test_long_root_and_similar_names() {
@@ -150,6 +216,21 @@ inline void test_colliding_names_stay_bounded() {
   TEST_ASSERT_EQUAL_UINT(9, t.top.size());
 }
 
+// Names prepared to share a chain on one boot are spread out on the next.
+inline void test_the_seed_changes_the_chains() {
+  Names a(1), b(2);
+  int made = 0;
+  for (int i = 0; made < 100; i++) {
+    const std::string n = "p" + std::to_string(i) + ".example";
+    if (a.top.hash(n.data(), n.size()) % 512 != 5) continue;
+    made++;
+    a.add(n);
+    b.add(n);
+  }
+  TEST_ASSERT_LESS_OR_EQUAL(8, a.top.size());
+  TEST_ASSERT_GREATER_THAN(90, b.top.size());
+}
+
 inline void test_clear_and_wipe() {
   Names t;
   for (int i = 0; i < 700; i++) t.add("secret" + std::to_string(i) + ".example");
@@ -167,11 +248,13 @@ inline void test_clear_and_wipe() {
 
 inline void run() {
   RUN_TEST(test_exact_while_the_table_has_room);
-  RUN_TEST(test_error_bound_with_far_more_names_than_counters);
+  RUN_TEST(test_never_too_high_with_far_more_names_than_places);
+  RUN_TEST(test_flood_of_made_up_names);
   RUN_TEST(test_who_asked_most);
   RUN_TEST(test_a_replaced_name_leaves_nothing_behind);
   RUN_TEST(test_long_root_and_similar_names);
   RUN_TEST(test_colliding_names_stay_bounded);
+  RUN_TEST(test_the_seed_changes_the_chains);
   RUN_TEST(test_clear_and_wipe);
 }
 
