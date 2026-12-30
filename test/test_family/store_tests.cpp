@@ -146,6 +146,19 @@ void test_pauses() {
   TEST_ASSERT_EQUAL_STRING("Kids", name);
   ASSERT_SAME(family::Closure::By::kPause, now.by);
   TEST_ASSERT_EQUAL_STRING("20:30", now.untilText);
+  Profile sleeps = kids();
+  sleeps.setName("Guests", 6);
+  const uint8_t second = b.add(sleeps);
+  TEST_ASSERT_TRUE(b.store->describe(second, name, now));  // not the pause of the first one
+  TEST_ASSERT_EQUAL_STRING("Guests", name);
+  ASSERT_SAME(family::Closure::By::kNothing, now.by);
+  ASSERT_SAME(Status::kOk, b.store->pause(second, ProfileStore::kUntilResumed));
+  TEST_ASSERT_TRUE(b.store->describe(second, name, now));
+  TEST_ASSERT_EQUAL_STRING("", now.untilText);
+  TEST_ASSERT_TRUE(b.store->describe(id, name, now));
+  TEST_ASSERT_EQUAL_STRING("20:30", now.untilText);
+  size_t gone;
+  ASSERT_SAME(Status::kOk, b.store->remove(second, gone));
   TEST_ASSERT_FALSE(b.store->describe(5, name, now));
   TEST_ASSERT_EQUAL_STRING("", name);
   ASSERT_SAME(family::Closure::By::kNothing, now.by);
@@ -573,6 +586,7 @@ void test_no_memory_at_boot_limits_nobody_and_keeps_the_file() {
   b.store.reset();
   HeapMemory::limit = HeapMemory::used + 1000;
   TEST_ASSERT_FALSE(b.restart());
+  TEST_ASSERT_TRUE(b.store->incomplete());  // never "there are no limits"
   ASSERT_SAME(FamilyStep::kNone, b.ask(id));
   TEST_ASSERT_EQUAL(0, b.profileOf(kMac));
   uint8_t other;

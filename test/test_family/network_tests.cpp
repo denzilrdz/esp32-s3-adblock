@@ -326,6 +326,8 @@ void test_an_import_with_a_mac_that_devices_share() {
   t->put(profile("Kids"), id);
   t->assign(id, key("02:00:00:00:00:01"));
   t->assign(id, key("192.168.1.30"));  // says which one
+  const uint8_t repeater[6] = {2, 0, 0, 0, 0, 5};
+  t->assign(id, seenAt(repeater, "192.168.1.31", true));  // so does this, though it has the MAC
   t->assign(id, key("02:00:00:00:00:77"));
   char first[clients::kMacText] = "";
   TEST_ASSERT_EQUAL(0, family::sharedMacs(*t, *h.devices, first));

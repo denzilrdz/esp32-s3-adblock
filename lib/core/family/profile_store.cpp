@@ -26,6 +26,7 @@ bool ProfileStore::begin(const char* ownName) {
   ownName_ = ownName;
   use(makeProfileTable(memory_));
   if (!table_) {
+    incomplete_ = true;
     log_.log(LogLevel::kError, kTag, "out of memory for profiles");
     return false;
   }
