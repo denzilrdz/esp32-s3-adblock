@@ -952,6 +952,120 @@ class DashboardServerTest(unittest.TestCase):
         self.assertIn("urlOrigin(UPDATE_BASE_URL", csp)
 
 
+class RouteAccessTest(unittest.TestCase):
+    """Who may call each route of the dashboard. A new route has to be listed here."""
+
+    ACCESS = {
+        # Everybody in the network (the Host check applies to them too).
+        "GET /": "kPublic",
+        "GET kScriptPath": "kPublic",
+        "GET kFontPath": "kPublic",
+        "ANY nullptr": "kPublic",  # 404
+        "ANY /api/health": "kPublic",
+        "POST /api/login": "kPublic, from this page",
+        "POST /api/logout": "kPublic, from this page",
+        # Reading, with a login.
+        "GET /api/stats": "kRead",
+        "GET /api/stats/settings": "kRead",
+        "GET /api/config": "kRead",
+        "GET /api/why": "kRead",
+        "GET /api/check": "kRead",
+        "GET /api/log": "kRead",
+        "GET /api/history": "kRead",
+        "GET /api/settings/export": "kRead",
+        # Changing something: login, own password and the header other sites can't send.
+        "POST /api/password": "kAuthDuringSetup",
+        "POST /api/config": "kAuth",
+        "POST /api/rules/add": "kAuth",
+        "POST /api/rules/remove": "kAuth",
+        "POST /api/rules/load": "kAuth",
+        "POST /api/check/start": "kAuth",
+        "POST /api/rewrites/add": "kAuth",
+        "POST /api/rewrites/remove": "kAuth",
+        "POST /api/rewrites/reset": "kAuth",
+        "POST /api/log/clear": "kAuth",
+        "POST /api/clients/ban": "kAuth",
+        "POST /api/devices/set": "kAuth",
+        "POST /api/devices/reset": "kAuth",
+        "POST /api/blocking/pause": "kAuth",
+        "POST /api/blocking/resume": "kAuth",
+        "POST /api/blocklist/settings": "kAuth",
+        "POST /api/blocklist/update": "kAuth",
+        "POST /api/blocklist/upload": "kAuth",
+        "POST /api/cache/flush": "kAuth",
+        "POST /api/upstreams/test": "kAuth",
+        "POST /api/wifi/forget": "kAuth",
+        "POST /api/selftest": "kAuth",  # not in released firmware
+        "POST /api/reboot": "kAuth",
+        "POST /api/settings/import": "kAuth",
+        "POST /api/firmware": "kAuth",
+    }
+    # The first thing in a handler. Uploads ask at the start (test_uploads) and at the end.
+    GUARDS = (
+        r"if \(!guard\(Access::(\w+)\)\) return;",
+        r"if \(!uploadDoneAllowed\(\)\)()",
+    )
+
+    def setUp(self):
+        text = "".join(
+            f.read_text(encoding="utf-8")
+            for f in sorted((ROOT / "src/web").glob("dashboard*.cpp"))
+        )
+        self.src = re.sub(r"//[^\n]*", "", text)
+
+    def access(self, body: str) -> str:
+        # Two handlers have one of these before the check.
+        body = re.sub(
+            r"^\s*(WebServer& s = \*ctx_\.server|uploadDeadline_\.stop\(\));", "", body
+        )
+        if "check(Access::kPublic);\n  if (c.ok) c = postChecks();" in body:
+            return "kPublic, from this page"
+        for guard in self.GUARDS:
+            m = re.match(r"\s*" + guard, body)
+            if m:
+                return m.group(1) or "kAuth"
+        return "none: " + body[:60]
+
+    def handler(self, name: str) -> str:
+        found = re.findall(
+            rf"\nvoid Dashboard::{name}\([^)]*\) \{{\n(.*?)\n\}}\n", self.src, re.S
+        )
+        self.assertEqual(len(found), 1, name)
+        return found[0]
+
+    maxDiff = None
+
+    def test_every_route(self):
+        begin = self.src[self.src.index("void Dashboard::begin() {") :]
+        begin = begin[: begin.index("\n}\n")]
+        starts = [m.start() for m in re.finditer(r"\broute\(", begin)]
+        found = {}
+        for at, end in zip(starts, starts[1:] + [len(begin)]):
+            m = re.match(
+                r'route\(\s*"?([\w/]+)"?,\s*HTTP_(\w+),\s*\[this\]\(\) \{(.*)',
+                begin[at:end],
+                re.S,
+            )
+            self.assertIsNotNone(m, begin[at : at + 80])
+            path, method, body = m.groups()
+            called = re.match(r"\s*(handle\w+)\(\w*\); \}", body)
+            key = f"{method} {path}"
+            self.assertNotIn(key, found)
+            found[key] = self.access(self.handler(called.group(1)) if called else body)
+        self.assertEqual(found, self.ACCESS)
+
+    def test_uploads(self):
+        done = self.src[self.src.index("bool Dashboard::uploadDoneAllowed() {") :]
+        self.assertIn(
+            "if (!guard(Access::kAuth)) return false;", done[: done.index("\n}\n")]
+        )
+        for name in ("handleListUpload", "handleImportUpload", "handleFirmwareUpload"):
+            body = self.handler(name)
+            start = body[body.index("UPLOAD_FILE_START") :]
+            self.assertIn("const Check c = check(Access::kAuth);", start[:200], name)
+            self.assertIn("uploadAuthorized_ = c.ok;", start[:300], name)
+
+
 class BlocklistSourceTest(unittest.TestCase):
     """src/app/blocklist_manager.cpp: the order that update::ListSourceState relies on."""
 
