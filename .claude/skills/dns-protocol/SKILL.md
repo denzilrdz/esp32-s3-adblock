@@ -9,8 +9,9 @@ Code: `lib/core/dns/message.{h,cpp}` (parse/build), `name.{h,cpp}`,
 `local_zones.{h,cpp}`, `rewrite_reply.{h,cpp}`, `query_policy.h`; the pipeline that applies them is
 `DnsService::processQuery()` in `src/tasks/dns_service.cpp`; the policy order is
 `dns::decidePolicy()` and the whole decision order `dns::planQuery()`, both in
-`query_policy.h` (adapter: `src/app/app_policy.h`). Tests:
-`test/test_dns`, `test/test_local_zones`, `test/test_rules` (rewrites), `test/test_policy`.
+`query_policy.h` (adapter: `src/app/app_policy.h`). `GET /api/why` (`diag/why.*`) runs the
+same `planQuery()`: a new layer needs a `WhyLayer` and a read-only source there. Tests:
+`test/test_dns`, `test/test_local_zones`, `test/test_rules` (rewrites), `test/test_policy`, `test/test_why`.
 Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
 
 ## Incoming query validation (in order)

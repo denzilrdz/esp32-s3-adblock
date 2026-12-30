@@ -459,6 +459,14 @@ bool RewriteTable::resolve(const char* qname, size_t len, uint64_t nowMs, dns::R
   }
 }
 
+bool RewriteTable::matchedBy(const char* qname, size_t len, uint64_t nowMs, char* out, size_t cap) const {
+  int v4, v6, alias;
+  if (!findGroup(qname, len, nowMs, v4, v6, alias)) return false;
+  const Entry& e = entries_[alias >= 0 ? alias : v4 >= 0 ? v4 : v6];
+  snprintf(out, cap, "%s%s", e.wildcard ? "*." : "", e.domain);
+  return true;
+}
+
 size_t RewriteTable::purgeExpired(uint64_t nowMs) {
   size_t dropped = 0;
   for (size_t i = count_; i-- > 0;)

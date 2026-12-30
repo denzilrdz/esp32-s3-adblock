@@ -91,6 +91,10 @@ Code: `lib/core/sched/daily_scheduler.*`, `lib/core/update/updater.*`, wired up 
 `bl_url`, `bl_hour`, `bl_min`, `bl_etag`, `bl_src`, `sch_last`). HTTPS client:
 `src/platform/esp_http.*` (esp_http_client + CA bundle, manual redirects, ETag).
 
+The custom sets are rebuilt by `rebuildSets()` whenever a rule changes, and when an allow
+rule with an end (`rules/timed_allow.*`, ARCHITECTURE.md §6.1) starts or is over. That one
+runs in the Wi-Fi supervisor task: `loop()` stands still during a download.
+
 1. Wait for NTP sync (and a plausible year). Timezone from config (POSIX TZ, default `UTC0`).
 2. Due when local time ≥ 02:00 + jitter (0–10 min) and the last success date ≠
    today (stored in NVS: no double runs across reboots).

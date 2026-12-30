@@ -30,15 +30,27 @@ class DomainSet {
 
 enum class MatchResult { kNone, kBlocked, kAllowed };
 
+// For GET /api/why (diag/why.h): which rule decided. Real queries pass none.
+enum class MatchSource { kNone, kCustomAllow, kCustomBlock, kMainList };
+struct MatchTrace {
+  static constexpr size_t kNoRule = static_cast<size_t>(-1);
+  // In: the custom rule for the parent at this offset in the name doesn't count.
+  size_t skipAllow = kNoRule;
+  size_t skipBlock = kNoRule;
+  // Out: the rule is for the parent at `offset` (0 = the name itself).
+  MatchSource source = MatchSource::kNone;
+  size_t offset = 0;
+};
+
 class Matcher {
  public:
   explicit Matcher(const IndexHolder& index) : index_(index) {}
 
-  // Replaces both custom sets at once (web task). Lookups never see a half-update.
+  // Replaces both custom sets at once. Lookups never see a half-update.
   void setCustom(DomainSet block, DomainSet allow);
 
   // `name`: lowercase, no trailing dot. Allocation-free.
-  MatchResult match(const char* name, size_t len) const;
+  MatchResult match(const char* name, size_t len, MatchTrace* trace = nullptr) const;
 
  private:
   const IndexHolder& index_;
@@ -47,7 +59,7 @@ class Matcher {
   DomainSet customAllow_;
 };
 
-// Calls fn(hash) for the name and each parent with at least two labels; stops early
+// Calls fn(hash, offset) for the name and each parent with at least two labels; stops early
 // when fn returns true. Returns whether any call returned true.
 template <typename Fn>
 bool forEachCandidate(const char* name, size_t len, Fn fn) {
@@ -55,7 +67,7 @@ bool forEachCandidate(const char* name, size_t len, Fn fn) {
   while (lastDot > 0 && name[lastDot - 1] != '.') lastDot--;
   size_t start = 0;
   while (start < len) {
-    if (fn(hashDomain(name + start, len - start))) return true;
+    if (fn(hashDomain(name + start, len - start), start)) return true;
     // Advance to the next label; stop before the last label.
     size_t dot = start;
     while (dot < len && name[dot] != '.') dot++;

@@ -31,6 +31,8 @@ class RewriteManager {
 
   // DNS tasks. False if no rewrite applies to q.
   bool resolve(const dns::Query& q, dns::RewriteAnswer& out);
+  // Web task: the same, and which entry it was (GET /api/why).
+  bool explain(const dns::Query& q, dns::RewriteAnswer& out, char* rule, size_t cap);
 
   // Web task. A change applies at once, except kNotLoaded: the file could not be read at
   // boot, nor now, and saving would lose what is in it. `writeFailed`: it isn't on

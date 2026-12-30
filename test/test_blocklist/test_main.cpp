@@ -327,6 +327,46 @@ static void test_parent_allow_beats_exact_block_and_main_list() {
   TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kNone), static_cast<int>(f.m("other.example")));
 }
 
+static void test_trace_names_the_deciding_rule() {
+  MatchFixture f({"tracker.example", "x.safe.example", "deep.example"});
+  DomainSet allow(HeapMemory::get()), block(HeapMemory::get());
+  for (const char* d : {"safe.example", "x.safe.example"}) allow.add(d, strlen(d));
+  for (const char* d : {"tracker.example", "b.c.tracker.example", "safe.example"}) block.add(d, strlen(d));
+  allow.finalize();
+  block.finalize();
+  f.matcher.setCustom(std::move(block), std::move(allow));
+  const auto trace = [&](const std::string& name, MatchTrace t, MatchSource source, const char* rule) {
+    const MatchResult r = f.matcher.match(name.c_str(), name.size(), &t);
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(source), static_cast<int>(t.source), name.c_str());
+    if (source != MatchSource::kNone) TEST_ASSERT_EQUAL_STRING(rule, name.c_str() + t.offset);
+    const MatchResult want = source == MatchSource::kNone          ? MatchResult::kNone
+                             : source == MatchSource::kCustomAllow ? MatchResult::kAllowed
+                                                                   : MatchResult::kBlocked;
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(want), static_cast<int>(r), name.c_str());
+    return t;
+  };
+  // The most specific rule first, then, with that one ignored, what is left.
+  const std::string a = "a.x.safe.example";
+  MatchTrace t = trace(a, {}, MatchSource::kCustomAllow, "x.safe.example");
+  MatchTrace skip;
+  skip.skipAllow = t.offset;
+  trace(a, skip, MatchSource::kCustomAllow, "safe.example");
+  const std::string b = "a.b.c.tracker.example";
+  t = trace(b, {}, MatchSource::kCustomBlock, "b.c.tracker.example");
+  skip = MatchTrace{};
+  skip.skipBlock = t.offset;
+  trace(b, skip, MatchSource::kCustomBlock, "tracker.example");
+  const std::string c = "tracker.example";
+  skip.skipBlock = 0;
+  trace(c, skip, MatchSource::kMainList, "tracker.example");
+  trace("q.deep.example", {}, MatchSource::kMainList, "deep.example");
+  trace("other.example", {}, MatchSource::kNone, "");
+  // Without custom rules the main list is walked in another loop.
+  f.matcher.setCustom(DomainSet(), DomainSet());
+  trace("a.b.deep.example", {}, MatchSource::kMainList, "deep.example");
+  trace("other.example", {}, MatchSource::kNone, "");
+}
+
 static void test_maximum_label_count_matches_last_parent() {
   MatchFixture f({"a.b"});
   DomainSet allow(HeapMemory::get()), block(HeapMemory::get());
@@ -444,6 +484,7 @@ int main(int, char**) {
   RUN_TEST(test_large_buckets_have_no_false_negatives);
   RUN_TEST(test_parent_domain_matching);
   RUN_TEST(test_parent_allow_beats_exact_block_and_main_list);
+  RUN_TEST(test_trace_names_the_deciding_rule);
   RUN_TEST(test_maximum_label_count_matches_last_parent);
   RUN_TEST(test_bare_tld_is_never_matched_and_www_is_not_stripped);
   RUN_TEST(test_custom_allow_overrides_blocklist_and_custom_block_adds);

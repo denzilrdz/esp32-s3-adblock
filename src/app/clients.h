@@ -41,6 +41,7 @@ class ClientTable {
   bool checkBanned(uint32_t ip);
   void record(uint32_t ip, bool blocked);
   bool blockingOn();
+  bool isBanned(uint32_t ip);  // only looks: GET /api/why
 
   // Web / maintenance -------------------------------------------------------------
   // Bans change only once they are on flash: kNotSaved / false changes nothing,

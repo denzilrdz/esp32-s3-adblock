@@ -76,6 +76,10 @@ class RewriteTable {
   // the table (up to dns::kMaxRewriteHops). False if no active rewrite matches.
   bool resolve(const char* qname, size_t len, uint64_t nowMs, dns::RewriteAnswer& out) const;
 
+  // The entry that resolve() starts from, as the user typed it ("*.example.com"), for
+  // GET /api/why. False if none applies.
+  bool matchedBy(const char* qname, size_t len, uint64_t nowMs, char* out, size_t cap) const;
+
   // Maintenance. Drops expired entries; returns how many.
   size_t purgeExpired(uint64_t nowMs);
   // Gives pending entries their remaining time once the clock is synced; drops those

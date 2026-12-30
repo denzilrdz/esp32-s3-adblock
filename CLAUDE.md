@@ -209,6 +209,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   Serial tools drive the same pin through DTR: never act on a mere low level.
 - **Static IP is tried, not trusted** (`config::StaticIpTrial`): only a dashboard login at the
   new address keeps it. Any new way to set `ip_*` must call `prepare()` before saving.
+- **`loop()` stands still for minutes during a blocklist download.** What must happen within
+  seconds (Wi-Fi recovery, the end of a timed allow rule) belongs in `superviseNetwork()`:
+  4 KB stack, no flash writes, no `LongLock`.
 - mDNS name: `s3adblock.local`; setup AP `S3-AdBlock-XXXX`.
 - **First boot:** a placeholder/weak `WEB_PASS` never works. The Wi-Fi setup page asks for
   the dashboard password; with Wi-Fi from `secrets.h` there is no setup page, and the

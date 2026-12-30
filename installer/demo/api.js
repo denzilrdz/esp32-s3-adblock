@@ -85,6 +85,9 @@
     ["device-metrics-us-2.amazon.com", 1],
   ];
   const LOG_MAX = 4800;
+  const LISTED = NAMES.filter((n) => n[1])
+    .map((n) => n[0])
+    .concat("doubleclick.net", "google-analytics.com");
 
   function upstreamList(cfg) {
     const prov = [cfg.up_pri, cfg.up_sec].filter((p, i, a) => p !== "none" && a.indexOf(p) === i);
@@ -161,6 +164,7 @@
         block: ["metrics.roku.com", "telemetry.smart-plug.example"],
         allow: ["s.youtube.com", "click.redditmail.com"],
       },
+      allowUntil: [], // {d, end}: allow rules that end by themselves
       rewrites: [
         { d: "nas.home", t: "192.168.1.20", k: "ipv4", end: now + 7 * 60 * MIN },
         { d: "*.dev.home", t: "192.168.1.23", k: "ipv4", end: now + 42 * MIN },
@@ -238,6 +242,7 @@
       ip_gw: "192.168.1.1",
     });
   if (st && st.cfg && !st.cfg.qlog) st.cfg.qlog = "full";
+  if (st && !st.allowUntil) st.allowUntil = [];
   if (st && !st.logReset) Object.assign(st, { logReset: 1, logFrom: 0 });
   if (!st || !st.n) {
     const now = Date.now();
@@ -284,7 +289,12 @@
     if (c.banned) outcome = "banned";
     else if (ptr) outcome = "local";
     else if (st.rewrites.some((r) => r.d === name)) outcome = "rewritten";
-    else if (!st.paused && !has(st.rules.allow) && (listed || has(st.rules.block))) outcome = "blocked";
+    else if (
+      !st.paused &&
+      !has(st.rules.allow.concat(st.allowUntil.map((r) => r.d))) &&
+      (listed || has(st.rules.block))
+    )
+      outcome = "blocked";
     const ms =
       outcome === "forwarded" ? 14 + f(40 * hash(seq * 5.9)) : outcome === "failed" ? 2500 : f(1.2 * x);
     return {
@@ -386,10 +396,87 @@
       d.setDate(d.getDate() + 1);
     return { mode: cfg.rb_mode, next: stamp(d.getTime()), nextDay: d.getDay() };
   }
+  // Over, or replaced by a permanent rule.
+  function endAllowances(now) {
+    st.allowUntil = st.allowUntil.filter((r) => r.end > now && !st.rules.allow.includes(r.d));
+  }
+
+  // GET /api/why: the order of the firmware's dns::planQuery().
+  const inZone = (name, zones) => zones.find((z) => name === z || name.endsWith("." + z));
+  const ALWAYS_LOCAL = ["localhost", "local", "resolver.arpa", "10.in-addr.arpa", "168.192.in-addr.arpa"];
+  function verdict(name, client, now, skip) {
+    const v = (outcome, by, rule) => ({ outcome, by, ...(rule ? { rule } : {}) });
+    const rule = (
+      list, // the most specific one
+    ) =>
+      list
+        .filter((d) => inZone(name, [d]) && !(skip && skip.rule === d))
+        .sort((a, b) => b.length - a.length)[0];
+    const off = (by) => skip && skip.by === by;
+    if (inZone(name, ALWAYS_LOCAL) || (st.cfg.ff_canary && name === "use-application-dns.net"))
+      return v("local", "local");
+    if (/^127\./.test(client)) return v("forwarded", "own");
+    if (client && !off("ban") && st.clients.some((c) => c.ip === client && c.banned))
+      return v("banned", "ban");
+    const rw = st.rewrites
+      .filter((r) => r.end > now && (r.d.startsWith("*.") ? name.endsWith(r.d.slice(1)) : r.d === name))
+      .sort((a, b) => a.d.startsWith("*.") - b.d.startsWith("*.") || b.d.length - a.d.length)[0];
+    if (rw && !off("rewrite")) return v("rewritten", "rewrite", rw.d);
+    let out = v("forwarded", "none");
+    if (st.paused && !off("paused")) out = v("forwarded", "paused");
+    else {
+      const allow = rule(st.rules.allow.concat(st.allowUntil.map((r) => r.d)));
+      const timed = st.allowUntil.find((r) => r.d === allow);
+      const block = rule(st.rules.block),
+        listed = LISTED.filter((d) => inZone(name, [d])).sort((a, b) => b.length - a.length)[0];
+      if (timed)
+        out = { ...v("forwarded", "allow_until", allow), secondsLeft: Math.ceil((timed.end - now) / 1000) };
+      else if (allow) out = v("forwarded", "allow", allow);
+      else if (block) return v("blocked", "block", block);
+      else if (listed) return v("blocked", "blocklist", listed);
+    }
+    if (st.cfg.priv_rev && inZone(name, ["lan", "internal", "home.arpa"])) return v("local", "private");
+    return out;
+  }
+  function why(typed, client, now) {
+    if (st.paused && st.pauseUntil && now >= st.pauseUntil) st.paused = false;
+    endAllowances(now);
+    const name = typed
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\/([^/:?#]*).*$/, "$1")
+      .replace(/^(\*?\.)+|\.+$/g, "");
+    if (!name || !/^([a-z0-9_-]{1,63}\.)*[a-z0-9_-]{1,63}$/.test(name) || name.length > 253) return null;
+    const first = verdict(name, client, now);
+    const next = ["ban", "rewrite", "paused", "allow", "allow_until", "block"].includes(first.by);
+    return { name, client, ...first, next: next ? verdict(name, client, now, first) : null };
+  }
+  function afterAllow(r) {
+    if (r.by === "paused")
+      return (
+        "blocking is paused for every name; without the pause: " + afterAllow({ ...r, ...r.next, next: null })
+      );
+    if (r.by === "allow_until") {
+      const m = Math.ceil(r.secondsLeft / 60),
+        time = [m >= 60 ? f(m / 60) + " h" : "", m % 60 || !m ? (m % 60) + " min" : ""]
+          .filter(Boolean)
+          .join(" ");
+      const stays =
+        r.next && r.next.by === "allow" ? ", and after that still by the rule " + r.next.rule : "";
+      return r.name + " is allowed for " + time + stays;
+    }
+    if (r.by === "allow") return r.name + " is always allowed";
+    if (r.by === "ban") return "rule set, but " + r.client + " is banned: every name stays blocked for it";
+    if (r.by === "rewrite") return "rule set, but the DNS rewrite " + r.rule + " still answers " + r.name;
+    if (r.by === "local") return "rule set, but this device always answers " + r.name + " itself";
+    return "rule set, but " + r.name + " is a private name: this device answers that it doesn't exist";
+  }
+
   function stats(now) {
     advance(st, now);
     if (st.paused && st.pauseUntil && now >= st.pauseUntil) st.paused = false;
     st.rewrites = st.rewrites.filter((r) => r.end > now);
+    endAllowances(now);
     if (st.testUntil && now >= st.testUntil) {
       st.testUntil = 0;
       for (const u of st.ups) {
@@ -455,7 +542,11 @@
         time: st.bl.time,
       },
       rulesState: { skipped: false, blockIncomplete: false, allowIncomplete: false },
-      rules: { block: st.rules.block.slice(), allow: st.rules.allow.slice() },
+      rules: {
+        block: st.rules.block.slice(),
+        allow: st.rules.allow.slice(),
+        allowUntil: st.allowUntil.map((r) => ({ d: r.d, s: Math.ceil((r.end - now) / 1000), wait: false })),
+      },
       rewrites: {
         max: 64,
         items: st.rewrites.map((r) => ({
@@ -513,6 +604,7 @@
   const json = (o) =>
     new Response(JSON.stringify(o), { status: 200, headers: { "Content-Type": "application/json" } });
   const domainOk = (d) => /^(\*\.)?([a-z0-9-]{1,63}\.)*[a-z0-9-]{1,63}$/i.test(d) && d.length <= 253;
+  const lanIp = (s) => ipv4(s) && /^(10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(s);
   const ipv4 = (s) => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(s);
 
   async function handle(path, method, body, params) {
@@ -543,6 +635,13 @@
         });
       }
       if (path === "/api/log") return logAnswer(now, params);
+      if (path === "/api/why") {
+        const client = params.get("client");
+        if (client !== null && !lanIp(client))
+          return text("client must be an IPv4 address of your network", 400);
+        const w = why(params.get("name") || "", client || "", now);
+        return w ? json(w) : text("invalid name", 400);
+      }
       if (path === "/api/config") return json(st.cfg);
       if (path === "/api/settings/export") {
         const { hostname, ...config } = st.cfg;
@@ -597,17 +696,38 @@
       case "/api/rules/add":
       case "/api/rules/remove": {
         const list = st.rules[a.get("list")],
-          d = (a.get("d") || "").trim().toLowerCase().replace(/\.$/, "");
-        if (!list || !domainOk(d) || d.startsWith("*.")) {
+          d = (a.get("d") || "").trim().toLowerCase().replace(/\.$/, ""),
+          allow = a.get("list") === "allow",
+          s = path.endsWith("add") && a.has("s") ? a.get("s") : null;
+        endAllowances(now);
+        if (s !== null && !allow) {
+          code = 400;
+          msg = "only allow rules can have a duration";
+        } else if (s !== null && !(/^\d{2,5}$/.test(s) && Number(s) >= 60 && Number(s) <= 86400)) {
+          code = 400;
+          msg = "duration must be 60 to 86400 seconds (24 h)";
+        } else if (a.has("client") && !lanIp(a.get("client"))) {
+          code = 400;
+          msg = "client must be an IPv4 address of your network";
+        } else if (!list || !domainOk(d) || d.startsWith("*.")) {
           code = 400;
           msg = "invalid domain";
         } else if (path.endsWith("add")) {
-          if (!list.includes(d)) list.push(d);
-          msg = "added";
+          if (s !== null && !list.includes(d)) {
+            const rest = st.allowUntil.filter((r) => r.d !== d);
+            if (rest.length >= 32) {
+              code = 409;
+              msg = "list full (32 rules): remove one first";
+              break;
+            }
+            st.allowUntil = rest.concat({ d, end: now + Number(s) * 1000 });
+          } else if (!list.includes(d)) list.push(d);
+          msg = allow ? afterAllow(why(d, a.get("client") || "", now)) : "ok";
         } else {
           const i = list.indexOf(d);
           if (i >= 0) list.splice(i, 1);
-          msg = "removed";
+          if (allow) st.allowUntil = st.allowUntil.filter((r) => r.d !== d);
+          msg = "ok";
         }
         break;
       }
@@ -742,7 +862,8 @@
                 if (k in st.cfg && k !== "hostname" && !k.startsWith("ip_")) st.cfg[k] = j.config[k];
             if (!LEVELS.includes(st.cfg.qlog)) st.cfg.qlog = LEVELS[old];
             if (LEVELS.indexOf(st.cfg.qlog) > old) eraseLog();
-            if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow)) st.rules = j.rules;
+            if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow))
+              st.rules = { block: j.rules.block, allow: j.rules.allow };
             if (j.blocklist && typeof j.blocklist.url === "string") setListUrl(j.blocklist.url, now);
             if (j.blocklist && timeOk(j.blocklist.time)) st.bl.time = j.blocklist.time.padStart(5, "0");
             ok = true;

@@ -119,6 +119,11 @@ bool ClientTable::checkBanned(uint32_t ip) {
   return banned;
 }
 
+bool ClientTable::isBanned(uint32_t ip) {
+  platform::LockGuard g(mutex_);
+  return bans_.contains(ip);
+}
+
 void ClientTable::record(uint32_t ip, bool blocked) {
   platform::LockGuard g(mutex_);
   clients::ClientEntry& e = obtain(ip);

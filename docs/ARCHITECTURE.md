@@ -104,6 +104,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               rule_list.{h,cpp}   a rule list as one block of text (§11), edits, file reader
               rule_store.{h,cpp}  both lists: files, what lookups use, starts without them
               rules_json.{h,cpp}  both lists as JSON while it is sent
+              timed_allow.{h,cpp} allow rules that end by themselves (§6.1)
   cache/      response_cache.{h,cpp}  fixed-pool LRU + TTL, slab payloads
   upstream/   transport.h         ITransport (strategy interface)
               framing.{h,cpp}     DoT 2-byte length framing, DoH HTTP/1.1 codec
@@ -122,6 +123,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
                                   backtrace text (filled by platform/restart_info)
               query_log.{h,cpp}   the query log's ring and privacy levels (§4.4)
               query_log_api.{h,cpp}  GET /api/log: parameters, filters, JSON
+              why.{h,cpp}         GET /api/why: what decides about a name (§5.8)
   clients/    ban_list.{h,cpp}    banned IPs, the only source of truth (/banned.txt)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
@@ -143,9 +145,11 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               rewrites.*          rules::RewriteTable in PSRAM + mutex + file (§5.7)
               clients.*           client table (stats, MACs) using clients::BanList
                                   and PauseTimer; bans apply even if the table is full
-              app_policy.h        the DNS policy used by the tasks
+              app_policy.h        the DNS policy used by the tasks, and its read-only
+                                  twin for GET /api/why
   web/        dashboard.*         REST API + security checks
               dashboard_log.cpp   the query log's two routes
+              dashboard_why.cpp   GET /api/why
               page.h              dashboard page (design rules: skill web-ui); the build
                                   gzips it (tools/embed_page.py) and GET / always sends
                                   Content-Encoding: gzip
@@ -224,15 +228,15 @@ do microsecond work.
 
 ### 4.2 Task layout
 
-| Task                             | Core | Prio     | Stack | Watchdog       | Role                                                                                 |
-| -------------------------------- | ---- | -------- | ----- | -------------- | ------------------------------------------------------------------------------------ |
-| lwIP `tcpip` / Wi-Fi (IDF)       | 0    | 18 / 23  | IDF   | —              | network stack                                                                        |
-| `dns_io`                         | 1    | 10       | 6 KB  | yes            | UDP/53 receive, policy, cache, replies                                               |
-| `dns_up`                         | 1    | 8        | 12 KB | yes            | transports, chain, health, cache insert                                              |
-| `dns_tcp`                        | 0    | 5        | 6 KB  | yes            | TCP/53, ≤ 2 connections, 10 s idle (PSRAM boards only)                               |
-| `web`                            | 0    | 0 (idle) | 8 KB  | no (heartbeat) | dashboard, REST API, ArduinoOTA (see §4.3)                                           |
-| `wifi_supervisor`                | 1    | 2        | 4 KB  | yes            | Wi-Fi recovery, resolver re-pointing, software watchdog checker supervision          |
-| maintenance (Arduino `loopTask`) | 1    | 1        | 16 KB | yes            | DNS startup retry, scheduler, blocklist update (HTTPS), MAC lookups, OTA health mark |
+| Task                             | Core | Prio     | Stack | Watchdog       | Role                                                                                                                   |
+| -------------------------------- | ---- | -------- | ----- | -------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| lwIP `tcpip` / Wi-Fi (IDF)       | 0    | 18 / 23  | IDF   | —              | network stack                                                                                                          |
+| `dns_io`                         | 1    | 10       | 6 KB  | yes            | UDP/53 receive, policy, cache, replies                                                                                 |
+| `dns_up`                         | 1    | 8        | 12 KB | yes            | transports, chain, health, cache insert                                                                                |
+| `dns_tcp`                        | 0    | 5        | 6 KB  | yes            | TCP/53, ≤ 2 connections, 10 s idle (PSRAM boards only)                                                                 |
+| `web`                            | 0    | 0 (idle) | 8 KB  | no (heartbeat) | dashboard, REST API, ArduinoOTA (see §4.3)                                                                             |
+| `wifi_supervisor`                | 1    | 2        | 4 KB  | yes            | Wi-Fi recovery, resolver re-pointing, software watchdog checker supervision, start and end of timed allow rules (§6.1) |
+| maintenance (Arduino `loopTask`) | 1    | 1        | 16 KB | yes            | DNS startup retry, scheduler, blocklist update (HTTPS), MAC lookups, OTA health mark                                   |
 
 The DNS tasks are named `dns_io`, `dns_up` and `dns_tcp` in code (`src/tasks/dns_service.*`).
 They wait for a startup notification until their shared queues, memory and sockets
@@ -279,7 +283,7 @@ thread (`tcpip_callback`), never from the DNS task.
   locks held while rules, bans or rewrites are saved (a full rule list takes seconds).
   Without inheritance a waiter can wait long, so watched and DNS tasks only try a
   `LongLock`: rules and bans are changed by the web task alone, and the maintenance task
-  leaves the rewrites file to its next tick if the web task is saving it.
+  leaves the rewrites and the timed allow rules to its next tick if the web task is saving.
 
 ### 4.3 Watchdog
 
@@ -549,6 +553,54 @@ Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (repli
   lock when the table is empty), allocation-free; the alias chain is built in a
   per-task `RewriteAnswer` (not on the 6 KB task stacks).
 
+### 5.8 "Why is this blocked?" (`GET /api/why`)
+
+`GET /api/why?name=<name>[&client=<IPv4>]` (login) says what the board does with a name
+now, for a device that isn't banned or for `client`. `name` may be typed as a rule is
+(case, `*.`, trailing dot), as a single label (`localhost`) or as an `http(s)://` URL, whose
+host counts. 400 for anything else, for a name no query can carry and for a client address
+that the DNS service wouldn't answer.
+
+```json
+{
+  "name": "x.ads.example.com",
+  "client": "",
+  "outcome": "forwarded",
+  "by": "allow_until",
+  "rule": "example.com",
+  "secondsLeft": 3120,
+  "next": { "outcome": "blocked", "by": "blocklist", "rule": "ads.example.com" }
+}
+```
+
+- `outcome` is one of the query log's (§4.4). `forwarded` stands for "from the cache or an
+  upstream": the report looks at neither.
+- `by`, in the order in which they are asked:
+
+  | `by`                   | What decides                                                   | `rule`                 | `next` |
+  | ---------------------- | -------------------------------------------------------------- | ---------------------- | ------ |
+  | `local`                | the device always answers this name itself (§5.5)              |                        | null   |
+  | `own`                  | the board's own lookup (`client` 127.x.x.x) skips every rule   |                        | null   |
+  | `ban`                  | the client is banned                                           |                        | yes    |
+  | `rewrite`              | a DNS rewrite (§5.7)                                           | the entry, with `*.`   | yes    |
+  | `paused`               | blocking is paused                                             |                        | yes    |
+  | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name in the rule   | yes    |
+  | `block`                | a custom block rule                                            | the name in the rule   | yes    |
+  | `blocklist`            | the main list (which of its sources had the name isn't known)  | the listed name/parent | null   |
+  | `private`              | none of those, but `.lan`, `.internal` or `home.arpa` (§5.5)   |                        | null   |
+  | `none`                 | nothing                                                        |                        | null   |
+
+- `next` is what would decide without that ban, rewrite (all of them), pause or that one
+  custom rule: a second rule for a parent, or the blocklist behind a custom block rule.
+- **It can't disagree with real queries by design:** `diag::explain()`
+  (`lib/core/diag/why.*`) has no order of its own. It runs `dns::planQuery()`, as
+  `DnsService` does, on sources that note who answered (`app::WhySources`: the same
+  matcher, rewrites, bans and pause) and runs it again with the decider left out.
+  `Matcher::match()` is one function for both; only the report passes it a
+  `MatchTrace`. A native test compares report and queries over random rule sets.
+- It counts nothing, creates no client entry, sends nothing and is not in the query log. The
+  answer is for a query of type A.
+
 ---
 
 ## 6. Blocklist
@@ -603,6 +655,30 @@ Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (repli
   Allowing `x.example.com` exempts that name and its subdomains even if a parent
   is listed. This fixes upstream's limitation that `@@` cannot carve out a
   subdomain.
+- **Allow rules with an end** (`rules/timed_allow.*`): `POST /api/rules/add` with
+  `list=allow` and `s` = 60 to 86400 seconds. At most 32, apart from the 1000; they are in
+  `rules.allowUntil` of the stats (`d`, `s` seconds left, `wait`: until the clock is synced),
+  not in a settings export. For the same name a permanent rule wins and replaces the timed
+  one; adding a timed one again restarts its time; `/api/rules/remove` removes either kind.
+  - **Hot path:** queries see no times. The active ones are merged into the published allow
+    set, which is rebuilt when one starts or ends. The Wi-Fi supervisor task does that every
+    2 s, not the maintenance task, which a blocklist download keeps busy for minutes. So one
+    ends up to ~2.5 s late (4.5 s if busier tasks hold that task up to its watchdog limit).
+    Addresses a device has already looked up stay in its own cache for their TTL.
+  - **Time:** the end is a monotonic time; wall-clock steps don't move it. For a restart
+    `/allow_until.txt` holds `<name> <from> <until>` in Unix seconds:
+
+    | Situation                           | The rule                                                     |
+    | ----------------------------------- | ------------------------------------------------------------ |
+    | restart                             | waits for the clock sync, then runs until `until`            |
+    | restart, `until` has passed         | is dropped                                                   |
+    | clock not synced when it was added  | lasts for this run only, also if the clock syncs later       |
+    | clock steps during the run (> 2 s)  | ends on time; `from` and `until` move along and are saved    |
+    | clock before `from` after a restart | is dropped: the time that has passed is unknown              |
+    | ended                               | leaves the file too, so a clock set back can't bring it back |
+
+    What is left: a clock that is synced to a wrong, earlier time only after a restart, but
+    not before `from`, gives back at most the time that the rule had already run.
 
 ### 6.2 Validation (a download is rejected unless all pass)
 
@@ -960,8 +1036,8 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **`secrets.h`** (gitignored; `secrets.example.h` is committed) only provides
   first-boot defaults: optional Wi-Fi credentials, the initial dashboard password and
   the OTA password. Values set on the dashboard override them.
-- **Rules, bans and rewrites** (`/custom.txt`, `/allow.txt`, `/banned.txt`,
-  `/rewrites.txt`) are written by `util::SafeFile`: write `<file>.new`, close it, read it
+- **Rules, bans and rewrites** (`/custom.txt`, `/allow.txt`, `/allow_until.txt`,
+  `/banned.txt`, `/rewrites.txt`) are written by `util::SafeFile`: write `<file>.new`, close it, read it
   back and compare (resting in between, §4.2), rename `<file>` to `<file>.old`, rename `.new` to `<file>`, delete
   `.old`. A load uses `<file>`, else `.old`, never `.new`, so a power cut at any step
   leaves the old or the new content, never a truncated file. (Older firmware only knows
@@ -1008,7 +1084,7 @@ metadata only and never imported):
   or the bans can't be read it is refused (507 `not exported: the allow rules …`). `url` is empty
   for the built-in list, so a later default change still applies. An uploaded list isn't
   in it, nor that there is one. Never includes passwords, Wi-Fi credentials, rewrites
-  (temporary), statistics or the query log.
+  and allow rules with an end (temporary), statistics or the query log.
 - **Import** (`POST /api/settings/import`, multipart, logged in + CSRF checks): the
   upload goes into one PSRAM buffer sized from Content-Length (at most 640 KB:
   2 × 1000 rules of 253 characters), then `parseBackup()` validates the **whole** file
@@ -1197,6 +1273,8 @@ other settings are kept.
   export. Names are untrusted and escaped as JSON; the answer is `no-store`. Whoever can
   sniff the dashboard's plain HTTP (accepted above) can read it too: `anon` or `off`
   avoid that.
+- **`GET /api/why`** (§5.8) shows which rules and bans apply to a name: it needs a login
+  (`Access::kRead`), is `no-store` and never logs the name.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of
   fields (`diag::writeHealthJson()`; a native test fails on any other key): an
@@ -1300,7 +1378,7 @@ other settings are kept.
 | **All upstreams fail** (internet down)                           | Cache hits still served; misses get SERVFAIL after 2.5 s so clients fail fast instead of hanging. Blocked names are still blocked.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **Blocklist download corrupt / truncated / wrong format**        | Validation fails, temp file deleted, old list stays live, result shown on the dashboard, retry hourly (max 6), then next day.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **Power loss during swap**                                       | Boot-time recovery: valid live file → use it; else valid `.old` → restore it; else start with an empty list (fail open) and schedule an immediate download.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| **Flash full or failing** (rules, bans)                          | The change is refused (507 "not saved: storage is full or failing"); the previous list stays in memory and on flash (§8). A rewrite still applies, says it is not saved yet, and is retried every minute.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **Flash full or failing** (rules, bans)                          | The change is refused (507 "not saved: storage is full or failing"); the previous list stays in memory and on flash (§8). A rewrite still applies, says it is not saved yet, and is retried every minute. A timed allow rule ends on time whatever flash does (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **Start hangs before Wi-Fi runs**                                | After 2 min one restart without the custom rules (§4.3), which stay on flash; the dashboard and `/api/health` say so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **No memory for a rule edit, import or export**                  | Refused (507 "… not enough free memory"); the lists stay as they were.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **Rule, ban or rewrite file unreadable at boot**                 | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it (§8).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |

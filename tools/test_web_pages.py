@@ -1358,6 +1358,35 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await post('/api/rules/add', {list: 'block', d: 'ads.example.org'});
   out.rule = (await get('/api/stats')).rules.block.includes('ads.example.org');
   out.badRule = (await post('/api/rules/add', {list: 'block', d: 'not a domain'}))[0];
+  const add = d => post('/api/rules/add', {list: 'allow', ...d});
+  const why = async (name, client) => {
+    const w = await get('/api/why?name=' + encodeURIComponent(name) + (client ? '&client=' + client : ''));
+    return typeof w === 'number' ? w : [w.name, w.outcome, w.by, w.rule || '', w.next && w.next.by];
+  };
+  out.whyPaused = await why('ad.doubleclick.net');
+  await post('/api/blocking/resume');
+  out.whyList = await why('https://AD.doubleclick.net/x');
+  out.whyBlock = await why('x.ads.example.org');
+  out.whyNone = await why('example.com');
+  out.whyLocal = await why('printer.local');
+  out.whyPrivate = await why('tv.lan');
+  out.whyRewrite = await why('nas.home');
+  out.whyBan = await why('example.com', '192.168.1.47');
+  out.whyBad = [await why('a b'), await why(''), await why('example.com', '8.8.8.8')];
+  out.timed = await add({d: 'doubleclick.net', s: 3600});
+  out.whyTimed = await why('ad.doubleclick.net');
+  out.timedList = (await get('/api/stats')).rules.allowUntil;
+  out.timedBad = [(await add({d: 'a.com', s: 59}))[0], (await add({d: 'a.com', s: '1h'}))[0],
+    (await post('/api/rules/add', {list: 'block', d: 'a.com', s: 60}))[0]];
+  out.always = await add({d: 'doubleclick.net'});
+  out.whyAlways = await why('ad.doubleclick.net');
+  out.alwaysWins = (await add({d: 'doubleclick.net', s: 60}))[1];
+  out.timedGone = (await get('/api/stats')).rules.allowUntil.length;
+  await add({d: 'other.example', s: 60});
+  await post('/api/rules/remove', {list: 'allow', d: 'other.example'});
+  await post('/api/rules/remove', {list: 'allow', d: 'doubleclick.net'});
+  out.timedRemoved = (await get('/api/stats')).rules.allowUntil.length;
+  out.exported = Object.keys((await get('/api/settings/export')).rules).sort().join();
   await post('/api/rewrites/add', {d: 'printer.home', t: '192.168.1.60', m: 15});
   out.rewrite = (await get('/api/stats')).rewrites.items.find(r => r.d === 'printer.home');
   out.ban = (await post('/api/clients/ban', {ip: '192.168.1.10'}))[1];
@@ -1486,6 +1515,37 @@ class DemoSiteTest(unittest.TestCase):
         self.assertTrue(res["monotonic"])
         self.assertTrue(res["rule"])
         self.assertEqual(res["badRule"], 400)
+        ad = "ad.doubleclick.net"
+        self.assertEqual(res["whyPaused"], [ad, "forwarded", "paused", "", "blocklist"])
+        self.assertEqual(res["whyList"][:3], [ad, "blocked", "blocklist"])
+        self.assertIn(res["whyList"][3], (ad, "doubleclick.net"))
+        self.assertIsNone(res["whyList"][4])
+        self.assertEqual(
+            res["whyBlock"],
+            ["x.ads.example.org", "blocked", "block", "ads.example.org", "none"],
+        )
+        self.assertEqual(res["whyNone"][1:], ["forwarded", "none", "", None])
+        self.assertEqual(res["whyLocal"][1:], ["local", "local", "", None])
+        self.assertEqual(res["whyPrivate"][1:], ["local", "private", "", None])
+        self.assertEqual(res["whyRewrite"][1:4], ["rewritten", "rewrite", "nas.home"])
+        self.assertEqual(res["whyBan"][1:], ["banned", "ban", "", "none"])
+        self.assertEqual(res["whyBad"], [400, 400, 400])
+        self.assertEqual(res["timed"], [200, "doubleclick.net is allowed for 1 h"])
+        self.assertEqual(
+            res["whyTimed"],
+            [ad, "forwarded", "allow_until", "doubleclick.net", "blocklist"],
+        )
+        self.assertEqual(res["timedList"][0]["d"], "doubleclick.net")
+        self.assertGreater(res["timedList"][0]["s"], 3590)
+        self.assertEqual(res["timedBad"], [400, 400, 400])
+        self.assertEqual(res["always"], [200, "doubleclick.net is always allowed"])
+        self.assertEqual(
+            res["whyAlways"][2:], ["allow", "doubleclick.net", "blocklist"]
+        )
+        self.assertEqual(res["alwaysWins"], "doubleclick.net is always allowed")
+        self.assertEqual(res["timedGone"], 0)
+        self.assertEqual(res["timedRemoved"], 0)
+        self.assertEqual(res["exported"], "allow,block")
         self.assertEqual(res["rewrite"]["k"], "ipv4")
         self.assertGreater(res["rewrite"]["s"], 14 * 60)
         self.assertEqual(res["ban"], "banned")

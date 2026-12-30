@@ -180,7 +180,8 @@ and the _Overview_ should show a rising share of queries blocked.
 ## Features
 
 - **Network-wide blocking**: up to 900,000 domains held in PSRAM (lookups are served
-  from RAM); a listed domain also blocks its subdomains; your own block and allow rules.
+  from RAM); a listed domain also blocks its subdomains; your own block and allow rules,
+  also allow rules that end by themselves after 1 minute to 24 hours.
 - **Temporary DNS rewrites**: answer a name (or every subdomain with `*.example.com`)
   with an IPv4/IPv6 address or alias it to another domain (CNAME) for 15 minutes to
   24 hours. Handy for testing a server before its DNS changes, reaching a LAN device by
@@ -321,6 +322,7 @@ what the page has seen since it opened (light and dark themes).
 | Scheduled reboot                                                                | never (or every day / every week at a set time)            |
 | Query log: full, without client addresses, or off                               | full (memory only, gone after a restart)                   |
 | Custom block / allow rules, banned clients, pause                               |                                                            |
+| Allow rules for 1 min to 24 h (up to 32)                                        | none                                                       |
 | DNS rewrites (up to 64, each 15 min to 24 h)                                    | none                                                       |
 
 `src/secrets.h` only holds first-boot defaults (Wi-Fi, initial dashboard password, the
@@ -340,7 +342,7 @@ to avoid name collisions when copying settings to a second board.
 
 _Device → Backup & restore → Export settings_ downloads one JSON file
 (`s3adblock-settings-<date>-<time>.json`) with everything in the table above except
-DNS rewrites, plus your block/allow rules and banned clients. **Passwords and Wi-Fi
+DNS rewrites and temporary allow rules, plus your block/allow rules and banned clients. **Passwords and Wi-Fi
 are never in it**, so it is safe to keep with your notes. _Import settings_ takes that
 file back, on the same board after an erase or on a second board:
 
@@ -393,6 +395,32 @@ duration from 15 minutes to 24 hours:
   the clock is synced (NTP), minus the time the board was off.
 - Scripts: `curl -u admin:<password> -H 'X-Requested-With: adblock' -d d=nas.home -d t=192.168.1.20 -d m=60 http://s3adblock.local/api/rewrites/add`
   (`m` = minutes, 1 to 1440; `/api/rewrites/remove` takes `d` and `t`).
+
+### Why is this blocked?
+
+A site is broken: scripts can ask what the board does with a name and which rule decides
+it, and let the name through for a while. (There is no dashboard page for this yet.)
+
+```bash
+curl -u admin:<password> 'http://s3adblock.local/api/why?name=x.ads.example.com'
+# {"name":"x.ads.example.com","client":"","outcome":"blocked","by":"blocklist","rule":"ads.example.com","next":null}
+
+curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.example.com -d s=3600 http://s3adblock.local/api/rules/add
+# ads.example.com is allowed for 1 h
+```
+
+- `by` names what decides: `local` (names the board always answers itself), `ban`,
+  `rewrite`, `paused`, `allow`, `allow_until`, `block` (your own rules), `blocklist`,
+  `private` (`.lan` and the like), `own` (the board's own lookups) or `none`. `rule` is the
+  domain that matched, and `next` what would decide without it: a name can be in your own
+  block rules and on the blocklist. Add `client=192.168.1.20` to include that device's ban.
+- `s` is the time in seconds, 60 to 86400; without it the rule stays for good. It covers
+  subdomains, like every rule. Up to 32 at a time; `/api/rules/remove` (`list=allow`, `d`)
+  ends one early. The answer says what now applies, also when a rewrite or a ban (with
+  `client`) is stronger.
+- Blocking resumes by itself within a few seconds. A restart doesn't extend the time: the
+  rule comes back once the clock is synced. If the clock wasn't synced when you added
+  it, a restart ends it. Not in backups.
 
 ### Query log
 

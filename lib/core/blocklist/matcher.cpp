@@ -22,13 +22,20 @@ bool DomainSet::contains(uint64_t hash48) const {
 }
 
 void Matcher::setCustom(DomainSet block, DomainSet allow) {
+  // The old sets are freed after the lock: every lookup takes it.
   std::lock_guard<std::mutex> lock(customMutex_);
-  // Swapped: the old sets are freed after the lock, which DNS lookups wait for.
   std::swap(customBlock_, block);
   std::swap(customAllow_, allow);
 }
 
-MatchResult Matcher::match(const char* name, size_t len) const {
+MatchResult Matcher::match(const char* name, size_t len, MatchTrace* trace) const {
+  const auto decided = [trace](MatchSource source, size_t offset) {
+    if (trace) {
+      trace->source = source;
+      trace->offset = offset;
+    }
+    return source == MatchSource::kCustomAllow ? MatchResult::kAllowed : MatchResult::kBlocked;
+  };
   if (len == 0) return MatchResult::kNone;
   // At most 127 labels fit in a valid DNS name (one character and a dot
   // per label). Save hashes only when custom rules need them; the main list
@@ -44,20 +51,25 @@ MatchResult Matcher::match(const char* name, size_t len) const {
     if (hasAllow || hasBlock) {
       bool blocked = false;
       bool allowed = false;
-      forEachCandidate(name, len, [&](uint64_t h) {
+      size_t at = 0;  // the rule's offset in the name
+      forEachCandidate(name, len, [&](uint64_t h, size_t offset) {
         if (count < kMaxCandidates)
           hashes[count++] = h;
         else
           overflow = true;  // defensive fallback for non-DNS callers
-        if (hasAllow && customAllow_.contains(h)) {
+        if (hasAllow && customAllow_.contains(h) && !(trace && trace->skipAllow == offset)) {
           allowed = true;
+          at = offset;
           return true;
         }
-        if (hasBlock && !blocked && customBlock_.contains(h)) blocked = true;
+        if (hasBlock && !blocked && customBlock_.contains(h) && !(trace && trace->skipBlock == offset)) {
+          blocked = true;
+          at = offset;
+        }
         return blocked && !hasAllow;
       });
-      if (allowed) return MatchResult::kAllowed;
-      if (blocked) return MatchResult::kBlocked;
+      if (allowed) return decided(MatchSource::kCustomAllow, at);
+      if (blocked) return decided(MatchSource::kCustomBlock, at);
     }
   }
   IndexHolder::ReadGuard g = index_.acquire();
@@ -65,11 +77,20 @@ MatchResult Matcher::match(const char* name, size_t len) const {
   if (idx) {
     if (!count || overflow) {
       // No custom rules, or an overlong/non-DNS name: keep the original lazy walk.
-      if (forEachCandidate(name, len, [idx](uint64_t h) { return idx->contains(h); }))
-        return MatchResult::kBlocked;
+      size_t at = 0;
+      if (forEachCandidate(name, len, [&](uint64_t h, size_t offset) {
+            at = offset;
+            return idx->contains(h);
+          }))
+        return decided(MatchSource::kMainList, at);
     } else {
-      for (size_t i = 0; i < count; i++)
-        if (idx->contains(hashes[i])) return MatchResult::kBlocked;
+      for (size_t i = 0; i < count; i++) {
+        if (!idx->contains(hashes[i])) continue;
+        size_t at = 0;  // candidate i starts after the i-th dot
+        for (size_t dots = i; dots; at++)
+          if (name[at] == '.') dots--;
+        return decided(MatchSource::kMainList, at);
+      }
     }
   }
   return MatchResult::kNone;

@@ -87,6 +87,14 @@ bool RewriteManager::resolve(const dns::Query& q, dns::RewriteAnswer& out) {
   return table_->resolve(q.qname, q.qnameLen, clock_.monotonicMs(), out);
 }
 
+bool RewriteManager::explain(const dns::Query& q, dns::RewriteAnswer& out, char* rule, size_t cap) {
+  if (!table_) return false;
+  platform::LockGuard g(mutex_);
+  const uint64_t now = clock_.monotonicMs();
+  return table_->resolve(q.qname, q.qnameLen, now, out) &&
+         table_->matchedBy(q.qname, q.qnameLen, now, rule, cap);
+}
+
 rules::RewriteStatus RewriteManager::add(const String& domain, const String& target, uint32_t minutes,
                                          bool& writeFailed) {
   writeFailed = false;

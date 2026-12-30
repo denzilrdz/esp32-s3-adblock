@@ -107,6 +107,7 @@ class DnsService : private upstream::IForwarderSink {
   bool running() const { return running_.load(); }
 
   DnsStats stats() const;
+  const dns::LocalZoneOptions& localZones() const { return cfg_.local; }  // fixed since boot
   UpstreamSnapshot upstreams() const;
   cache::CacheStats cacheStats();
   DnsLatency latency() const;  // any task

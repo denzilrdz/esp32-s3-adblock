@@ -1,0 +1,480 @@
+// Tests for lib/core/diag/why (GET /api/why): what the board would do with a name, which
+// rule decides it, and what would decide next. The report must agree with real queries, so
+// the last test compares the two over random rule sets.
+
+#include <unity.h>
+
+#include <cstring>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "blocklist/index.h"
+#include "blocklist/matcher.h"
+#include "clients/ban_list.h"
+#include "clients/pause_timer.h"
+#include "diag/why.h"
+#include "fakes/heap_memory.h"
+#include "rules/rewrites.h"
+#include "rules/timed_allow.h"
+
+using diag::QueryOutcome;
+using diag::WhyLayer;
+
+namespace {
+
+constexpr uint64_t kNow = 5000000;
+
+uint32_t ip(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {  // network byte order
+  const uint8_t bytes[4] = {a, b, c, d};
+  uint32_t v;
+  memcpy(&v, bytes, 4);
+  return v;
+}
+const uint32_t kPhone = ip(192, 168, 1, 20);
+
+// The main list, without the file format (test_blocklist has that).
+struct ListedNames final : blocklist::IIndex {
+  blocklist::DomainSet set{HeapMemory::get()};
+  bool contains(uint64_t h) const override { return set.contains(h); }
+  uint32_t count() const override { return static_cast<uint32_t>(set.size()); }
+};
+
+// Everything the policy reads, from the real parts. As dns::IPolicySources it serves queries
+// (src/app/app_policy.h), as diag::IWhySources the report.
+struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
+  std::vector<std::string> allow, block;
+  rules::TimedAllowTable timed;
+  std::unique_ptr<rules::RewriteTable> rewrites{new rules::RewriteTable()};
+  clients::BanList bans;
+  clients::PauseTimer pause;
+  blocklist::IndexHolder holder;
+  blocklist::Matcher matcher{holder};
+  dns::LocalZoneOptions zones;
+  uint64_t now = kNow;
+  int counted = 0;
+
+  void setList(const std::vector<std::string>& names) {
+    std::unique_ptr<ListedNames> list(new ListedNames());
+    for (const auto& n : names) list->set.add(n.data(), n.size());
+    list->set.finalize();
+    holder.publish(std::move(list));
+  }
+  void allowFor(const char* d, uint32_t seconds) {
+    rules::AllowClock c;
+    c.nowMs = now;
+    timed.apply(timed.planAdd(d, strlen(d), seconds, c), now);
+    publish();
+  }
+  void publish() {
+    blocklist::DomainSet b(HeapMemory::get()), a(HeapMemory::get());
+    for (const auto& d : block) b.add(d.data(), d.size());
+    for (const auto& d : allow) a.add(d.data(), d.size());
+    timed.forEachActive([&](const char* d, size_t n) { a.add(d, n); });
+    b.finalize();
+    a.finalize();
+    matcher.setCustom(std::move(b), std::move(a));
+  }
+
+  // Real queries.
+  dns::PolicyAction decide(const dns::Query& q, uint32_t c, dns::RewriteAnswer& rw) override {
+    return dns::decidePolicy(*this, q, c, rw);
+  }
+  bool banned(uint32_t c) override {
+    counted++;
+    return bans.contains(c);
+  }
+  bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override {
+    return rewrites->resolve(q.qname, q.qnameLen, now, out);
+  }
+  bool blockingOn() override { return pause.blockingOn(now); }
+  bool listed(const dns::Query& q) override {
+    return matcher.match(q.qname, q.qnameLen) == blocklist::MatchResult::kBlocked;
+  }
+  void record(uint32_t, bool) override { counted++; }
+
+  // The report.
+  bool whyBanned(uint32_t c) override { return bans.contains(c); }
+  bool whyRewrite(const dns::Query& q, dns::RewriteAnswer& out, char (&rule)[diag::kWhyRuleText]) override {
+    return rewrites->resolve(q.qname, q.qnameLen, now, out) &&
+           rewrites->matchedBy(q.qname, q.qnameLen, now, rule, sizeof(rule));
+  }
+  bool whyBlockingOn() override { return pause.blockingOn(now); }
+  diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& t) override {
+    diag::WhyMatch m;
+    m.result = matcher.match(q.qname, q.qnameLen, &t);
+    if (t.source == blocklist::MatchSource::kCustomAllow)
+      m.timed = timed.active(q.qname + t.offset, q.qnameLen - t.offset, now, m.secondsLeft);
+    return m;
+  }
+
+  QueryOutcome query(const char* name, uint32_t client) {
+    dns::Query q;
+    TEST_ASSERT_TRUE(dns::makeSelfQuery(name, dns::kTypeA, q));
+    dns::RewriteAnswer rw;
+    const dns::QueryPlan p = dns::planQuery(*this, q, client, zones, rw);
+    if (p.local != dns::LocalAnswer::kNone) return QueryOutcome::kLocal;
+    switch (p.action) {
+      case dns::PolicyAction::kBan: return QueryOutcome::kBanned;
+      case dns::PolicyAction::kBlock: return QueryOutcome::kBlocked;
+      case dns::PolicyAction::kRewrite: return QueryOutcome::kRewritten;
+      case dns::PolicyAction::kForward: break;
+    }
+    return QueryOutcome::kForwarded;
+  }
+  diag::WhyReport why(const char* name, uint32_t client = 0) {
+    diag::WhyReport r;
+    TEST_ASSERT_TRUE_MESSAGE(diag::explain(*this, name, client, zones, r), name);
+    return r;
+  }
+};
+
+struct Out {  // what CompactJson needs, as Arduino's String has it
+  std::string s;
+  size_t length() const { return s.size(); }
+  bool reserve(size_t n) {
+    s.reserve(n);
+    return true;
+  }
+  bool concat(const char* d, size_t n) {
+    s.append(d, n);
+    return true;
+  }
+};
+
+std::string json(const diag::WhyReport& r) {
+  Out o;
+  TEST_ASSERT_TRUE(diag::writeWhyJson(o, r));
+  return o.s;
+}
+
+void expect(const diag::WhyVerdict& v, QueryOutcome outcome, WhyLayer layer, const char* rule) {
+  TEST_ASSERT_EQUAL_STRING(diag::whyLayerName(layer), diag::whyLayerName(v.layer));
+  TEST_ASSERT_EQUAL_STRING(diag::outcomeName(outcome), diag::outcomeName(v.outcome));
+  TEST_ASSERT_EQUAL_STRING(rule, v.rule);
+}
+
+std::string afterAllow(const diag::WhyReport& r) {
+  char buf[diag::kWhyTextMax];
+  diag::describeAfterAllow(r, buf, sizeof(buf));
+  return buf;
+}
+
+}  // namespace
+
+void setUp() {}
+void tearDown() {}
+
+static void test_blocklist_names_the_listed_parent() {
+  Board b;
+  b.setList({"ads.example.com"});
+  const auto r = b.why("x.ads.example.com");
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads.example.com");
+  TEST_ASSERT_FALSE(r.hasNext);
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"name\":\"x.ads.example.com\",\"client\":\"\",\"outcome\":\"blocked\",\"by\":\"blocklist\","
+      "\"rule\":\"ads.example.com\",\"next\":null}",
+      json(r).c_str());
+}
+
+static void test_nothing_applies() {
+  Board b;
+  const auto r = b.why("example.com", kPhone);
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kNone, "");
+  TEST_ASSERT_FALSE(r.hasNext);
+  TEST_ASSERT_NOT_NULL(strstr(json(r).c_str(), "\"client\":\"192.168.1.20\""));
+}
+
+static void test_custom_block_rule_with_the_blocklist_behind_it() {
+  Board b;
+  b.setList({"example.com"});
+  b.block = {"ads.example.com"};
+  b.publish();
+  auto r = b.why("x.ads.example.com");
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kBlockRule, "ads.example.com");
+  TEST_ASSERT_TRUE(r.hasNext);
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "example.com");
+  // Two rules of one's own: removing the first still leaves the other.
+  b.block.push_back("example.com");
+  b.publish();
+  r = b.why("x.ads.example.com");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlockRule, "example.com");
+  b.setList({"other.org"});
+  b.block = {"ads.example.com"};
+  b.publish();
+  expect(b.why("ads.example.com").next, QueryOutcome::kForwarded, WhyLayer::kNone, "");
+}
+
+static void test_permanent_allow_rule() {
+  Board b;
+  b.setList({"ads.example.com"});
+  b.block = {"x.ads.example.com"};
+  b.allow = {"example.com"};
+  b.publish();
+  const auto r = b.why("x.ads.example.com");
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "example.com");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlockRule, "x.ads.example.com");
+}
+
+static void test_timed_allow_rule() {
+  Board b;
+  b.setList({"ads.example.com"});
+  b.allowFor("example.com", 3600);
+  b.now += 90500;
+  auto r = b.why("ads.example.com");
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kTimedAllow, "example.com");
+  TEST_ASSERT_EQUAL_UINT32(3510, r.now.secondsLeft);
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads.example.com");
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"name\":\"ads.example.com\",\"client\":\"\",\"outcome\":\"forwarded\",\"by\":\"allow_until\","
+      "\"rule\":\"example.com\",\"secondsLeft\":3510,\"next\":{\"outcome\":\"blocked\",\"by\":\"blocklist\","
+      "\"rule\":\"ads.example.com\"}}",
+      json(r).c_str());
+  // Over, but still published until the next tick: queries still pass, and so says the report.
+  b.now += 3600 * 1000;
+  r = b.why("ads.example.com");
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kTimedAllow, "example.com");
+  TEST_ASSERT_EQUAL_UINT32(0, r.now.secondsLeft);
+  rules::AllowClock c;
+  c.nowMs = b.now;
+  TEST_ASSERT_TRUE(b.timed.tick(c).changed());
+  b.publish();
+  expect(b.why("ads.example.com").now, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads.example.com");
+}
+
+static void test_banned_device() {
+  Board b;
+  b.setList({"ads.example.com"});
+  b.bans.add(kPhone);
+  auto r = b.why("ads.example.com", kPhone);
+  expect(r.now, QueryOutcome::kBanned, WhyLayer::kBan, "");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads.example.com");
+  expect(b.why("ads.example.com", ip(192, 168, 1, 21)).now, QueryOutcome::kBlocked, WhyLayer::kBlocklist,
+         "ads.example.com");
+  expect(b.why("ads.example.com").now, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads.example.com");
+}
+
+static void test_rewrite() {
+  Board b;
+  b.setList({"example.com"});
+  TEST_ASSERT_TRUE(rules::rewriteOk(b.rewrites->add("*.example.com", "192.168.1.5", 60, b.now)));
+  TEST_ASSERT_TRUE(rules::rewriteOk(b.rewrites->add("nas.lan", "192.168.1.6", 60, b.now)));
+  auto r = b.why("a.b.example.com");
+  expect(r.now, QueryOutcome::kRewritten, WhyLayer::kRewrite, "*.example.com");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "example.com");
+  r = b.why("nas.lan");
+  expect(r.now, QueryOutcome::kRewritten, WhyLayer::kRewrite, "nas.lan");
+  expect(r.next, QueryOutcome::kLocal, WhyLayer::kPrivateName, "");
+  b.now += 3600 * 1000;
+  expect(b.why("a.b.example.com").now, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "example.com");
+}
+
+static void test_paused() {
+  Board b;
+  b.setList({"example.com"});
+  b.pause.pause(b.now, 0);
+  auto r = b.why("example.com");
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kPaused, "");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "example.com");
+  r = b.why("other.org");
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kPaused, "");
+  expect(r.next, QueryOutcome::kForwarded, WhyLayer::kNone, "");
+  expect(b.why("nas.lan").now, QueryOutcome::kLocal, WhyLayer::kPrivateName, "");
+}
+
+static void test_names_the_device_answers_itself() {
+  Board b;
+  b.setList({"use-application-dns.net", "printer.local", "nas.lan"});
+  b.bans.add(kPhone);
+  for (const char* n : {"localhost", "printer.local", "use-application-dns.net", "_dns.resolver.arpa",
+                        "5.1.168.192.in-addr.arpa"}) {
+    const auto r = b.why(n, kPhone);  // also for a banned device
+    expect(r.now, QueryOutcome::kLocal, WhyLayer::kLocalName, "");
+    TEST_ASSERT_FALSE(r.hasNext);
+  }
+  expect(b.why("nas.lan").now, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "nas.lan");
+  b.block = {"tv.lan"};
+  b.allow = {"nas.lan"};
+  b.publish();
+  expect(b.why("tv.lan").next, QueryOutcome::kLocal, WhyLayer::kPrivateName, "");
+  expect(b.why("nas.lan").now, QueryOutcome::kLocal, WhyLayer::kPrivateName, "");  // allowing doesn't help
+  b.zones.privateReverse = false;
+  expect(b.why("nas.lan").now, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "nas.lan");
+}
+
+static void test_the_devices_own_lookups() {
+  Board b;
+  b.setList({"example.com"});
+  const auto r = b.why("example.com", ip(127, 0, 0, 1));
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kOwnLookup, "");
+  TEST_ASSERT_FALSE(r.hasNext);
+}
+
+static void test_input() {
+  char n[diag::kWhyNameMax + 1];
+  const auto ok = [&](const std::string& in) { return diag::whyName(in.c_str(), in.size(), n, sizeof(n)); };
+  const struct {
+    const char *in, *want;
+  } good[] = {{"ads.example.com", "ads.example.com"},
+              {" ADS.Example.COM. ", "ads.example.com"},
+              {"*.example.com", "example.com"},
+              {"localhost", "localhost"},
+              {"https://Ads.Example.com/x/y?z=1#q", "ads.example.com"},
+              {" http://example.com:8080 ", "example.com"},
+              {"_dns.resolver.arpa", "_dns.resolver.arpa"}};
+  for (const auto& c : good) {
+    TEST_ASSERT_TRUE_MESSAGE(ok(c.in), c.in);
+    TEST_ASSERT_EQUAL_STRING(c.want, n);
+  }
+  for (const char* bad : {"", " ", ".", "*.", "a..b", "a b", "ex\"ample.com", "https://", "ftp://example.com",
+                          "https://user@example.com/", "example.com/path", "example.com:80",
+                          "b\xc3\xbc"
+                          "cher.de"})
+    TEST_ASSERT_FALSE_MESSAGE(ok(bad), bad);
+  TEST_ASSERT_FALSE(ok(std::string(300, 'a')));
+  // Passes as a rule, but no query can carry it.
+  const std::string label = std::string(64, 'a') + ".com";
+  TEST_ASSERT_TRUE(ok(label));
+  Board b;
+  diag::WhyReport r;
+  TEST_ASSERT_FALSE(diag::explain(b, n, 0, b.zones, r));
+
+  uint32_t client = 0;
+  const auto addr = [&](const char* s) { return diag::whyClient(s, strlen(s), client); };
+  TEST_ASSERT_TRUE(addr("192.168.1.20"));
+  TEST_ASSERT_EQUAL_UINT32(kPhone, client);
+  for (const char* bad : {"", "0.0.0.0", "8.8.8.8", "192.168.1", "192.168.1.020", "fd00::1", "192.168.1.20 "})
+    TEST_ASSERT_FALSE_MESSAGE(addr(bad), bad);  // real queries from outside the LAN are dropped
+}
+
+static void test_text_after_allowing() {
+  Board b;
+  b.setList({"ads.example.com"});
+  b.allow = {"ads.example.com"};
+  b.publish();
+  TEST_ASSERT_EQUAL_STRING("ads.example.com is always allowed", afterAllow(b.why("ads.example.com")).c_str());
+  b.allowFor("x.ads.example.com", 5400);
+  TEST_ASSERT_EQUAL_STRING(
+      "x.ads.example.com is allowed for 1 h 30 min, and after that still by the rule ads.example.com",
+      afterAllow(b.why("x.ads.example.com")).c_str());
+  b.allow.clear();
+  b.publish();
+  TEST_ASSERT_EQUAL_STRING("x.ads.example.com is allowed for 1 h 30 min",
+                           afterAllow(b.why("x.ads.example.com")).c_str());
+  b.allowFor("x.ads.example.com", 60);
+  TEST_ASSERT_EQUAL_STRING("x.ads.example.com is allowed for 1 min",
+                           afterAllow(b.why("x.ads.example.com")).c_str());
+  // Something stronger.
+  b.pause.pause(b.now, 0);
+  TEST_ASSERT_EQUAL_STRING(
+      "blocking is paused for every name; without the pause: x.ads.example.com is allowed for 1 min",
+      afterAllow(b.why("x.ads.example.com")).c_str());
+  b.pause.resume();
+  b.rewrites->add("*.ads.example.com", "192.168.1.5", 60, b.now);
+  TEST_ASSERT_EQUAL_STRING("rule set, but the DNS rewrite *.ads.example.com still answers x.ads.example.com",
+                           afterAllow(b.why("x.ads.example.com")).c_str());
+  b.bans.add(kPhone);
+  TEST_ASSERT_EQUAL_STRING("rule set, but 192.168.1.20 is banned: every name stays blocked for it",
+                           afterAllow(b.why("x.ads.example.com", kPhone)).c_str());
+  b.allowFor("nas.lan", 60);
+  TEST_ASSERT_EQUAL_STRING(
+      "rule set, but nas.lan is a private name: this device answers that it doesn't exist",
+      afterAllow(b.why("nas.lan")).c_str());
+  TEST_ASSERT_EQUAL_STRING("rule set, but this device always answers printer.local itself",
+                           afterAllow(b.why("printer.local")).c_str());
+  // The longest names fit.
+  std::string longest(253, 'a');
+  longest[1] = longest[62] = longest[126] = longest[190] = '.';
+  b.allow = {longest.substr(2)};
+  b.publish();
+  b.allowFor(longest.c_str(), 86340);
+  const std::string t = afterAllow(b.why(longest.c_str()));
+  TEST_ASSERT_EQUAL_STRING(longest.substr(2).c_str(), t.c_str() + t.size() - 251);
+}
+
+// The point of the report: whatever the rules, it says what a query gets.
+static void test_agrees_with_real_queries() {
+  const std::vector<std::string> names = {
+      "example.com",     "ads.example.com", "x.ads.example.com", "a.x.ads.example.com", "example.org",
+      "cdn.example.org", "nas.lan",         "x.nas.lan",         "localhost",           "printer.local",
+      "mask.icloud.com", "www.example.com", "home.arpa",         "db.internal"};
+  std::mt19937 rng(20261230);
+  const auto chance = [&](unsigned pct) { return rng() % 100 < pct; };
+  int layers[16] = {0};
+  for (int round = 0; round < 3000; round++) {
+    Board b;
+    std::vector<std::string> listed = {"never.example"};
+    for (const auto& n : names) {
+      if (chance(25)) listed.push_back(n);
+      if (chance(12)) b.block.push_back(n);
+      if (chance(6)) b.allow.push_back(n);
+    }
+    b.setList(listed);
+    b.publish();
+    for (const auto& n : names)
+      if (chance(6)) b.allowFor(n.c_str(), 60 + rng() % 3600);
+    for (const auto& n : names) {
+      const std::string d = (chance(50) ? "*." : "") + n;
+      if (chance(5)) b.rewrites->add(d.c_str(), chance(50) ? "192.168.1.9" : "target.example", 60, b.now);
+    }
+    if (chance(20)) b.pause.pause(b.now, 0);
+    if (chance(30)) b.bans.add(kPhone);
+    b.zones.privateReverse = chance(80);
+    b.zones.icloudPrivateRelay = chance(50);
+    for (const auto& n : names)
+      for (const uint32_t c : {kPhone, ip(10, 0, 0, 1), ip(127, 0, 0, 1)}) {
+        const int before = b.counted;
+        const auto r = b.why(n.c_str(), c);
+        TEST_ASSERT_EQUAL(before, b.counted);  // changes nothing
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(diag::outcomeName(b.query(n.c_str(), c)),
+                                         diag::outcomeName(r.now.outcome), n.c_str());
+        layers[static_cast<int>(r.now.layer)]++;
+      }
+    // `next` is what a query gets once the deciding rule is really gone.
+    const std::string& n = names[rng() % names.size()];
+    const auto r = b.why(n.c_str(), kPhone);
+    if (!r.hasNext) continue;
+    const auto erase = [&](std::vector<std::string>& v) {
+      for (size_t i = v.size(); i-- > 0;)
+        if (v[i] == r.now.rule) v.erase(v.begin() + static_cast<std::ptrdiff_t>(i));
+    };
+    switch (r.now.layer) {
+      case WhyLayer::kBan: b.bans.remove(kPhone); break;
+      case WhyLayer::kRewrite: b.rewrites->clear(); break;  // the whole layer
+      case WhyLayer::kPaused: b.pause.resume(); break;
+      case WhyLayer::kAllowRule: erase(b.allow); break;
+      case WhyLayer::kTimedAllow:
+        erase(b.allow);  // the test gives a name both kinds; on the device it has one
+        b.timed.apply(b.timed.planRemove(r.now.rule, strlen(r.now.rule)), b.now);
+        break;
+      default: erase(b.block);
+    }
+    b.publish();
+    const auto after = b.why(n.c_str(), kPhone);
+    TEST_ASSERT_EQUAL_STRING(diag::whyLayerName(after.now.layer), diag::whyLayerName(r.next.layer));
+    TEST_ASSERT_EQUAL_STRING(after.now.rule, r.next.rule);
+    TEST_ASSERT_EQUAL_STRING(diag::outcomeName(b.query(n.c_str(), kPhone)),
+                             diag::outcomeName(r.next.outcome));
+  }
+  for (int l = 0; l < diag::kWhyLayers; l++)
+    TEST_ASSERT_TRUE_MESSAGE(layers[l] > 0, diag::whyLayerName(static_cast<WhyLayer>(l)));
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_blocklist_names_the_listed_parent);
+  RUN_TEST(test_nothing_applies);
+  RUN_TEST(test_custom_block_rule_with_the_blocklist_behind_it);
+  RUN_TEST(test_permanent_allow_rule);
+  RUN_TEST(test_timed_allow_rule);
+  RUN_TEST(test_banned_device);
+  RUN_TEST(test_rewrite);
+  RUN_TEST(test_paused);
+  RUN_TEST(test_names_the_device_answers_itself);
+  RUN_TEST(test_the_devices_own_lookups);
+  RUN_TEST(test_input);
+  RUN_TEST(test_text_after_allowing);
+  RUN_TEST(test_agrees_with_real_queries);
+  return UNITY_END();
+}

@@ -1,14 +1,17 @@
 // libFuzzer target: the small rule files read back from flash and the names typed on
-// the dashboard: DNS rewrites, banned clients, custom rule domains, reboot mode.
+// the dashboard: DNS rewrites, timed allow rules, banned clients, custom rule domains, names
+// for GET /api/why, reboot mode.
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
 
 #include "clients/ban_list.h"
+#include "diag/why.h"
 #include "dns/rewrite_reply.h"
 #include "rules/rewrites.h"
 #include "rules/rule_domain.h"
+#include "rules/timed_allow.h"
 #include "sched/reboot_schedule.h"
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
@@ -17,7 +20,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   const std::string text(reinterpret_cast<const char*>(data) + 1, size - 1);
 
   switch (mode % 4) {
-    case 0: {  // rewrites.txt, then lookups and a save
+    case 0: {  // rewrites.txt or allow_until.txt, then lookups and a save
+      static rules::TimedAllowTable timed;
+      (void)timed.parse(text.data(), text.size());
+      rules::AllowClock now;
+      now.synced = true;
+      now.unixNow = 1767225600;
+      (void)timed.tick(now);
+      static char kept[rules::TimedAllowTable::kMaxTextBytes];
+      (void)timed.serialize(nullptr, 0, kept, sizeof(kept));
+
       static rules::RewriteTable table;
       table.clear();
       table.parse(text.data(), text.size());
@@ -48,6 +60,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         size_t end = text.find('\n', start);
         if (end == std::string::npos) end = text.size();
         (void)rules::normaliseRuleDomain(text.data() + start, end - start, out, sizeof(out));
+        (void)diag::whyName(text.data() + start, end - start, out, sizeof(out));
         start = end + 1;
       }
       break;
