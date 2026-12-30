@@ -1550,7 +1550,9 @@ metadata only and never imported):
   stay on flash and apply with the new block rules, or, if they can't be loaded, no rule does
   and the cards say so. After a power loss between the two saves the board starts with the new
   block rules and the old allow rules. The log says how long receiving, checking and applying took. The first problem is
-  reported with its path (`rules.block: invalid domain "…"`).
+  reported with its path (`rules.block: invalid domain "…"`). A known section, or `url` or `time` in
+  `blocklist`, that is there twice is refused too: the page reads the list address with `JSON.parse`, where
+  the last one wins, and asks before it sends the file. Both must see the same address.
 - **Measured** with 2 × 1000 long rules: an import takes 11 to 13 s, with DNS answers up to 155
   to 197 ms meanwhile and none lost; an export (429 KB) takes 1.6 s, right after a restart 2.6
   to 2.8 s. About 144 KB of internal heap stay free.

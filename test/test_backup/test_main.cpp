@@ -583,6 +583,143 @@ static void test_failed_parse_leaves_an_empty_result() {
   TEST_ASSERT_EQUAL(0u, countOf(b.blockRules));
 }
 
+// The dashboard reads the file with JSON.parse, where the last one of two wins, and names the list
+// address before it sends the file. Both must see the same file.
+static void test_a_key_that_is_there_twice_is_refused() {
+  const std::string url = "\"blocklist\":{\"url\":\"https://a.example/l.bin\"}";
+  const std::string time = "\"blocklist\":{\"time\":\"02:00\"}";
+  const char* const twice = "\"blocklist\" is in the file twice";
+  expectError(wrap(url + "," + time), twice);
+  expectError(wrap(time + "," + url), twice);
+  expectError(wrap(url + ",\"future\":1," + url), twice);
+  const char* const sections[][2] = {{"settings", "{}"}, {"blocklist", "{}"}, {"rules", "{}"},
+                                     {"bans", "[]"},     {"bansByMac", "[]"}, {"devices", "[]"},
+                                     {"rewrites", "[]"}, {"profiles", "[]"},  {"firmware", "\"1\""},
+                                     {"hostname", "1"},  {"exported", "1"}};
+  for (const auto& s : sections) {
+    const std::string one = std::string("\"") + s[0] + "\":" + s[1];
+    Backup b;
+    TEST_ASSERT_TRUE_MESSAGE(parse(wrap(one), b), s[0]);
+    expectError(wrap(one + "," + one), (std::string("\"") + s[0] + "\" is in the file twice").c_str());
+  }
+  expectError(wrap("\"format\":\"esp32-s3-adblock-settings\""), "\"format\" is in the file twice");
+  expectError(wrap("\"version\":1"), "\"version\" is in the file twice");
+  expectError(wrap("\"blocklist\":{\"url\":\"https://a.example/l.bin\",\"url\":\"\"}"),
+              "\"blocklist.url\" is in the file twice");
+  expectError(wrap("\"blocklist\":{\"time\":\"02:00\",\"url\":\"\",\"time\":\"02:00\"}"),
+              "\"blocklist.time\" is in the file twice");
+  Backup b;  // keys that nobody reads
+  TEST_ASSERT_TRUE(
+      parse(wrap("\"url\":1,\"url\":2,\"future\":1,\"future\":2,\"blocklist\":{\"etag\":1,\"etag\":2}"), b));
+  TEST_ASSERT_EQUAL(6, b.ignoredKeys);
+}
+
+static void test_keys_mean_the_same_as_in_the_browser() {
+  Backup b;
+  // Escapes are decoded first, for the check for two of them as well.
+  TEST_ASSERT_TRUE(
+      parse(wrap("\"block\\u006cist\":{\"\\u0075rl\":\"https://a.example/l.bin\",\"time\":\"04:30\"}"), b));
+  TEST_ASSERT_TRUE(b.hasBlocklist);
+  TEST_ASSERT_EQUAL_STRING("https://a.example/l.bin", b.blocklistUrl.c_str());
+  expectError(wrap("\"blocklist\":{},\"block\\u006cist\":{}"), "\"blocklist\" is in the file twice");
+  expectError(wrap("\"blocklist\":{\"url\":\"\",\"\\u0075rl\":\"\"}"),
+              "\"blocklist.url\" is in the file twice");
+  // A key that is longer than the buffer is an unknown one, not cut to a known name.
+  for (size_t n = 1; n < 80; n++) {
+    const std::string x(n, 'x');
+    TEST_ASSERT_TRUE(parse(wrap("\"blocklist" + x + "\":{\"url\":\"https://a.example/l.bin\"}"), b));
+    TEST_ASSERT_FALSE(b.hasBlocklist);
+    TEST_ASSERT_TRUE(parse(wrap("\"blocklist\":{\"url" + x + "\":\"https://a.example/l.bin\"}"), b));
+    TEST_ASSERT_EQUAL_STRING("", b.blocklistUrl.c_str());
+    TEST_ASSERT_EQUAL(1, b.ignoredKeys);
+  }
+  // Nor does a NUL end one.
+  expectError(wrap("\"blocklist\\u0000x\":{\"url\":\"https://a.example/l.bin\"}"), "NUL");
+}
+
+// Written by the code of v0.10.0 (its writeBackup()), byte for byte.
+static void test_an_export_of_0_10_0_still_imports() {
+  static const char kFile[] = R"json({
+  "format": "esp32-s3-adblock-settings",
+  "version": 1,
+  "firmware": "0.10.0",
+  "hostname": "s3adblock",
+  "exported": "2026-12-26 14:02",
+  "settings": {
+    "up_pri": "quad9",
+    "up_sec": "cloudflare",
+    "up_doh": true,
+    "up_plain": true,
+    "up_cip": "",
+    "up_cip2": "",
+    "up_cname": "",
+    "up_cdoh": false,
+    "pad": true,
+    "ad": true,
+    "blk_ttl": 10,
+    "ff_canary": true,
+    "icloud": false,
+    "priv_rev": true,
+    "tz": "CET-1CEST,M3.5.0,M10.5.0/3",
+    "log": 2,
+    "rb_mode": "off",
+    "rb_day": 0,
+    "rb_time": "04:00"
+  },
+  "blocklist": {
+    "url": "https://example.com/list.bin",
+    "time": "03:15"
+  },
+  "rules": {
+    "block": [
+      "ads.example.com",
+      "tracker.net"
+    ],
+    "allow": [
+      "cdn.example.com"
+    ]
+  },
+  "bans": [
+    "192.168.1.50"
+  ]
+}
+)json";
+  Backup b;
+  char why[config::kMaxWhy] = "";
+  TEST_ASSERT_TRUE_MESSAGE(parse(kFile, b, why, sizeof(why)), why);
+  TEST_ASSERT_EQUAL(0, b.ignoredKeys);
+  TEST_ASSERT_TRUE(b.hasSettings && b.hasBlocklist && b.hasBlockRules && b.hasAllowRules && b.hasBans);
+  TEST_ASSERT_FALSE(b.hasNames || b.hasRewrites || b.hasProfiles);
+  TEST_ASSERT_EQUAL_STRING("CET-1CEST,M3.5.0,M10.5.0/3", b.settings.timezone);
+  TEST_ASSERT_EQUAL_STRING("https://example.com/list.bin", b.blocklistUrl.c_str());
+  TEST_ASSERT_EQUAL(3, b.blocklistHour);
+  TEST_ASSERT_EQUAL(15, b.blocklistMinute);
+  TEST_ASSERT_EQUAL_STRING("ads.example.com\ntracker.net\n", textOf(b.blockRules).c_str());
+  TEST_ASSERT_EQUAL_STRING("cdn.example.com\n", textOf(b.allowRules).c_str());
+  TEST_ASSERT_TRUE(b.bans->banned(at(ip(192, 168, 1, 50))));
+}
+
+static void test_an_export_with_every_section_imports() {
+  Backup in = sample(), out;
+  in.bans->addBan(at(ip(10, 0, 0, 2), 2));  // this one makes bansByMac
+  in.names = clients::makeDeviceList(HeapMemory::get());
+  in.names->setName(at(ip(10, 0, 0, 2), 2), "TV", 2, clients::DeviceType::kNone);
+  in.rewrites = rules::makeRewriteTable(HeapMemory::get());
+  in.rewrites->add("nas.home", "192.168.1.20", 0, 0);
+  in.profiles = family::makeProfileTable(HeapMemory::get());
+  family::Profile p;
+  p.setName("K", 1);
+  uint8_t id;
+  in.profiles->put(p, id);
+  const std::string text = write(in);
+  for (const char* k :
+       {"settings", "blocklist", "rules", "bans", "bansByMac", "devices", "rewrites", "profiles"})
+    TEST_ASSERT_TRUE_MESSAGE(text.find("\n  \"" + std::string(k) + "\":") != std::string::npos, k);
+  char why[config::kMaxWhy] = "";
+  TEST_ASSERT_TRUE_MESSAGE(parse(text, out, why, sizeof(why)), why);
+  TEST_ASSERT_EQUAL_STRING(text.c_str(), write(out).c_str());
+}
+
 static void test_unknown_keys_are_skipped_and_counted() {
   Backup b;
   char why[160] = "";
@@ -978,6 +1115,10 @@ int main(int, char**) {
   RUN_TEST(test_rejects_wrong_files_with_a_reason);
   RUN_TEST(test_rejects_invalid_values_with_the_field_name);
   RUN_TEST(test_failed_parse_leaves_an_empty_result);
+  RUN_TEST(test_a_key_that_is_there_twice_is_refused);
+  RUN_TEST(test_keys_mean_the_same_as_in_the_browser);
+  RUN_TEST(test_an_export_of_0_10_0_still_imports);
+  RUN_TEST(test_an_export_with_every_section_imports);
   RUN_TEST(test_unknown_keys_are_skipped_and_counted);
   RUN_TEST(test_size_limit_and_null_reason_buffer);
   RUN_TEST(test_escaped_strings_are_validated_after_decoding);

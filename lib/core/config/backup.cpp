@@ -117,9 +117,14 @@ class Parser {
     if (!r_.beginObject()) return say("not a settings file (expected a JSON object)");
     bool sawFormat = false, sawVersion = false;
     char key[32];
+    static const char* const kSections[] = {"format",   "version",   "settings", "blocklist", "rules",
+                                            "bans",     "bansByMac", "devices",  "rewrites",  "profiles",
+                                            "firmware", "hostname",  "exported"};
+    uint32_t sections = 0;
     while (r_.nextKey(key, sizeof(key))) {
       bool ok;
       ctx_ = key;
+      if (isTwice(kSections, sections, key)) return say("\"%s\" is in the file twice", key);
       if (!strcmp(key, "format")) {
         char f[48];
         if (r_.peek() != util::JsonReader::Type::kString || !r_.readString(f, sizeof(f)) ||
@@ -179,6 +184,21 @@ class Parser {
     }
     return false;
   }
+  // The dashboard names the list address before it sends the file. It reads that with JSON.parse, where
+  // the last of two keys wins: a second "blocklist" would make it name another address than the one set
+  // here. `seen` belongs to one object. Unknown keys don't matter.
+  template <size_t N>
+  static bool isTwice(const char* const (&known)[N], uint32_t& seen, const char* key) {
+    static_assert(N <= 32, "one bit each");
+    for (size_t i = 0; i < N; i++) {
+      if (strcmp(known[i], key) != 0) continue;
+      const uint32_t bit = 1u << i;
+      const bool twice = seen & bit;
+      seen |= bit;
+      return twice;
+    }
+    return false;
+  }
   // A reader error, with the section it happened in.
   bool failed() {
     if (message_) return false;
@@ -226,7 +246,10 @@ class Parser {
     if (!r_.beginObject()) return false;
     b.hasBlocklist = true;
     char key[16];
+    static const char* const kFields[] = {"url", "time"};
+    uint32_t seen = 0;
     while (r_.nextKey(key, sizeof(key))) {
+      if (isTwice(kFields, seen, key)) return say("\"blocklist.%s\" is in the file twice", key);
       if (!strcmp(key, "url")) {
         char url[kMaxBlocklistUrl + 1];
         size_t n = 0;
