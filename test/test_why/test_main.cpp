@@ -59,6 +59,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   family::Closed closed;
   bool rulesOff = false;  // the last start left the custom rules on flash
   bool profilesIncomplete = false;
+  bool bansIncomplete = false;
 
   void setList(const std::vector<std::string>& names) {
     std::unique_ptr<ListedNames> list(new ListedNames());
@@ -122,6 +123,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   bool whyBlockingOn() override { return pause.blockingOn(now); }
   bool whyRulesOff() override { return rulesOff; }
   bool whyProfilesIncomplete() override { return profilesIncomplete; }
+  bool whyBansIncomplete() override { return bansIncomplete; }
   diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& t) override {
     diag::WhyMatch m;
     m.result = matcher.match(q.qname, q.qnameLen, &t);
@@ -542,6 +544,20 @@ static void test_says_that_limits_may_be_missing() {
       json(b.why("example.com")).c_str());
 }
 
+static void test_says_that_a_ban_may_be_missing() {
+  Board b;
+  TEST_ASSERT_NULL(strstr(json(b.why("example.com", kPhone)).c_str(), "bansIncomplete"));
+  b.bansIncomplete = true;
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"name\":\"example.com\",\"client\":\"\",\"bansIncomplete\":true,\"outcome\":\"forwarded\","
+      "\"by\":\"none\",\"next\":null}",
+      json(b.why("example.com")).c_str());
+  b.rulesOff = b.profilesIncomplete = true;
+  TEST_ASSERT_NOT_NULL(
+      strstr(json(b.why("example.com")).c_str(),
+             "\"rulesOff\":true,\"profilesIncomplete\":true,\"bansIncomplete\":true,\"outcome\""));
+}
+
 static void test_text_after_allowing() {
   Board b;
   b.setList({"ads.example.com"});
@@ -715,6 +731,7 @@ int main(int, char**) {
   RUN_TEST(test_input);
   RUN_TEST(test_says_that_the_custom_rules_are_off);
   RUN_TEST(test_says_that_limits_may_be_missing);
+  RUN_TEST(test_says_that_a_ban_may_be_missing);
   RUN_TEST(test_text_after_allowing);
   RUN_TEST(test_agrees_with_real_queries);
   return UNITY_END();

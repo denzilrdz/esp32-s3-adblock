@@ -544,6 +544,15 @@ class DashboardServerTest(unittest.TestCase):
                 f'route("/api/{path}/reset", HTTP_POST, [this]() {{ handleDevicesReset({bans}); }});',
                 self.src,
             )
+        reset = self.src[self.src.index("void Dashboard::handleDevicesReset(") :]
+        reset = reset[: reset.index("\n}\n")]
+        self.assertIn('what = bans ? "bans" : "device names";', reset)
+        self.assertIn("startAgain(bans, readable)", reset)
+        policy = (ROOT / "src/app/app_policy.h").read_text(encoding="utf-8")
+        self.assertIn(
+            "whyBansIncomplete() override { return clients_.devices().bansIncomplete(); }",
+            policy,
+        )
 
     def test_without_storage_a_different_list_url_is_refused(self):
         # It asks for a download, which replaces an uploaded list once the storage is back.
@@ -589,6 +598,10 @@ class DashboardServerTest(unittest.TestCase):
         self.assertRegex(
             rewrite,
             r"if \(st == rules::RewriteStatus::kNotLoaded && !storageOk\(\)\) msg = kNoStorage;",
+        )
+        self.assertIn(
+            "case DeviceStatus::kNotLoaded: text = storage ? kDevicesNotLoaded : kNoStorage;",
+            body("int deviceError("),
         )
         for sig, work in (
             ("void Dashboard::handleRewritesReset()", "startAgain()"),

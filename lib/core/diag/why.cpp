@@ -240,6 +240,7 @@ bool explain(IWhySources& src, const char* name, uint32_t client, const dns::Loc
   out.client = client;
   out.rulesOff = src.whyRulesOff();
   out.profilesIncomplete = src.whyProfilesIncomplete();
+  out.bansIncomplete = src.whyBansIncomplete();
   Probe probe(src);
   out.now = probe.run(q, client, zones);
   out.hasNext = probe.skipDecider();
