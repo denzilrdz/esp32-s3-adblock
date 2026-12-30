@@ -832,6 +832,39 @@ main {
 .hero .key {
   padding: 0 18px;
 }
+.hero .soon {
+  justify-content: space-between;
+  gap: 20px;
+  padding: 12px 24px 22px;
+}
+.soon ul {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.soon li {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 0;
+  font-size: 24px;
+  font-weight: 300;
+  border-bottom: 1px solid color-mix(in oklab, var(--on), transparent 70%);
+}
+.soon b {
+  font-weight: 300;
+}
+.trd {
+  display: block;
+  width: 82px;
+  height: 24px;
+  margin-top: 4px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
 .ln {
   touch-action: pan-y;
   position: relative;
@@ -1321,7 +1354,7 @@ main[data-old] > .card {
 .ub :focus-visible {
   outline-color: var(--card);
 }
-body:has(.ub) #toast {
+body:has(.ub) .toast {
   bottom: calc(162px + env(safe-area-inset-bottom));
 }
 body:has(.ub) main {
@@ -1702,7 +1735,7 @@ body:has(.ub) main {
   width: 26px;
   height: 26px;
 }
-#toast {
+.toast {
   position: fixed;
   z-index: 9;
   left: 12px;
@@ -1880,9 +1913,15 @@ dialog h2 {
 }
 dialog div.g {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin-top: 20px;
+}
+dialog div.g .btn {
+  padding: 4px 8px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
 }
 dialog .fld {
   margin-top: 16px;
@@ -2347,7 +2386,7 @@ details > ul > li {
   .ub {
     bottom: 22px;
   }
-  body:has(.ub) #toast {
+  body:has(.ub) .toast {
     bottom: 94px;
   }
   body:has(.ub) main {
@@ -2508,7 +2547,7 @@ details > ul > li {
     z-index: 6;
     background: linear-gradient(var(--pg) 84%, transparent);
   }
-  #toast {
+  .toast {
     bottom: 28px;
   }
   .two {
@@ -2675,11 +2714,14 @@ details > ul > li {
   *,
   ::before,
   ::after,
-  ::backdrop,
-  ::picker(select) {
+  ::backdrop {
     transition: none !important;
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
+  }
+  /* A rule of its own: a browser drops the whole list if it doesn't know one of its selectors. */
+  ::picker(select) {
+    transition: none !important;
   }
   .ring circle {
     animation: none;

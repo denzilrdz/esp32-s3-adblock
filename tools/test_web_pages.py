@@ -192,6 +192,56 @@ class GzippedPageTest(unittest.TestCase):
         self.assertIn("Copyright 2021 The Outfit Project Authors", licence)
         self.assertIn("SIL OPEN FONT LICENSE Version 1.1", licence)
 
+    def test_browsers_without_light_dark_get_plain_colours(self):
+        css = "".join(re.findall(r"<style>(.*?)</style>", dashboard(), re.S))
+        new, old = css.split("@supports not (color:light-dark(#000,#fff)){")
+        self.assertNotIn("light-dark(", old)
+        auto = old.index("@media (prefers-color-scheme:light){")
+        chosen = old.index(":where([data-theme=light])")
+        dark, light, auto = old[:chosen], old[chosen:auto], old[auto:]
+        # Every colour of every accent, in the order of the original: dark, light, by the device.
+        accents = re.findall(r'(:root(?:\[data-pal="p\d"\])?)\{(--a1:[^}]*)\}', new)
+        self.assertEqual(len(accents), 6)
+        for selector, body in accents:
+            pairs = re.findall(r"(--[\w]+):light-dark\((#\w+),(#\w+)\)", body)
+            self.assertGreater(len(pairs), 5)
+            for part, theme, half in (
+                (dark, "", 2),
+                (light, ":where([data-theme=light])", 1),
+                (auto, ":where([data-theme=auto])", 1),
+            ):
+                rule = selector.replace(":root", ":root" + theme) + "{"
+                rules = [
+                    x[: x.index("}")]
+                    for x in part.split(rule)[1:]
+                    if x.startswith(("--a", "--g"))
+                ]
+                self.assertEqual(len(rules), 1, rule)
+                for p in pairs:
+                    self.assertIn(f"{p[0]}:{p[half]}", rules[0].split(";"))
+        self.assertEqual(old.count("{") + 1, old.count("}"))
+        # A list in brackets is one selector, and <html> itself carries the choice.
+        self.assertNotRegex(old, r":not\([^)]*:where")
+        self.assertNotRegex(old, r"\] html\{")
+
+    def test_one_unknown_selector_does_not_take_others_with_it(self):
+        # A browser that doesn't know one selector of a list drops the whole rule. The parts of
+        # a customizable select are new; without this, reduced motion was off in Safari and Firefox.
+        css = "".join(re.findall(r"<style>(.*?)</style>", dashboard(), re.S))
+        while (at := css.find("@supports (appearance:")) >= 0:
+            end, depth = css.index("{", at) + 1, 1
+            while depth:
+                depth += {"{": 1, "}": -1}.get(css[end], 0)
+                end += 1
+            css = css[:at] + css[end:]  # in there every browser knows them
+        for selector in re.findall(r"([^{};]+)\{", css):
+            if re.search(r"::(picker|checkmark)", selector):
+                self.assertNotIn(",", selector)
+        reduced = css[css.index("@media (prefers-reduced-motion:") :]
+        self.assertIn(
+            "*,::before,::after,::backdrop{transition:none !important", reduced
+        )
+
     def test_other_sites_cannot_load_script_or_font(self):
         cpp = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
         for path in ("kScriptPath", "kFontPath"):

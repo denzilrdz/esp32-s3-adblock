@@ -131,6 +131,73 @@ def _small_rules(text: str) -> str:
     return text.replace(";}", "}")
 
 
+def _pick(value: str, dark: bool) -> str:
+    """A value with the one half of every light-dark(light, dark) in it."""
+    while (at := value.find("light-dark(")) >= 0:
+        depth, halves, i = 0, [""], at + len("light-dark(")
+        while depth or value[i] != ")":
+            depth += (value[i] == "(") - (value[i] == ")")
+            if value[i] == "," and not depth:
+                halves.append("")
+            else:
+                halves[-1] += value[i]
+            i += 1
+        value = value[:at] + halves[dark].strip() + value[i + 1 :]
+    return value
+
+
+def old_colours(css: str) -> str:
+    """The rules with light-dark() once more, for browsers that don't know it (Safari and
+    iOS before 17.5, Chrome before 123, Firefox before 120): dark, and light where it is
+    chosen or, with "auto", where the device is light. :where() adds no weight, so the
+    order of the rules decides as in the original. Takes and gives small_style() text.
+    """
+    rules, stack, text = [], [], ""
+    for c in css:
+        if c == "{":
+            stack.append(text)
+            text = ""
+        elif c == "}":
+            found = [x for x in text.split(";") if "light-dark(" in x]
+            if found:
+                rules.append((stack[:-1], stack[-1], found))
+            stack.pop()
+            text = ""
+        elif c == ";" and not stack:
+            text = ""
+        else:
+            text += c
+
+    def block(dark: bool, theme: str) -> str:
+        out = ""
+        for outer, selector, found in rules:
+            if any(x.startswith("@supports") for x in outer):
+                continue  # for browsers that are newer than light-dark()
+            names = [
+                (
+                    re.sub(r"^(:root|html)", rf"\1{theme}", s)
+                    if s.startswith((":root", "html"))
+                    else f"{theme} {s}".strip()
+                )
+                for s in re.split(r",(?![^(]*\))", selector)
+            ]
+            body = ";".join(_pick(x, dark) for x in found)
+            rule = ",".join(names) + "{" + body + "}"
+            for x in reversed(outer):
+                rule = x + "{" + rule + "}"
+            out += rule
+        return out
+
+    return (
+        "@supports not (color:light-dark(#000,#fff)){"
+        + block(True, "")
+        + block(False, ":where([data-theme=light])")
+        + "@media (prefers-color-scheme:light){"
+        + block(False, ":where([data-theme=auto])")
+        + "}}"
+    )
+
+
 def _read(name: str) -> str:
     return (PAGE / name).read_text(encoding="utf-8")
 
@@ -151,7 +218,9 @@ def dashboard() -> str:
     text = re.sub(r">\s+<", "><", _read("index.html"))
     text = re.sub(r"\s+/>", ">", text)
     text = re.sub(r"\s*// (\w+\.js)\s*", lambda m: small_script(_read(m[1])), text)
-    text = re.sub(r"\s*/\* page\.css \*/\s*", lambda _: small_style(css), text)
+    css = small_style(css)
+    css += old_colours(css)
+    text = re.sub(r"\s*/\* page\.css \*/\s*", lambda _: css, text)
     script = app_script()
     text = text.replace("{{app}}", "/" + script_name(script))
     return text.replace("{{sum}}", _sha256(script)).strip()

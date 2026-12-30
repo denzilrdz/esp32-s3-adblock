@@ -17,7 +17,9 @@ forbid them, the setup portal has no internet, and the dashboard lives in flash.
 | Demo         | `installer/demo/api.js` | The dashboard on Pages at `/demo/`, built by `tools/build_demo.py` (scripts and font as files next to it, CSP `script-src 'self'`). `api.js` loads first and answers `/api/*` in the browser with simulated traffic: **a new dashboard endpoint or field needs a matching answer there**. |
 
 `tools/test_web_pages.py` checks size, CSP, no markup from strings, no external loads and one
-single place for POSTs. `tools/test_dashboard_script.py` runs parts of the script in Node.
+single place for POSTs. `tools/test_dashboard_script.py` runs parts of the script in Node,
+`tools/test_dashboard_logic.py` all of it: tables of what each button sends and each answer says.
+A new button gets a line there.
 
 # Dashboard
 
@@ -37,6 +39,11 @@ dialogs), `entry.js` (login, restart, update, first steps), `home.js`, `activity
 | `/`               | HTML, CSS, two scripts | fetched on every visit | 12 KB         |
 | `/a-<hash>.js`    | the script             | a year, name = content | 46 KB         |
 | `/f-<hash>.woff2` | Outfit, Latin, 300–500 | a year, name = content | about 13 KB   |
+
+Colours use `light-dark()`. `web_page.py` adds an `@supports not` block with the same colours for
+browsers without it, made from `page.css`: nothing to do by hand. A selector that some browsers
+don't know (`::picker()`) needs a rule of its own, as it takes a whole list with it. Without
+popovers the colour menu is left out; _Settings → Appearance_ has the same.
 
 A fourth file needs a reason: 16 sockets in total, one web task. `/` and the script always
 go out gzipped: scripts that read them need `curl --compressed`.
@@ -100,6 +107,9 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 - Every change goes through `post()` (the only one that sends a POST, with
   `X-Requested-With: adblock`), mostly as `act()`. **Any 401 means "session ended"**: a route
   that turns down a value the user typed answers 400, not 401.
+- `kids()` keeps elements between drawings; what a form holds stays in it (`_keep`).
+- Messages: `toast()` puts them into the `.toast` of the open dialog or of the page. Those places
+  never move, or a screen reader misses what is said in them.
 - What a session has read is dropped in `forget()` (`entry.js`): a new variable that keeps
   answers belongs there.
 - `load.js` carries the script's SHA-256 (`{{sum}}`, filled in by `web_page.py`). Keep it and the

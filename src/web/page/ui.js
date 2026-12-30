@@ -354,6 +354,8 @@ const menu = h(
     TH.map(([k, n]) => mi("theme", k, "", n)),
   ),
 );
+// Without popovers (Safari before 17, Firefox before 125) the same choice is only under Settings.
+const POP = "popover" in HTMLElement.prototype;
 const items = () => $$("[data-m]", menu);
 function sync() {
   for (const e of items())
