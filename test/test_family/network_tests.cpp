@@ -247,6 +247,46 @@ void test_what_is_found_out_is_saved_seldom() {
   TEST_ASSERT_EQUAL(0, h.writes);
 }
 
+// A board that never had a profile: the same files, and the same answers, as without this feature.
+void test_a_board_without_profiles_is_as_before() {
+  std::map<std::string, std::string> files[2];
+  for (const bool with : {false, true}) {
+    MemFileSystem fs;
+    CheckedLock deviceLock, profileLock;
+    Arp arp;
+    CapturingLogger log;
+    FakeClock clock;
+    clock.setSynced(true);
+    clock.setLocal(2026, 1, 2, 12, 0);
+    ProfileStore profiles(fs, {}, HeapMemory::get(), profileLock, log, clock);
+    TEST_ASSERT_TRUE(profiles.begin("s3adblock"));
+    TEST_ASSERT_FALSE(profiles.incomplete());
+    DeviceStore devices(fs, {}, HeapMemory::get(), deviceLock, arp, log, clock);
+    devices.begin(nullptr, with ? &profiles : nullptr);
+    const uint32_t a = ipOf("192.168.1.20"), b = ipOf("192.168.1.21"), c = ipOf("192.168.1.22");
+    arp.table = {{a, 1}, {b, 2}, {c, 2}};  // the last two behind a repeater
+    bool banned;
+    for (int i = 0; i < 200; i++) {
+      for (const uint32_t ip : {a, b, c}) {
+        uint8_t p = 99;
+        TEST_ASSERT_EQUAL(i > 5 && ip == a, devices.checkBanned(ip, &p));
+        TEST_ASSERT_EQUAL(0, p);
+      }
+      if (i == 5)
+        TEST_ASSERT_TRUE(devices.toggleBan(key("192.168.1.20"), banned) == clients::DeviceStatus::kOk);
+      clock.advanceMs(20 * 60 * 1000);
+      profiles.tick();
+      devices.saveLearned();
+      profiles.learn(devices);
+    }
+    for (const char* f : {"/bans.txt", "/banned.txt", "/devices.txt", kFile})
+      if (const MemFileSystem::Bytes* bytes = fs.get(f)) files[with][f].assign(bytes->begin(), bytes->end());
+  }
+  TEST_ASSERT_TRUE(files[0] == files[1]);
+  TEST_ASSERT_EQUAL(0, files[1].count(kFile));
+  TEST_ASSERT_GREATER_THAN(0, files[1].size());
+}
+
 void test_devices_as_the_page_names_them() {
   Home h;
   h.ask(20, 1);
@@ -302,6 +342,7 @@ void runNetworkTests() {
   RUN_TEST(test_a_profile_that_is_removed_or_changed_while_devices_use_it);
   RUN_TEST(test_only_the_chosen_device_behind_a_repeater_keeps_its_limits);
   RUN_TEST(test_what_is_found_out_is_saved_seldom);
+  RUN_TEST(test_a_board_without_profiles_is_as_before);
   RUN_TEST(test_devices_as_the_page_names_them);
   RUN_TEST(test_a_restart_in_the_middle_of_a_bedtime);
 }
