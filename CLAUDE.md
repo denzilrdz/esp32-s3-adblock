@@ -11,7 +11,8 @@ before changing core logic or tasks.** User docs: README.md, docs/ROUTER_SETUP.m
 
 | Env        | Board                     | Notes                                                         |
 | ---------- | ------------------------- | ------------------------------------------------------------- |
-| `esp32s3`  | esp32-s3-devkitc-1, N16R8 | **the only firmware target**; `qio_opi`, 16 MB, PSRAM         |
+| `esp32s3`  | esp32-s3-devkitc-1, N16R8 | standard UART target; `qio_opi`, 16 MB, PSRAM         |
+| `esp32s3_usb_a` | Pocket Dongle S3, N16R8 | native USB CDC; manual firmware updates |
 | `native`   | host (macOS/Linux)        | Unity tests for `lib/core`, ASan + UBSan                      |
 | `coverage` | host                      | like `native` with `--coverage` (used by `tools/coverage.sh`) |
 
@@ -26,6 +27,7 @@ versions, not Arduino 2.x / IDF 4.4 docs.
 tools/setup-dev.sh                       # once: uv sync (.venv from uv.lock) + git hooks
 cp src/secrets.example.h src/secrets.h   # once: first-boot defaults (gitignored)
 pio run -e esp32s3                       # build firmware
+pio run -e esp32s3_usb_a                 # USB-A Pocket Dongle S3
 pio run -e esp32s3_selftest              # never released: hang hooks for tools/selftest_board.py
 pio run -e esp32s3 -t upload             # flash over USB
 pio device monitor -e esp32s3            # serial monitor (115200, exception decoder)
@@ -39,6 +41,7 @@ tools/lint.sh                            # clang-tidy on lib/core (.clang-tidy)
 tools/fuzz.sh [target|all] [seconds]     # libFuzzer targets in fuzz/ (Linux clang / brew llvm)
 .venv/bin/zizmor --persona=auditor .github/ && .venv/bin/actionlint   # workflow lint
 tools/make_factory.sh                    # merged image flashable at 0x0 (after a build)
+tools/make_factory.sh factory-esp32s3-usb-a.bin esp32s3_usb_a
 python3 tools/build_blocklist.py out.bin # build a format-v2 blocklist (stdlib only)
 python3 tools/make_update_json.py fw.bin vX.Y.Z update.json   # dashboard update manifest
 python3 tools/build_demo.py out/demo 0.5.0   # Pages dashboard demo (page.h + installer/demo/api.js)

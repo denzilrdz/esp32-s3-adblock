@@ -30,6 +30,20 @@ tools/make_factory.sh         # .pio/build/esp32s3/factory.bin, flashable at 0x0
 The size report's `Flash:` is the percentage of one 4 MB OTA slot. The version is
 `FW_VERSION` in `platformio.ini`.
 
+The Pocket Dongle S3 target `esp32s3_usb_a` inherits the same flash/PSRAM settings;
+the board's hardware USB Serial/JTAG mode is used with CDC enabled at boot.
+
+```bash
+pio run -e esp32s3_usb_a
+tools/make_factory.sh factory-esp32s3-usb-a.bin esp32s3_usb_a
+pio device monitor -e esp32s3_usb_a
+```
+
+Flash the factory image at `0x0` using the Espressif web flasher, then use
+`.pio/build/esp32s3_usb_a/firmware.bin` for manual dashboard updates. Automatic
+firmware release checks are disabled for this variant; blocklist updates are unaffected.
+See [docs/USB_A.md](../../../docs/USB_A.md) for first-boot setup and manual updates.
+
 ## USB upload (board connected)
 
 ```bash

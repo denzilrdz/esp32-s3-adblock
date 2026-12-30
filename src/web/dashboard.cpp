@@ -38,7 +38,10 @@ constexpr uint32_t kPageSendBudgetMs = 20000;
 // Where the dashboard's "Check for updates" looks for update.json and the firmware
 // (published to GitHub Pages by release.yml: Pages sends CORS headers, release
 // downloads don't). Forks: point this at their own Pages site.
-#ifndef UPDATE_BASE_URL
+#ifdef ADBLOCK_MANUAL_FIRMWARE_UPDATES
+#undef UPDATE_BASE_URL
+#define UPDATE_BASE_URL ""
+#elif !defined(UPDATE_BASE_URL)
 #define UPDATE_BASE_URL "https://denzilrdz.github.io/esp32-s3-adblock/"
 #endif
 

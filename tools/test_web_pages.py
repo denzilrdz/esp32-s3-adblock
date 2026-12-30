@@ -388,6 +388,31 @@ class DashboardPageTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_manual_update_mode_never_fetches_upstream(self):
+        start = self.html.index("async function checkUpdate(){")
+        fn = self.html[start : self.html.index("$('upCheck').onclick", start)]
+        js = fn + r"""
+        const nodes = {upFlash:{}, upCheck:{}};
+        const $ = id => nodes[id];
+        const last = {updateUrl: ''};
+        let upd = {}, state, notice;
+        const updState = (...args) => state = args;
+        const updNotice = value => notice = value;
+        const fetch = () => { throw Error('unexpected network request') };
+        (async () => {
+          await checkUpdate();
+          console.log(JSON.stringify({upd, state, notice, nodes}));
+        })();"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        result = json.loads(r.stdout)
+        self.assertIsNone(result["upd"])
+        self.assertEqual(result["state"][1], "Manual firmware updates")
+        self.assertEqual(result["notice"], "")
+        self.assertTrue(result["nodes"]["upFlash"]["hidden"])
+        self.assertTrue(result["nodes"]["upCheck"]["hidden"])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_time_ticks_are_round_and_distinct(self):
         # Regression: a 4 s span used to print the same second twice on the x-axis.
         fn = re.search(r"^function timeTicks\(.*$", self.html, re.M).group(0)

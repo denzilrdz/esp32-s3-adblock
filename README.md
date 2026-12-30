@@ -42,7 +42,7 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 | **Quick setup**                        | Flash from Chrome/Edge with one click, pick your Wi-Fi on your phone, set a password, point the router at it. |
 | **Blocks for the whole network**       | Up to **900,000 domains** in PSRAM; one entry blocks a domain and all its subdomains.                         |
 | **Your ISP stops seeing your lookups** | Allowed queries leave encrypted (DNS-over-TLS, with DNS-over-HTTPS fallback), unlike a plain sinkhole.        |
-| **Maintenance-free**                   | The blocklist updates itself daily; firmware updates are one button on the dashboard, with rollback.          |
+| **Maintenance-free**                   | The blocklist updates itself daily; firmware updates via the dashboard, with rollback (USB-A: manual file).          |
 | **Fast**                               | Blocklist and answer cache live in RAM: repeat lookups are answered in milliseconds.                          |
 | **Dashboard**                          | `http://s3adblock.local`: live stats, clients, your own block/allow rules, pause blocking, settings.          |
 | **Temporary DNS rewrites**             | Point a name at your own IP or another domain for 15 min to 24 h (`nas.home → 192.168.1.20`); ends by itself. |
@@ -62,6 +62,7 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 ## Contents
 
 - [How it compares](#how-it-compares)
+- [USB-A Pocket Dongle S3](#usb-a-pocket-dongle-s3)
 - [Quick start](#quick-start)
 - [Features](#features)
 - [Hardware and requirements](#hardware)
@@ -87,9 +88,24 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 | Slow upstream answer  | other queries keep flowing; SERVFAIL at 2.5 s      | other queries keep flowing  | stalls every client                                                        |
 | DHCP server, IPv6 DNS | not yet                                            | yes                         | no                                                                         |
 
+## USB-A Pocket Dongle S3
+
+The [USB-A Pocket Dongle S3](https://www.aliexpress.com/item/1005009024098181.html)
+(16 MB flash, 8 MB octal PSRAM) uses the separate
+`esp32s3_usb_a` build target. It provides serial logging over native USB and switches the
+LCD backlight off at startup (no display driver). The rest of the blocker works
+the same way as the standard board.
+
+Use the [USB-A installation guide](docs/USB_A.md) to build, flash and
+update this variant. The standard browser installer and automatic firmware update
+feed are for the UART build, not the USB-A dongle.
+
 ## Quick start
 
-You need an **ESP32-S3-DevKitC-1 (N16R8)** (or another board with that module), a USB
+For the USB-A Pocket Dongle S3, follow the [USB-A installation guide](docs/USB_A.md)
+for flashing and the serial console, then continue with Wi-Fi setup below.
+
+For the standard target, you need an **ESP32-S3-DevKitC-1 (N16R8)** (or another board with that module), a USB
 data cable, a **2.4 GHz Wi-Fi** network and **admin access to your router**.
 
 ### 1. Flash
@@ -218,6 +234,7 @@ and the _Overview_ should show a rising share of queries blocked.
 | ------------------------------------------ | ----------- | ------------------------------------------------------- |
 | **ESP32-S3-DevKitC-1, WROOM-1-N16R8**      | Supported   | 16 MB flash, 8 MB octal PSRAM.                          |
 | Other ESP32-S3 boards with an N16R8 module | Should work | Needs 16 MB flash and 8 MB **octal** PSRAM (`qio_opi`). |
+| **USB-A Pocket Dongle S3 (N16R8)** | Experimental | Native USB CDC, LCD backlight disabled; use [the USB-A target](docs/USB_A.md). |
 
 Only the ESP32-S3 is supported: the blocklist and DNS cache live in PSRAM, and the
 partition table needs 16 MB of flash.
@@ -493,6 +510,10 @@ Upload `my.bin` under _Blocklist & rules → Upload list_, or host it on HTTPS a
 bigger list, Hagezi's `pro-onlydomains.txt` (~370k) fits easily on the S3.
 
 ## Updating firmware
+
+**USB-A Pocket Dongle S3:** use the [USB-A manual update instructions](docs/USB_A.md#updating-an-existing-dongle).
+Do not use the UART release image or standard browser installer. The following
+instructions are for the standard target.
 
 - **From the dashboard (v0.1.2 and later):** the dashboard checks for a newer release
   when it opens (since v0.2.0; older versions: _Device → Check for updates_) and shows
