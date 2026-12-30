@@ -37,7 +37,6 @@ struct Board {
   CapturingLogger log;
   FakeClock clock;
   std::unique_ptr<ProfileStore> store;
-  bool limited = false;
 
   Board() {
     clock.setSynced(true);
@@ -57,7 +56,7 @@ struct Board {
     dns::Query q;
     dns::RewriteAnswer rw;
     dns::makeSelfQuery("example.com", dns::kTypeA, q);
-    return e ? store->explain(id, q, rw, *e) : store->decide(id, q, rw, limited);
+    return e ? store->explain(id, q, rw, *e) : store->decide(id, q, rw);
   }
   uint8_t profileOf(const uint8_t* mac) {
     clients::DeviceTie tie;
@@ -525,25 +524,6 @@ void test_no_memory_at_boot_limits_nobody_and_keeps_the_file() {
   TEST_ASSERT_EQUAL(2, b.add(profile("New")));
 }
 
-void test_which_profiles_limit_what_a_device_keeps() {
-  Board b;
-  const uint8_t none = b.add(profile("Named only")), sleeps = b.add(kids());
-  Profile p = profile("Searches");
-  p.safeSearch = true;
-  const uint8_t searches = b.add(p);
-  b.ask(none);
-  TEST_ASSERT_FALSE(b.limited);
-  b.ask(sleeps);
-  TEST_ASSERT_TRUE(b.limited);  // hours before the bedtime: what it keeps now ends in time
-  b.ask(searches);
-  TEST_ASSERT_TRUE(b.limited);
-  b.store->pause(none, ProfileStore::kUntilResumed);
-  b.ask(none);
-  TEST_ASSERT_TRUE(b.limited);
-  b.ask(99);  // removed a moment ago
-  TEST_ASSERT_FALSE(b.limited);
-}
-
 void test_the_blockers_own_name_opens_in_a_bedtime() {
   Board b;
   const uint8_t id = b.add(kids());
@@ -554,9 +534,8 @@ void test_the_blockers_own_name_opens_in_a_bedtime() {
     dns::RewriteAnswer rw;
     dns::makeSelfQuery(name, dns::kTypeA, q);
     family::Explained e;
-    const FamilyStep step = b.store->decide(id, q, rw, b.limited);
+    const FamilyStep step = b.store->decide(id, q, rw);
     ASSERT_SAME(step, b.store->explain(id, q, rw, e));
-    TEST_ASSERT_TRUE(b.limited);
     return step;
   };
   ASSERT_SAME(FamilyStep::kNone, ask("s3adblock"));
@@ -584,6 +563,5 @@ void runStoreTests() {
   RUN_TEST(test_a_worse_read_takes_no_limits_away);
   RUN_TEST(test_an_import_replaces_a_file_that_cannot_be_read);
   RUN_TEST(test_no_memory_at_boot_limits_nobody_and_keeps_the_file);
-  RUN_TEST(test_which_profiles_limit_what_a_device_keeps);
   RUN_TEST(test_the_blockers_own_name_opens_in_a_bedtime);
 }

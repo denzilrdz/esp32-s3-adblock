@@ -81,7 +81,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
     verdict_.layer = WhyLayer::kBan;
     return true;
   }
-  dns::FamilyStep family(const dns::Query& q, uint8_t, dns::RewriteAnswer& rewrite, bool&) override {
+  dns::FamilyStep family(const dns::Query& q, uint8_t, dns::RewriteAnswer& rewrite) override {
     family::Explained e;
     e.trace = skipFamily_;
     e.skip = skipClosure_;

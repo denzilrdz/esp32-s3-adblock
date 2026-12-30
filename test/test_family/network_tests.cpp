@@ -323,8 +323,7 @@ void test_a_restart_in_the_middle_of_a_bedtime() {
     dns::Query q;
     dns::RewriteAnswer rw;
     dns::makeSelfQuery("example.com", dns::kTypeA, q);
-    bool limited;
-    return h.profiles->decide(h.ask(20, 1), q, rw, limited);
+    return h.profiles->decide(h.ask(20, 1), q, rw);
   };
   ASSERT_SAME(dns::FamilyStep::kNone, ask());
   h.clock.setSynced(true);

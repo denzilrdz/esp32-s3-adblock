@@ -26,9 +26,8 @@ class AppPolicy final : public dns::IQueryPolicy, private dns::IPolicySources {
 
  private:
   bool banned(uint32_t ip, uint8_t& profile) override { return clients_.checkBanned(ip, profile); }
-  dns::FamilyStep family(const dns::Query& q, uint8_t profile, dns::RewriteAnswer& out,
-                         bool& limited) override {
-    return profiles_.decide(profile, q, out, limited);
+  dns::FamilyStep family(const dns::Query& q, uint8_t profile, dns::RewriteAnswer& out) override {
+    return profiles_.decide(profile, q, out);
   }
   bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override { return rewrites_.resolve(q, out); }
   bool blockingOn() override { return clients_.blockingOn(); }

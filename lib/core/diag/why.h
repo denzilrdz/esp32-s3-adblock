@@ -40,7 +40,7 @@ enum class WhyLayer : uint8_t {
   kProfileBlock,
   kService,  // a blocked service
   kSafeSearch,
-  kPrivateRelay,  // iCloud Private Relay is off for a profile with limits
+  kPrivateRelay,  // iCloud Private Relay is off for every profile
 };
 constexpr int kWhyLayers = 18;
 const char* whyLayerName(WhyLayer l);  // as in the answer: "none", "own", "local", ...

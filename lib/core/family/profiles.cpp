@@ -459,7 +459,7 @@ dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, siz
   using dns::FamilyStep;
   Trace none;
   Trace& t = trace ? *trace : none;
-  if ((closed != Closed::By::kNothing || p.restricts()) && dns::isPrivateRelay(name, len)) {
+  if (dns::isPrivateRelay(name, len)) {
     t.layer = Layer::kRelay;
     return FamilyStep::kRefused;
   }

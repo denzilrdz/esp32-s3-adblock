@@ -37,11 +37,9 @@ class ProfileStore final : public clients::IDeviceProfiles {
   bool begin(const char* ownName = "");
 
   // ---- DNS tasks
-  // `profile`: that of the device that asks, not "Everyone". `limited`: the profile has a limit, so
-  // the device must not keep answers for long (dns::kLimitedTtl).
-  dns::FamilyStep decide(uint8_t profile, const dns::Query& q, dns::RewriteAnswer& rewrite,
-                         bool& limited) const {
-    return look(profile, q, rewrite, limited, nullptr);
+  // `profile`: that of the device that asks, not "Everyone".
+  dns::FamilyStep decide(uint8_t profile, const dns::Query& q, dns::RewriteAnswer& rewrite) const {
+    return look(profile, q, rewrite, nullptr);
   }
   // clients::IDeviceProfiles. The device store keeps the answers per client.
   uint8_t profileOf(const clients::DeviceKey& k, clients::DeviceTie& tie) const override;
@@ -52,8 +50,7 @@ class ProfileStore final : public clients::IDeviceProfiles {
   // ---- GET /api/why
   dns::FamilyStep explain(uint8_t profile, const dns::Query& q, dns::RewriteAnswer& rewrite,
                           Explained& out) const {
-    bool limited;
-    return look(profile, q, rewrite, limited, &out);
+    return look(profile, q, rewrite, &out);
   }
 
   // ---- Edits: anything but kOk changes nothing
@@ -101,7 +98,7 @@ class ProfileStore final : public clients::IDeviceProfiles {
   static constexpr const char* kPath = "/profiles.txt";
   static constexpr uint32_t kRetryMs = 60000;
 
-  dns::FamilyStep look(uint8_t profile, const dns::Query& q, dns::RewriteAnswer& rewrite, bool& limited,
+  dns::FamilyStep look(uint8_t profile, const dns::Query& q, dns::RewriteAnswer& rewrite,
                        Explained* explained) const;
   enum class Read { kOk, kDamaged, kNoMemory };
   Read load(bool boot);

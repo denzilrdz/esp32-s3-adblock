@@ -633,7 +633,7 @@ DO bit echoed, and the extended RCODE recomputed. Upstream queries carry our own
   blocker. On by default.
 - `mask.icloud.com` / `mask-h2.icloud.com` → NXDOMAIN (disables iCloud Private
   Relay on the network). **Off by default**, because it changes Apple-device
-  behaviour. For a device whose profile has limits it is always off (§5.11).
+  behaviour. For a device with a profile it is always off (§5.11).
 
 ### 5.6 Optional privacy features (proposed defaults)
 
@@ -747,7 +747,7 @@ that the DNS service wouldn't answer.
   | `profile_block`        | a block rule of that profile                                   | the name in the rule   | yes    |
   | `service`              | a service that is blocked for that profile                     |                        | yes    |
   | `safe_search`          | safe search or YouTube's restricted mode of that profile       |                        | yes    |
-  | `private_relay`        | iCloud Private Relay, which a profile with limits turns off    |                        | null   |
+  | `private_relay`        | iCloud Private Relay, which every profile turns off            |                        | null   |
   | `rewrite`              | a DNS rewrite (§5.7)                                           | the entry, with `*.`   | yes    |
   | `paused`               | blocking is paused                                             |                        | yes    |
   | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name in the rule   | yes    |
@@ -906,9 +906,8 @@ limits.
 `family::judge()`). A limit never opens anything: only an allow rule of the profile lets a name
 through that is blocked for everyone.
 
-1. iCloud Private Relay (`dns::isPrivateRelay()`): NXDOMAIN, if the profile has anything to get
-   around (`Profile::restricts()`) or has no internet now, whatever the option in §5.5 says. An allow
-   rule doesn't change that. Other relays and VPN apps aren't recognised;
+1. iCloud Private Relay (`dns::isPrivateRelay()`): NXDOMAIN for every profile, also an empty one: a
+   pause can come at any time. The option in §5.5 and allow rules don't change that. Other relays and VPN apps aren't recognised;
 2. pause or bedtime: blocked, but for names that a device needs to see that the network is there
    and to set its clock, the mobile operator's calls over Wi-Fi (`.pub.3gppnetwork.org`), and the
    blocker's own host name (`essentialName()`, `ProfileStore::begin()`). `www.google.com` stays
@@ -933,16 +932,17 @@ answers itself (§5.5) come before all of it.
 - **A blocked device** gets the reply of a blocked name (§5.2), in a bedtime or pause with a TTL of
   10 s (`dns::kPauseTtl`), whatever `blocked_ttl` says: devices keep that answer, and the internet
   should be back soon after the end.
-- **Answers for a device with limits live 60 s at most** (`dns::kLimitedTtl`): local, cached and
-  forwarded ones, so that a change or a bedtime applies within a minute. The cache keeps the real
+- **Answers for a device with a profile live 60 s at most** (`dns::kProfileTtl`), whatever is in the
+  profile: local, cached and forwarded ones, so that a change or a bedtime applies within a minute. The cache keeps the real
   TTL, so upstream sees no more queries; the device asks up to TTL / 60 times as often for a name
-  in use (300 s: five times). Devices without limits get what they always got.
+  in use (300 s: five times). Devices without a profile get what they always got.
 - **What DNS can't stop:** a device keeps addresses it has looked up until their TTL ends, open
   connections go on (a film, a game), and mobile data, a VPN, fixed addresses in an app and an app's
   own encrypted DNS never ask the board (§14).
 - **Devices** are known by MAC or, until that is seen, by IPv4 address: `learn()` turns an entry by
   address into one by MAC and notes the address where a MAC was last, which decides after a restart
-  until the MAC is known again. Several devices behind one MAC (a repeater) go by address only,
+  until the MAC is known again. A known device at a new address is at "Everyone" for its first lookups,
+  until its MAC is found there (about 200 ms), and may keep those answers for their full TTL. Several devices behind one MAC (a repeater) go by address only,
   with the rules of §5.9. What is learned applies at once. It is saved at once only when an address
   gets its MAC, once per device; other moves wait for the next edit or an hour, so that a device
   that changes its address all the time can't wear out the flash.

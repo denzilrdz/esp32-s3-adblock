@@ -551,8 +551,8 @@ to 8 profiles for 96 devices. A profile can have:
 - **Rules of its own**: allow or block a domain for these devices only.
 - **A pause**: no internet for a while, or until you end it.
 
-Pausing ad blocking doesn't lift these limits. A change applies to new lookups at once, but devices keep
-answers for up to a minute, and films, games and calls that are running can go on for a while.
+Pausing ad blocking doesn't lift these limits. A change applies to new lookups at once, but devices with a
+profile keep answers for up to a minute, and films, games and calls that are running can go on for a while.
 
 **What this can't do.** It makes breaking the rules harder, not impossible. Use it together with the
 parental controls of the phone or tablet.
@@ -563,7 +563,7 @@ parental controls of the phone or tablet.
   for example) gets past the blocker.
 - **Private Wi-Fi address**: if a phone changes its address, it is back at _Everyone_. Turn that off for
   your Wi-Fi in the phone's settings.
-- **iCloud Private Relay** is off for devices with limits, because it would get past them. Other relays
+- **iCloud Private Relay** is off for devices with a profile, because it would get past its limits. Other relays
   are not recognised.
 - **Other search engines** (Yahoo, Qwant, Yandex and more) are not filtered. Block them with a rule.
 - **Calls over Wi-Fi** of the mobile operator stay open in a bedtime, but not every operator uses the

@@ -224,7 +224,7 @@ bool capTtls(uint8_t* msg, size_t len, uint32_t max);
 
 struct ClientReplyOptions {
   bool authenticatedUpstream = true;  // DoT/DoH with a verified certificate
-  uint32_t maxTtl = UINT32_MAX;       // for this client only (dns::kLimitedTtl)
+  uint32_t maxTtl = UINT32_MAX;       // for this client only (dns::kProfileTtl)
   size_t sizeLimit = kMinUdpPayload;  // q.udpReplyLimit() for UDP, 65535 for TCP
 };
 

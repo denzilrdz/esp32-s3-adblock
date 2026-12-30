@@ -73,15 +73,13 @@ ProfileStore::Read ProfileStore::load(bool boot) {
 }
 
 dns::FamilyStep ProfileStore::look(uint8_t profile, const dns::Query& q, dns::RewriteAnswer& rewrite,
-                                   bool& limited, Explained* explained) const {
+                                   Explained* explained) const {
   static const Closed kOpen;
-  limited = false;
   Guard g(lock_);
   const int at = table_ ? table_->indexOf(profile) : -1;
   if (at < 0) return dns::FamilyStep::kNone;  // removed a moment ago
   const Profile& p = table_->at(static_cast<size_t>(at));
   const Closed& closed = sameHost(q.qname, q.qnameLen, ownName_) ? kOpen : closed_[at];
-  limited = p.limits() || p.bedtimes || closed.by != Closure::By::kNothing;
   return explained ? family::explain(p, closed, q.qname, q.qnameLen, rewrite, *explained)
                    : judge(p, closed.by, q.qname, q.qnameLen, rewrite);
 }

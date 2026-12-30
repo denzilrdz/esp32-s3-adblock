@@ -22,9 +22,10 @@ enum class PolicyAction : uint8_t {
 // Seconds a device keeps the "blocked" of a bedtime: it works again this soon after the end.
 // Shorter would only bring more queries from devices that keep trying.
 constexpr uint32_t kPauseTtl = 10;
-// Seconds a device with limits keeps any answer at most. Else it would go on using a name for as long
-// as its owner allows, hours into a bedtime. The cache keeps the real time.
-constexpr uint32_t kLimitedTtl = 60;
+// Seconds a device with a profile keeps any answer at most, whatever is in the profile. Else it would
+// go on using a name for as long as its owner allows, hours into a bedtime or a pause. The cache keeps the
+// real time.
+constexpr uint32_t kProfileTtl = 60;
 constexpr uint32_t kAnyTtl = UINT32_MAX;
 
 // What the profile of a device says about a name (lib/core/family).
@@ -63,9 +64,8 @@ class IPolicySources {
   virtual ~IPolicySources() = default;
   // Also notes the client as seen. `profile`: that of the device, 0 = none.
   virtual bool banned(uint32_t clientIpv4, uint8_t& profile) = 0;
-  // Only for a device with a profile. `limited`: see kLimitedTtl.
-  virtual FamilyStep family(const Query& /*q*/, uint8_t /*profile*/, RewriteAnswer& /*rewrite*/,
-                            bool& /*limited*/) {
+  // Only for a device with a profile.
+  virtual FamilyStep family(const Query& /*q*/, uint8_t /*profile*/, RewriteAnswer& /*rewrite*/) {
     return FamilyStep::kNone;
   }
   // False leaves `out` as it is: it may have the answer of safe search.
@@ -98,9 +98,8 @@ inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clien
   }
   FamilyStep family = FamilyStep::kNone;
   if (profile) {
-    bool limited = false;
-    family = src.family(q, profile, rewrite, limited);
-    if (limited) d.maxTtl = kLimitedTtl;
+    d.maxTtl = kProfileTtl;
+    family = src.family(q, profile, rewrite);
   }
   d.byProfile = family != FamilyStep::kNone && family != FamilyStep::kAllowed;
   if (family == FamilyStep::kPaused || family == FamilyStep::kBlocked || family == FamilyStep::kRefused) {

@@ -90,7 +90,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
     id = c == kPhone ? profile.id : 0;
     return bans.count(c) > 0;
   }
-  dns::FamilyStep family(const dns::Query& q, uint8_t, dns::RewriteAnswer& rw, bool&) override {
+  dns::FamilyStep family(const dns::Query& q, uint8_t, dns::RewriteAnswer& rw) override {
     return family::judge(profile, closed.by, q.qname, q.qnameLen, rw);
   }
   bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override {
@@ -382,7 +382,7 @@ static void test_the_profile_of_a_device() {
   b.bans.erase(kPhone);
   r = b.why("mask-h2.icloud.com", kPhone);
   expect(r.now, QueryOutcome::kBlocked, WhyLayer::kPrivateRelay, "");
-  TEST_ASSERT_FALSE(r.hasNext);  // it comes with the limits
+  TEST_ASSERT_FALSE(r.hasNext);  // it comes with the profile
   TEST_ASSERT_NOT_NULL(strstr(json(r).c_str(), "\"by\":\"private_relay\",\"profileId\":3"));
   TEST_ASSERT_EQUAL_STRING(
       "rule set, but mask-h2.icloud.com stays off for Kids: iCloud Private Relay would get around its "

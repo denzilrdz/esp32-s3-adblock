@@ -349,11 +349,8 @@
   function familyVerdict(name, p, now) {
     if (!p) return null;
     const who = { profileId: p.id, profile: p.name },
-      c = closedNow(p, now),
-      limits =
-        p.safeSearch || p.youtube !== "any" || p.services.length || p.block.length || p.bedtimes.length;
-    if ((limits || c.state !== "open") && /^mask(-h2)?\.icloud\.com$/.test(name))
-      return { outcome: "blocked", by: "private_relay", ...who };
+      c = closedNow(p, now);
+    if (/^mask(-h2)?\.icloud\.com$/.test(name)) return { outcome: "blocked", by: "private_relay", ...who };
     if (c.state !== "open")
       return c.state === "paused"
         ? { outcome: "blocked", by: "profile_pause", ...who, ...c.pause }

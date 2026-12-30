@@ -21,10 +21,9 @@ class FakeSources final : public dns::IPolicySources {
     id = profile;
     return isBanned;
   }
-  dns::FamilyStep family(const dns::Query&, uint8_t id, dns::RewriteAnswer&, bool& isLimited) override {
+  dns::FamilyStep family(const dns::Query&, uint8_t id, dns::RewriteAnswer&) override {
     calls.push_back("family");
     TEST_ASSERT_EQUAL(profile, id);
-    isLimited = limited;
     return step;
   }
   bool rewrite(const dns::Query&, dns::RewriteAnswer&) override {
@@ -43,7 +42,6 @@ class FakeSources final : public dns::IPolicySources {
 
   bool isBanned = false, hasRewrite = false, paused = false, isListed = false;
   uint8_t profile = 0;
-  bool limited = false;
   dns::FamilyStep step = dns::FamilyStep::kNone;
   std::vector<std::string> calls;
   std::vector<bool> recorded;
@@ -149,7 +147,6 @@ static void test_safe_search_does_not_open_what_is_blocked_for_everyone() {
 static void test_a_rewrite_for_everyone_beats_safe_search_but_no_other_limit() {
   using dns::FamilyStep;
   src.profile = 1;
-  src.limited = true;
   for (const FamilyStep s : {FamilyStep::kRewrite, FamilyStep::kRewriteAllowed, FamilyStep::kNoSafeSearch}) {
     src.step = s;
     src.hasRewrite = true;
@@ -176,7 +173,6 @@ static void test_a_rewrite_for_everyone_beats_safe_search_but_no_other_limit() {
 
 static void test_a_device_without_a_profile_costs_no_question() {
   src.step = dns::FamilyStep::kBlocked;  // never asked
-  src.limited = true;
   const dns::Decision d = decision(kLan);
   TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kForward), static_cast<int>(d.action));
   TEST_ASSERT_FALSE(d.byProfile);
@@ -185,10 +181,9 @@ static void test_a_device_without_a_profile_costs_no_question() {
   TEST_ASSERT_TRUE(src.calls == asBefore);
 }
 
-static void test_a_device_with_limits_keeps_every_answer_for_a_minute_at_most() {
+static void test_a_device_with_a_profile_keeps_every_answer_for_a_minute_at_most() {
   using dns::FamilyStep;
   src.profile = 1;
-  src.limited = true;
   for (const FamilyStep s : {FamilyStep::kNone, FamilyStep::kPaused, FamilyStep::kAllowed,
                              FamilyStep::kBlocked, FamilyStep::kRewrite}) {
     src.step = s;
@@ -203,7 +198,7 @@ static void test_a_device_with_limits_keeps_every_answer_for_a_minute_at_most() 
   TEST_ASSERT_FALSE(decision(kLan).byProfile);
   TEST_ASSERT_EQUAL_UINT32(60, dns::blockedReplyTtl(decision(kLan), 3600));
   TEST_ASSERT_EQUAL_UINT32(10, dns::blockedReplyTtl(decision(kLan), 10));
-  src.limited = false;
+  src.profile = 0;
   TEST_ASSERT_EQUAL_UINT32(3600, dns::blockedReplyTtl(decision(kLan), 3600));
 }
 
@@ -312,7 +307,7 @@ int main(int, char**) {
   RUN_TEST(test_safe_search_does_not_open_what_is_blocked_for_everyone);
   RUN_TEST(test_a_rewrite_for_everyone_beats_safe_search_but_no_other_limit);
   RUN_TEST(test_a_device_without_a_profile_costs_no_question);
-  RUN_TEST(test_a_device_with_limits_keeps_every_answer_for_a_minute_at_most);
+  RUN_TEST(test_a_device_with_a_profile_keeps_every_answer_for_a_minute_at_most);
   RUN_TEST(test_pause_lets_listed_names_through);
   RUN_TEST(test_the_devices_own_lookups_skip_everything);
   RUN_TEST(test_private_names_are_answered_locally);
