@@ -9,7 +9,11 @@
 (() => {
   const VERSION = "__VERSION__";
   const KEY = "demo.state";
-  const DEFAULT_LIST = "https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin";
+  const SITE = new URL("../", location.href).href;
+  // The lists of the project: file, names. Asked for on the site itself on a real board.
+  const LISTS = { light: ["", 181442], balanced: ["-balanced", 261132], strong: ["-strong", 398449] };
+  const listFile = (id) => SITE + `blocklist${LISTS[id][0]}.bin`;
+  const DEFAULT_LIST = listFile("light");
   const realFetch = window.fetch.bind(window);
   const MIN = 60000;
 
@@ -226,7 +230,7 @@
         { d: "staging.example.com", t: "test-box.home", k: "alias", end: now + 17 * MIN },
       ],
       bl: {
-        entries: 389214,
+        entries: LISTS.light[1],
         built: day.getTime() - 34 * MIN,
         lastAttempt: day.getTime(),
         lastOk: true,
@@ -234,6 +238,7 @@
         url: DEFAULT_LIST,
         time: "02:00",
         source: "url",
+        from: DEFAULT_LIST,
       },
       out: false,
     };
@@ -436,6 +441,8 @@
   } catch (e) {}
   if (st && st.cfg && !st.cfg.hostname) st.cfg.hostname = "s3adblock";
   if (st && st.bl && !st.bl.source) st.bl.source = "url";
+  if (st && st.bl && st.bl.from === undefined)
+    Object.assign(st.bl, { url: DEFAULT_LIST, from: DEFAULT_LIST });
   if (st && st.cfg && !st.cfg.ip_mode)
     Object.assign(st.cfg, {
       ip_mode: "dhcp",
@@ -790,7 +797,7 @@
     return {
       version: VERSION,
       hostname: st.cfg.hostname,
-      updateUrl: new URL("../", location.href).href,
+      updateUrl: SITE,
       ip: "192.168.1.53",
       rssi: jitter(-61, -55),
       uptime: uptime(now - st.boot),
@@ -838,8 +845,8 @@
         lastOk: st.bl.lastOk,
         lastResult: st.bl.lastResult,
         source: st.bl.source,
-        downloading: false, // the demo loads at once
-        from: st.bl.source === "url" ? st.bl.url : "",
+        downloading: !!st.bl.until,
+        from: st.bl.from,
         url: st.bl.url,
         time: st.bl.time,
       },
@@ -940,19 +947,28 @@
     }
   }
 
-  // Going back to the list URL ends an uploaded list, like on the board.
-  function downloadList(now, result) {
-    Object.assign(st.bl, { source: "url", lastAttempt: now, lastOk: true, lastResult: result });
+  // Going back to the list URL ends an uploaded list, like on the board. The download takes a while.
+  function downloadList(now) {
+    Object.assign(st.bl, { source: "url", until: now + 12000 });
+  }
+  function listLoaded(now) {
+    const b = st.bl;
+    if (!b.until || now < b.until) return;
+    const known = Object.keys(LISTS).find((id) => listFile(id) === b.url);
+    Object.assign(b, { until: 0, lastAttempt: b.until, lastOk: true });
+    b.lastResult = b.from === b.url ? "unchanged" : "updated";
+    b.from = b.url;
+    if (known) b.entries = LISTS[known][1];
   }
   function setListUrl(input, now) {
     const url = input || DEFAULT_LIST;
     if (url === st.bl.url) return;
     st.bl.url = url;
-    downloadList(now, "updated");
+    downloadList(now);
   }
 
   // "Is it working?": the names are never looked up, asking for one counts as seen.
-  const CHECK_ZONE = ".check." + new URL(DEFAULT_LIST).host;
+  const CHECK_ZONE = ".check.denzilrdz.github.io";
   const checks = [];
 
   // ---- request handling -----------------------------------------------------------
@@ -967,6 +983,7 @@
   async function handle(path, method, body, params) {
     const now = Date.now(),
       view = params.get("view");
+    listLoaded(now);
     if (method === "GET") {
       if (st.out && path !== "/api/health") return text("login required", 401);
       if (path === "/api/stats") {
@@ -1302,11 +1319,11 @@
         msg = "saved";
         break;
       case "/api/blocklist/update":
-        downloadList(now, "unchanged");
+        downloadList(now);
         msg = "update queued; result appears under Blocklist";
         break;
       case "/api/blocklist/upload":
-        st.bl.source = "uploaded";
+        Object.assign(st.bl, { source: "uploaded", from: "", until: 0 });
         st.bl.lastAttempt = now;
         st.bl.lastOk = true;
         st.bl.lastResult = "updated";
@@ -1440,6 +1457,14 @@
     if (url.hostname.endsWith(CHECK_ZONE)) {
       for (const c of checks) if (c.names.includes(url.hostname)) c.asked.add(url.hostname);
       return Promise.reject(new TypeError("Failed to fetch"));
+    }
+    if (url.href === SITE + "lists.json") {
+      const lists = Object.keys(LISTS).map((id) => ({
+        id,
+        file: listFile(id).slice(SITE.length),
+        count: LISTS[id][1],
+      }));
+      return Promise.resolve(json({ schema: 1, lists }));
     }
     if (!mine(url)) return realFetch(input, init);
     return answer(url, ((init && init.method) || "GET").toUpperCase(), init && init.body);

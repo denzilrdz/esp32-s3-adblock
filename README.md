@@ -784,7 +784,8 @@ included). Example: `curl http://s3adblock.local/api/health`.
 
 ### Stricter blocklists
 
-Three lists are rebuilt every day. To use another one, set its address under _Blocking → List updates → Change_:
+Three lists are rebuilt every day. Choose one under _Blocking → List updates → Choose_. If the new one can't be
+loaded, the old one goes on, and the page offers both ways out. In scripts, set its address (`POST /api/blocklist/settings` with `u=…`, empty for Light):
 
 | List     | Address: `https://denzilrdz.github.io/esp32-s3-adblock/…` | Names (Dec 2026) | Made from                                      | What may stop working                                                                                                 |
 | -------- | --------------------------------------------------------- | ---------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |

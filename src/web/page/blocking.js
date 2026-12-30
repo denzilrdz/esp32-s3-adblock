@@ -383,34 +383,160 @@ function redirectsCard() {
 }
 
 // ---- keeping the list up to date
-let LW = 0; // since when an update that was asked for here is watched
-function watchList(was) {
-  if (!LW) return;
-  const b = S.blocklist;
-  if (b.lastAttempt === was.lastAttempt && b.lastResult === was.lastResult && b.lastOk === was.lastOk) {
-    if (Date.now() - LW > 180000) LW = 0;
-    return;
-  }
-  LW = 0;
-  LAST.full = 0;
-  const bad = listWords(b.lastResult);
-  toast(
-    bad
-      ? bad + " The old list stays active."
-      : b.lastResult.startsWith("unchanged")
-        ? "The blocklist is already the newest one."
-        : `The blocklist is up to date: ${f(b.entries)} names.`,
-    null,
-    bad,
+// The project's lists, mildest first. Their files keep these names for good.
+const LISTS = [
+  [
+    "light",
+    "Light",
+    "blocklist.bin",
+    "Blocks ads, trackers and known bad sites. Almost never gets in the way.",
+  ],
+  [
+    "balanced",
+    "Balanced",
+    "blocklist-balanced.bin",
+    "Blocks more trackers and fake shops too. Now and then a link or a site may not open.",
+  ],
+  [
+    "strong",
+    "Strong",
+    "blocklist-strong.bin",
+    "Blocks the most, including many scam and malware sites. Some links in newsletters, sites, parts of apps or a shop’s checkout may stop working. You can allow a site at any time. If a checkout hangs, allow forter.com, signifyd.com, riskified.com or js.datadome.co.",
+  ],
+];
+const urlOf = (l) => S.updateUrl + l[2],
+  listName = (u) => (LISTS.find((l) => urlOf(l) === u) || [])[1];
+let LW = 0; // {at, u: address, n: name if it was chosen}: a download asked for here, until its result is known
+function loadWords() {
+  const t = DL && Date.now() - DL,
+    b = S.blocklist;
+  return t > 36e4
+    ? "The blocker hasn’t been able to start or finish the download. It will do so when it can."
+    : t > 12e4
+      ? "Still loading. You can leave this page."
+      : `Loading ${listName(b.url) || "the list"}. This can take a minute or two.${b.entries ? " Blocking goes on with the old list." : ""}`;
+}
+// The address is saved before the download, so what blocks is the list in `from` ("" = not known).
+function failWords(b) {
+  const other = b.from !== b.url,
+    n = other && listName(b.url),
+    why = listWords(b.lastResult);
+  return (
+    (!n
+      ? why
+      : /^not enough/.test(b.lastResult)
+        ? `There isn’t enough storage for ${n}.`
+        : `${n} couldn’t be loaded. ${why}`) +
+    (b.entries ? ` ${(other && listName(b.from)) || "The old list"} is still active.` : "")
   );
 }
-const updateList = async () => {
-  // Before the request: a quick answer is there with the statistics that follow it.
-  LW = Date.now();
-  const r = await act("/api/blocklist/update");
-  if (!r.ok) LW = 0;
-  return LW;
-};
+// `asked`: when the request for these statistics went out.
+function watchList(asked) {
+  const b = S.blocklist,
+    w = LW;
+  DL = b.downloading ? DL || Date.now() : 0;
+  if (!w || DL || asked < w.at) return;
+  LW = 0;
+  LAST.full = 0;
+  if (b.source === "uploaded") return toast("An uploaded list is in use now.");
+  if (!b.lastOk) return toast(failWords(b) + " The blocker keeps trying.", null, 1);
+  const n = listName(b.from),
+    names = f(b.entries) + " names.";
+  toast(
+    b.from !== w.u
+      ? // Someone chose another one meanwhile, or it isn't known.
+        n
+        ? `The blocker now uses ${n}.`
+        : "The blocker uses a list with " + names
+      : w.n
+        ? `${w.n} is active: ${names}`
+        : b.lastResult.startsWith("unchanged")
+          ? "The blocklist is already the newest one."
+          : "The blocklist is up to date: " + names,
+  );
+}
+// Changes to the list at this address, or loads it again if it is the one that is set.
+async function useList(u, n) {
+  const r = await (u === S.blocklist.url
+    ? post("/api/blocklist/update")
+    : post("/api/blocklist/settings", { u: u === urlOf(LISTS[0]) ? "" : u }));
+  if (r.ok && !isBad(r)) LW = { at: Date.now(), u, n };
+  return settle(r);
+}
+const updateList = () => useList(S.blocklist.url);
+let LJ; // which lists there are and how many names they have (0 = not known); null = being asked
+async function askLists() {
+  LJ = null;
+  let there = { light: 0, balanced: 0, strong: 0 };
+  try {
+    const r = await fetch(S.updateUrl + "lists.json", { signal: AbortSignal.timeout(8000) });
+    // Without this file the stricter lists aren't published either.
+    if (r.status === 404) there = { light: 0 };
+    else if (r.ok) {
+      const j = await r.json(),
+        got = {};
+      if (j.schema === 1)
+        for (const x of j.lists) if (Object.hasOwn(there, x.id)) got[x.id] = x.count > 0 ? +x.count : 0;
+      if (Object.keys(got).length) there = got;
+    }
+  } catch {}
+  LJ = there;
+  draw();
+}
+function pickList(k) {
+  let id = (LISTS.find((l) => urlOf(l) === S.blocklist.url) || LISTS[0])[0];
+  askLists();
+  sheet(
+    "Choose a blocklist",
+    "The big messaging, shopping and payment sites stay off all of them.",
+    (x) => {
+      if (!LJ) return sub("Looking at the lists…");
+      const b = S.blocklist,
+        own = b.source === "uploaded",
+        offer = LISTS.filter((l) => l[0] in LJ),
+        l = offer.find((l) => l[0] === id) || offer[0],
+        u = urlOf(l),
+        used = !own && b.url === u && b.from === u;
+      return [
+        seg(
+          "Blocklist",
+          offer,
+          l[0],
+          (v) => {
+            id = v;
+            draw();
+          },
+          "pl",
+        ),
+        h("p", { class: "gap" }, l[3]),
+        LJ[l[0]] ? sub(f(LJ[l[0]]) + " names") : null,
+        own
+          ? h("p", { class: "gap" }, "This replaces your own file. To go back to it, upload it again.")
+          : null,
+        two(
+          "Cancel",
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn main",
+              disabled: used,
+              "data-k": "plu",
+              onclick: work("Starting", async () => {
+                const r = await useList(u, l[1]);
+                if (r.ok && !r.bad) x();
+              }),
+            },
+            used ? "In use" : own ? "Replace my file" : "Use " + l[1],
+          ),
+          x,
+        ),
+      ];
+    },
+    k,
+    1,
+  );
+}
 const hostOf = (u) => {
   try {
     return new URL(u).hostname;
@@ -435,7 +561,9 @@ const listSource = (k) =>
           const r = await busy(b, "Saving", () => post("/api/blocklist/settings", o));
           if (r.status === 401) return signedOut();
           if (!r.ok) return bad(/time/i.test(r.text) ? el.bt : el.bu, plain(r.text));
-          toast(isBad(r) ? plain(r.text) : "Saved", null, isBad(r));
+          if (isBad(r)) toast(plain(r.text), null, 1);
+          else if ("u" in o) LW = { at: Date.now(), u: u || urlOf(LISTS[0]) };
+          else toast("Saved");
           x();
           fresh("full");
         },
@@ -462,7 +590,9 @@ function updatesCard() {
   const b = S.blocklist,
     err = listWords(b.lastResult),
     tried = when(b.lastAttempt),
-    none1 = !tried;
+    none1 = !tried,
+    // The chosen list didn't arrive, and this one goes on.
+    old = err && b.from && b.from !== b.url && (listName(b.from) || "the old list");
   return card(
     "x7",
     head("List updates"),
@@ -470,16 +600,38 @@ function updatesCard() {
       "ul",
       { class: "set top0" },
       row(
+        "Blocklist",
+        b.source === "uploaded" ? "Your own file" : listName(b.url) || "From another address",
+        sm("Choose", () => pickList("pk"), { k: "pk", l: "Choose a blocklist" }),
+      ),
+      row(
         "Newest version",
-        LW
-          ? "Looking for a newer list. This can take a minute."
+        b.downloading
+          ? loadWords()
           : none1
             ? "Not asked yet since the clock was set."
-            : (err ? err + " Tried " : b.lastResult.startsWith("unchanged") ? "Nothing new " : "Updated ") +
+            : (err
+                ? failWords(b) + " Tried "
+                : b.lastResult.startsWith("unchanged")
+                  ? "Nothing new "
+                  : "Updated ") +
               tried +
               ".",
-        sm("Update now", work("Starting", updateList), { k: "un" }),
+        b.downloading
+          ? null
+          : sm(old ? "Try again" : "Update now", work("Starting", updateList), { k: "un" }),
       ),
+      old
+        ? row(
+            "Keep the old one",
+            "Stops trying to load the new list",
+            sm(
+              "Back to " + old,
+              work("Starting", () => useList(b.from, listName(b.from))),
+              { k: "bk" },
+            ),
+          )
+        : null,
       row(
         "From the web",
         b.source === "uploaded"

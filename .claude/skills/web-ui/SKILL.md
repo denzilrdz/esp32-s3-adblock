@@ -106,6 +106,9 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 
 ## Asking the blocker
 
+- The list that is set (`blocklist.url`) isn't always the one that blocks (`from`), and `downloading` says when
+  to look again (ARCHITECTURE.md §6.3). `watchList()` tells how a download asked for here went,
+  `failWords()` never claims more than these fields say. A new list goes into `LISTS` (`blocking.js`).
 - "Is it working?" (`check.js`) may never sound surer than what it saw (ARCHITECTURE.md §5.10). Its
   states and words are a table in `test_every_answer_of_the_check`; change both together.
 - One request at a time, for everything: `round()` in `data.js` picks what is most overdue for

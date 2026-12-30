@@ -95,6 +95,7 @@ let fails = 0, // refusals or silences in a row
   rest = 0, // until then the long answers are not asked for again
   VER, // the version this page came with
   BASE, // the counter that this is measured from
+  DL = 0, // since when this page has seen a list being loaded, 0 = none is
   RATE; // lookups a minute, lately
 const LAT = {}; // provider: its last answer times in ms
 // Every wait is twice as long as the one before.
@@ -109,7 +110,8 @@ const wants = (v) => ({
   health: v === "home" || v === "settings" ? 60 : 180,
   // Nothing moves under the finger: no new lines while one is open or the page is scrolled down.
   log: v === "home" ? 60 : v !== "activity" || (LG.key === logKey() && (st.open || scrollY > 600)) ? 0 : 20,
-  live: v === "activity" ? 60 : 30,
+  // A list that is being loaded is worth a look at every beat, but not for ever.
+  live: DL && Date.now() - DL < 36e4 ? 10 : v === "activity" ? 60 : 30,
 });
 // The most overdue kind, or "" if nothing is due. `force`: only what is needed now.
 function due(v, now, force) {
@@ -150,6 +152,7 @@ const ASK = {
 };
 async function stats(path) {
   const was = S,
+    asked = Date.now(),
     now = await get(path);
   fits(now.version);
   S = merge(was, now);
@@ -164,7 +167,7 @@ async function stats(path) {
   for (const u of S.upstreams || [])
     if (u.ok || u.failed)
       (LAT[u.name] = [...(LAT[u.name] || []), u.latencyMs]).splice(0, LAT[u.name].length - 40);
-  if (was) watchList(was.blocklist);
+  watchList(asked);
   // Someone changed the rules, or it restarted: the parts that the short answer leaves out are old.
   if (path !== "/api/stats" && changed(was, now)) LAST.full = LAST.conf = LAST.hist = 0;
 }

@@ -330,7 +330,7 @@ function sheet(title, text, body, back, live) {
       h("div", { class: "toast", role: "status" }),
     );
   box.append(...fillIt());
-  if (live) d._live = () => kids(box, fillIt());
+  if (live) d._live = () => (kids(box, fillIt()), marks());
   document.body.append(d);
   d.showModal();
   ($("input:not([type=file])", d) || $("h2", d)).focus();
@@ -394,7 +394,8 @@ const until = () => clk(S._at + S.resumeIn * 1000),
 const FIX = {
   rules_off: work("Loading", () => act("/api/rules/load", {}, "Your own sites are active again")),
   blocklist_empty: work("Starting", async () => {
-    if (await updateList()) toast("Looking for a newer list. This can take a minute.");
+    await updateList();
+    if (LW) toast(loadWords());
   }),
   crashed: () => support(),
   clock_zone: (e) => useMyZone(e.currentTarget),

@@ -86,7 +86,7 @@ class DashboardScriptTest(unittest.TestCase):
             for href in re.findall(r"\bhref: ([^,}\n]*[^,}\s])", code):
                 self.assertRegex(
                     href,
-                    r'^("#" \+ [kv]|"https://[^"]+"|u\.release|RB\.to|URL\.createObjectURL\(.*)$',
+                    r'^("#" \+ [kv]|"https://[^"]+"|S\.updateUrl \+ "lists-license\.txt"|u\.release|RB\.to|URL\.createObjectURL\(.*)$',
                 )
             self.assertNotRegex(code, r"""["']on\w+["']""")
         # The two that come from a reply.

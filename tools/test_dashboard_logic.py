@@ -557,7 +557,7 @@ class DashboardLogicTest(unittest.TestCase):
         at('settings'); draw(); const all = () => document.querySelectorAll('a').filter(a => /denzilrodrigues/.test(a.at.href));
         assert.equal(all().length, 1); const a = all()[0];
         assert.deepEqual([text(a.parentElement), text(a), a.at.href, a.at.target, a.at.rel],
-          ['Built by Denzil Rodrigues', 'Denzil Rodrigues', 'https://denzilrodrigues.dev/?ref=gh-esp32-s3-adblock', '_blank', 'noopener noreferrer']);
+          ['Built by Denzil Rodrigues. Blocklists: HaGeZi (GPL-3.0) and StevenBlack (MIT)', 'Denzil Rodrigues', 'https://denzilrodrigues.dev/?ref=gh-esp32-s3-adblock', '_blank', 'noopener noreferrer']);
         for (const v of ['home', 'activity', 'devices', 'blocking']) { at(v); draw(); assert.equal(all().length, 0, v) }
         """)
 
@@ -720,15 +720,104 @@ class DashboardLogicTest(unittest.TestCase):
 
     def test_a_list_update_says_how_it_went(self):
         self.run_page(r"""
+        const old = {entries: 5, url: 'https://l.example/', from: 'https://l.example/', lastOk: true, downloading: false};
         const run = async (status, last) => { at('home'); quiet(); reply = () => [status, status === 200 ? 'update queued' : 'no memory'];
-          const b = {...aStats().blocklist, ...last}; GET['/api/stats'] = () => aStats({blocklist: b});
+          const b = {...aStats().blocklist, ...old, ...last}; GET['/api/stats'] = () => aStats({blocklist: b});
           await FIX.blocklist_empty({currentTarget: h('button', {}, 'x')}); return said() };
         assert.match(await run(500), /No memory\./); assert.equal(LW, 0);
-        assert.match(await run(200), /Looking for a newer list/); assert.ok(LW);
+        assert.match(await run(200, {downloading: true}), /^Loading the list.*goes on with the old list/); assert.ok(LW); assert.deepEqual(SENT, [['/api/blocklist/update', undefined]]);
+        assert.match(await run(200, {downloading: true, entries: 0}), /minute or two\.$/);
+        assert.match(await run(200, {lastResult: 'unchanged'}), /already the newest/); assert.match(await run(200), /up to date: 5 names/);
         // A result that is there at once isn't covered by "looking".
         assert.match(await run(200, {lastAttempt: '2026-12-30 15:30', lastResult: 'network error', lastOk: false}), /couldn’t be reached/); assert.equal(LW, 0);
-        // No news for three minutes: it stops looking.
-        await run(200); GET['/api/stats'] = () => aStats(); NOW += 170000; await ASK.full(); assert.ok(LW); NOW += 11000; await ASK.full(); assert.equal(LW, 0);
+        // No list at all: none "is still active".
+        assert.doesNotMatch(await run(200, {lastResult: 'network error', lastOk: false, entries: 0}), /active/);
+        """)
+
+    LISTS = r"""
+    const B = 'https://u.example/', L = B + 'blocklist.bin', M = B + 'blocklist-balanced.bin', X = B + 'blocklist-strong.bin';
+    const list = o => ({...aStats().blocklist, url: L, from: L, source: 'url', downloading: false, entries: 181442, ...o});
+    const json = {schema: 1, lists: [{id: 'light', count: 181442}, {id: 'balanced', count: 261132}, {id: 'strong', count: 398449}, {id: 'constructor', count: 1}, {id: 'new', count: 2}]};
+    // Opens the choice; the blocker has `o`, lists.json is `there`.
+    const pick = async (o, there = json) => {
+      at('blocking'); if (dialog()) dialog().close(); LW = DL = 0; reply = () => [200, 'saved'];
+      let b = list(o); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({blocklist: b}); GET[B + 'lists.json'] = () => there;
+      S = aStats({blocklist: b}); pickList('pk'); draw(); await flush(); return n => { b = list(n) };
+    };
+    const names = () => inside(inside(dialog(), '.seg')[0], 'button').map(text), main = () => inside(dialog(), '.main')[0];
+    """
+
+    def test_choosing_a_blocklist(self):
+        self.run_page(self.LISTS + r"""
+        await pick({}); assert.ok(GOT.includes(B + 'lists.json')); assert.deepEqual(names(), ['Light', 'Balanced', 'Strong']); assert.ok(inside(dialog(), '.mk')[0]._on);
+        // What is in use can't be chosen again; the others say what they cost.
+        assert.equal(text(main()), 'In use'); assert.ok(main().disabled); assert.match(text(dialog()), /Almost never gets in the way\..*181,442 names/);
+        await press(dialog(), 'Balanced'); assert.match(text(dialog()), /Now and then a link or a site may not open\..*261,132 names/);
+        await press(dialog(), 'Strong'); assert.match(text(dialog()), /You can allow a site at any time\..*398,449 names/);
+        await press(dialog(), 'Use Strong'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: X}]]); assert.ok(!dialog());
+        // Light has no address of its own: it stays the default wherever that moves.
+        await pick({url: X, from: X}); await press(dialog(), 'Light'); await press(dialog(), 'Use Light'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}]]);
+        // Chosen but not there yet: once more. The same address again would do nothing.
+        await pick({url: X, from: L, lastOk: false}); await press(dialog(), 'Use Strong'); assert.deepEqual(SENT, [['/api/blocklist/update', undefined]]);
+        // An uploaded file is replaced only after saying so, also by the address that is still set.
+        await pick({source: 'uploaded', from: ''}); assert.match(text(dialog()), /This replaces your own file/); await press(dialog(), 'Replace my file'); assert.deepEqual(SENT, [['/api/blocklist/update', undefined]]);
+        // Somebody's own address: nothing is in use, the mildest is proposed.
+        await pick({url: 'https://l.example/', from: 'https://l.example/'}); assert.equal(text(main()), 'Use Light');
+        // Refused: it stays open.
+        await pick({}); await press(dialog(), 'Strong'); reply = () => [500, 'could not save the settings']; await press(dialog(), 'Use Strong'); assert.ok(dialog()); assert.equal(LW, 0); assert.match(said(), /Could not save/);
+        """)
+
+    def test_which_blocklists_are_offered(self):
+        self.run_page(self.LISTS + r"""
+        const all = ['Light', 'Balanced', 'Strong'];
+        for (const [there, want, count] of [
+          [404, ['Light'], 0], [500, all, 0], [new TypeError('offline'), all, 0], ['<html>', all, 0], [{schema: 2, lists: json.lists}, all, 0], [{schema: 1}, all, 0], [{schema: 1, lists: []}, all, 0], [{schema: 1, lists: [null]}, all, 0],
+          [{schema: 1, lists: json.lists.slice(3)}, all, 0], [{schema: 1, lists: json.lists.slice(0, 2)}, all.slice(0, 2), 1], [{schema: 1, lists: json.lists.slice(1)}, all.slice(1), 1],
+          [{schema: 1, lists: [{id: 'light', count: '<b>'}]}, ['Light'], 0],
+        ]) { await pick({}, there); assert.deepEqual(names(), want, JSON.stringify(there)); assert.equal(/names/.test(text(dialog())), !!count, JSON.stringify(there)) }
+        // Logged out while it was asked for.
+        at('blocking'); GET[B + 'lists.json'] = () => json; const p = askLists(); signedOut(); await p; assert.equal(st.ph, 'login');
+        """)
+
+    def test_how_a_chosen_list_went(self):
+        self.run_page(self.LISTS + r"""
+        const row = () => { draw(); return text(document.querySelector('#app')) };
+        for (const [after, words, bad] of [
+          [{url: X, from: X, entries: 398449}, /^Strong is active: 398,449 names\.$/],
+          [{url: X, from: X, entries: 398449, lastResult: 'unchanged'}, /^Strong is active/],
+          [{url: X, from: L, lastOk: false, lastResult: 'network error: x'}, /^Strong couldn’t be loaded\. The list’s website couldn’t be reached\. Light is still active\. The blocker keeps trying\.$/, 1],
+          [{url: X, from: L, lastOk: false, lastResult: 'not enough flash: x'}, /^There isn’t enough storage for Strong\. Light is still active\./, 1],
+          [{url: X, from: '', lastOk: false, lastResult: 'http error: HTTP 404'}, /^Strong couldn’t be loaded.*The old list is still active/, 1],
+          [{url: X, from: '', source: 'uploaded'}, /^An uploaded list is in use now\.$/],
+          // Neither done nor failed: only what the blocker reports.
+          [{url: M, from: M}, /^The blocker now uses Balanced\.$/], [{url: X, from: ''}, /^The blocker uses a list with 181,442 names\.$/], [{url: 'https://l.example/', from: 'https://l.example/'}, /^The blocker uses a list with/],
+        ]) {
+          const now = await pick({}); await press(dialog(), 'Strong'); now({url: X, downloading: true}); await press(dialog(), 'Use Strong');
+          assert.equal(said(), ''); assert.match(row(), /Loading Strong\. This can take a minute or two\. Blocking goes on with the old list\./); assert.equal(wants('blocking').live, 10);
+          now(after); await ASK.live(); assert.match(said(), words); assert.equal(document.querySelectorAll('.tst').some(e => e.at.role === 'alert'), !!bad, words + ''); assert.equal(LW, 0); quiet(); await ASK.live(); assert.equal(said(), ''); assert.equal(wants('blocking').live, 30);
+        }
+        // An answer that was asked for before the choice says nothing about it.
+        const now = await pick({}); LW = {at: NOW, u: X, n: 'Strong'}; quiet(); watchList(NOW - 1); assert.ok(LW); assert.equal(said(), '');
+        // It takes long: no promise any more, and no hurry, but the result still counts.
+        now({url: X, downloading: true}); await ASK.full(); NOW += 121000; assert.match(row(), /Still loading\. You can leave this page/); NOW += 24e4; assert.match(row(), /hasn’t been able to start or finish/); assert.equal(wants('blocking').live, 30);
+        now({url: X, from: X}); await ASK.live(); assert.match(said(), /Strong is active/);
+        """)
+
+    def test_a_list_that_did_not_arrive(self):
+        self.run_page(self.LISTS + r"""
+        const page = () => { dialog() && dialog().close(); draw(); return document.querySelector('#app') };
+        // Also after a reload the page says which one blocks, with both ways out.
+        await pick({url: X, from: L, lastOk: false, lastResult: 'network error'}); assert.match(text(page()), /Strong couldn’t be loaded.*Light is still active\. Tried/);
+        await press(page(), 'Back to Light'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}]]); SENT.length = 0; await press(page(), 'Try again'); assert.deepEqual(SENT, [['/api/blocklist/update', undefined]]);
+        await pick({url: L, from: 'https://l.example/', lastOk: false, lastResult: 'http error'}); await press(page(), 'Back to the old list'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: 'https://l.example/'}]]);
+        // The daily update of the same list failed: there is nothing to go back to.
+        for (const o of [{from: L}, {from: ''}]) { await pick({...o, lastOk: false, lastResult: 'network error'}); assert.ok(!/Back to/.test(text(page()))); assert.ok(button(page(), 'Update now')) }
+        // The names in the card.
+        for (const [o, words] of [[{}, /BlocklistLight/], [{url: 'https://l.example/'}, /BlocklistFrom another address/], [{source: 'uploaded', from: ''}, /BlocklistYour own file/]]) { await pick(o); assert.match(text(page()), words) }
+        // An address typed in is watched as well; the time alone isn't a download.
+        const save = async (u, t) => { listSource('ls'); const d = dialog(), F = inside(d, 'form')[0], field = k => inside(d, 'input').find(i => i.id === k); field('bu').value = u; field('bt').value = t; await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: button(d, 'Save')}); await flush() };
+        await pick({}); page(); await save('', '02:00'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: ''}]]); assert.match(said(), /up to date/);
+        await pick({}); page(); await save(L, '03:00'); assert.deepEqual(SENT, [['/api/blocklist/settings', {t: '03:00'}]]); assert.match(said(), /^Saved/); assert.equal(LW, 0);
         """)
 
     def test_a_login_reads_everything_at_once(self):

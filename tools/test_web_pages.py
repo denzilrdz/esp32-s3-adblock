@@ -328,10 +328,10 @@ class DashboardPageTest(unittest.TestCase):
         for c in calls:
             self.assertRegex(
                 c,
-                r'^(path,|"/api/|S\.updateUrl\+"update\.json"|new URL\(want\.|'
+                r'^(path,|"/api/|S\.updateUrl\+"(?:update|lists)\.json"|new URL\(want\.|'
                 r'"http://"\+n\+"/",\{mode:"no-cors",credentials:"omit",referrerP)',
             )
-        self.assertEqual(len(calls), 5)
+        self.assertEqual(len(calls), 6)
         self.assertNotRegex(self.all, r"WebSocket|EventSource|sendBeacon")
 
     def test_every_change_goes_through_post(self):

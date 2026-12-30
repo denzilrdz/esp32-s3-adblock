@@ -106,10 +106,9 @@ update,** or a daily update replaces it.
   right after a restart, also without internet, and are part of settings exports. The dashboard
   calls them _Redirects_, under _Blocking_.
 - **Two stricter blocklists,** built daily next to the default one: Balanced (about 261,000 names)
-and Strong (about 398,000, with malware and phishing sites; it may break a site now and then).
-Set their address as the list URL, [see the
-README](https://github.com/denzilrdz/esp32-s3-adblock#stricter-blocklists).
-<!-- after merge of the page part for the lists: say where to choose them instead. -->
+  and Strong (about 398,000, with malware and phishing sites; it may break a site now and then).
+  Choose one under _Blocking → List updates_, [what they
+  block](https://github.com/denzilrdz/esp32-s3-adblock#stricter-blocklists).
 - **Privacy:** _Settings → Privacy_ says what the blocker remembers: everything, no devices, or nothing.
   Scripts can read the lookups (`GET /api/log`) and the counters (`GET /api/history`).
 

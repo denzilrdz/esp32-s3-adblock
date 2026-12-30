@@ -957,6 +957,17 @@ function settings() {
         },
         "Denzil Rodrigues",
       ),
+      ". Blocklists: ",
+      h(
+        "a",
+        {
+          class: "lk",
+          href: S.updateUrl + "lists-license.txt",
+          target: "_blank",
+          rel: "noopener noreferrer",
+        },
+        "HaGeZi (GPL-3.0) and StevenBlack (MIT)",
+      ),
     ),
   ];
 }
