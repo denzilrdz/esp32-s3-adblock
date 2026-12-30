@@ -708,6 +708,7 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 | `rules_off`               | Custom rules are off after a failed start (still stored; load them again on the dashboard) |
 | `rules_incomplete`        | Custom rules, or allow rules with an end, could not be read completely                     |
 | `storage_unreadable`      | The flash storage can't be read, so there are no lists; nothing on it was erased           |
+| `dns_down`                | The blocker doesn't answer lookups at all; it tries to start again every 10 seconds        |
 
 The response never includes client addresses, names, settings, URLs or crash
 details, but anyone on your network can read it (firmware version and build

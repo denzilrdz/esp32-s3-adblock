@@ -182,17 +182,48 @@ SetResult setField(AppConfig& c, const char* key, const char* raw) {
   return ok ? SetResult::kOk : SetResult::kInvalid;
 }
 
+const char* fieldError(const char* key) {
+  static constexpr struct {
+    const char* key;
+    const char* text;
+  } kTexts[] = {
+      {"hostname", "Device name: use 1 to 31 letters, digits or hyphens, with no hyphen at either end."},
+      {"ip_mode", "Address: choose automatic or fixed."},
+      {"ip_addr", "Fixed address: enter numbers like 192.168.1.50."},
+      {"ip_mask", "Subnet mask: enter numbers like 255.255.255.0."},
+      {"ip_gw", "Router address: enter numbers like 192.168.1.1."},
+      {"up_pri", "Main DNS provider: pick one from the list."},
+      {"up_sec", "Backup DNS provider: pick one from the list."},
+      {"up_cip", "Custom DNS address: enter numbers like 9.9.9.9."},
+      {"up_cip2", "Second custom DNS address: enter numbers like 149.112.112.112."},
+      {"up_cname", "Server name: enter a name like dns.example.com."},
+      {"blk_ttl", "How long devices remember a blocked name: enter 0 to 3600 seconds."},
+      {"tz", "Time zone: that isn't a valid setting. Pick a city from the list."},
+      {"log", "Log detail: enter a number from 0 to 3."},
+      {"rb_mode", "Restart schedule: choose off, daily or weekly."},
+      {"rb_day", "Restart day: pick a day of the week."},
+      {"rb_time", "Restart time: enter a time like 04:30."},
+      {"qlog", "Query log: choose full, anon or off."},
+  };
+  if (!key) return "Unknown setting.";
+  for (const auto& t : kTexts)
+    if (!strcmp(key, t.key)) return t.text;
+  for (const char* k : {"up_doh", "up_plain", "up_cdoh", "pad", "ad", "ff_canary", "icloud", "priv_rev"})
+    if (!strcmp(key, k)) return "This setting can only be on (1) or off (0).";
+  return "Unknown setting.";
+}
+
 bool validate(const AppConfig& c, const char** why) {
   const char* reason = nullptr;
   if (!validDeviceHostname(c.hostname))
-    reason = "invalid device hostname";
+    reason = fieldError("hostname");
   else if (c.primary == Provider::kNone)
-    reason = "a primary upstream is required";
+    reason = "Choose a main DNS provider.";
   else if (c.primary == c.secondary)
-    reason = "primary and secondary upstream must differ";
+    reason = "The main and the backup DNS provider must be different.";
   else if ((c.primary == Provider::kCustom || c.secondary == Provider::kCustom) &&
            (!*c.customIp || !*c.customName))
-    reason = "custom upstream needs an IP and a TLS name";
+    reason = "Your own DNS provider needs an address and a server name.";
   else if (c.ip.enabled)
     reason = checkStaticIp(c.ip);
   if (reason && why) *why = reason;

@@ -50,6 +50,8 @@ enum class SetResult { kOk, kUnknownKey, kInvalid };
 // Sets one field from text (dashboard form). Keys are the NVS keys below; the reboot
 // schedule is rb_mode (off|daily|weekly), rb_day (0 = Sunday .. 6) and rb_time (HH:MM).
 SetResult setField(AppConfig& cfg, const char* key, const char* value);
+// What to tell the owner when setField() refuses a value of `key`. Never nullptr.
+const char* fieldError(const char* key);
 // Cross-field checks after a batch of setField() calls. `why` gets a reason.
 bool validate(const AppConfig& cfg, const char** why);
 

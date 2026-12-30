@@ -4,6 +4,7 @@
 #include <unity.h>
 
 #include <cstring>
+#include <string>
 
 #include "config/config.h"
 #include "config/static_ip.h"
@@ -79,19 +80,42 @@ static void test_values_are_trimmed() {
   assertSet(SetResult::kInvalid, c, "tz", longValue);
 }
 
+// What the owner reads instead of "invalid value for up_cip".
+static void test_every_setting_has_a_plain_error_text() {
+  TEST_ASSERT_EQUAL_STRING("Custom DNS address: enter numbers like 9.9.9.9.", config::fieldError("up_cip"));
+  TEST_ASSERT_EQUAL_STRING("Time zone: that isn't a valid setting. Pick a city from the list.",
+                           config::fieldError("tz"));
+  const char* keys[] = {"hostname", "ip_mode",  "ip_addr",   "ip_mask", "ip_gw",    "up_pri",  "up_sec",
+                        "up_doh",   "up_plain", "up_cip",    "up_cip2", "up_cname", "up_cdoh", "pad",
+                        "ad",       "blk_ttl",  "ff_canary", "icloud",  "priv_rev", "tz",      "log",
+                        "rb_mode",  "rb_day",   "rb_time",   "qlog"};
+  const std::string tooLong(200, 'x');  // no setting takes this
+  for (const char* k : keys) {
+    AppConfig c;
+    assertSet(SetResult::kInvalid, c, k, tooLong.c_str());  // still a setting
+    const char* text = config::fieldError(k);
+    TEST_ASSERT_NOT_NULL_MESSAGE(text, k);
+    TEST_ASSERT_NULL_MESSAGE(strchr(text, '_'), k);  // no internal names
+    TEST_ASSERT_EQUAL_MESSAGE('.', text[strlen(text) - 1], k);
+  }
+  TEST_ASSERT_EQUAL_STRING("Unknown setting.", config::fieldError("wifi_pass"));
+  TEST_ASSERT_EQUAL_STRING("Unknown setting.", config::fieldError(nullptr));
+}
+
 static void test_cross_field_validation() {
   AppConfig c;
   const char* why = nullptr;
   c.secondary = Provider::kCloudflare;
   TEST_ASSERT_FALSE(config::validate(c, &why));
-  TEST_ASSERT_EQUAL_STRING("primary and secondary upstream must differ", why);
+  TEST_ASSERT_EQUAL_STRING("The main and the backup DNS provider must be different.", why);
   c = AppConfig{};
   c.primary = Provider::kNone;
   TEST_ASSERT_FALSE(config::validate(c, &why));
+  TEST_ASSERT_EQUAL_STRING("Choose a main DNS provider.", why);
   c = AppConfig{};
   c.secondary = Provider::kCustom;
   TEST_ASSERT_FALSE(config::validate(c, &why));
-  TEST_ASSERT_EQUAL_STRING("custom upstream needs an IP and a TLS name", why);
+  TEST_ASSERT_EQUAL_STRING("Your own DNS provider needs an address and a server name.", why);
   strcpy(c.customIp, "94.140.14.14");
   strcpy(c.customName, "dns.adguard-dns.com");
   TEST_ASSERT_TRUE(config::validate(c, &why));
@@ -491,6 +515,7 @@ int main(int, char**) {
   RUN_TEST(test_defaults_match_the_design);
   RUN_TEST(test_field_validation);
   RUN_TEST(test_values_are_trimmed);
+  RUN_TEST(test_every_setting_has_a_plain_error_text);
   RUN_TEST(test_cross_field_validation);
   RUN_TEST(test_round_trip_through_nvs);
   RUN_TEST(test_load_handles_empty_future_and_corrupt_stores);

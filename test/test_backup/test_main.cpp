@@ -540,8 +540,8 @@ static void test_rejects_invalid_values_with_the_field_name() {
   expectError(wrap("\"settings\":{\"tz\":\"UTC;reboot\"}"), "settings.tz");
   expectError(wrap("\"settings\":{\"rb_mode\":\"hourly\"}"), "settings.rb_mode");
   expectError(wrap("\"settings\":{\"rb_time\":\"25:00\"}"), "settings.rb_time");
-  expectError(wrap("\"settings\":{\"up_pri\":\"none\"}"), "a primary upstream is required");
-  expectError(wrap("\"settings\":{\"up_pri\":\"custom\"}"), "custom upstream needs");
+  expectError(wrap("\"settings\":{\"up_pri\":\"none\"}"), "Choose a main DNS provider.");
+  expectError(wrap("\"settings\":{\"up_pri\":\"custom\"}"), "Your own DNS provider needs");
   expectError(wrap("\"settings\":[]"), "settings");
   expectError(wrap("\"settings\":{\"log\":}"), "settings: unexpected character");
   expectError(wrap("\"settings\":{\"tz\":\"" + std::string(200, 'A') + "\"}"), "too long");

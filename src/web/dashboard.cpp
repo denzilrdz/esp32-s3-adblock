@@ -479,6 +479,7 @@ void Dashboard::handleStats() {
   j << "}";
   writeRulesState(j, ctx_.blocklist->ruleProblems());
   if (ctx_.health) j << ",\"storage\":" << q(diag::storageStateName(ctx_.health->storage));
+  j << ",\"dnsRunning\":" << b(ctx_.dns->running());
   j << ",\"rewrites\":{\"max\":" << (rules::RewriteTable::kMax) << ",\"items\":[";
   if (ctx_.rewrites) {
     const auto rw = ctx_.rewrites->list();
@@ -589,6 +590,7 @@ void Dashboard::handleHealth() {
   in.upstreamMsAvg = lat.upstream.avgMs;
   in.upstreamSamples = lat.upstream.samples;
   in.cacheEntries = ctx_.dns->cacheStats().entries;
+  in.dnsRunning = ctx_.dns->running();
   in.heapFree = ESP.getFreeHeap();
   in.psramFree = ESP.getFreePsram();
   in.socketsUsed =
@@ -668,7 +670,7 @@ void Dashboard::handleSetConfig() {
     if (k == "plain") continue;  // WebServer exposes the raw body under "plain"
     const config::SetResult r = config::setField(next, k.c_str(), s.arg(i).c_str());
     if (r != config::SetResult::kOk) {
-      sendText(400, "invalid value for " + k);
+      sendText(400, config::fieldError(k.c_str()));
       return;
     }
   }

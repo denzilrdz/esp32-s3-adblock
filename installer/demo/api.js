@@ -625,6 +625,7 @@
         time: st.bl.time,
       },
       storage: "ok",
+      dnsRunning: true,
       rulesState: {
         skipped: false,
         blockIncomplete: false,
@@ -986,12 +987,12 @@
         next.hostname = next.hostname.trim().toLowerCase();
         if (!/^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/.test(next.hostname)) {
           code = 400;
-          msg = "invalid value for hostname";
+          msg = "Device name: use 1 to 31 letters, digits or hyphens, with no hyphen at either end.";
           break;
         }
         if (!LEVELS.includes(next.qlog)) {
           code = 400;
-          msg = "invalid value for qlog";
+          msg = "Query log: choose full, anon or off.";
           break;
         }
         if (["ip_mode", "ip_addr", "ip_mask", "ip_gw"].some((k) => next[k] !== st.cfg[k])) {

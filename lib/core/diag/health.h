@@ -41,8 +41,9 @@ enum HealthIssue : uint32_t {
   kIssueRulesOff = 1u << 17,
   kIssueRulesIncomplete = 1u << 18,
   kIssueStorageUnreadable = 1u << 19,
+  kIssueDnsDown = 1u << 20,
 };
-constexpr size_t kHealthIssueCount = 20;
+constexpr size_t kHealthIssueCount = 21;
 
 // The last successful blocklist update may be this old (the daily run plus a day of
 // failed retries); one second more is stale.
@@ -141,6 +142,7 @@ struct HealthInput {
   bool rulesSkipped = false;     // rules::RuleProblems
   bool rulesIncomplete = false;  // either list, or the timed ones
   bool storageOk = true;         // diag::StorageState::kOk
+  bool dnsRunning = true;        // false: port 53 is closed, main.cpp tries again every 10 s
 };
 
 struct HealthReport {
