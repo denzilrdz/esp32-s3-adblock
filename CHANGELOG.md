@@ -6,31 +6,82 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Allow a name for a while: an allow rule can end by itself after 1 minute to 24 hours, so
+  blocking comes back without you having to remember it. It also ends on time after a restart.
+  Up to 32 at once, not part of settings exports. For scripts so far
+  (`POST /api/rules/add` with `s`), not on the dashboard.
+- Find out why a site is blocked: `GET /api/why?name=…` says what the board does with a name,
+  which rule or list entry decides that, and what would decide without it.
+- Query log: the last ~4,800 queries with device, name, result and time taken, for scripts
+  (`GET /api/log`, login needed). It is kept in memory only and a restart clears it. It is on by
+  default, also after an update; the setting `qlog` leaves out the devices (`anon`) or turns it
+  off (`off`), and `POST /api/log/clear` erases it.
+
+### Changed
+
+- Names under `.lan`, `.internal` and `home.arpa` stay in your network: the board answers "no
+  such name" itself instead of asking the public DNS servers, unless a DNS rewrite covers them.
+  **If your own upstream DNS server knows such names, turn off** _Answer private names and
+  reverse lookups locally_.
+- The dashboard loads faster: it is sent compressed, at about a third of the size. Scripts that
+  fetch the page with curl need `--compressed`.
+- A large blocklist upload takes longer over a fast network, about 100 s for 880,000 domains,
+  because the board now keeps answering DNS meanwhile. Uploads are cut off after 5 minutes.
+- Adding an allow rule through the API answers with what now applies to the name, instead of `ok`.
+- `/api/stats` says whether the blocklist was uploaded (`blocklist.source`) and whether custom
+  rules are not in use (`rulesState`); `/api/health` has the new issues `rules_off` and
+  `rules_incomplete`.
+
 ### Fixed
 
-- Synchronise blocklist publication and scheduling across tasks, preserve update requests
-  made during a download, and avoid blocking maintenance behind an upload.
-- Keep the previous blocklist file until installation succeeds, scope HTTP validators
-  to their URL, and never skip installing a list that is not active. If installation
-  fails without a valid backup, retain the new validated file for retry. Preserve
-  a valid backup across repeated swap failures.
-- Synchronise Wi-Fi event state, give DHCP address loss a recovery window, restore
-  the local resolver on reconnect, and avoid mistaking lease renewals for reconnects.
-- Keep Wi-Fi supervision and resolver repair running during blocklist downloads.
-- Clean up partial DNS startup failures, retry startup, and keep the dashboard safe
-  while DNS is unavailable; retry TCP before falling back to UDP only.
-- Reroute all outstanding DNS queries if their connection fails during a send, close
-  only abandoned DoH exchanges, keep healthy DoH connections after oversized or
-  malformed replies, and avoid reconnecting or sending after a query expires. Late authenticated
-  replies count as evidence of life; unmatched plain UDP replies do not. Abandoned
-  DoH exchanges initially mark an upstream Degraded. After three consecutive silences,
-  an independent encrypted `example.com` A check has its own 5 s reply window.
-  A failed check, silence while Probing, or repeated transport failures can mark DoH
-  Down and allow configured plain fallback. Keep unsent queries eligible for DoH after
-  an alternative fails, and avoid hedging to DoH while its check is running.
-- Bound DNS queue draining so upstream replies and timeouts cannot be starved, poll
-  without sleeping while submissions are queued, and avoid stale-descriptor and
-  full-buffer reads in the TCP listener.
+**Blocklist**
+
+- An uploaded blocklist stays. Before, the next daily update replaced it. Daily updates are off
+  while it is in use; _Update now_ or a different URL goes back to the URL's list.
+- A new list URL is downloaded right away instead of at the next daily update. A failed _Update
+  now_ is tried again every hour, and one asked for just before a restart is not lost.
+- Updates and uploads no longer fail with "not enough flash" after an earlier one went wrong
+  (#34). An upload during a running update is refused with a message.
+- The previous list is kept until the new one is installed and checked, and a read error on
+  flash is no longer taken for a damaged list.
+- A list URL or update time that can't be saved is reported, also by a settings import.
+
+**Custom rules, bans and rewrites**
+
+- "Saved" now means saved. If flash is full or failing, the dashboard says so and nothing
+  changes. A power cut during a save can no longer empty a list.
+- A list that can't be read completely is never overwritten by an edit or left out of an export
+  without a word. The dashboard marks it.
+- Many long rules no longer use up the memory that Wi-Fi needs, which could stop the board from
+  starting. If memory is short, a change, import or export is refused with that reason, and
+  nothing is lost.
+- If a start fails before Wi-Fi is up, the board starts once more without your custom rules. They
+  stay stored, and the rule cards have a button that loads them again.
+- A settings import names each part that could not be saved. "List full" and "invalid domain" are
+  separate messages.
+
+**DNS and Wi-Fi**
+
+- Uploading or downloading a large blocklist or new firmware, or importing many rules, no longer
+  delays DNS answers by seconds or restarts the board.
+- Lookups survive a dropped connection to the DNS provider: waiting queries go to another one at
+  once, and a provider that is only slow is no longer given up as down.
+- A burst of queries can no longer hold up answers that are already on their way.
+- The board gets back on its feet by itself when the router loses its address, when Wi-Fi drops
+  during a blocklist download, or when the DNS service can't start at first. The dashboard stays
+  reachable in the last case.
+
+### Documentation
+
+- First steps for beginners, and new sections on privacy, what to do when the internet stops, a
+  forgotten password, and how to stop using the blocker.
+- Router guide: check the blocker's address before changing DNS, reconnect devices afterwards,
+  and use a static IP if the router has no reservations.
+- The web installer says that installing again always removes the password, Wi-Fi details and
+  settings. The supported list size is corrected to 900,000 domains.
+- Issue forms for questions and for sites blocked by mistake.
 
 ## [0.10.0] - 2026-12-26
 

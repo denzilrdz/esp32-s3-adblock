@@ -36,8 +36,9 @@ The blocker's address must not change, or your devices will lose DNS.
 
 - **In the router (best):** open **LAN → DHCP → Static lease / Address reservation** and
   reserve the address the blocker has now, if the router lets you (the dashboard shows it under
-  _Device → Health → Address_). If you chose another one, unplug the blocker and plug it in again. In the router's list of connected devices it should
-  appear as `s3adblock`, unless you renamed it.
+  _Device → Health → Address_). If you chose another one, unplug the blocker and plug it in
+  again. In the router's list of connected devices it should appear as `s3adblock`, unless you
+  renamed it.
 - **The router asks for a MAC address?** Copy it from the same list. The dashboard
   doesn't show the blocker's own MAC address. To be sure you have the right entry, compare the
   end: the four characters after `S3-AdBlock-` in the name of the setup Wi-Fi are the last

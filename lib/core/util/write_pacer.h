@@ -4,9 +4,10 @@
 // handshake (dns_up) then used up what was left of core 1 and the task watchdog restarted
 // the board during a 3.8 MB upload (2026-12).
 //
-// Before the next write the task rests for as long as the last one took, so the CPUs get at
-// least half of the time. Time that passed in between (waiting for the network) counts as
-// rest: only what is missing is slept, and on a slow link nothing gets slower.
+// Before the next write the task rests for as long as the last one took, so each writer leaves
+// the CPUs at least half of the time (two at once can take all of it between them). Time that passed in
+// between (waiting for the network) counts as rest: only what is missing is slept, and on a slow link nothing
+// gets slower.
 
 #include <cstdint>
 
