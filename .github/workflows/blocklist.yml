@@ -42,7 +42,7 @@ jobs:
 
   # The dashboard's "Is it working?" asks for random names below check.<owner>.github.io.
   # They must exist publicly, or Firefox with secure DNS gets "no such name", asks the
-  # blocker after all, and the check says "works" wrongly (docs/ARCHITECTURE.md §5.9). Red, so
+  # blocker after all, and the check says "works" wrongly (docs/ARCHITECTURE.md §5.10). Red, so
   # that somebody is told if GitHub Pages stops answering for them.
   check-names:
     name: the names of the dashboard's check resolve
@@ -62,5 +62,5 @@ jobs:
             getent ahostsv4 "$name" && exit 0
             sleep 20
           done
-          echo "::error::$name does not resolve: the dashboard's check can say 'works' wrongly in Firefox (docs/ARCHITECTURE.md §5.9)"
+          echo "::error::$name does not resolve: the dashboard's check can say 'works' wrongly in Firefox (docs/ARCHITECTURE.md §5.10)"
           exit 1

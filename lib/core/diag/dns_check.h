@@ -1,5 +1,5 @@
 #pragma once
-// "Is it working?" (ARCHITECTURE.md §5.9): the dashboard lets the browser look up a few
+// "Is it working?" (ARCHITECTURE.md §5.10): the dashboard lets the browser look up a few
 // one-time names, and this notes which of them reach the blocker, and from which address. Only
 // lookups for an IPv4 address (type A) count; the others are answered.
 //

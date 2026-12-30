@@ -1415,7 +1415,7 @@ class QueryLogTest(unittest.TestCase):
 
 
 class DnsCheckTest(unittest.TestCase):
-    """ "Is it working?" (lib/core/diag/dns_check, ARCHITECTURE.md §5.9)."""
+    """ "Is it working?" (lib/core/diag/dns_check, ARCHITECTURE.md §5.10)."""
 
     dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
     main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")

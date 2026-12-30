@@ -273,7 +273,7 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
   dns::Query q;
   const bool lan = isPrivateSource(client.addr);
   const dns::ParseStatus st = lan ? dns::parseQuery(pkt, len, q) : dns::ParseStatus::kDrop;
-  // "Is it working?" (ARCHITECTURE.md §5.9): before the policy, so that it also works while
+  // "Is it working?" (ARCHITECTURE.md §5.10): before the policy, so that it also works while
   // blocking is paused or the client banned, and not a query for any counter or the log.
   if (st == dns::ParseStatus::kOk && cfg_.check && cfg_.check->inZone(q)) {
     work.uncounted = true;

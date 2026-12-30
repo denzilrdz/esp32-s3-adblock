@@ -60,7 +60,7 @@ struct DnsServiceConfig {
   size_t replyCap = upstream::Forwarder::kMaxAnswer;  // per slot; >= 1232
   diag::QueryLog* queryLog = nullptr;                 // one record per client query. Optional.
   diag::History* history = nullptr;                   // the same queries, counted. Optional.
-  diag::DnsCheck* check = nullptr;                    // "Is it working?" (§5.9). Optional.
+  diag::DnsCheck* check = nullptr;                    // "Is it working?" (§5.10). Optional.
   // Software watchdog for the upstream task (its TLS I/O feeds the hardware one per
   // socket call): beaten once per loop. Optional.
   diag::LivenessMonitor* liveness = nullptr;

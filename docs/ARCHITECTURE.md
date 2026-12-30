@@ -127,7 +127,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               query_log.{h,cpp}   the query log's ring and privacy levels (§4.4)
               query_log_api.{h,cpp}  GET /api/log: parameters, filters, JSON
               why.{h,cpp}         GET /api/why: what decides about a name (§5.8)
-              dns_check.{h,cpp}   "Is it working?": one-time names, who asked for them (§5.9)
+              dns_check.{h,cpp}   "Is it working?": one-time names, who asked for them (§5.10)
               history.{h,cpp}     counters behind the charts: hours, today's lists (§4.5)
               history_file.{h,cpp}  the hourly totals on flash
               history_api.h       GET /api/history: the JSON
@@ -755,52 +755,7 @@ that the DNS service wouldn't answer.
   `MatchTrace`. A native test compares report and queries over random rule sets.
 - It counts nothing, creates no client entry, sends nothing and is not in the query log. The
   answer is for a query of type A.
-- It doesn't know the names of §5.9, which are answered before all of this.
-
-### 5.9 "Is it working?" (`POST /api/check/start`, `GET /api/check`)
-
-Tells a browser whether its own lookups reach the blocker. The page starts a check, asks for six
-one-time names `<id>-1.<zone>` to `<id>-6.<zone>` and then reads which of them arrived, and from
-which address.
-
-- **"Seen" means "this lookup reached the blocker"**, nothing more. Secure DNS may have failed
-  for a moment and the browser fallen back; a second DNS server may be set but not in use now.
-  "Not seen" doesn't say why.
-- **Only type A counts.** A browser that has an IPv4 address (it opened the dashboard with it) always
-  asks for A, and mostly for AAAA and HTTPS too. With two DNS servers in turn, "any lookup of the name
-  arrived" gives a false 6 of 6 in 18 % of the checks, and in 45 % with HTTPS; A alone in 1.6 %. The other types get the same reply as ever.
-- **A fetch that succeeds is strong evidence of another DNS server.** The blocker never gives a real
-  address, so an answer means the browser probably got one elsewhere, even if all six lookups arrived too
-  (systems that ask two servers at once and take the first answer). The page counts these; the board
-  can't see them. In Chrome 159, 42 of 42 fetches that got GitHub's address succeeded (an opaque 404,
-  after 0.34 to 0.53 s). It is no proof: some browsers connect to 0.0.0.0, where a computer's own web
-  server on port 80 answers, and an HTTP proxy looks names up itself. A fetch that fails proves nothing.
-- **The zone is `check.<host of UPDATE_BASE_URL>`**, so a fork uses its own. Only names below it
-  are special; the host itself (updates, blocklists) resolves as ever. An IP address as the
-  host (local test builds) means no check: 503.
-- **The names must exist publicly**, as GitHub Pages' do: it has addresses for everything below
-  `<owner>.github.io`. A reserved zone would lie. Firefox in its usual secure DNS mode asks the
-  normal DNS server again when the secure one says NXDOMAIN (`MaybeRetryTRRLookup()` in
-  `nsHostResolver.cpp`): names in `.test` or `.internal` would reach the blocker although real
-  ad names, which exist, go around it. Besides, OpenWrt's dnsmasq doesn't forward `.test`, and
-  Unbound answers `.test` and `home.arpa` itself.
-  - The price: when lookups bypass the blocker, the browser asks GitHub Pages for a random name.
-  - If GitHub ever stops answering for such names, Firefox could show "works" wrongly. The daily
-    workflow looks one up and turns red (`check-names` in `blocklist.yml`). A fork with its own
-    domain needs a wildcard DNS record `*.check.<host>`, and its own look at it.
-- **Before the policy and every counter** (`DnsService::processQuery()`): a check works while
-  blocking is paused and for a banned device (the answer says both), and it is in no
-  statistics, chart, client entry or log. Never cached or forwarded.
-- **Reply:** a name of a current check gets a blocked name's (0.0.0.0, ::, NODATA for HTTPS; TTL
-  10 s, no EDE), and normally nothing listens there. A router with rebind protection may drop it; the lookup
-  has arrived by then. NXDOMAIN would make some systems try the name with a search suffix.
-  Everything else in the zone gets NXDOMAIN.
-- **Bounds:** 4 checks of 60 s in internal RAM (`sizeof(diag::DnsCheck)` < 512 bytes, tested), one
-  more replaces the oldest. Other names cost one length check and one comparison of the suffix.
-  Only names with the form of a check's take the lock, which is held for a scan of the 4.
-- **Trust:** ids have 62 random bits, and a wrong one gets the same NXDOMAIN whether or not a
-  check runs. A LAN host can forge a sender, so the result is a hint for the owner and permits
-  nothing. The board's own lookups (127.x.x.x) never count.
+- It doesn't know the names of §5.10, which are answered before all of this.
 
 ### 5.9 Devices: names and bans that follow them
 
@@ -879,6 +834,51 @@ one. Nothing a device does removes an entry.
   breaks), 96 devices seen since boot.
 
 ---
+
+### 5.10 "Is it working?" (`POST /api/check/start`, `GET /api/check`)
+
+Tells a browser whether its own lookups reach the blocker. The page starts a check, asks for six
+one-time names `<id>-1.<zone>` to `<id>-6.<zone>` and then reads which of them arrived, and from
+which address.
+
+- **"Seen" means "this lookup reached the blocker"**, nothing more. Secure DNS may have failed
+  for a moment and the browser fallen back; a second DNS server may be set but not in use now.
+  "Not seen" doesn't say why.
+- **Only type A counts.** A browser that has an IPv4 address (it opened the dashboard with it) always
+  asks for A, and mostly for AAAA and HTTPS too. With two DNS servers in turn, "any lookup of the name
+  arrived" gives a false 6 of 6 in 18 % of the checks, and in 45 % with HTTPS; A alone in 1.6 %. The other types get the same reply as ever.
+- **A fetch that succeeds is strong evidence of another DNS server.** The blocker never gives a real
+  address, so an answer means the browser probably got one elsewhere, even if all six lookups arrived too
+  (systems that ask two servers at once and take the first answer). The page counts these; the board
+  can't see them. In Chrome 159, 42 of 42 fetches that got GitHub's address succeeded (an opaque 404,
+  after 0.34 to 0.53 s). It is no proof: some browsers connect to 0.0.0.0, where a computer's own web
+  server on port 80 answers, and an HTTP proxy looks names up itself. A fetch that fails proves nothing.
+- **The zone is `check.<host of UPDATE_BASE_URL>`**, so a fork uses its own. Only names below it
+  are special; the host itself (updates, blocklists) resolves as ever. An IP address as the
+  host (local test builds) means no check: 503.
+- **The names must exist publicly**, as GitHub Pages' do: it has addresses for everything below
+  `<owner>.github.io`. A reserved zone would lie. Firefox in its usual secure DNS mode asks the
+  normal DNS server again when the secure one says NXDOMAIN (`MaybeRetryTRRLookup()` in
+  `nsHostResolver.cpp`): names in `.test` or `.internal` would reach the blocker although real
+  ad names, which exist, go around it. Besides, OpenWrt's dnsmasq doesn't forward `.test`, and
+  Unbound answers `.test` and `home.arpa` itself.
+  - The price: when lookups bypass the blocker, the browser asks GitHub Pages for a random name.
+  - If GitHub ever stops answering for such names, Firefox could show "works" wrongly. The daily
+    workflow looks one up and turns red (`check-names` in `blocklist.yml`). A fork with its own
+    domain needs a wildcard DNS record `*.check.<host>`, and its own look at it.
+- **Before the policy and every counter** (`DnsService::processQuery()`): a check works while
+  blocking is paused and for a banned device (the answer says both), and it is in no
+  statistics, chart, client entry or log. Never cached or forwarded.
+- **Reply:** a name of a current check gets a blocked name's (0.0.0.0, ::, NODATA for HTTPS; TTL
+  10 s, no EDE), and normally nothing listens there. A router with rebind protection may drop it; the lookup
+  has arrived by then. NXDOMAIN would make some systems try the name with a search suffix.
+  Everything else in the zone gets NXDOMAIN.
+- **Bounds:** 4 checks of 60 s in internal RAM (`sizeof(diag::DnsCheck)` < 512 bytes, tested), one
+  more replaces the oldest. Other names cost one length check and one comparison of the suffix.
+  Only names with the form of a check's take the lock, which is held for a scan of the 4.
+- **Trust:** ids have 62 random bits, and a wrong one gets the same NXDOMAIN whether or not a
+  check runs. A LAN host can forge a sender, so the result is a hint for the owner and permits
+  nothing. The board's own lookups (127.x.x.x) never count.
 
 ## 6. Blocklist
 
@@ -1707,7 +1707,7 @@ password; the reset doesn't change it.
   without names or devices, are on flash; they are in no export.
 - **`GET /api/why`** (§5.8) shows which rules and bans apply to a name: it needs a login
   (`Access::kRead`), is `no-store` and never logs the name.
-- **`/api/check`** (§5.9) needs a login, and only the address that started a check gets its
+- **`/api/check`** (§5.10) needs a login, and only the address that started a check gets its
   result. The one-time names hold nothing but a random id. Floods of such names are answered
   like any other query, but no counter shows them.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
@@ -2060,7 +2060,7 @@ Hello, which is up to websites and browsers, or a VPN closes that gap.
   - or set DNS per device.
 - **Browser secure DNS:** Chrome and Edge upgrade to DoH only when the system
   resolver is a known DoH provider, which our device is not, so they keep using
-  it. §5.9 shows whether a browser's lookups arrive. Firefox is handled by the canary domain (§5.5). Users who manually enable
+  it. §5.10 shows whether a browser's lookups arrive. Firefox is handled by the canary domain (§5.5). Users who manually enable
   "secure DNS" in a browser bypass the blocker by design.
 - **Hard-coded DNS in apps/devices** (e.g. some smart TVs use 8.8.8.8) can only be
   stopped by router firewall rules, which is outside this device's control.

@@ -1,4 +1,4 @@
-// "Is it working?" (ARCHITECTURE.md §5.9): HTTP only; the table of checks and the JSON are in
+// "Is it working?" (ARCHITECTURE.md §5.10): HTTP only; the table of checks and the JSON are in
 // lib/core/diag/dns_check, where they are tested.
 
 #include "web/dashboard.h"

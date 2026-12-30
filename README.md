@@ -787,7 +787,7 @@ Tell the people in your home that lookups are logged.
   when it opens (since v0.2.0; older versions: _Device → Check for updates_) and shows
   a banner when there is one. _Device → Download & install_ fetches it into the
   browser from this project's GitHub Pages site and installs it through the normal
-  upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`. With a domain of your own, also add a DNS record for `*.check.<your domain>` ([why](docs/ARCHITECTURE.md#59-is-it-working-post-apicheckstart-get-apicheck)).
+  upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`. With a domain of your own, also add a DNS record for `*.check.<your domain>` ([why](docs/ARCHITECTURE.md#510-is-it-working-post-apicheckstart-get-apicheck)).
 - **Manual file:** _Device → Install a firmware file manually → Flash firmware_ with
   **`firmware-esp32s3-vX.Y.Z.bin`** from a [release](https://github.com/denzilrdz/esp32-s3-adblock/releases) (not the larger
   `factory-…` image, which is for first installs; the board rejects it). Settings, Wi-Fi
