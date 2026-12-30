@@ -1569,7 +1569,8 @@ metadata only and never imported):
   file from newer firmware with only new keys still imports.
 - **Profiles** (§5.11) are one more list: present, it replaces all of them. Pauses are in no file, and
   a profile that is paused stays so if the file has one of its name. Firmware that doesn't know the
-  key skips it. A service that this firmware doesn't know is skipped and counted.
+  key skips it. A service that this firmware doesn't know is skipped and counted. The answer names a
+  hardware address that several devices share now (a repeater), as nobody can tell which one is meant.
 - **Parser limits** (hostile input): strict RFC 8259 syntax, nesting depth 16,
   unsigned integers only, strings longer than their field are errors (never
   truncated), `\u0000` and lone surrogates rejected, values decoded before validation.

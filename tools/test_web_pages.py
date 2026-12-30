@@ -1433,6 +1433,8 @@ class SchedulingTest(unittest.TestCase):
         )
         done = self.body(dash, "void Dashboard::handleImportDone()")
         self.assertIn("ctx_.profiles->replaceAll(*b.profiles)", done)
+        self.assertIn("family::sharedMacs(*b.profiles,", done)
+        self.assertLess(done.index('"settings import: '), done.index("msg += shared;"))
 
     def test_the_watched_task_never_waits_for_a_rewrites_save(self):
         src = (ROOT / "src/app/rewrites.h").read_text(encoding="utf-8")

@@ -313,6 +313,28 @@ void test_devices_as_the_page_names_them() {
   ASSERT_SAME(Status::kSharedDevice, h.profiles->identify(*h.devices, &both, 1));
 }
 
+// A settings file can have the MAC of a repeater from the time when only one device was behind it.
+void test_an_import_with_a_mac_that_devices_share() {
+  Home h;
+  for (int i = 0; i < 4; i++) {
+    h.ask(i % 2 ? 30 : 31, 5);
+    h.ask(20, 1);
+    h.wait(3000);
+  }
+  const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+  uint8_t id;
+  t->put(profile("Kids"), id);
+  t->assign(id, key("02:00:00:00:00:01"));
+  t->assign(id, key("192.168.1.30"));  // says which one
+  t->assign(id, key("02:00:00:00:00:77"));
+  char first[clients::kMacText] = "";
+  TEST_ASSERT_EQUAL(0, family::sharedMacs(*t, *h.devices, first));
+  TEST_ASSERT_EQUAL_STRING("", first);
+  t->assign(id, key("02:00:00:00:00:05"));
+  TEST_ASSERT_EQUAL(1, family::sharedMacs(*t, *h.devices, first));
+  TEST_ASSERT_EQUAL_STRING("02:00:00:00:00:05", first);
+}
+
 // The device store keeps the profile per client until the generation changes.
 void test_what_is_learned_counts_for_clients_that_are_known() {
   Home h;
@@ -365,6 +387,7 @@ void runNetworkTests() {
   RUN_TEST(test_what_is_found_out_is_saved_seldom);
   RUN_TEST(test_a_board_without_profiles_is_as_before);
   RUN_TEST(test_devices_as_the_page_names_them);
+  RUN_TEST(test_an_import_with_a_mac_that_devices_share);
   RUN_TEST(test_what_is_learned_counts_for_clients_that_are_known);
   RUN_TEST(test_a_restart_in_the_middle_of_a_bedtime);
 }

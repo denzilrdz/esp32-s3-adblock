@@ -194,6 +194,17 @@ Status ProfileStore::identify(clients::DeviceStore& seen, clients::DeviceKey* de
   return Status::kOk;
 }
 
+size_t sharedMacs(const ProfileTable& t, clients::DeviceStore& seen, char (&first)[clients::kMacText]) {
+  size_t n = 0;
+  for (size_t i = 0; i < t.devices(); i++) {
+    const Device& d = t.device(i);
+    if (d.byAddress()) continue;
+    clients::DeviceKey known;
+    if (seen.identify(d.key(), known) == clients::DeviceStatus::kShared && n++ == 0) formatDevice(d, first);
+  }
+  return n;
+}
+
 Status ProfileStore::put(const Profile& p, uint8_t& id, const clients::DeviceKey* devices, size_t deviceCount,
                          const char* was) {
   return edit(p.id, was, [&](ProfileTable& t) {

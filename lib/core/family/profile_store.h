@@ -135,4 +135,8 @@ class ProfileStore final : public clients::IDeviceProfiles {
   bool reckoned_ = false;
 };
 
+// Devices of `t` that go by a MAC which several devices have now, so that nobody knows which one is
+// meant. `first`: the MAC of the first one.
+size_t sharedMacs(const ProfileTable& t, clients::DeviceStore& seen, char (&first)[clients::kMacText]);
+
 }  // namespace family

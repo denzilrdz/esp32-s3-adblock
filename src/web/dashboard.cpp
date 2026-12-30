@@ -1596,11 +1596,21 @@ void Dashboard::handleImportDone() {
     noMemory |= noRoom;
     part(String(n) + " rewrite" + (n == 1 ? "" : "s") + (noRoom ? ": not enough free memory" : ""), saved);
   }
+  String shared;
   if (b.hasProfiles) {
     const size_t n = b.profiles->size();
     const family::Status st = ctx_.profiles->replaceAll(*b.profiles);
     noMemory |= st == family::Status::kNoMemory;
     part(String(n) + " profile" + (n == 1 ? "" : "s"), st == family::Status::kOk);
+    char first[clients::kMacText];
+    const size_t some =
+        st == family::Status::kOk ? family::sharedMacs(*b.profiles, ctx_.clients->devices(), first) : 0;
+    if (some == 1)
+      shared = String("; ") + first +
+               " shares its hardware address with others: give it a profile on the Devices page";
+    else if (some)
+      shared = String("; ") + first + " and " + String(some - 1) +
+               " more share their hardware address with others: give them a profile on the Devices page";
   }
   // Each part that could not be saved stays as it was, and is named first.
   String msg = failed.length() ? (noMemory ? "not saved" : kNotSaved) + (" (" + failed + ")") : String();
@@ -1614,6 +1624,7 @@ void Dashboard::handleImportDone() {
                 "settings import: %s (received in %u ms, checked in %u, applied in %u)", msg.c_str(),
                 static_cast<unsigned>(started - importStartMs_), static_cast<unsigned>(checked - started),
                 static_cast<unsigned>(millis() - checked));
+  msg += shared;  // not in the log: who has a profile is nobody's business
   if (!b.hasSettings) {
     // 200 when a part was imported: the page then reloads what changed.
     sendText(failed.length() && !done.length() ? 507 : 200, msg);
