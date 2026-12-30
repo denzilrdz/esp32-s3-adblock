@@ -25,8 +25,8 @@ class ProfileManager {
     return store_.begin(ownName);
   }
 
-  // What needs no turn: decide(), explain(), closed(), size(), incomplete(); in the web task, which
-  // makes the edits, also identify().
+  // What needs no turn: decide(), explain(), closed(), describe(), size(), incomplete(); in the web task,
+  // which makes the edits, also identify().
   const family::ProfileStore& store() const { return store_; }
 
   // learn() changes devices where they are: a copy needs its turn too.
@@ -34,15 +34,15 @@ class ProfileManager {
     platform::LongLockGuard file(fileLock_);
     return store_.copy(why);
   }
-  String nameOf(uint8_t id) {  // "" if there is none
-    const family::ProfileTablePtr t = copy();
-    const int at = t ? t->indexOf(id) : -1;
-    return at < 0 ? String() : String(t->at(static_cast<size_t>(at)).name);
+  // "" if there is none. Needs no turn and no memory for a copy.
+  String describe(uint8_t id, family::Closure& now) const {
+    char name[clients::kMaxNameBytes + 1];
+    store_.describe(id, name, now);
+    return name;
   }
-  family::Closure closedNow(uint8_t id) {
-    const family::ProfileTablePtr t = copy();
-    const int at = t ? t->indexOf(id) : -1;
-    return at < 0 ? family::Closure() : store_.closed(static_cast<size_t>(at));
+  String nameOf(uint8_t id) const {
+    family::Closure now;
+    return describe(id, now);
   }
 
   // Edits, `was` as in the store ------------------------------------------------

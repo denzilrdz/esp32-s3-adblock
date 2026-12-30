@@ -163,9 +163,10 @@ void Dashboard::handleProfilePause() {
     sendProfileError(st);
     return;
   }
-  const String name = ctx_.profiles->nameOf(id);
+  family::Closure now;
+  const String name = ctx_.profiles->describe(id, now);
   char closure[64];
-  family::closureText(ctx_.profiles->closedNow(id), closure, sizeof(closure));
+  family::closureText(now, closure, sizeof(closure));
   sendText(200, *closure ? name + " has no internet: " + closure : name + " has internet");
 }
 

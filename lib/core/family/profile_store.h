@@ -4,7 +4,7 @@
 // An edit is saved before it applies: a copy of the table is changed, written, and then takes
 // the place of the one in use, so a failed save leaves nothing to undo.
 //
-// decide(), explain(), profileOf(), closed() and incomplete() take the table's lock only, for a
+// decide(), explain(), profileOf(), closed(), describe() and incomplete() take the table's lock only, for a
 // short time, and run in any task; so does tick(), which never touches flash. For the rest the
 // callers take turns (one more lock, which is held while flash is written).
 
@@ -75,6 +75,8 @@ class ProfileStore final : public clients::IDeviceProfiles {
   // A copy for the page or an export. Null: no memory. `why` kNotLoaded: only part was read.
   ProfileTablePtr copy(Status* why = nullptr) const;
   Closed closed(size_t index) const;  // of the profile at this place in the table
+  // Its name, and why it has no internet. False: there is none (any more), "" and kNothing.
+  bool describe(uint8_t id, char (&name)[clients::kMaxNameBytes + 1], Closure& now) const;
   // Not all of the file could be read: limits may be missing. It stays as it is, and edits are
   // refused, until it can be read again, startAgain() or replaceAll().
   bool incomplete() const { return incomplete_; }

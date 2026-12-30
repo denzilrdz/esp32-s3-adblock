@@ -137,6 +137,18 @@ void test_pauses() {
   ASSERT_SAME(Status::kNotFound, b.store->pause(5, 30));
   ASSERT_SAME(Status::kOk, b.store->pause(id, 30));
   ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
+  // For the answer to the page, without memory too.
+  char name[clients::kMaxNameBytes + 1];
+  family::Closure now;
+  HeapMemory::limit = HeapMemory::used;
+  TEST_ASSERT_TRUE(b.store->describe(id, name, now));
+  HeapMemory::reset();
+  TEST_ASSERT_EQUAL_STRING("Kids", name);
+  ASSERT_SAME(family::Closure::By::kPause, now.by);
+  TEST_ASSERT_EQUAL_STRING("20:30", now.untilText);
+  TEST_ASSERT_FALSE(b.store->describe(5, name, now));
+  TEST_ASSERT_EQUAL_STRING("", name);
+  ASSERT_SAME(family::Closure::By::kNothing, now.by);
   // Profile and devices are one step.
   const clients::DeviceKey d = key("02:00:00:00:00:0a");
   Profile withDevice = profile("Kids");

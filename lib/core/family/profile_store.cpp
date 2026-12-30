@@ -110,6 +110,18 @@ Closed ProfileStore::closed(size_t index) const {
   return index < ProfileTable::kMaxProfiles ? closed_[index] : Closed{};
 }
 
+bool ProfileStore::describe(uint8_t id, char (&name)[clients::kMaxNameBytes + 1], Closure& now) const {
+  name[0] = 0;
+  now = Closure{};
+  Guard g(lock_);
+  const int at = table_ ? table_->indexOf(id) : -1;
+  if (at < 0) return false;
+  const Profile& p = table_->at(static_cast<size_t>(at));
+  memcpy(name, p.name, p.nameLen + size_t{1});
+  now = closed_[at];
+  return true;
+}
+
 ProfileTablePtr ProfileStore::copy(Status* why) const {
   const ProfileTablePtr c = table_ ? makeProfileTable(memory_, table_.get()) : nullptr;
   if (why) *why = !c ? Status::kNoMemory : incomplete_ ? Status::kNotLoaded : Status::kOk;
@@ -174,6 +186,7 @@ Status ProfileStore::identify(clients::DeviceStore& seen, clients::DeviceKey* de
       continue;
     }
     bool have = false;
+    Guard g(lock_);  // learn() changes devices where they are
     for (size_t d = 0; table_ && !have && d < table_->devices(); d++)
       have = !table_->device(d).byAddress() && table_->device(d).sameMac(devices[i].mac);
     if (!have) return Status::kSharedDevice;
