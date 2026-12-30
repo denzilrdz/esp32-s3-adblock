@@ -72,6 +72,8 @@ class ProfileStore final : public clients::IDeviceProfiles {
   // A copy for the page or an export. Null: no memory. `why` kNotLoaded: only part was read.
   ProfileTablePtr copy(Status* why = nullptr) const;
   Closed closed(size_t index) const;  // of the profile at this place in the table
+  // Not all of the file could be read: limits may be missing. It stays as it is, and edits are
+  // refused, until it can be read again, startAgain() or replaceAll().
   bool incomplete() const { return incomplete_; }
   size_t size() const { return size_; }  // profiles, for any task
 

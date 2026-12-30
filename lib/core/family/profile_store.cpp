@@ -33,35 +33,36 @@ bool ProfileStore::begin(const char* ownName) {
   return true;
 }
 
+// What can be read applies, whatever is wrong with the rest: better some limits than none.
 ProfileStore::Read ProfileStore::load(bool boot) {
+  constexpr size_t kMax = ProfileTable::kMaxTextBytes;
   util::TextBlock text(memory_);
   size_t len = 0;
   bool noMemory = false;
   const util::LoadResult r = file_.load([&](const char* p, size_t n) {
+    const size_t room = len < kMax ? kMax - len : 0;
     len += n;
-    if (len > ProfileTable::kMaxTextBytes) return true;  // no firmware writes that: ignored below
-    noMemory = !text.reserve(ProfileTable::kMaxTextBytes) || !text.append(p, n);
+    noMemory = !text.reserve(kMax) || !text.append(p, std::min(n, room));
     return !noMemory;
   });
-  bool ok = r != util::LoadResult::kFailed;
-  const bool tooLarge = len > ProfileTable::kMaxTextBytes;
-  ProfileTablePtr next;
-  if (ok || boot) {
-    next = makeProfileTable(memory_);
-    if (!next) {
-      ok = false;
-      noMemory = true;
-      file_.markIncomplete();
-    }
+  const bool whole = r != util::LoadResult::kFailed && len <= kMax;
+  ProfileTablePtr next = makeProfileTable(memory_);
+  bool ok = false;
+  if (!next)
+    noMemory = true;
+  else
+    ok =
+        r == util::LoadResult::kMissing ||
+        (next->parse(text.data(), whole ? text.size() : util::wholeLines(text.data(), text.size())) && whole);
+  if (!ok) {
+    file_.markIncomplete();
+    log_.log(
+        LogLevel::kError, kTag,
+        noMemory ? "out of memory reading %s" : "%s is damaged or from newer firmware: limits may be missing",
+        kPath);
   }
   incomplete_ = !ok;
-  if (!ok)
-    log_.log(LogLevel::kError, kTag, noMemory ? "out of memory reading %s" : "cannot read all of %s", kPath);
-  if (tooLarge)
-    log_.log(LogLevel::kWarn, kTag, "%s too large (%u bytes): ignored", kPath, static_cast<unsigned>(len));
-  if (next) {
-    if (text.size() && !tooLarge)
-      next->parse(text.data(), ok ? text.size() : util::wholeLines(text.data(), text.size()));
+  if (next && (ok || boot)) {
     use(next);
     if (next->size())
       log_.log(LogLevel::kInfo, kTag, "%u profile(s) for %u device(s)", static_cast<unsigned>(next->size()),

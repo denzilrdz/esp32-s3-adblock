@@ -247,6 +247,80 @@ void test_a_damaged_file() {
   ASSERT_SAME(StartAgain::kReadable, b.store->startAgain());
 }
 
+// Read to its end, but not what was written. Never "no limits" without a word, and never replaced
+// by an edit.
+void test_a_file_with_other_content() {
+  Board b;
+  const uint8_t id = b.add(kids());
+  b.add(profile("Guests"));
+  ASSERT_SAME(Status::kOk, b.store->assign(id, key("02:00:00:00:00:0a")));
+  const std::string whole = b.file();
+  const auto changed = [&](const char* from, const char* to) {
+    std::string t = whole;
+    return t.replace(t.find(from), strlen(from), to);
+  };
+  std::string large = whole;
+  while (large.size() <= family::ProfileTable::kMaxTextBytes) large += "s 1 tiktok\n";
+  const struct {
+    std::string text;
+    size_t profiles;  // that apply all the same
+  } cases[] = {{changed("p 1 ", "q 1 "), 1},
+               {changed("p 2 ", "p 1 "), 1},
+               {changed("Guests\n", "Guests\ns 2 hologram\n"), 2},  // a service of newer firmware
+               {changed("Guests\n", "Guests\n\n"), 2},
+               {changed("b 1 127 1260 420", "b 1 127 1260 4200"), 2},
+               {changed("d 1 ", "d 7 "), 2},
+               {changed("profiles 1", "profiles 2"), 2},
+               {whole.substr(whole.find('\n') + 1), 2},
+               {std::string(whole.size(), '\xff'), 0},
+               {whole.substr(0, whole.size() - 1), 2},  // cut
+               {"", 0},
+               {large, 2}};
+  for (const auto& c : cases) {
+    b.fs.put(kFile, MemFileSystem::Bytes(c.text.begin(), c.text.end()));
+    TEST_ASSERT_TRUE(b.restart());
+    TEST_ASSERT_TRUE_MESSAGE(b.store->incomplete(), c.text.substr(0, 80).c_str());
+    TEST_ASSERT_EQUAL(c.profiles, b.store->size());
+    uint8_t other;
+    ASSERT_SAME(Status::kNotLoaded, b.store->put(profile("New"), other));
+    ASSERT_SAME(Status::kNotLoaded, b.store->pause(id, 5));
+    TEST_ASSERT_TRUE(c.text == b.file());
+    ASSERT_SAME(StartAgain::kDone, b.store->startAgain());
+    TEST_ASSERT_FALSE(b.store->incomplete());
+    b.restart();
+    TEST_ASSERT_FALSE(b.store->incomplete());
+    TEST_ASSERT_EQUAL(c.profiles, b.store->size());
+    b.add(profile("New"));
+  }
+}
+
+void test_an_import_replaces_a_file_that_cannot_be_read() {
+  Board b;
+  const uint8_t id = b.add(kids());
+  b.store->pause(id, ProfileStore::kUntilResumed);
+  const std::string whole = b.file();
+  const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+  uint8_t other;
+  t->put(profile("Kids"), other);
+  // Its pauses count if it can be read by now.
+  b.fs.failReadPath = kFile;
+  b.restart();
+  TEST_ASSERT_TRUE(b.store->incomplete());
+  ASSERT_SAME(FamilyStep::kNone, b.ask(id));
+  b.fs.failReadPath = "";
+  ASSERT_SAME(Status::kOk, b.store->replaceAll(*t));
+  ASSERT_SAME(FamilyStep::kPaused, b.ask(other));
+  TEST_ASSERT_FALSE(b.store->incomplete());
+  // Damaged for good.
+  b.fs.put(kFile, MemFileSystem::Bytes(whole.begin() + 3, whole.end()));
+  b.restart();
+  TEST_ASSERT_TRUE(b.store->incomplete());
+  ASSERT_SAME(Status::kOk, b.store->replaceAll(*t));
+  TEST_ASSERT_FALSE(b.store->incomplete());
+  ASSERT_SAME(StartAgain::kNotNeeded, b.store->startAgain());
+  b.add(profile("New"));
+}
+
 void test_no_memory_at_boot_limits_nobody_and_keeps_the_file() {
   Board b;
   const uint8_t id = b.add(kids());
@@ -317,6 +391,8 @@ void runStoreTests() {
   RUN_TEST(test_a_pause_and_a_bedtime_at_once);
   RUN_TEST(test_an_edit_that_cannot_be_saved_changes_nothing);
   RUN_TEST(test_a_damaged_file);
+  RUN_TEST(test_a_file_with_other_content);
+  RUN_TEST(test_an_import_replaces_a_file_that_cannot_be_read);
   RUN_TEST(test_no_memory_at_boot_limits_nobody_and_keeps_the_file);
   RUN_TEST(test_which_profiles_limit_what_a_device_keeps);
   RUN_TEST(test_the_blockers_own_name_opens_in_a_bedtime);

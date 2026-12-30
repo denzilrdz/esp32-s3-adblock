@@ -19,6 +19,8 @@ namespace {
 
 using std::string_view;
 
+constexpr string_view kHeader = "profiles 1";
+
 bool sameName(string_view a, string_view b) {
   return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
            return dns::asciiLower(static_cast<uint8_t>(x)) == dns::asciiLower(static_cast<uint8_t>(y));
@@ -273,7 +275,7 @@ Status ProfileTable::remove(uint8_t id, size_t& devices) {
 
 size_t ProfileTable::serialize(char* out, size_t cap) const {
   Lines l(out, cap);
-  l.add("%s\n", "profiles 1");
+  l.add("%s\n", kHeader.data());
   for (size_t i = 0; i < count_; i++) {
     const Profile& p = profiles_[i];
     const unsigned id = p.id;
@@ -296,61 +298,68 @@ size_t ProfileTable::serialize(char* out, size_t cap) const {
   return l.size();
 }
 
-void ProfileTable::parse(const char* text, size_t len) {
+bool ProfileTable::parse(const char* text, size_t len) {
   string_view rest(text, len);
+  bool header = false, all = len && text[len - 1] == '\n';
   while (!rest.empty()) {
     const size_t n = std::min(rest.find('\n'), rest.size());
-    string_view line = rest.substr(0, n);
+    const string_view line = rest.substr(0, n);
     rest.remove_prefix(std::min(n + 1, rest.size()));
-    const string_view kind = word(line);
-    int64_t id;
-    if (kind.size() != 1 || !number(word(line), kMaxProfiles, id) || id == 0) continue;
-    const int at = indexOf(static_cast<uint8_t>(id));
-    if (kind == "p") {
-      int64_t safe, youtube, until = kUntilEnded;
-      if (at >= 0 || count_ == kMaxProfiles || !number(word(line), 1, safe) ||
-          !number(word(line), 2, youtube))
-        continue;
-      const string_view paused = word(line);
-      if (paused != "-1" && !number(paused, INT64_MAX, until)) continue;
-      Profile& p = profiles_[count_];
-      if (p.setName(line.data(), line.size()) != Status::kOk || indexOf(p.name, p.nameLen) >= 0) continue;
-      p.id = static_cast<uint8_t>(id);
-      p.safeSearch = safe != 0;
-      p.youtube = static_cast<YoutubeMode>(youtube);
-      p.pausedUntil = until;
-      count_++;
-      continue;
-    }
-    if (at < 0) continue;
-    Profile& p = profiles_[at];
-    if (kind == "s") {
-      (void)p.addService(line.data(), line.size());
-    } else if (kind == "+" || kind == "-") {
-      (void)p.addRule(kind == "+", line.data(), line.size());
-    } else if (kind == "b") {
-      int64_t days, start, end;
-      if (!number(word(line), 0x7F, days) || !number(word(line), kDayMinutes - 1, start) ||
-          !number(line, kDayMinutes - 1, end))
-        continue;
-      Bedtime b;
-      b.days = static_cast<uint8_t>(days);
-      b.start = static_cast<uint16_t>(start);
-      b.end = static_cast<uint16_t>(end);
-      (void)p.addBedtime(b);
-    } else if (kind == "d") {
-      ties::Field f{line.data(), line.size()};
-      Device d;
-      if (deviceCount_ == kMaxDevices || !ties::parseTie(f, d)) continue;
-      if (d.madeFor && !clients::deviceAddress(d.madeFor)) continue;
-      if (std::any_of(devices_, devices_ + deviceCount_, [&](const Device& o) {
-            return o.hasMac == d.hasMac && o.madeFor == d.madeFor && o.sameDevice(d);
-          }))
-        continue;
-      d.profile = static_cast<uint8_t>(id);
-      devices_[deviceCount_++] = d;
-    }
+    if (!header && line == kHeader)
+      header = true;
+    else
+      all &= parseLine(line.data(), line.size());
   }
+  return header && all;
+}
+
+bool ProfileTable::parseLine(const char* text, size_t len) {
+  string_view line(text, len);
+  const string_view kind = word(line);
+  int64_t id;
+  if (kind.size() != 1 || !number(word(line), kMaxProfiles, id) || id == 0) return false;
+  const int at = indexOf(static_cast<uint8_t>(id));
+  if (kind == "p") {
+    int64_t safe, youtube, until = kUntilEnded;
+    if (at >= 0 || count_ == kMaxProfiles || !number(word(line), 1, safe) || !number(word(line), 2, youtube))
+      return false;
+    const string_view paused = word(line);
+    if (paused != "-1" && !number(paused, INT64_MAX, until)) return false;
+    Profile& p = profiles_[count_];
+    if (p.setName(line.data(), line.size()) != Status::kOk || indexOf(p.name, p.nameLen) >= 0) return false;
+    p.id = static_cast<uint8_t>(id);
+    p.safeSearch = safe != 0;
+    p.youtube = static_cast<YoutubeMode>(youtube);
+    p.pausedUntil = until;
+    count_++;
+    return true;
+  }
+  if (at < 0) return false;
+  Profile& p = profiles_[at];
+  if (kind == "s") return p.addService(line.data(), line.size()) == Status::kOk;
+  if (kind == "+" || kind == "-") return p.addRule(kind == "+", line.data(), line.size()) == Status::kOk;
+  if (kind == "b") {
+    int64_t days, start, end;
+    if (!number(word(line), 0x7F, days) || !number(word(line), kDayMinutes - 1, start) ||
+        !number(line, kDayMinutes - 1, end))
+      return false;
+    Bedtime b;
+    b.days = static_cast<uint8_t>(days);
+    b.start = static_cast<uint16_t>(start);
+    b.end = static_cast<uint16_t>(end);
+    return p.addBedtime(b) == Status::kOk;
+  }
+  if (kind != "d" || deviceCount_ == kMaxDevices) return false;
+  ties::Field f{line.data(), line.size()};
+  Device d;
+  if (!ties::parseTie(f, d) || (d.madeFor && !clients::deviceAddress(d.madeFor))) return false;
+  if (std::any_of(devices_, devices_ + deviceCount_, [&](const Device& o) {
+        return o.hasMac == d.hasMac && o.madeFor == d.madeFor && o.sameDevice(d);
+      }))
+    return false;
+  d.profile = static_cast<uint8_t>(id);
+  devices_[deviceCount_++] = d;
+  return true;
 }
 
 ProfileTablePtr makeProfileTable(util::Memory memory, const ProfileTable* copyOf) {

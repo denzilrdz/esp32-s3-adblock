@@ -14,7 +14,8 @@
 //   b <id> <days as bits, 1 = Sunday> <start minute> <end minute>
 //   + <id> <domain>      allowed        - <id> <domain>      blocked
 //   d <id> <MAC> <last address> <address it was made for> shared     "-" for each that isn't
-// Lines that don't fit are skipped, so older firmware reads what it knows.
+// Lines that don't fit are skipped, and parse() says so: limits may be missing then, and saving what
+// was read would lose the rest (a damaged file, or one from newer firmware).
 
 #include <cstddef>
 #include <cstdint>
@@ -150,10 +151,11 @@ class ProfileTable {
   bool endSharing(const uint8_t* mac);
 
   size_t serialize(char* out, size_t cap) const;  // whole lines; kMaxTextBytes is always enough
-  void parse(const char* text, size_t len);       // into an empty table
+  bool parse(const char* text, size_t len);       // into an empty table; false: not all of it
 
  private:
   int entryOf(const clients::DeviceKey& k) const;  // the one that assign() changes, -1 = a new one
+  bool parseLine(const char* text, size_t len);
   void dropDevice(size_t i) { devices_[i] = devices_[--deviceCount_]; }
 
   uint8_t count_ = 0;

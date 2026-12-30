@@ -49,7 +49,7 @@ void use(const family::ProfileTable& t, const Clock& clock) {
   // What is saved reads back the same.
   const family::ProfileTablePtr again = family::makeProfileTable(kHeap);
   const std::string saved = save(t);
-  again->parse(saved.data(), saved.size());
+  check(again->parse(saved.data(), saved.size()));
   check(save(*again) == saved);
 }
 

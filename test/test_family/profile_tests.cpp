@@ -347,7 +347,7 @@ void test_the_file_round_trip() {
       "d 1 02:00:00:00:00:0b 192.168.1.30 192.168.1.30 shared\n",
       saved.c_str());
   const family::ProfileTablePtr u = family::makeProfileTable(HeapMemory::get());
-  u->parse(saved.data(), saved.size());
+  TEST_ASSERT_TRUE(u->parse(saved.data(), saved.size()));
   TEST_ASSERT_TRUE(saved == text(*u));
 
   const std::string odd =
@@ -356,7 +356,7 @@ void test_the_file_round_trip() {
       "- -\n"
       "d 1 - 10.0.0.1\nd 0 - 10.0.0.1 - -\nd 1 - 127.0.0.1 - -\n- 1 last.com";
   const family::ProfileTablePtr v = family::makeProfileTable(HeapMemory::get());
-  v->parse(odd.data(), odd.size());
+  TEST_ASSERT_FALSE(v->parse(odd.data(), odd.size()));
   TEST_ASSERT_EQUAL_STRING("profiles 1\np 1 0 0 0 Kids\n- 1 last.com\n", text(*v).c_str());
 }
 
@@ -384,7 +384,7 @@ void test_a_full_table_fits_its_file() {
   ASSERT_SAME(Status::kTooManyDevices, t->assign(1, key("10.0.0.1")));
   const family::ProfileTablePtr u = family::makeProfileTable(HeapMemory::get());
   const std::string saved = text(*t);
-  u->parse(saved.data(), saved.size());
+  TEST_ASSERT_TRUE(u->parse(saved.data(), saved.size()));
   TEST_ASSERT_EQUAL(8, u->size());
   TEST_ASSERT_EQUAL(96, u->devices());
   TEST_ASSERT_TRUE(saved == text(*u));
