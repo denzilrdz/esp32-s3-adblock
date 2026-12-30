@@ -7,7 +7,10 @@ description: Test a build on a real board without losing its owner's settings. U
 
 The board usually serves a household: every restart stops DNS for about 10 s, and a reset or a
 hanging build for minutes. Ask before a test that takes it down, and end with the owner's
-settings and a normal build. Run one test at a time: two spoil each other's numbers.
+settings, list and firmware. Run one test at a time: two spoil each other's numbers.
+
+What no backup brings back: every restart clears the query log and today's lists of devices and
+blocked names, and test lookups stay in the owner's hourly charts for 8 days. Say so when you ask.
 
 Ports and flashing: skill `build-flash`. Logs, crashes and memory: `debugging`.
 
@@ -18,34 +21,62 @@ Ports and flashing: skill `build-flash`. Logs, crashes and memory: `debugging`.
   it, and never put a password on a command line. `<host>` must be spelled as in the URL.
 - `GET /api/health` needs no login: use it to wait and to compare.
 - Settings exports hold device names, addresses and rules: keep them out of the repository and
-  out of reports. The same goes for serial logs (Wi-Fi name, setup code).
+  out of reports. The same goes for serial logs (Wi-Fi name, setup code) and for your own builds:
+  they contain `src/secrets.h`. Give away only what `release.yml` built.
 
 ## Every test on the board
 
-1. **Back up.** `curl -fsS --netrc-file <netrc> http://<host>/api/settings/export -o before.json`.
-   Not in the file (ARCHITECTURE.md §8.1): passwords, Wi-Fi, static IP, an uploaded blocklist,
-   rules and rewrites with an end, counters. Note the running `build`, `crashCount` and
-   `blocklist.source` (`/api/stats`) too.
+1. **Back up** into a new folder per test, outside the repository, so that a second run never
+   replaces the first backup:
+
+   ```bash
+   curl -sS --fail-with-body -D - --netrc-file <netrc> http://<host>/api/settings/export -o settings-before.json
+   ```
+
+   Only a `200` without a header `X-Not-Exported` (which names what is missing) is a full backup;
+   after an error the file holds the message. Never in it (ARCHITECTURE.md §8.1): passwords, Wi-Fi,
+   static IP, an uploaded blocklist, rules and rewrites with an end, counters. So also:
+   - note `build` and `crashCount` (`/api/health`), `blocklist.source` and `entries`
+     (`/api/stats`), and `ip_mode`, `ip_addr`, `ip_mask`, `ip_gw` (`/api/config`);
+   - `blocklist.source` is `uploaded`? The board can't give that list back: get the file from the
+     owner first, or leave the list alone;
+   - have the image that runs now as a file (a release download or a copy of the build). The next
+     `pio run` replaces the one in `.pio/`.
+
 2. **Flash over Wi-Fi** and wait for the verdict:
    `python3 tools/board_update.py <host> <netrc> .pio/build/esp32s3/firmware.bin`. "Uploaded"
    is not enough: a new image is on trial for a minute and can still be rolled back.
 3. Test. Check that `build` in `/api/health` is the commit you mean; `+dirty` = uncommitted changes.
-4. **Restore**: `curl -fsS --netrc-file <netrc> -H 'X-Requested-With: adblock' -F f=@before.json
-http://<host>/api/settings/import`. Export again and compare everything but `firmware`,
-   `hostname` and `exported`. An import doesn't end timed rules and rewrites: remove those the
-   test made.
-5. Flash the normal build back and check `/api/health`: `ok`, `issues`, and `crashCount` as before.
+4. **Flash the owner's image back** with the same tool.
+5. **Restore the settings**:
+
+   ```bash
+   curl -sS --fail-with-body --netrc-file <netrc> -H 'X-Requested-With: adblock' \
+     -F f=@settings-before.json http://<host>/api/settings/import
+   ```
+
+   Read the answer: it names what was not saved. The board may restart. Export again as
+   `settings-after.json` and compare everything but `firmware`, `hostname` and `exported`. The
+   hostname and a static IP are never imported: set them again if the test changed them. Rules and
+   rewrites with an end stay: remove those the test made.
+
+6. **Restore the list** if the test uploaded one, or daily updates stay off:
+   `POST /api/blocklist/update` goes back to the URL's list (an owner's own file: upload it again).
+   Wait until `blocklist.source` and `entries` in `/api/stats` are as before, give or take a day's changes.
+7. Check `/api/health`: `ok`, `issues`, `build`, and `crashCount` as noted.
 
 ## What to compare
 
-`python3 tools/dns_latency.py <board-ip> before.json`, then the same on the new build.
+`python3 tools/dns_latency.py <board-ip> dns-old-1.json`, then `dns-new-1.json` on the new build. It
+never overwrites a file.
 
 - **Lost** lookups: none without load. **p50 / p95 / max** of blocked, cached and forwarded names.
 - Repeat in turns (old, new, old): the median of one build went from 6 to 14 ms and back on the
   same evening, from Wi-Fi alone. Without the repeat it looked like a slower build.
 - `heapMin` (lowest since the start, so compare after the same actions) and `heapBlock` (largest
-  free block; a TLS session needs about 45 KB of internal RAM). `psramFree` after large lists.
-- `crashCount` must not rise. `restart` in `/api/stats` says why the board last restarted.
+  free block; what a TLS session needs: ARCHITECTURE.md §11). `psramFree` after large lists.
+- `crashCount` must not rise (the self-test below adds 2). `restart` in `/api/stats` says why the
+  board last restarted.
 - A blocked name answers NOERROR with `0.0.0.0`, never NXDOMAIN. So does **every** name for a banned
   device (EDE 17 instead of 15): is your own computer banned, or is the name blocked?
 
@@ -59,8 +90,10 @@ pio run -e esp32s3 && pio run -e esp32s3_selftest
 python3 tools/selftest_board.py <host> <netrc>   # every hang ends in a restart with its reason
 ```
 
-The last one flashes the self-test build, then the normal one. That build restarts after 20 s
-without a sign of life from the web task (else 10 min): no very large uploads to it.
+The last one flashes the self-test build, then `.pio/build/esp32s3/firmware.bin`: your build, not the
+owner's. Interrupted? Then the self-test build is still on the board: flash another one. It
+restarts after 20 s without a sign of life from the web task (else 10 min): no very large uploads
+to it.
 
 Test a change that writes to flash, takes a lock or allocates while something asks DNS. Cases that
 found bugs:
@@ -79,8 +112,9 @@ Measured values to compare with: ARCHITECTURE.md §4.2, §8.1 and §11.
   Time zone, log levels, reboot schedule and blocklist time apply live. Restarts end browser sessions.
 - The daily list update without waiting for 02:00: it runs once per local day, so set a time zone in
   which today has no recorded run yet (`<-10>10` is on yesterday's date until 10:00 UTC), the time
-  two minutes ahead, and allow up to 10 min of random delay. Then restore both. A zone that is
-  already in tomorrow would skip tomorrow's run.
+  two minutes ahead, and allow up to 10 min of random delay. Then restore both; the board does
+  one extra "not modified" check afterwards. A zone that is already in tomorrow would skip
+  tomorrow's run. A planned restart (`rb_mode`) follows the time zone too.
 
 ## USB
 
@@ -90,13 +124,23 @@ rollback.
 
 `esptool write-flash` of the app alone doesn't touch otadata. Writing to the slot that isn't
 active changes nothing visible, so read the active slot first (skill `debugging`) and **stop if
-`read-flash` fails**: an old `ota.bin` left in the folder names the wrong slot.
+`read-flash` fails**: an old `ota.bin` left in the folder names the wrong slot. `app0` is at
+0x10000, `app1` at 0x410000; never write `factory.bin` there, it belongs at 0x0.
 
 ## Wi-Fi setup and the BOOT reset
 
 This erases Wi-Fi, static IP and dashboard password (ARCHITECTURE.md §8.4) and takes DNS down until the
-setup is finished: only with the owner's consent, their Wi-Fi password at hand (in a file the script
-reads, never printed) and USB connected. Lists, rules and names stay.
+setup is finished: only with the owner's consent and USB connected. Lists, rules and names stay.
+Before you start:
+
+- the owner's Wi-Fi password and dashboard password are in files the script reads (never printed).
+  Set that same dashboard password again, or agree on a new one, or the owner is locked out;
+- the static IP from the backup steps is noted: devices ask the blocker at that address;
+- the running image has no Wi-Fi or password from `src/secrets.h`: they count again after the reset.
+  With a Wi-Fi built in there is no setup page, and the only way in may be the setup code on the
+  serial console. Flash the release or a build with the placeholders first;
+- the setup network is open and unencrypted: both passwords can be read nearby while they are sent.
+  Tell the owner, or use a test network and password.
 
 1. No hands needed: over the serial port DTR alone is the BOOT button, RTS alone the reset. Open the
    port with both off (that restarts the board once), wait until it answers DNS, then
@@ -106,21 +150,29 @@ reads, never printed) and USB connected. Lists, rules and names stay.
    The Mac has no internet from here on: prepare everything before.
 3. The pages are plain forms on the board's address (the Mac's router now): `/wifisave`
    (`x` = name in hex, `p`), `/password` (`k` = token from the page, `n`, `r`), then a short press
-   (DTR for 0.4 s) and `/wait?k=…`. Nothing may be saved before the press.
-4. Way back: `networksetup -removepreferredwirelessnetwork <wifi-device> <name>`, Wi-Fi off and on. Do
-   it in a `finally`, or a failed test leaves the Mac without internet.
+   (DTR for 0.4 s) and `/wait?k=…`. Nothing may be saved before the press. Close the serial port
+   carefully: a DTR pulse of 50 ms to 3 s counts as the press.
+4. Way back: `networksetup -removepreferredwirelessnetwork <wifi-device> S3-AdBlock-XXXX` (never the
+   home network's name), Wi-Fi off and on. Do it in a `finally`, or a failed test leaves the Mac
+   without internet.
+5. Until now the board has an address from DHCP, perhaps another one than before. A static IP before?
+   Set it again (`POST /api/config`), then **log in on the dashboard at that address within 10
+   minutes**, or the board goes back to DHCP. Only `/api/login` counts, not a `curl` with the netrc
+   file.
 
 A script can't check phones' setup windows, a real finger on the button, or an open twin network.
 
 ## The last release and back
 
-For every change to stored data: flash `firmware-esp32s3-vX.Y.Z.bin` of the last release
-(`gh release download`), look at rules, bans, rewrites and settings, change one of each, then
-flash the new build again. What may get lost is in the README (_Device names and bans_, _DNS rewrites_).
+For every change to stored data, after the backup: flash `firmware-esp32s3-vX.Y.Z.bin` of the last
+release (`gh release download`), look at rules, bans, rewrites and settings, change one of each, then
+flash the new build again. Something gets lost on the way (README, _Device names and bans_ and
+_DNS rewrites_), so the restore steps above belong to it.
 
 ## The dashboard's update offer without a release
 
 Build with a local update site, `PLATFORMIO_BUILD_FLAGS='-DUPDATE_BASE_URL=\"http://<mac-ip>:8765/\"'`
 (the page's CSP allows only that address). Serve `update.json`
 (`tools/make_update_json.py`, with a higher version) and `firmware-esp32s3.bin` from there with
-`Access-Control-Allow-Origin: *`; `python3 -m http.server` doesn't send that header.
+`Access-Control-Allow-Origin: *`; `python3 -m http.server` doesn't send that header. Flash the
+owner's image afterwards: a board left with this build never finds a real update.

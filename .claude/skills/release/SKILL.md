@@ -6,6 +6,9 @@ disable-model-invocation: true
 
 # Release
 
+**Ask the user before every push, every tag push and every `gh workflow run` or `gh run rerun`:** each of
+them changes something public. A yes covers that one step.
+
 Semantic versioning: MAJOR (breaking: partition table, blocklist format, settings schema), MINOR
 (features), PATCH (fixes). 1.0.0 is the exception: the first stable release, from 0.10.0, with
 nothing that breaks an update.
@@ -29,27 +32,31 @@ Dashboard updates skip versions: a board jumps from whatever it runs to the late
 
 1. **Checks** on `main`: `pio test -e native`, `tools/lint.sh`, `tools/format.sh --check`, the tool
    tests, `pio run -e esp32s3`.
-2. **Update test** from the last release on a board (skill `board-test`): flash the last release's
-   `firmware-esp32s3-vX.Y.Z.bin`, set rules, a ban, a rewrite and settings, then upload the candidate
+2. **Update test** from the last release on a board (skill `board-test`), on a test board or after its
+   backup steps: export the settings first. Flash the last release's `firmware-esp32s3-vX.Y.Z.bin`, set rules, a ban, a rewrite and settings, then upload the candidate
    (`tools/board_update.py`, the same upload the dashboard does). Everything must still be there, without
-   a new login password or Wi-Fi setup. Then back to the last release and forward again.
+   a new login password or Wi-Fi setup. Then back to the last release and forward again,
+   and restore the board.
 3. On a branch `release/vX.Y.Z`: `FW_VERSION` in `platformio.ini` (`[esp32_base]`; the workflow fails if
    tag and version differ), and `CHANGELOG.md`: the `[Unreleased]` items under
-   `## [X.Y.Z] - YYYY-MM-DD`, an empty `[Unreleased]`, the compare links at the bottom. No `<!-- after merge` comment may be left. The
-   section becomes the release notes (the workflow fails without it): start it with what users have to do, as the ones before.
+   `## [X.Y.Z] - YYYY-MM-DD`, an empty `[Unreleased]`, the compare links at the bottom. No
+   `<!--` comment may be left in the section. The section becomes the release notes (the workflow fails without it): start it with what users have to do, as the ones before.
 4. Commit `chore(release): vX.Y.Z` (signed). **Ask the user before pushing**, open a PR with that title.
    After CI the user (or Claude, if asked) squash-merges it.
 5. **New files on the Pages site** (a new list in `LISTS`, `tools/site_lists.py`)? The tag's deploy only
-   carries over what Pages already has. Run `gh workflow run blocklist.yml` on the merged `main` first and check
-   `lists.json` on the site; else the new addresses give 404 until the next daily run.
+   carries over what Pages already has. After asking, run `gh workflow run blocklist.yml` on the merged
+   `main`, wait for the end (`gh run watch <id>`), then check `lists.json` on the site; else the new addresses give 404 until the
+   next daily run. This deploys the texts of `main` too (see below).
 6. `git switch main && git pull --ff-only`; check that `git log -1` is the release merge. Tag it (signed,
    annotated): `git tag -s vX.Y.Z -m "vX.Y.Z"`, check with `git tag -v vX.Y.Z`.
-7. **Ask the user before pushing the tag**: `git push origin vX.Y.Z` starts `release.yml` and can't be
-   taken back: published releases are immutable, and boards offer the update within minutes.
+7. **Ask the user before pushing the tag**: `git push origin vX.Y.Z` (this one tag, never `--tags`)
+   starts `release.yml` and can't be taken back: published releases are immutable, and boards offer the update within minutes. Watch it
+   (`gh run watch <id>`) to the end.
 
 Every Pages deploy, the daily one included, takes `installer/` and the dashboard demo from `main`, not from the
 last release. So text about features that aren't released goes live with the first deploy after
-the merge: tag soon after merging.
+the merge: tag soon after merging. Never upload a build of your own
+anywhere: it contains `src/secrets.h`.
 
 ## 1.0.0 from 0.10.0
 
