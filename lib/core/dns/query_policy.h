@@ -100,12 +100,10 @@ inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clien
     if (limited) d.maxTtl = kLimitedTtl;
   }
   d.byProfile = family != FamilyStep::kNone && family != FamilyStep::kAllowed;
-  if (family == FamilyStep::kPaused) {
-    d.action = PolicyAction::kPause;
-  } else if (family == FamilyStep::kBlocked) {
-    d.action = PolicyAction::kBlock;
-  } else if (family == FamilyStep::kRefused) {
-    d.action = PolicyAction::kRefuse;
+  if (family == FamilyStep::kPaused || family == FamilyStep::kBlocked || family == FamilyStep::kRefused) {
+    d.action = family == FamilyStep::kPaused    ? PolicyAction::kPause
+               : family == FamilyStep::kBlocked ? PolicyAction::kBlock
+                                                : PolicyAction::kRefuse;
   } else if (family == FamilyStep::kRewrite && src.blockingOn() && src.listed(q)) {
     d.action = PolicyAction::kBlock;
     d.byProfile = false;

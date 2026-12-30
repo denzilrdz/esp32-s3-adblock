@@ -20,7 +20,7 @@ namespace {
 
 using std::string_view;
 
-constexpr string_view kHeader = "profiles 1";
+constexpr const char* kHeader = "profiles 1";
 
 bool sameName(string_view a, string_view b) {
   return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
@@ -295,7 +295,7 @@ Status ProfileTable::remove(uint8_t id, size_t& devices) {
 
 size_t ProfileTable::serialize(char* out, size_t cap) const {
   Lines l(out, cap);
-  l.add("%s\n", kHeader.data());
+  l.add("%s\n", kHeader);
   for (size_t i = 0; i < count_; i++) {
     const Profile& p = profiles_[i];
     const unsigned id = p.id;
