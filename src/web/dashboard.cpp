@@ -68,8 +68,9 @@ namespace {
 
 // The dashboard page runs only the scripts it was built with (by hash), plus the one file they
 // load ('strict-dynamic'; a <script> in the markup still can't run), and may only fetch from the
-// device itself and the update site.
-String pageCsp() {
+// device itself, the update site and the one-time names of "Is it working?" below `checkZone`
+// (ARCHITECTURE.md §5.10; a fork has another one, "" = none).
+String pageCsp(const char* checkZone) {
   String csp = "default-src 'none'; script-src ";
   csp += kPageScriptSources;
   csp += " 'strict-dynamic'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'";
@@ -77,6 +78,10 @@ String pageCsp() {
   if (auth::urlOrigin(UPDATE_BASE_URL, origin, sizeof(origin))) {
     csp += ' ';
     csp += origin;
+  }
+  if (*checkZone) {
+    csp += " http://*.";
+    csp += checkZone;
   }
   csp += "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
   return csp;
@@ -329,7 +334,7 @@ void Dashboard::begin() {
 
   route("/", HTTP_GET, [this]() {
     if (!guard(Access::kPublic)) return;
-    static const String csp = pageCsp();
+    static const String csp = pageCsp(ctx_.check ? ctx_.check->zone() : "");
     ctx_.server->sendHeader("Content-Security-Policy", csp);
     ctx_.server->sendHeader("X-Frame-Options", "DENY");
     // Always gzip, whatever Accept-Encoding says: every browser takes it, and the

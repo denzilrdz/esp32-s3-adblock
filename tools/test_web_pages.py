@@ -322,13 +322,16 @@ class DashboardPageTest(unittest.TestCase):
     def test_loads_nothing_from_other_sites(self):
         self.assertEqual(external_loads(self.html), [])
         self.assertNotIn("<link", self.html)
-        # Its own API, and update.json with the file it names.
+        # Its own API, update.json with the file it names, and the check's one-time names, which
+        # get nothing but the name: no path, cookies, referrer or anything about this browser.
         calls = re.findall(r"\bfetch\((.{0,60})", self.app)
         for c in calls:
             self.assertRegex(
-                c, r'^(path,|"/api/|S\.updateUrl\+"update\.json"|new URL\(want\.)'
+                c,
+                r'^(path,|"/api/|S\.updateUrl\+"update\.json"|new URL\(want\.|'
+                r'"http://"\+n\+"/",\{mode:"no-cors",credentials:"omit",referrerP)',
             )
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertNotRegex(self.all, r"WebSocket|EventSource|sendBeacon")
 
     def test_every_change_goes_through_post(self):
@@ -935,7 +938,7 @@ class DashboardServerTest(unittest.TestCase):
             "object-src 'none'",
         ):
             self.assertIn(d, self.src)
-        csp = self.src[self.src.index("String pageCsp()") :]
+        csp = self.src[self.src.index("String pageCsp(") :]
         csp = csp[: csp.index("\n}\n")]
         self.assertIn("\"default-src 'none'; script-src \"", csp)
         self.assertIn("csp += kPageScriptSources;", csp)
@@ -946,8 +949,11 @@ class DashboardServerTest(unittest.TestCase):
         self.assertEqual(csp.count("'unsafe-inline'"), 1)
         self.assertIn("style-src 'unsafe-inline'", csp)
         self.assertNotIn("unsafe-eval", csp)
-        self.assertNotIn("*", csp)
-        # Answers come from the device; only the place of the updates is added.
+        # Answers come from the device; only the place of the updates is added, and the names of
+        # "Is it working?", which are new each time. The zone comes from the update address.
+        self.assertEqual(csp.count("*."), 1)
+        self.assertIn('if (*checkZone) {\n    csp += " http://*.";', csp)
+        self.assertIn('pageCsp(ctx_.check ? ctx_.check->zone() : "")', self.src)
         self.assertIn("connect-src 'self'\";", csp)
         self.assertIn("urlOrigin(UPDATE_BASE_URL", csp)
 

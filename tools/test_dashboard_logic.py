@@ -310,6 +310,8 @@ class DashboardLogicTest(unittest.TestCase):
           assert.deepEqual(counts(p), [m1 + '30 lookups, 3 blocked', m2 + '20 lookups, 2 blocked']); assert.equal(inside(p, '[aria-expanded=true]').length, 0);
           reply = () => [200, 'banned']; await press(p, 'Pause ' + m2); assert.deepEqual(SENT, [['/api/clients/ban', {mac: m2}]]);
         }
+        // Two entries of one device count together.
+        assert.deepEqual(counts(rows([c], [{ip: '', mac: m1, n: 30, b: 3}, {ip: '', mac: m1, n: 5, b: 1}])), [m1 + '35 lookups, 4 blocked']);
         // Also when only the numbers know it.
         assert.deepEqual(counts(rows([], [{ip: '', mac: m1, n: 30, b: 3}])), [m1 + '30 lookups, 3 blocked']);
         """)
@@ -324,7 +326,7 @@ class DashboardLogicTest(unittest.TestCase):
         // Meanwhile somebody else has that address: not that one.
         set({mac: 'aa:bb:cc:dd:ee:09'}); await pauseDevice({ip, mac}, true); assert.deepEqual(SENT.map(x => x[1]), [{mac}]); assert.match(said(), /Nothing was changed/);
         // Without an address it can't be told from the others.
-        set(); S.clients = [{...c, ip: ''}]; GET['/api/stats'] = () => aStats({clients: [{...c, ip: ''}]}); await pauseDevice({ip: mac, mac}, true); assert.match(said(), /can’t be told apart/);
+        set(); S.clients = [{...c, ip: ''}]; GET['/api/stats'] = () => aStats({clients: [{...c, ip: ''}]}); await pauseDevice({ip: mac, mac}, true); assert.match(said(), /can’t be told apart/); assert.equal(SENT.length, 1);
         """)
 
     def test_an_unknown_hardware_address_is_not_shown(self):
@@ -404,6 +406,127 @@ class DashboardLogicTest(unittest.TestCase):
         press(p, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /others are lost/);
         const words = 'started again with the device names that could be read; the rest is lost'; reply = () => [200, words];
         await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT, [['/api/devices/reset', {}]]); assert.match(said(), /Started again with the device names/);
+        """)
+
+    CHECK = r"""
+    // One check against a blocker and a network that a case describes. `seen(ms)` is what arrived by then,
+    // `reach(i, ms)` how name i fares: true = an answer, false = an error, null = nothing yet.
+    const names = [1, 2, 3, 4, 5, 6].map(n => 'abc-' + n + '.check.u.example');
+    const run = async (o, click) => {
+      const t0 = NOW, polls = [], waiting = new Set(), opts = [], normal = globalThis.fetch;
+      reply = path => path === '/api/check/start' ? o.start || [200, JSON.stringify({id: 'abc', names, waitMs: 6000})] : [200, 'ok'];
+      const settle = () => { for (const w of [...waiting]) { const r = w.o.signal.aborted ? false : (o.reach || (() => false))(w.i, NOW - t0); if (r !== null) { waiting.delete(w); r ? w.ok({}) : w.no(new TypeError('x')) } } };
+      globalThis.fetch = (path, init) => {
+        const i = names.indexOf(path.replace(/^http:\/\/|\/$/g, ''));
+        if (i >= 0) { opts.push([path, init]); return new Promise((ok, no) => waiting.add({i, ok, no, o: init})) }
+        if (!path.startsWith('/api/check?')) return normal(path);
+        polls.push(NOW - t0); assert.equal(path, '/api/check?id=abc');
+        const a = o.answer ? o.answer(NOW - t0) : {};
+        if (typeof a === 'number') return Promise.resolve({ok: false, status: a, text: async () => 'no'});
+        if (a instanceof Error) return Promise.reject(a);
+        const seen = a.seen ?? 6, same = a.same ?? seen;
+        return Promise.resolve({ok: true, status: 200, json: async () => ({id: 'abc', asked: 6, seen, same, other: seen - same, tcp: 0, names: [], via: [], leftMs: 1, blocking: true, banned: false, ...a})});
+      };
+      DONE.clear(); let over = 0; const p = (click || checkMe)().then(() => over = 1);
+      for (let i = 0; i < 20 && !over; i++) { await flush(); settle(); await flush(); if (over) break; NOW += 1000; for (const t of [...DONE]) if (t.ms === 1000) { DONE.delete(t); t.fn() } }
+      await p; settle(); globalThis.fetch = normal; return {polls, opts, waiting: waiting.size};
+    };
+    """
+
+    def test_every_answer_of_the_check(self):
+        self.run_page(self.CHECK + r"""
+        const six = {seen: 6}, yes = () => true, never = () => null, r = '192.168.1.1';
+        for (const [name, o, title, words, kind] of [
+          ['all', {answer: () => six}, 'Lookups reach the blocker', /^All 6 test lookups from this browser arrived\.$/, 'ok'],
+          ['through a router', {answer: () => ({seen: 6, same: 0, via: [r]})}, 'Lookups reach the blocker', /came through 192\.168\.1\.1, probably your router.*can’t tell your devices apart/, 'ok'],
+          ['a fetch never ends', {answer: () => six, reach: i => i ? false : null}, 'Couldn’t tell for sure', /isn’t clear whether another DNS server answers too/, ''],
+          ['also elsewhere', {answer: () => six, reach: i => i === 3}, 'Another DNS server probably answers too', /probably also uses.*own web server/, 'bad'],
+          ['also elsewhere, one hangs', {answer: () => six, reach: i => i === 3 || (i ? false : null)}, 'Another DNS server probably answers too', /ads can get through/, 'bad'],
+          ['some', {answer: () => ({seen: 4})}, 'Only some lookups reach the blocker', /^4 of 6 arrived\. Often a second/, 'bad'],
+          ['some, others answer', {answer: () => ({seen: 4}), reach: yes}, 'Only some lookups reach the blocker', /^4 of 6/, 'bad'],
+          ['none', {answer: () => ({seen: 0}), reach: yes}, 'No lookups arrived', /probably uses another DNS server/, 'bad'],
+          ['none, and paused', {answer: () => ({seen: 0, blocking: false, banned: true})}, 'No lookups arrived', /iCloud Private Relay/, 'bad'],
+          // What arrives isn't blocked by that. The first that applies has the title.
+          ['this device paused', {answer: () => ({...six, banned: true, blocking: false})}, 'Lookups arrive, but this device is paused', /Resume it under Devices\. 6 of 6 test lookups arrived\.$/, 'bad'],
+          ['its router paused', {answer: () => ({seen: 5, same: 0, via: [r]}), stats: {clients: [{ip: r, banned: true, seen: true, name: 'Router'}]}}, 'Lookups arrive, but Router is paused', /come through it.*5 of 6 test lookups arrived\.$/, 'bad'],
+          ['a paused one asked as well', {answer: () => ({...six, via: [r]}), stats: {clients: [{ip: r, banned: true, seen: true}]}}, 'Lookups reach the blocker', /All 6/, 'ok'],
+          ['blocking off', {answer: () => ({seen: 3, blocking: false}), stats: {blocklist: {entries: 0}}}, 'Lookups arrive, but blocking is off', /until you turn it on again\. 3 of 6 test lookups arrived\.$/, 'bad'],
+          ['blocking off, also elsewhere', {answer: () => ({...six, blocking: false}), reach: yes}, 'Lookups arrive, but blocking is off', /6 of 6 test lookups arrived\. This browser probably uses another DNS server too\.$/, 'bad'],
+          ['blocking off, some elsewhere', {answer: () => ({seen: 4, blocking: false}), reach: yes}, 'Lookups arrive, but blocking is off', /4 of 6 test lookups arrived\.$/, 'bad'],
+          ['no list', {answer: () => six, stats: {blocklist: {entries: 0}}}, 'Lookups arrive, but there is no blocklist', /except by your own rules.*6 of 6/, 'bad'],
+          ['over', {answer: () => 404}, 'The check ended early', /^Try again\.$/, ''],
+          ['another address', {answer: () => 409}, 'The check ended early', /^Try again\.$/, ''],
+          ['no answer', {answer: () => new TypeError('x'), reach: yes}, 'Couldn’t check', /didn’t answer/, ''],
+          ['an error', {answer: () => 503}, 'Couldn’t check', /didn’t answer/, ''],
+          ['no start', {start: [0, '']}, 'Couldn’t check', /didn’t answer/, ''],
+          ['odd start', {start: [200, '<html>']}, 'Couldn’t check', /didn’t answer/, ''],
+          ['no password yet', {start: [403, 'x']}, 'Couldn’t check', /Set a dashboard password first/, ''],
+          ['not in this build', {start: [503, 'x']}, 'Couldn’t check', /isn’t available on this device/, ''],
+        ]) {
+          at('home'); GET['/api/stats'] = () => { const s = aStats(o.stats); s.blocklist.entries ??= 5; return s };
+          await run(o); assert.ok(TR, name); assert.equal(TR.t, title, name); assert.match(TR.x, words, name);
+          assert.equal(TR.ok ? 'ok' : TR.bad ? 'bad' : '', kind, name); assert.ok(!TR.on, name);
+          // Only when everything points that way does it say that lookups reach the blocker.
+          assert.equal(/^Lookups reach/.test(TR.t), !!TR.ok, name);
+        }
+        """)
+
+    def test_when_the_check_decides(self):
+        self.run_page(self.CHECK + r"""
+        at('home');
+        // The usual case: at the first answer. Six names, once each, nothing about this browser in them.
+        let x = await run({}); assert.deepEqual(x.polls, [1000]); assert.equal(x.opts.length, 6); assert.deepEqual(x.opts.map(o => o[0]), names.map(n => `http://${n}/`));
+        for (const [, o] of x.opts) assert.deepEqual([o.mode, o.credentials, o.referrerPolicy, o.cache, o.signal.aborted], ['no-cors', 'omit', 'no-referrer', 'no-store', true]);
+        assert.deepEqual(SENT, [['/api/check/start', undefined]]);
+        // Not before waitMs while something is missing, then at once.
+        assert.equal((await run({answer: () => ({seen: 5})})).polls.at(-1), 6000);
+        // All there but a fetch still open: 2 s more at least, and never longer than 8 s in all.
+        for (const [from, end] of [[1000, 6000], [4000, 6000], [5000, 7000], [6000, 8000]]) {
+          x = await run({answer: t => ({seen: t >= from ? 6 : 5}), reach: () => null}); assert.equal(x.polls.at(-1), end, from + ''); assert.equal(TR.t, 'Couldn’t tell for sure'); assert.equal(x.waiting, 0);
+        }
+        // A second DNS server that is asked late, or answers late, is still found.
+        await run({reach: (i, t) => t >= 5000 ? true : null}); assert.equal(TR.t, 'Another DNS server probably answers too');
+        await run({answer: t => ({seen: t >= 5000 ? 6 : 0})}); assert.ok(TR.ok);
+        // Lost answers on the way don't count, the last one does.
+        await run({answer: t => t < 3000 ? new TypeError('x') : {seen: 6}}); assert.ok(TR.ok);
+        await run({answer: t => t < 6000 ? {seen: 4} : new TypeError('x')}); assert.equal(TR.t, 'Couldn’t check');
+        """)
+
+    def test_where_the_check_is(self):
+        self.run_page(self.CHECK + r"""
+        at('home'); draw(); await press(document.body, 'Check this device'); const d = dialog();
+        // What it asks others for is said before the first check.
+        assert.match(text(d), /asks GitHub Pages for a few random names/); assert.deepEqual(SENT, []);
+        await run({}, () => press(d, 'Check this device')); assert.match(text(d.querySelector('[role=status]')), /Lookups reach the blocker/); assert.ok(button(d, 'Check again')); d.close();
+        // Opened again it starts empty; closed during a check, that one is forgotten.
+        press(document.body, 'Check this device'); assert.equal(TR, null); dialog().close();
+        const starts = () => SENT.filter(x => x[0] === '/api/check/start').length, polls = await (async () => {
+          // Another one starts meanwhile: the first is over without a word, and stops asking.
+          const mine = {on: 1, t: 'the next one', x: ''}, r = await run({answer: t => { if (t >= 2000) TR = mine; return {seen: 0} }}); assert.equal(TR, mine); return r.polls })();
+        assert.deepEqual(polls, [1000, 2000]); assert.equal(starts(), 2);
+        // Nor is a result left for the next person.
+        TR = {ok: 1, t: 'x', x: 'y'}; forget(); assert.equal(TR, null);
+        // Older firmware: no button any more. A session that ended leads to the login.
+        at('home'); await run({start: [404, 'not found']}); assert.equal(TR, null); draw(); assert.ok(!button(document.querySelector('#app'), 'Check this device')); st.nochk = 0;
+        at('home'); await run({start: [401, '']}); assert.equal(st.ph, 'login'); assert.equal(TR, null);
+        at('home'); await run({answer: () => 401}); assert.equal(st.ph, 'login'); assert.equal(TR, null);
+        """)
+
+    def test_the_first_steps_end_with_the_check(self):
+        self.run_page(self.CHECK + r"""
+        const today = ips => () => aHist([], {today: {since: 1, names: true, devicesOn: true, top: [], devices: ips.map(ip => ({ip, n: 3, b: 1}))}});
+        const open = () => { at('home'); st.ph = 'check'; CK = {open: 1, done: 1}; TR = null; draw() }, page = () => text(document.body), go = (o, words = 'Check this device') => run(o, () => press(document.body, words));
+        GET['/api/stats'] = () => aStats({clients: []}); GET['/api/history'] = today(['192.168.1.31']);
+        open(); await go({answer: () => ({seen: 0})}); assert.match(page(), /No lookups arrived/); assert.match(page(), /No other device has asked the blocker yet/); assert.match(page(), /1 of 2 done/);
+        // Others do, this browser doesn't: the router is fine, this device isn't.
+        GET['/api/history'] = today(['192.168.1.20', '192.168.1.21']); await go({answer: () => ({seen: 0})}, 'Check again'); assert.match(page(), /2 other devices already ask the blocker/); assert.doesNotMatch(page(), /All set/);
+        await go({}, 'Check again'); assert.match(page(), /All set/); assert.match(page(), /Lookups reach the blocker/);
+        // No answer about the others: nothing is said about them.
+        GET['/api/history'] = () => new TypeError('x'); open(); await go({}); assert.doesNotMatch(page(), /other device/);
+        // Without the check in the firmware the others are all there is to go by.
+        GET['/api/history'] = today(['192.168.1.20']); open(); await go({start: [404, 'not found']}); assert.match(page(), /Another device already asks/); assert.match(page(), /All set/); st.nochk = 0;
+        // Paused is not "all set".
+        open(); await go({answer: () => ({blocking: false})}); assert.doesNotMatch(page(), /All set/);
         """)
 
     def test_which_settings_restart_the_blocker(self):
@@ -675,13 +798,6 @@ class DashboardLogicTest(unittest.TestCase):
         // The title names the page; the current page clicked again empties its search.
         page('activity'); assert.equal(document.title, 'Activity – S3 AdBlock'); S.blocking = false; page('home'); assert.equal(document.title, 'Paused, S3 AdBlock');
         page('activity'); await flush(); const q = document.querySelector('#sq'); q.value = 'abc'; st.q = 'abc'; page('activity'); assert.equal(document.querySelector('#sq').value, '');
-        // "Test now" without an answer isn't "nobody has asked".
-        at('home'); st.ph = 'check'; CK = {open: 1, done: 1}; draw(); GET['/api/stats'] = () => new TypeError('x');
-        await press(document.body, 'Test now'); assert.match(text(document.body), /didn’t answer, so this isn’t known yet/); assert.doesNotMatch(text(document.body), /No other device/);
-        // Only the device in front of you: not yet.
-        GET['/api/history'] = () => aHist([], {today: {since: 1, names: true, devicesOn: true, top: [], devices: [{ip: '192.168.1.31', n: 3, b: 1}]}});
-        GET['/api/stats'] = () => aStats({clients: []}); await press(document.body, 'Test again'); assert.match(text(document.body), /No other device has asked yet/);
-        delete GET['/api/stats']; GET['/api/history'] = () => aHist([], {today: {since: 1, names: true, devicesOn: true, top: [], devices: [{ip: '192.168.1.20', n: 3, b: 1}]}}); await press(document.body, 'Test again'); assert.match(text(document.body), /It works\./);
         // Lookups per minute and the way they go out.
         at('home'); BASE = null; await ASK.full(); NOW += 30000; GET['/api/stats'] = () => aStats({dns: {...aStats().dns, queries: 1006}}); await ASK.full();
         assert.equal(RATE, 12); HI = aHist([[0, 100, 3]]); M = days(HI, zoneMs()); assert.match(text(bars()), /Right now 12 a minute/);

@@ -107,6 +107,7 @@ function hero() {
         ? btn("Look at your blocked sites", toRules, { cls: "main", k: "fix" })
         : btn("A site isn’t working", fixIt, { cls: "main", k: "fix" }),
       off ? resume() : btn("Pause", pauseBox, { k: "ps", i: "pause" }),
+      st.nochk ? null : btn("Check this device", () => checkSheet("cm"), { k: "cm" }),
     ),
     M ? heroChart(T, Y) : null,
   );

@@ -22,7 +22,9 @@ import re
 PAGE = pathlib.Path(__file__).resolve().parent.parent / "src/web/page"
 FONT = PAGE / "outfit.woff2"
 # One scope, in this order.
-SCRIPT = "ui data parts entry home activity devices blocking settings main".split()
+SCRIPT = (
+    "ui data parts entry check home activity devices blocking settings main".split()
+)
 
 _WORD = re.compile(r"[\w$]")
 # After one of these a slash starts a regular expression, not a division.

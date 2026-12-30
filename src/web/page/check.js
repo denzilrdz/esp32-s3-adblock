@@ -1,0 +1,161 @@
+// "Is it working?": do this browser's lookups reach the blocker? It asks for six names that are used
+// once, and the blocker says which of these lookups arrived. That is a hint, never a proof
+// (ARCHITECTURE.md §5.10), so the words say what arrived, not how the network is set up.
+let TR = null; // the last or running check: null, or {on: running, ok, bad, t: title, x: text}
+const TRY = "Try again.";
+async function checkMe() {
+  const me = (TR = { on: 1, t: "Checking…", x: "This takes a few seconds." }),
+    r = await askCheck(me);
+  // Logged out or started again meanwhile: nobody waits for this one.
+  if (TR === me) TR = r;
+  draw();
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function askCheck(me) {
+  draw();
+  const fail = (x) => ({ t: "Couldn’t check", x }),
+    silent = fail("The blocker didn’t answer. " + TRY),
+    p = await post("/api/check/start");
+  if (p.status === 401) return (signedOut(), null);
+  // Firmware without it: the buttons go.
+  if (p.status === 404) return ((st.nochk = 1), null);
+  if (p.status === 403) return fail("Set a dashboard password first.");
+  if (p.status === 503) return fail("This check isn’t available on this device.");
+  let c;
+  try {
+    c = JSON.parse(p.text);
+  } catch {}
+  if (!p.ok || !c) return silent;
+  const at0 = Date.now(),
+    all = c.names.length,
+    stop = new AbortController();
+  let elsewhere = 0, // answers: the blocker never gives a real address, so another DNS server did
+    open = all,
+    six = 0,
+    was, // both as they were when the check was over: stopping it ends the open ones
+    r;
+  for (const n of c.names)
+    fetch("http://" + n + "/", {
+      mode: "no-cors",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      cache: "no-store",
+      signal: stop.signal,
+    })
+      .then(
+        () => elsewhere++,
+        () => {},
+      )
+      .finally(() => open--);
+  try {
+    for (;;) {
+      await wait(1000);
+      if (TR !== me) return null;
+      const at = Date.now() - at0;
+      r = null;
+      try {
+        r = await get("/api/check?id=" + c.id, 5000);
+      } catch (e) {
+        if (e.status === 401) return (signedOut(), null);
+        if (e.status === 404 || e.status === 409) return { t: "The check ended early", x: TRY };
+      }
+      if (r && r.seen === all) {
+        six ||= Date.now() - at0;
+        if (!open) break;
+      }
+      // A device with a dead DNS server asks the next one after about 5 s, and a slow answer to one of
+      // the names needs its time too. Only the answer that decides counts.
+      if (at >= c.waitMs && (!six || at - six >= 2000)) break;
+    }
+    was = [elsewhere, open];
+  } finally {
+    stop.abort();
+  }
+  if (!r) return silent;
+  // Is there a list, and who is paused: from now, not from half a minute ago.
+  if (r.seen)
+    try {
+      await stats("/api/stats?view=live");
+    } catch {}
+  return TR === me && S ? verdict(r, all, ...was) : null;
+}
+function verdict(r, all, elsewhere, open) {
+  const n = r.seen,
+    some = `${n} of ${all} test lookups arrived.`,
+    also = n === all && elsewhere,
+    by = r.other && r.via.find((ip) => (client(ip) || {}).banned),
+    but = (t, x) => ({
+      bad: 1,
+      t: "Lookups arrive, but " + t,
+      x: `${x} ${some}${also ? " This browser probably uses another DNS server too." : ""}`,
+    });
+  if (!n)
+    return {
+      bad: 1,
+      t: "No lookups arrived",
+      x: "This browser probably uses another DNS server. Common causes: secure DNS in the browser, a VPN, iCloud Private Relay, or a DNS server set in the router.",
+    };
+  // Arriving isn't blocking.
+  if (r.banned)
+    return but("this device is paused", "The blocker refuses its lookups. Resume it under Devices.");
+  if (by)
+    return but(
+      label(by) + " is paused",
+      "They come through it, and the blocker refuses them. Resume it under Devices.",
+    );
+  if (!r.blocking) return but("blocking is off", "Ads are not blocked until you turn it on again.");
+  if (!S.blocklist.entries)
+    return but("there is no blocklist", "Nothing is blocked except by your own rules. Update the blocklist.");
+  if (n < all)
+    return {
+      bad: 1,
+      t: "Only some lookups reach the blocker",
+      x: `${n} of ${all} arrived. Often a second DNS server is set in the router or on this device: remove it, then check again.`,
+    };
+  if (also)
+    return {
+      bad: 1,
+      t: "Another DNS server probably answers too",
+      x: "The lookups arrive, but this browser probably also uses another DNS server, so ads can get through. Look for a second DNS server in the router or on this device. If this computer runs its own web server, that can cause this message too.",
+    };
+  if (open)
+    return {
+      t: "Couldn’t tell for sure",
+      x: `All ${all} lookups arrived, but it isn’t clear whether another DNS server answers too. ${TRY}`,
+    };
+  return {
+    ok: 1,
+    t: "Lookups reach the blocker",
+    x: r.same
+      ? `All ${all} test lookups from this browser arrived.`
+      : `They came through ${r.via.map(label).join(" and ")}, probably your router. The blocker can’t tell your devices apart then.`,
+  };
+}
+const ABOUT =
+  "Checks whether this browser’s lookups reach the blocker. If they don’t, the browser asks GitHub Pages for a few random names.";
+// What came out, and the button. ABOUT has to stand above it: where names go to is said before.
+const checkBox = (job = checkMe) =>
+  st.nochk
+    ? null
+    : [
+        h(
+          "div",
+          { role: "status", class: "gap", "data-id": "tr" },
+          TR
+            ? tip(
+                TR.ok ? "inf good" : TR.bad ? "bad" : "inf",
+                TR.ok ? "ok" : TR.bad ? "warn" : "info",
+                B(TR.t + (TR.on ? "" : ".")),
+                " " + TR.x,
+              )
+            : null,
+        ),
+        btn(TR && !TR.on ? "Check again" : "Check this device", work("Checking", job), {
+          cls: "main wd",
+          k: "ckm",
+        }),
+      ];
+const checkSheet = (k) => {
+  TR = null;
+  sheet("Is it working?", ABOUT, () => [checkBox()], k, 1);
+};

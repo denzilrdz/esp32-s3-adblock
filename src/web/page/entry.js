@@ -359,7 +359,7 @@ async function begin() {
 }
 // Whoever sits here next must not find names and devices in this page.
 function forget() {
-  S = HI = HL = CF = JB = WY = null;
+  S = HI = HL = CF = JB = WY = TR = null;
   Object.assign(st, { open: "", dopen: "", q: "", dq: "", rq: "", dev: "", busy: 0, lost: 0 });
   Object.assign(LG, { rows: [], reset: null });
 }
@@ -779,6 +779,7 @@ const setupNote = () =>
     : null;
 function openSetup() {
   CK = { open: 0, done: 0 };
+  TR = null;
   st.ph = "check";
   scrollTo(0, 0);
   draw();
@@ -794,16 +795,18 @@ function checklist() {
       page("home");
       refresh();
     },
-    test = work("Asking", async () => {
+    // This browser first; the others show whether the router tells everyone.
+    test = async () => {
+      CK.n = null;
+      await checkMe();
+      if (!S) return;
       try {
         await ASK.full();
         await ASK.hist();
-      } catch {
-        return (CK.test = "err");
-      }
-      const n = others().length;
-      Object.assign(CK, { n, test: n ? "ok" : "no", done: n ? 2 : 1 });
-    }),
+        CK.n = others().length;
+      } catch {}
+      if (st.nochk ? CK.n : TR && TR.ok) CK.done = 2;
+    },
     part = (i, t, ...x) => {
       const on = CK.done > i,
         open = CK.open === i;
@@ -861,28 +864,23 @@ function checklist() {
     part(
       1,
       "Test that it works",
-      CK.test === "ok"
-        ? tip(
-            "inf good",
-            "ok",
-            B("It works."),
-            ` ${CK.n === 1 ? "Another device already asks" : CK.n + " other devices already ask"} the blocker.`,
-          )
-        : CK.test === "err"
-          ? tip("bad", "warn", "The blocker didn’t answer, so this isn’t known yet. Test again in a moment.")
-          : CK.test === "no"
-            ? tip(
-                "bad",
-                "warn",
-                B("No other device has asked yet."),
-                " Turn Wi-Fi off and on, on this device and on your phone. They keep the old setting until they reconnect, sometimes for a day.",
-              )
-            : h(
-                "p",
-                {},
-                "Turn Wi-Fi off and on, on every phone and computer. Devices keep their old setting until they reconnect.",
-              ),
-      CK.test === "ok" ? null : btn(CK.test ? "Test again" : "Test now", test, { cls: "main wd", k: "tst" }),
+      h(
+        "p",
+        {},
+        "Turn Wi-Fi off and on, on every phone and computer. They keep their old setting until they reconnect, sometimes for a day.",
+      ),
+      h("p", { class: "gap" }, ABOUT),
+      checkBox(test),
+      CK.n == null
+        ? null
+        : h(
+            "p",
+            { class: "sub gap" },
+            CK.n
+              ? (CK.n === 1 ? "Another device already asks" : CK.n + " other devices already ask") +
+                  " the blocker."
+              : "No other device has asked the blocker yet.",
+          ),
     ),
     zoneGap()
       ? h(
