@@ -207,17 +207,21 @@ static void test_names() {
     TEST_ASSERT_FALSE(nameOk(bad));
 }
 
-// U+200B, 200C, 200E, 200F, 061C, 202A, 202E, 2060, 2066, 2069, FEFF
-static const char* const kHidden[] = {"\xE2\x80\x8B", "\xE2\x80\x8C", "\xE2\x80\x8E", "\xE2\x80\x8F",
-                                      "\xD8\x9C",     "\xE2\x80\xAA", "\xE2\x80\xAE", "\xE2\x81\xA0",
-                                      "\xE2\x81\xA6", "\xE2\x81\xA9", "\xEF\xBB\xBF"};
+// U+200B, 200E, 200F, 061C, 202A, 202E, 2060, 2066, 2069, FEFF
+static const char* const kHidden[] = {"\xE2\x80\x8B", "\xE2\x80\x8E", "\xE2\x80\x8F", "\xD8\x9C",
+                                      "\xE2\x80\xAA", "\xE2\x80\xAE", "\xE2\x81\xA0", "\xE2\x81\xA6",
+                                      "\xE2\x81\xA9", "\xEF\xBB\xBF"};
 
 static void test_names_that_look_like_others() {
   for (const char* h : kHidden) {
     TEST_ASSERT_FALSE(nameOk(std::string("Da") + h + "na"));
     TEST_ASSERT_FALSE(nameOk(h));
   }
-  // Their neighbours are fine, and so is the joiner that emoji are made with.
+  // Their neighbours are fine, and so are the joiner that emoji are made with and the non-joiner of
+  // normal Persian spelling ("phones").
+  const char* phones = "\xDA\xAF\xD9\x88\xD8\xB4\xDB\x8C\xE2\x80\x8C\xD9\x87\xD8\xA7";
+  TEST_ASSERT_TRUE(nameOk(phones));
+  TEST_ASSERT_FALSE(nameOk("\xE2\x80\x8C"));
   TEST_ASSERT_TRUE(
       nameOk("a\xE2\x80\x90"
              "b"));
@@ -247,6 +251,12 @@ static void test_a_saved_name_is_read_without_what_is_not_allowed_any_more() {
     TEST_ASSERT_EQUAL_STRING("", savedName(h).c_str());
   }
   TEST_ASSERT_EQUAL_STRING("", savedName("\xC2\xA0").c_str());
+  TEST_ASSERT_EQUAL_STRING(
+      "a\xE2\x80\x8C"
+      "b",
+      savedName("a\xE2\x80\x8C"
+                "b")
+          .c_str());
   // What is left out doesn't count, the rest as ever.
   const std::string full(32, 'x');
   TEST_ASSERT_EQUAL_STRING(full.c_str(), savedName(kHidden[0] + full + kHidden[1] + "  ").c_str());

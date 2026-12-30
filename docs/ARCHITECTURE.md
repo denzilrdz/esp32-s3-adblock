@@ -849,8 +849,9 @@ one. Nothing a device does removes an entry.
   writes addresses only; those apply here again and move to the MACs. If another device behind a
   repeater holds a ban at that moment (above), such a change makes it that device's for good.
 - **Limits:** 32 bans, 96 names of up to 32 characters (UTF-8, no control characters or line
-  breaks), 96 devices seen since boot. A name can't have characters without width or that turn the
-  writing direction, and needs one that can be seen, or it could pass for another device's. A name saved by
+  breaks), 96 devices seen since boot. A name can't have characters that turn the writing
+  direction or have no width (except U+200C and U+200D, which Persian and emoji need), and needs one that
+  can be seen. The page shows the address next to names that still look alike (`label()`). A name saved by
   firmware that allowed them, also in a settings file, is read without them (`parseSavedDeviceName()`).
 
 ### 5.10 "Is it working?" (`POST /api/check/start`, `GET /api/check`)

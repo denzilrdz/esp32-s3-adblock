@@ -10,9 +10,10 @@ constexpr size_t kMaxNameChars = 32;
 constexpr size_t kMaxNameBytes = 4 * kMaxNameChars;  // UTF-8
 
 // Checks a name: valid UTF-8, at most kMaxNameChars characters (code points), no control
-// characters or line breaks (also those above ASCII: U+0080 to U+009F, U+2028, U+2029), and nothing
-// that makes two names look alike: no zero-width characters or changes of the writing direction, and at
-// least one character that can be seen. U+200D is allowed, emoji need it. Spaces around it are cut
+// characters or line breaks (also those above ASCII: U+0080 to U+009F, U+2028, U+2029), no
+// zero-width characters or changes of the writing direction, and at least one character that can be
+// seen. U+200C and U+200D are allowed: Persian and others are written with them, and emoji. Names can
+// still look alike; the page compares them and shows the address too. Spaces around it are cut
 // off. `out` (kMaxNameBytes + 1) may be empty: no name. False: `out` means nothing.
 bool parseDeviceName(const char* text, size_t len, char* out, size_t& outLen);
 // The same for a name that was saved before, also in a settings file: older firmware allowed what
