@@ -31,8 +31,10 @@ class RewriteManager {
   // DNS tasks. False if no rewrite applies to q.
   bool resolve(const dns::Query& q, dns::RewriteAnswer& out);
 
-  // Web task. A change applies at once. `writeFailed`: it isn't on flash yet, because
-  // writing failed; tick() keeps trying, but a restart before that would undo it.
+  // Web task. A change applies at once, except kNotLoaded: the file could not be read at
+  // boot, nor now, and saving would lose what is in it. `writeFailed`: it isn't on
+  // flash yet, because writing failed; tick() keeps trying, but a restart before that
+  // would undo it.
   rules::RewriteStatus add(const String& domain, const String& target, uint32_t minutes, bool& writeFailed);
   rules::RewriteStatus remove(const String& domain, const String& target, bool& writeFailed);
   std::vector<rules::RewriteView> list();
@@ -40,9 +42,14 @@ class RewriteManager {
   void tick();  // maintenance task, every few seconds
 
  private:
+  // Reads the file into the table; false (logged) if it can't be read to its end. Caller
+  // holds fileMutex_, not mutex_. `boot`: the part that was read is used anyway.
+  bool load(bool boot);
+  bool loaded();  // tries again if that failed at boot
   // Writes the table if it changed since the last save. Serializes under mutex_ (short)
   // and writes the file outside it, so DNS lookups never wait for flash. Waiting: the
-  // clock is unknown (tick() retries). Failed: a write error (retried after a minute).
+  // clock is unknown (tick() retries), or the file was not loaded completely (it is left
+  // alone until loaded() succeeds). Failed: a write error (retried after a minute).
   enum class SaveResult { kSaved, kWaiting, kFailed };
   SaveResult save();
 

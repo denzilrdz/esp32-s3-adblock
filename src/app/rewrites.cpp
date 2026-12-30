@@ -1,5 +1,6 @@
 #include "app/rewrites.h"
 
+#include <cstring>
 #include <memory>
 #include <new>
 
@@ -25,32 +26,60 @@ bool RewriteManager::begin() {
   }
   table_ = new (mem) rules::RewriteTable();
 
-  auto f = file_.open();
+  platform::LockGuard file(fileMutex_);
+  load(true);
+  return true;
+}
+
+bool RewriteManager::load(bool boot) {
+  constexpr size_t kCap = rules::RewriteTable::kMaxTextBytes;
+  std::unique_ptr<char[]> buf;
+  size_t len = 0;
+  bool noMemory = false;
+  const util::SafeFile::Sink sink = [&](const char* p, size_t n) {
+    if (!buf) buf.reset(new (std::nothrow) char[kCap]);
+    noMemory = !buf;
+    if (noMemory) return false;
+    if (len + n <= kCap) memcpy(buf.get() + len, p, n);
+    len += n;
+    return true;
+  };
+  util::LoadResult r = file_.load(sink);
   // Older firmware deleted the live file before renaming its temp file: a temp file alone
   // is complete, next to a live file it is an interrupted write.
-  if (f) {
+  if (r == util::LoadResult::kLoaded)
     fs_.remove(kLegacyTmp);
-  } else if (fs_.exists(kLegacyTmp) && fs_.rename(kLegacyTmp, kLivePath)) {
-    f = file_.open();
+  else if (r == util::LoadResult::kMissing && fs_.exists(kLegacyTmp) && fs_.rename(kLegacyTmp, kLivePath))
+    r = file_.load(sink);
+
+  const bool ok = r != util::LoadResult::kFailed;
+  if (!ok) {
+    log_.log(LogLevel::kError, kTag, noMemory ? "out of memory reading %s" : "cannot read all of %s",
+             kLivePath);
+    if (!boot) return false;
   }
-  if (!f) return true;
-  const size_t size = f->size();
-  if (size > rules::RewriteTable::kMaxTextBytes) {
+  if (len > kCap) {  // not written by any firmware: nothing in it to keep
     log_.log(LogLevel::kWarn, kTag, "%s too large (%u bytes): ignored", kLivePath,
-             static_cast<unsigned>(size));
-    return true;
+             static_cast<unsigned>(len));
+    return ok;
   }
-  std::unique_ptr<char[]> buf(new (std::nothrow) char[size + 1]);
-  if (!buf) return true;
-  const size_t got = f->read(reinterpret_cast<uint8_t*>(buf.get()), size);
+  if (!ok) len = buf ? util::wholeLines(buf.get(), len) : 0;
   size_t n;
   {
     platform::LockGuard g(mutex_);
-    n = table_->parse(buf.get(), got);
+    n = table_->parse(buf ? buf.get() : "", len);
+    // After boot the clock is usually known: don't leave a gap until the next tick().
+    if (!boot && clock_.wallClockSynced() && table_->activate(clock_.monotonicMs(), clock_.unixTime()))
+      changes_++;
     count_ = table_->size();
   }
-  if (n) log_.log(LogLevel::kInfo, kTag, "%u saved rewrite(s) wait for the clock", static_cast<unsigned>(n));
-  return true;
+  if (n) log_.log(LogLevel::kInfo, kTag, "%u saved rewrite(s) loaded", static_cast<unsigned>(n));
+  return ok;
+}
+
+bool RewriteManager::loaded() {
+  platform::LockGuard file(fileMutex_);
+  return !file_.loadIncomplete() || load(false);
 }
 
 bool RewriteManager::resolve(const dns::Query& q, dns::RewriteAnswer& out) {
@@ -63,6 +92,7 @@ rules::RewriteStatus RewriteManager::add(const String& domain, const String& tar
                                          bool& writeFailed) {
   writeFailed = false;
   if (!table_) return rules::RewriteStatus::kFull;
+  if (!loaded()) return rules::RewriteStatus::kNotLoaded;
   rules::RewriteStatus st;
   {
     // resolve() takes mutex_ for every query once a rewrite exists: no logging (a
@@ -83,6 +113,7 @@ rules::RewriteStatus RewriteManager::add(const String& domain, const String& tar
 rules::RewriteStatus RewriteManager::remove(const String& domain, const String& target, bool& writeFailed) {
   writeFailed = false;
   if (!table_) return rules::RewriteStatus::kNotFound;
+  if (!loaded()) return rules::RewriteStatus::kNotLoaded;
   rules::RewriteStatus st;
   {
     platform::LockGuard g(mutex_);
@@ -131,13 +162,21 @@ RewriteManager::SaveResult RewriteManager::save() {
   std::unique_ptr<char[]> buf;
   size_t n = 0;
   uint32_t gen;
+  if (file_.loadIncomplete()) return SaveResult::kWaiting;
   {
     platform::LockGuard g(mutex_);
     if (changes_ == saved_) return SaveResult::kSaved;
     if (retryAtMs_ && clock_.monotonicMs() < retryAtMs_) return SaveResult::kFailed;
   }
   buf.reset(new (std::nothrow) char[rules::RewriteTable::kMaxTextBytes]);  // not under mutex_
-  if (!buf) return SaveResult::kFailed;
+  if (!buf) {
+    {
+      platform::LockGuard g(mutex_);
+      retryAtMs_ = clock_.monotonicMs() + 60000;
+    }
+    log_.log(LogLevel::kError, kTag, "out of memory saving %s (retrying in a minute)", kLivePath);
+    return SaveResult::kFailed;
+  }
   {
     platform::LockGuard g(mutex_);
     const uint64_t now = clock_.monotonicMs();

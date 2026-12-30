@@ -13,7 +13,9 @@
 #include "util/safe_file.h"
 
 using rules::RuleStatus;
+using util::LoadResult;
 using util::SafeFile;
+using util::SaveMode;
 
 static constexpr const char* kPath = "/custom.txt";
 static constexpr const char* kNew = "/custom.txt.new";
@@ -36,11 +38,12 @@ static MemFileSystem::Bytes bytes(const std::string& s) {
 }
 
 static std::string load(MemFileSystem& from) {
-  auto f = SafeFile(from, kPath).open();
-  if (!f) return kNothing;
-  std::string s(f->size(), '\0');
-  s.resize(f->read(reinterpret_cast<uint8_t*>(&s[0]), s.size()));
-  return s;
+  std::string s;
+  const auto r = SafeFile(from, kPath).load([&](const char* p, size_t n) {
+    s.append(p, n);
+    return true;
+  });
+  return r == LoadResult::kLoaded ? s : r == LoadResult::kMissing ? kNothing : "<failed>";
 }
 
 static bool save(const std::string& s) {
@@ -208,6 +211,100 @@ static void test_a_power_cut_while_undoing_a_failed_save_leaves_the_old_content(
   assertSurvivesPowerCuts(kBefore, kBefore, [] { TEST_ASSERT_FALSE(save(kAfter)); });
 }
 
+// ---- loads that fail ----
+
+static LoadResult loadInto(SafeFile& f, std::string& out, bool haveMemory = true) {
+  out.clear();
+  return f.load([&](const char* p, size_t n) {
+    if (haveMemory) out.append(p, n);
+    return haveMemory;
+  });
+}
+
+static void expectLoad(LoadResult want, LoadResult got) {
+  TEST_ASSERT_EQUAL(static_cast<int>(want), static_cast<int>(got));
+}
+
+static void test_a_failed_load_never_overwrites_the_good_file() {
+  std::string big;  // more than one piece
+  for (int i = 0; i < 40; i++) big += "host" + std::to_string(i) + ".example.com\n";
+  for (int fault = 0; fault < 4; fault++) {
+    setUp();
+    fs->put(kPath, bytes(big));
+    SafeFile f(*fs, kPath);
+    std::string got;
+    if (fault == 0) fs->shortReadPath = kPath, fs->shortReadAt = 300;
+    if (fault == 1) fs->shortReadPath = kPath, fs->shortReadAt = 0;
+    if (fault == 2) fs->failReadPath = kPath;  // exists, but can't be opened
+    expectLoad(LoadResult::kFailed, loadInto(f, got, fault != 3));
+    TEST_ASSERT_TRUE(f.loadIncomplete());
+    if (fault == 0) expectText(big.substr(0, 300), got);  // the owner may use what there is
+
+    TEST_ASSERT_FALSE(f.save(kAfter.data(), kAfter.size()));
+    expectOnlyLive(big, *fs);
+
+    fs->shortReadPath.clear();
+    fs->failReadPath.clear();
+    expectLoad(LoadResult::kLoaded, loadInto(f, got));  // the retry before the next edit
+    expectText(big, got);
+    TEST_ASSERT_FALSE(f.loadIncomplete());
+    TEST_ASSERT_TRUE(f.save(kAfter.data(), kAfter.size()));
+    expectOnlyLive(kAfter, *fs);
+  }
+}
+
+static void test_replacing_the_whole_content_ends_an_incomplete_load() {
+  fs->put(kPath, bytes(kBefore));
+  fs->failReadPath = kPath;
+  SafeFile f(*fs, kPath);
+  std::string got;
+  expectLoad(LoadResult::kFailed, loadInto(f, got));
+  fs->failRename = true;
+  TEST_ASSERT_FALSE(f.save(kAfter.data(), kAfter.size(), SaveMode::kReplace));
+  TEST_ASSERT_TRUE(f.loadIncomplete());  // the old file is still there, still not loaded
+  fs->failRename = false;
+  TEST_ASSERT_TRUE(f.save(kAfter.data(), kAfter.size(), SaveMode::kReplace));
+  TEST_ASSERT_FALSE(f.loadIncomplete());
+  expectOnlyLive(kAfter, *fs);
+  TEST_ASSERT_TRUE(f.save(kBefore.data(), kBefore.size()));
+}
+
+static void test_a_file_that_vanishes_after_a_failed_load_is_still_a_failure() {
+  // On the device a file that can't be opened looks missing. It was there a moment ago.
+  fs->put(kPath, bytes(kBefore));
+  fs->shortReadPath = kPath;
+  fs->shortReadAt = 5;
+  SafeFile f(*fs, kPath);
+  std::string got;
+  expectLoad(LoadResult::kFailed, loadInto(f, got));
+  const auto files = fs->files();
+  fs->restore({});
+  expectLoad(LoadResult::kFailed, loadInto(f, got));
+  TEST_ASSERT_FALSE(f.save(kAfter.data(), kAfter.size()));
+  fs->restore(files);
+  fs->shortReadPath.clear();
+  expectLoad(LoadResult::kLoaded, loadInto(f, got));
+  expectText(kBefore, got);
+}
+
+static void test_missing_and_empty_files_are_complete() {
+  SafeFile f(*fs, kPath);
+  std::string got;
+  expectLoad(LoadResult::kMissing, loadInto(f, got, false));  // nothing to take
+  TEST_ASSERT_FALSE(f.loadIncomplete());
+  fs->put(kPath, {});
+  expectLoad(LoadResult::kLoaded, loadInto(f, got, false));
+  TEST_ASSERT_FALSE(f.loadIncomplete());
+}
+
+static void test_whole_lines_drops_a_cut_off_last_line() {
+  const std::string t = "192.168.1.2\n192.168.1.1";
+  TEST_ASSERT_EQUAL(12, util::wholeLines(t.data(), t.size()));
+  TEST_ASSERT_EQUAL(12, util::wholeLines(t.data(), 12));
+  TEST_ASSERT_EQUAL(0, util::wholeLines(t.data(), 11));
+  TEST_ASSERT_EQUAL(0, util::wholeLines(t.data(), 0));
+}
+
 // ---- rule edits ----
 
 using List = std::vector<std::string>;
@@ -266,6 +363,11 @@ int main(int, char**) {
   RUN_TEST(test_an_unverified_copy_is_never_loaded);
   RUN_TEST(test_every_power_cut_leaves_the_old_or_the_new_content);
   RUN_TEST(test_a_power_cut_while_undoing_a_failed_save_leaves_the_old_content);
+  RUN_TEST(test_a_failed_load_never_overwrites_the_good_file);
+  RUN_TEST(test_replacing_the_whole_content_ends_an_incomplete_load);
+  RUN_TEST(test_a_file_that_vanishes_after_a_failed_load_is_still_a_failure);
+  RUN_TEST(test_missing_and_empty_files_are_complete);
+  RUN_TEST(test_whole_lines_drops_a_cut_off_last_line);
   RUN_TEST(test_rule_edits_are_written_before_they_are_applied);
   RUN_TEST(test_rule_edits_that_change_nothing);
   return UNITY_END();

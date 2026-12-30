@@ -40,6 +40,7 @@ enum class RewriteStatus {
   kConflict,  // address and alias for the same name
   kFull,
   kNotFound,
+  kNotLoaded,  // the saved rewrites can't be read: an edit would lose them (src/app/rewrites)
 };
 
 const char* rewriteStatusMessage(RewriteStatus s);

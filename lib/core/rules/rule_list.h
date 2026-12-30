@@ -9,7 +9,8 @@
 
 namespace rules {
 
-enum class RuleStatus { kOk, kInvalidDomain, kListFull, kNotFound, kNotSaved };
+// kNotLoaded: the file can't be read, so an edit would lose what else is in it.
+enum class RuleStatus { kOk, kInvalidDomain, kListFull, kNotFound, kNotSaved, kNotLoaded };
 
 constexpr size_t kNoRule = static_cast<size_t>(-1);
 

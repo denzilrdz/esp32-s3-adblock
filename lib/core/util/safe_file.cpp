@@ -13,7 +13,7 @@ SafeFile::SafeFile(hal::IFileSystem& fs, const char* path) : fs_(fs), path_(path
 }
 
 // Puts the live file back if a save stopped between its two renames, and drops the copies.
-// If that fails, .old stays: open() reads it while there is no live file, and save() can't
+// If that fails, .old stays: load() reads it while there is no live file, and save() can't
 // move a live file onto it.
 void SafeFile::repair() {
   if (fs_.exists(new_)) fs_.remove(new_);
@@ -24,9 +24,29 @@ void SafeFile::repair() {
     fs_.rename(old_, path_);
 }
 
-std::unique_ptr<hal::IFile> SafeFile::open() {
+size_t wholeLines(const char* text, size_t len) {
+  while (len && text[len - 1] != '\n') len--;
+  return len;
+}
+
+LoadResult SafeFile::load(const Sink& sink) {
   repair();
-  return fs_.open(fs_.exists(path_) ? path_ : old_, FileMode::kRead);
+  const char* from = fs_.exists(path_) ? path_ : old_;
+  // Missing after a failed load: it was there, so it can't be opened any more.
+  if (!fs_.exists(from)) return loadIncomplete_ ? LoadResult::kFailed : LoadResult::kMissing;
+  loadIncomplete_ = true;
+  auto f = fs_.open(from, FileMode::kRead);
+  if (!f) return LoadResult::kFailed;
+  // read() returns 0 at the end and on an error alike: only the size tells them apart.
+  const size_t size = f->size();
+  char buf[256];
+  for (size_t at = 0; at < size;) {
+    const size_t n = f->read(reinterpret_cast<uint8_t*>(buf), sizeof(buf));
+    if (n == 0 || !sink(buf, n)) return LoadResult::kFailed;
+    at += n;
+  }
+  loadIncomplete_ = false;
+  return LoadResult::kLoaded;
 }
 
 bool SafeFile::writeNew(const uint8_t* data, size_t len) {
@@ -48,7 +68,8 @@ bool SafeFile::newMatches(const uint8_t* data, size_t len) {
   return true;
 }
 
-bool SafeFile::save(const void* data, size_t len) {
+bool SafeFile::save(const void* data, size_t len, SaveMode mode) {
+  if (loadIncomplete_ && mode == SaveMode::kEdit) return false;
   repair();
   const uint8_t* p = static_cast<const uint8_t*>(data);
   const bool hadLive = fs_.exists(path_);
@@ -57,11 +78,12 @@ bool SafeFile::save(const void* data, size_t len) {
     return false;
   }
   if (!fs_.rename(new_, path_)) {
-    if (hadLive) fs_.rename(old_, path_);  // if this fails too, open() reads .old
+    if (hadLive) fs_.rename(old_, path_);  // if this fails too, load() reads .old
     fs_.remove(new_);
     return false;
   }
   if (hadLive) fs_.remove(old_);  // if it stays, the live file still wins
+  loadIncomplete_ = false;
   return true;
 }
 

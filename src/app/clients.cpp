@@ -5,6 +5,7 @@
 #include <lwip/netif.h>
 #include <lwip/tcpip.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace app {
@@ -51,15 +52,26 @@ clients::ClientEntry& ClientTable::obtain(uint32_t ip) {
   return e;
 }
 
-void ClientTable::loadBans() {
-  platform::LockGuard f(fileMutex_);
+bool ClientTable::readBans(clients::BanList& out) {
   char buf[clients::BanList::kMaxTextBytes + 64];  // a little slack for CR/spaces
-  auto file = banFile_.open();
-  if (!file) return;
-  const size_t n = file->read(reinterpret_cast<uint8_t*>(buf), sizeof(buf));
+  size_t len = 0;
+  const util::LoadResult r = banFile_.load([&](const char* p, size_t n) {
+    n = std::min(n, sizeof(buf) - len);  // no firmware writes more than fits
+    memcpy(buf + len, p, n);
+    len += n;
+    return true;
+  });
+  const bool ok = r != util::LoadResult::kFailed;
+  out.parse(buf, ok ? len : util::wholeLines(buf, len));
+  return ok;
+}
+
+bool ClientTable::loadBans() {
+  platform::LockGuard f(fileMutex_);
   clients::BanList next;
-  next.parse(buf, n);
+  const bool ok = readBans(next);
   applyBans(next);
+  return ok;
 }
 
 void ClientTable::applyBans(const clients::BanList& next) {
@@ -68,13 +80,13 @@ void ClientTable::applyBans(const clients::BanList& next) {
   for (int i = 0; i < dir_.count(); i++) dir_.at(i).info.banned = bans_.contains(dir_.at(i).info.ip);
 }
 
-bool ClientTable::saveBans(const clients::BanList& next) {
+bool ClientTable::saveBans(const clients::BanList& next, util::SaveMode mode) {
   // Written with only fileMutex_ held: a LittleFS write can take tens of ms (much longer
   // on a nearly full filesystem), and both DNS tasks take mutex_ for every query; holding
   // it here dropped queries (audit 2026-11). Saved first, applied second: a failed save
   // has nothing to undo, so it can't undo someone else's change.
   char buf[clients::BanList::kMaxTextBytes];
-  if (!banFile_.save(buf, next.serialize(buf, sizeof(buf)))) return false;
+  if (!banFile_.save(buf, next.serialize(buf, sizeof(buf)), mode)) return false;
   applyBans(next);
   return true;
 }
@@ -112,10 +124,15 @@ bool ClientTable::blockingOn() {
 ClientTable::BanResult ClientTable::toggleBan(uint32_t ip) {
   platform::LockGuard f(fileMutex_);
   clients::BanList next = bans();
-  const bool ban = !next.contains(ip);
+  const bool ban = !next.contains(ip);  // what the user saw and asked for
+  if (banFile_.loadIncomplete()) {
+    if (!readBans(next)) return BanResult::kNotLoaded;
+    applyBans(next);
+    if (next.contains(ip) == ban) return ban ? BanResult::kBanned : BanResult::kUnbanned;
+  }
   if (ban && !next.add(ip)) return BanResult::kListFull;
   if (!ban) next.remove(ip);
-  if (!saveBans(next)) return BanResult::kNotSaved;
+  if (!saveBans(next, util::SaveMode::kEdit)) return BanResult::kNotSaved;
   return ban ? BanResult::kBanned : BanResult::kUnbanned;
 }
 
@@ -126,7 +143,7 @@ clients::BanList ClientTable::bans() {
 
 bool ClientTable::replaceBans(const clients::BanList& list) {
   platform::LockGuard f(fileMutex_);
-  return saveBans(list);
+  return saveBans(list, util::SaveMode::kReplace);
 }
 
 void ClientTable::pause(uint32_t seconds) {

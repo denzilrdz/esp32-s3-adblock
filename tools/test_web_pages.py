@@ -173,6 +173,43 @@ class DashboardPageTest(unittest.TestCase):
         self.assertNotIn("ctx_.rewrites->", settings)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_reply_that_says_not_saved_is_shown_as_an_error(self):
+        # A partial import and a rewrite that isn't on flash yet are 200 (the page must
+        # still refresh), but the user has to notice them.
+        api = self.html[
+            self.html.index("async function api(") : self.html.index("// Login:")
+        ]
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        let reply, shown, refreshed = 0;
+        const toast = (t, bad) => shown = [t, !!bad];
+        const post = async () => ({status:reply[0],ok:reply[0]===200,statusText:'',text:async()=>reply[1]});
+        const load = () => refreshed++, requestFullStats = () => {}, setAuth = () => {};
+        """
+            + api
+            + r"""
+        (async () => {
+          for (const [status, text, bad] of [
+            [200, 'ok', false],
+            [200, 'saved', false],
+            [200, 'not saved: storage is full or failing (3 allow rules); imported settings', true],
+            [200, 'rewrite added; not saved yet: storage is full or failing', true],
+            [507, 'not saved: storage is full or failing', true],
+            [400, 'invalid domain', true],
+          ]) {
+            reply = [status, text]; refreshed = 0;
+            assert.equal(await api('/x'), status === 200);
+            assert.deepEqual(shown, [text, bad]);
+            assert.equal(refreshed, status === 200 ? 1 : 0);
+          }
+        })().catch(e => {console.error(e);process.exit(1)});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_blocklist_save_and_import_clear_edits_before_refresh(self):
         api = self.html[
             self.html.index("async function api(") : self.html.index("// Login:")
@@ -737,6 +774,27 @@ class DashboardServerTest(unittest.TestCase):
         toggle = toggle[: toggle.index("\n}\n")]
         self.assertIn("LockGuard f(fileMutex_)", toggle)
         self.assertNotIn("(mutex_)", toggle)
+
+    def test_rules_are_written_first_and_applied_after(self):
+        src = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
+        for fn, apply in (
+            ("addRule", "applyEdit("),
+            ("removeRule", "applyEdit("),
+            ("replaceRules", ".swap(next)"),
+        ):
+            body = src[src.index(f"BlocklistManager::{fn}(") :]
+            body = body[: body.index("\n}\n")]
+            steps = [
+                "LockGuard r(rulesMutex_)",
+                "if (!saveRules(",
+                "LockGuard g(stateMutex_)",
+                apply,
+                "rebuildSets()",
+            ]
+            if fn != "replaceRules":  # a whole new list doesn't need the old one
+                steps.insert(1, "if (!rulesLoaded(allow))")
+            at = [body.index(s) for s in steps]
+            self.assertEqual(at, sorted(at), fn)
 
     def test_page_csp(self):
         for d in (

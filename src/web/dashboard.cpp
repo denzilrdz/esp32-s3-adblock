@@ -34,7 +34,8 @@ constexpr const char* kUploadTmp = update::Paths{}.upload;
 constexpr const char* kSessionCookie = "ab_session";
 constexpr size_t kPageSendPiece = 1436;  // one TCP segment
 constexpr uint32_t kPageSendBudgetMs = 20000;
-constexpr const char* kNotSaved = "not saved: storage is full or failing";  // with 507
+constexpr const char* kNotSaved = "not saved: storage is full or failing";        // with 507
+constexpr const char* kNotLoaded = "not saved: the list on flash can't be read";  // with 507
 
 // Where the dashboard's "Check for updates" looks for update.json and the firmware
 // (published to GitHub Pages by release.yml: Pages sends CORS headers, release
@@ -735,6 +736,7 @@ void Dashboard::handleRule(bool add) {
       sendText(409, "list full (" + String(app::BlocklistManager::kMaxRules) + " rules): remove one first");
       break;
     case rules::RuleStatus::kNotSaved: sendText(507, kNotSaved); break;
+    case rules::RuleStatus::kNotLoaded: sendText(507, kNotLoaded); break;
   }
 }
 
@@ -763,6 +765,7 @@ void Dashboard::handleRewrite(bool add) {
     st = ctx_.rewrites->remove(d, t, writeFailed);
   }
   const int code = rules::rewriteOk(st)                                                         ? 200
+                   : st == rules::RewriteStatus::kNotLoaded                                     ? 507
                    : st == rules::RewriteStatus::kNotFound                                      ? 404
                    : st == rules::RewriteStatus::kConflict || st == rules::RewriteStatus::kFull ? 409
                                                                                                 : 400;
@@ -788,6 +791,10 @@ void Dashboard::handleBan() {
     case app::ClientTable::BanResult::kNotSaved:
       ctx_.log->log(LogLevel::kError, kTag, "cannot save the ban list");
       sendText(507, kNotSaved);
+      break;
+    case app::ClientTable::BanResult::kNotLoaded:
+      ctx_.log->log(LogLevel::kError, kTag, "cannot read the ban list");
+      sendText(507, kNotLoaded);
       break;
   }
 }

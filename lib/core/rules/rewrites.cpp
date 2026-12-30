@@ -102,6 +102,7 @@ const char* rewriteStatusMessage(RewriteStatus s) {
              "both): remove it first";
     case RewriteStatus::kFull: return "rewrite list full (64): remove one first";
     case RewriteStatus::kNotFound: return "no such rewrite";
+    case RewriteStatus::kNotLoaded: return "not saved: the saved rewrites can't be read from storage";
   }
   return "?";
 }

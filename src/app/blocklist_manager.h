@@ -98,7 +98,8 @@ class BlocklistManager final : public update::IListInstaller {
   void setTime(uint8_t hour, uint8_t minute);
 
   // Custom rules (`allow` selects the allowlist). Domains are normalised/validated. A
-  // change applies only once it is on flash: kNotSaved leaves both lists as they were.
+  // change applies only once it is on flash: kNotSaved leaves both lists as they were, and
+  // so does kNotLoaded (the file could not be read at boot, nor now).
   rules::RuleStatus addRule(bool allow, const String& domain);
   rules::RuleStatus removeRule(bool allow, const String& domain);
   std::vector<String> rules(bool allow);
@@ -112,9 +113,14 @@ class BlocklistManager final : public update::IListInstaller {
  private:
   uint32_t runDueUpdate();  // UpdateReport::checkMs, 0 if there was nothing to check
   void logCheckTime(uint32_t ms);
-  void loadRules();
-  // Caller holds rulesMutex_, not stateMutex_ (a full list takes seconds to write).
-  bool saveRules(bool allow, const std::vector<String>& list, const rules::RuleEdit<String>& edit);
+  // These three: caller holds rulesMutex_, not stateMutex_ (a full list takes seconds to
+  // write). loadRules() is false if the file could not be read to its end; `keepPartial`
+  // then still uses the part that was read (boot).
+  bool loadRules(bool allow, bool keepPartial);
+  bool rulesLoaded(bool allow);  // tries again if that failed at boot
+  bool saveRules(bool allow, const std::vector<String>& list, const rules::RuleEdit<String>& edit,
+                 util::SaveMode mode);
+  util::SafeFile& ruleFile(bool allow) { return allow ? allowFile_ : blockFile_; }
   void rebuildSets();
   void record(const update::UpdateReport& r);  // caller holds stateMutex_
   void publish(std::unique_ptr<blocklist::IIndex> index, bool inMemory, int64_t buildTime, uint32_t crc);

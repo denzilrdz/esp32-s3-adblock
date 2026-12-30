@@ -714,7 +714,8 @@ void setup() {
   gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, bootListProgress);
   gBlocklist->begin();
   gBlocklist->setProgress(listProgress);
-  gClients.loadBans();
+  if (!gClients.loadBans())
+    gLog.log(hal::LogLevel::kError, "clients", "cannot read all of /banned.txt: some bans may be missing");
   gRewrites = new app::RewriteManager(gFs, gClock, gLog);
   gRewrites->begin();
   gPolicy = new app::AppPolicy(gClients, *gBlocklist, *gRewrites);

@@ -25,11 +25,13 @@ class ClientTable {
   static constexpr int kMaxClients = clients::ClientDirectory::kMax;
   static constexpr int kMaxBans = clients::BanList::kMax;
 
-  enum class BanResult { kBanned, kUnbanned, kListFull, kNotSaved };
+  enum class BanResult { kBanned, kUnbanned, kListFull, kNotSaved, kNotLoaded };
 
   explicit ClientTable(hal::IFileSystem& fs) : banFile_(fs, "/banned.txt") {}
 
-  void loadBans();  // from /banned.txt
+  // Boot: from /banned.txt. False if it could not be read to its end: the bans that were
+  // read apply, and toggleBan() reads it again before it changes anything.
+  bool loadBans();
 
   // DNS path ------------------------------------------------------------------
   // Returns true if the client is banned (creating its entry on first sight).
@@ -38,7 +40,8 @@ class ClientTable {
   bool blockingOn();
 
   // Web / maintenance -------------------------------------------------------------
-  // Bans change only once they are on flash: kNotSaved / false changes nothing.
+  // Bans change only once they are on flash: kNotSaved / false changes nothing,
+  // nor does kNotLoaded (the file could not be read at boot, nor now).
   BanResult toggleBan(uint32_t ip);
   clients::BanList bans();                         // copy (settings export)
   bool replaceBans(const clients::BanList& list);  // settings import
@@ -54,7 +57,9 @@ class ClientTable {
  private:
   clients::ClientEntry& obtain(uint32_t ip);  // caller holds mutex_
   // Writes `next` to flash, then makes it the ban list. Caller holds fileMutex_, not mutex_.
-  bool saveBans(const clients::BanList& next);
+  bool saveBans(const clients::BanList& next, util::SaveMode mode);
+  // Reads the file into `out` (what there is of it on failure). Same locks.
+  bool readBans(clients::BanList& out);
   void applyBans(const clients::BanList& next);  // caller holds fileMutex_, not mutex_
 
   platform::Mutex fileMutex_;  // held across every ban change, so none gets lost
