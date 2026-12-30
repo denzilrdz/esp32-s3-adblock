@@ -983,6 +983,38 @@ static void test_button_hold_ignores_samples_far_apart() {
   TEST_ASSERT_FALSE(b.tick(false, 13250));
   TEST_ASSERT_FALSE(b.tick(true, 20000));
   TEST_ASSERT_FALSE(b.tick(false, 32000));
+  // A line that was low all along: how long is unknown, so it has to be let go first.
+  b.tick(true, 40000);
+  for (uint32_t t = 42000; t <= 55000; t += 250) TEST_ASSERT_FALSE(b.tick(true, t));
+  TEST_ASSERT_FALSE(b.tick(false, 55250));
+  for (uint32_t t = 56000; t <= 67000; t += 250) TEST_ASSERT_FALSE(b.tick(true, t));
+  TEST_ASSERT_TRUE(b.tick(false, 67250));
+}
+
+static void test_button_short_press() {
+  const auto press = [](util::ButtonHold& b, uint32_t t, uint32_t ms, uint32_t step) {
+    for (uint32_t k = 0; k < ms; k += step) TEST_ASSERT_FALSE(b.tick(true, t + k));
+    const bool reset = b.tick(false, t + ms);
+    const bool shortPress = b.takeShortPress();
+    TEST_ASSERT_FALSE(b.takeShortPress());  // once
+    return reset ? 'R' : shortPress ? 'S' : '-';
+  };
+  util::ButtonHold b;
+  TEST_ASSERT_EQUAL('-', press(b, 1000, 200, 10));  // low since before the first look
+  TEST_ASSERT_EQUAL('S', press(b, 2000, 200, 10));
+  TEST_ASSERT_EQUAL('S', press(b, 3000, 200, 100));  // while a page is sent
+  TEST_ASSERT_EQUAL('S', press(b, 5000, 3000, 50));
+  TEST_ASSERT_EQUAL('-', press(b, 10000, 3100, 50));
+  TEST_ASSERT_EQUAL('-', press(b, 15000, 40, 2));     // a bounce
+  TEST_ASSERT_EQUAL('-', press(b, 16000, 100, 100));  // one low sample: how long is unknown
+  TEST_ASSERT_EQUAL('R', press(b, 20000, 10000, 50));
+  TEST_ASSERT_EQUAL('-', press(b, 40000, 60000, 50));  // a serial tool
+  // A press that nobody asked for doesn't wait to be used.
+  b.tick(true, 110000);
+  b.tick(true, 110100);
+  b.tick(false, 110110);
+  TEST_ASSERT_TRUE(b.takeShortPress());  // taken and thrown away
+  TEST_ASSERT_FALSE(b.takeShortPress());
 }
 
 int main(int, char**) {
@@ -1044,5 +1076,6 @@ int main(int, char**) {
   RUN_TEST(test_button_hold_fires_on_release_after_ten_seconds);
   RUN_TEST(test_button_hold_in_progress);
   RUN_TEST(test_button_hold_ignores_samples_far_apart);
+  RUN_TEST(test_button_short_press);
   return UNITY_END();
 }
