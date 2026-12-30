@@ -1130,6 +1130,23 @@ static void test_starting_again_without_the_names_that_cannot_be_read() {
   TEST_ASSERT_EQUAL_STRING("- 192.168.1.20 192.168.1.20 - - a\n", n.file(kNames).c_str());
 }
 
+// Nothing mounted: an export must not take the lists for empty, and an import can't replace them.
+static void test_without_a_file_system_bans_and_names_count_as_not_loaded() {
+  Net n("192.168.1.20\n");
+  n.fs.unmounted = true;
+  n.boot();
+  DeviceStatus why = DeviceStatus::kOk;
+  TEST_ASSERT_NULL(n.store->completeBans(why).get());
+  TEST_ASSERT_TRUE(why == DeviceStatus::kNotLoaded);
+  TEST_ASSERT_NULL(n.store->completeNames(why).get());
+  TEST_ASSERT_TRUE(why == DeviceStatus::kNotLoaded);
+  const auto none = clients::makeDeviceList(HeapMemory::get());
+  TEST_ASSERT_TRUE(n.store->replaceBans(*none) == DeviceStatus::kNotSaved);
+  TEST_ASSERT_TRUE(n.store->replaceNames(*none) == DeviceStatus::kNotSaved);
+  n.fs.unmounted = false;
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n", n.file(kBans).c_str());
+}
+
 static void test_failed_saves_change_nothing() {
   Net n;
   n.ask(ip(20), 1);
@@ -1377,6 +1394,7 @@ int main() {
   RUN_TEST(test_a_swap_is_in_the_file_before_it_is_settled);
   RUN_TEST(test_unreadable_files_are_not_saved_over);
   RUN_TEST(test_starting_again_without_the_names_that_cannot_be_read);
+  RUN_TEST(test_without_a_file_system_bans_and_names_count_as_not_loaded);
   RUN_TEST(test_failed_saves_change_nothing);
   RUN_TEST(test_no_memory_at_boot);
   RUN_TEST(test_what_is_found_out_is_saved_seldom);

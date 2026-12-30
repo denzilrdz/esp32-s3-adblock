@@ -979,6 +979,32 @@ class DashboardServerTest(unittest.TestCase):
         # The plain getters return whatever was read.
         self.assertNotRegex(body + helper, r"->(rules|bans)\(")
 
+    def test_without_storage_no_settings_file_goes_out_or_in(self):
+        # A restart, the usual advice, may not help, and an import would restore only half.
+        def body(fn):
+            b = self.src[self.src.index(f"void Dashboard::{fn}()") :]
+            return b[: b.index("\n}\n")]
+
+        out = body("handleExport")
+        self.assertLess(out.index("guard("), out.index("if (!storageOk())"))
+        self.assertLess(out.index("if (!storageOk())"), out.index("collectLists("))
+        refusal = out[out.index("if (!storageOk())") :]
+        self.assertRegex(
+            refusal[: refusal.index("}")], r"sendText\(507, kNotExported\);\s+return;"
+        )
+        start = body("handleImportUpload")
+        start = start[: start.index("case UPLOAD_FILE_WRITE:")]
+        self.assertLess(
+            start.index("rejectUpload(c);"), start.index("if (!storageOk())")
+        )
+        self.assertLess(
+            start.index("if (!storageOk())"), start.index("makeLargeBuffer(")
+        )
+        self.assertIn('importError_ = "the storage can\'t be read";', start)
+        # Refused before anything is parsed or saved.
+        done = body("handleImportDone")
+        self.assertLess(done.index("if (importError_)"), done.index("parseBackup("))
+
     def test_a_file_that_cannot_be_opened_is_not_missing(self):
         # LittleFS.exists() opens the file: a damaged one looked missing and the next
         # edit replaced it.
@@ -996,7 +1022,7 @@ class DashboardServerTest(unittest.TestCase):
         scope_end = body.index("\n  }  // the lists are freed here\n")
         self.assertLess(body.index("config::Backup b;"), scope_end)
         self.assertLess(body.index("config::writeBackup("), scope_end)
-        self.assertGreater(body.index("sendText(507,"), scope_end)
+        self.assertGreater(body.index('sendText(507, "not exported'), scope_end)
         self.assertGreater(body.index("sendBody("), scope_end)
 
     def test_import_names_the_url_and_the_time_that_were_not_saved(self):

@@ -648,6 +648,23 @@ static void test_no_memory_while_reading_timed_rules_again() {
   TEST_ASSERT_GREATER_THAN(20, refused);
 }
 
+// Nothing mounted: an export must not take the lists for empty, and an import can't replace them.
+static void test_without_a_file_system_the_rules_count_as_not_loaded() {
+  Rig r;
+  r.put("/custom.txt", "ads.example.com\n");
+  r.fs.unmounted = true;
+  r.store.begin(true);
+  for (const bool allow : {false, true}) {
+    RuleStatus why = RuleStatus::kOk;
+    TEST_ASSERT_NULL(r.store.complete(allow, &why).get());
+    expect(RuleStatus::kNotLoaded, why);
+    expect(RuleStatus::kNotSaved, r.store.replace(allow, listOf("new.net")));
+    TEST_ASSERT_NULL(r.store.complete(allow, &why).get());
+  }
+  r.fs.unmounted = false;
+  expectText("ads.example.com\n", r.file("/custom.txt"));
+}
+
 // A timed file that is damaged for good: "Try again" gives up on what can't be read, but
 // only after a second failure of the file itself, and nothing else does.
 static void test_trying_again_gives_up_on_a_damaged_timed_file() {
@@ -998,6 +1015,7 @@ int main(int, char**) {
   RUN_TEST(test_no_memory_after_a_skipped_start_keeps_timed_rules_off_too);
   RUN_TEST(test_a_damaged_timed_file);
   RUN_TEST(test_no_memory_while_reading_timed_rules_again);
+  RUN_TEST(test_without_a_file_system_the_rules_count_as_not_loaded);
   RUN_TEST(test_trying_again_gives_up_on_a_damaged_timed_file);
   RUN_TEST(test_giving_up_keeps_what_the_better_read_gave);
   RUN_TEST(test_trying_again_never_gives_up_on_a_list);

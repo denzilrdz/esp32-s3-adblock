@@ -1591,7 +1591,8 @@ and a mount that works takes it back.
 
 Until then the blocker answers DNS without lists. `/api/health` lists `storage_unreadable`,
 `/api/stats` has `"storage":"unreadable"`. Files are never written, as nothing is mounted: edits
-of rules, bans and rewrites are refused, and so are uploads and "Update now" (507).
+of rules, bans and rewrites are refused, and so are uploads and "Update now" (507). A settings export or
+import is refused as a whole (507): the file would lack all lists, or only the settings would be restored.
 `BlocklistManager::begin()` doesn't read `bl_src` and `bl_from` then: without a list it would
 note "back to the URL" and lose an uploaded list for good, even if the next start can mount.
 

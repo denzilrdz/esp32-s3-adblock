@@ -36,6 +36,9 @@ constexpr const char* kSessionCookie = "ab_session";
 constexpr size_t kPageSendPiece = 1436;  // one TCP segment
 constexpr uint32_t kPageSendBudgetMs = 20000;
 constexpr const char* kNotSaved = "not saved: storage is full or failing";  // with 507
+constexpr const char* kNotExported =
+    "not exported: the storage can't be read, so your rules, bans, device names and rewrites would be "
+    "missing. Unplug the blocker for a few seconds, then try again";
 constexpr const char* kUploadTooSlow = "the upload took longer than 5 minutes; nothing changed";
 constexpr const char* kNoStorage = "the storage can't be read; nothing changed";  // with 507
 constexpr const char* kNotLoaded =
@@ -1331,6 +1334,10 @@ String collectLists(const DashboardContext& ctx, config::Backup& b, bool& comple
 
 void Dashboard::handleExport() {
   if (!guard(Access::kRead)) return;
+  if (!storageOk()) {
+    sendText(507, kNotExported);
+    return;
+  }
   util::TextBlock text(platform::kLargeMemory);
   String missing;
   bool complete, noMemory;
@@ -1416,6 +1423,12 @@ void Dashboard::handleImportUpload() {
         break;
       }
       uploadLimit_.start(ctx_.server->client().fd());
+      // The settings alone could be saved, but the owner would take the file for restored.
+      if (!storageOk()) {
+        importError_ = "the storage can't be read";
+        importErrorCode_ = 507;
+        break;
+      }
       // The request size bounds the file (multipart adds a few hundred bytes).
       const int body = ctx_.server->clientContentLength();
       importCap_ = body > 0 && static_cast<size_t>(body) < config::kMaxBackupBytes ? static_cast<size_t>(body)

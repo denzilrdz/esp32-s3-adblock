@@ -206,6 +206,20 @@ static void test_a_file_that_can_be_read_again_is_not_given_up() {
   TEST_ASSERT_EQUAL_STRING(kTwo.c_str(), r.file().c_str());
 }
 
+// Nothing mounted: an export must not take the lists for empty, and an import can't replace them.
+static void test_without_a_file_system_the_rewrites_count_as_not_loaded() {
+  Rig r(kTwo);
+  r.fs.unmounted = true;
+  TEST_ASSERT_TRUE(r.store.begin());
+  bool noMemory = true;
+  size_t dropped = 0;
+  TEST_ASSERT_NULL(r.store.permanent(noMemory).get());
+  TEST_ASSERT_FALSE(noMemory);
+  TEST_ASSERT_FALSE(r.store.replacePermanent(*rules::makeRewriteTable(HeapMemory::get()), dropped, noMemory));
+  r.fs.unmounted = false;
+  TEST_ASSERT_EQUAL_STRING(kTwo.c_str(), r.file().c_str());
+}
+
 static void test_no_memory_is_not_a_damaged_file() {
   Rig r(kTwo);
   HeapMemory::limit = sizeof(rules::RewriteTable) + 100;
@@ -326,6 +340,7 @@ int main() {
   RUN_TEST(test_starting_again_keeps_the_better_read_and_the_timed_ones);
   RUN_TEST(test_a_worse_read_takes_nothing_away);
   RUN_TEST(test_a_file_that_can_be_read_again_is_not_given_up);
+  RUN_TEST(test_without_a_file_system_the_rewrites_count_as_not_loaded);
   RUN_TEST(test_no_memory_is_not_a_damaged_file);
   RUN_TEST(test_no_memory_at_all);
   RUN_TEST(test_import_is_saved_first_also_over_a_damaged_file);
