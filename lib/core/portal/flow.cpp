@@ -34,6 +34,18 @@ const char* explain(CredentialCheck check, size_t nameLength, size_t passwordLen
 
 }  // namespace
 
+bool formAllowed(std::string_view origin, std::string_view host) {
+  if (origin.empty() || origin == "null") return true;
+  constexpr std::string_view kScheme = "http://";
+  if (host.empty() || origin.substr(0, kScheme.size()) != kScheme) return false;
+  origin.remove_prefix(kScheme.size());
+  if (origin.size() != host.size()) return false;
+  const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+  for (size_t i = 0; i < host.size(); i++)
+    if (lower(origin[i]) != lower(host[i])) return false;
+  return true;
+}
+
 const util::ScanEntry* Flow::find(const char* ssid) const {
   for (size_t i = 0; i < count_; i++)
     if (strcmp(networks_[i].ssid, ssid) == 0) return &networks_[i];
@@ -49,6 +61,11 @@ WifiSecurity Flow::needed() const {
   if (none && start_.savedHasPassword && strcmp(ssid_, start_.savedSsid) == 0) return WifiSecurity::kPsk;
   if (typed_) return none ? WifiSecurity::kUnknown : WifiSecurity::kPsk;
   return seen;
+}
+
+bool Flow::openTwin() const {
+  const util::ScanEntry* listed = find(start_.savedSsid);
+  return listed && listed->security == WifiSecurity::kOpen && start_.savedHasPassword;
 }
 
 int Flow::show(Page page, int status) {

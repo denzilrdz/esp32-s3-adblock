@@ -134,10 +134,10 @@ void note(Html& out, Tone tone, const char* words) {
 
 // A name for people to read. One that has nothing to see gets words instead.
 void name(Html& out, const char* ssid) {
-  if (ssid[strspn(ssid, " ")] == 0)
-    out.raw("(name without letters)");
-  else
+  if (hasVisible(ssid))
     out.text(ssid);
+  else
+    out.raw("(name without letters)");
 }
 
 void bars(Html& out, int lit) {
@@ -188,6 +188,8 @@ void Flow::renderList(Html& out, const char* except) const {
     if (strcmp(e.ssid, except) == 0) continue;
     out.raw("<button class=nw name=x value=").hex(e.ssid).raw("><span>");
     name(out, e.ssid);
+    if (e.security == WifiSecurity::kOldPsk || e.security == WifiSecurity::kOther)
+      out.raw("<small>May not work</small>");
     if (e.security == WifiSecurity::kOpen)
       out.raw("<small>No password</small></span>");
     else
@@ -237,11 +239,16 @@ void Flow::renderNetworks(Html& out) const {
   renderMore(out, count_ != 0);
 }
 
+void Flow::renderOpenTwinHelp(Html& out) const {
+  out.raw("Is your network really without a password? ")
+      .raw(start_.savedInFirmware ? "Then change it in src/secrets.h."
+                                  : "Hold BOOT for 10 seconds, let go, and set it up again.");
+}
+
 void Flow::renderFailed(Html& out) const {
   const char* saved = start_.savedSsid;
   const util::ScanEntry* listed = find(saved);
-  // An open network with the name of the saved, protected one: maybe a trap.
-  const bool openTwin = listed && listed->security == WifiSecurity::kOpen && start_.savedHasPassword;
+  const bool twin = openTwin();
   top(out, nullptr, 0);
   out.raw("That didn’t work</h1></div>").raw(kSymbols);
   if (error_) note(out, errorIsNote_ ? Tone::kInfo : Tone::kError, error_);
@@ -257,7 +264,7 @@ void Flow::renderFailed(Html& out) const {
     case JoinProblem::kNotFound:
       out.raw("<b>Couldn’t find ");
       name(out, saved);
-      if (!openTwin)
+      if (!twin)
         out.raw(listed ? ".</b> It shows up now, so try again."
                        : ".</b> It may be a 5 GHz network. The blocker needs 2.4 GHz.");
       break;
@@ -266,26 +273,39 @@ void Flow::renderFailed(Html& out) const {
       name(out, saved);
       out.raw(", but the router gave no address.</b> Restart the router and try again.");
       break;
+    case JoinProblem::kSecurity:
+      out.raw("<b>Found ");
+      name(out, saved);
+      if (twin) break;
+      out.raw(", but its security is too old or doesn’t fit.</b> ");
+      out.raw(start_.savedHasPassword ? "The blocker needs WPA2 or WPA3. You can change that in the router."
+                                      : "It may have a password now.");
+      break;
     case JoinProblem::kNone:
     case JoinProblem::kUnclear:
       out.raw("<b>Couldn’t join ");
       name(out, saved);
-      if (openTwin) break;
+      if (twin) break;
       out.raw(".</b> The cause isn’t clear. ");
       out.raw(start_.savedHasPassword
                   ? "Check the password first, then move the blocker closer to the router."
                   : "Move the blocker closer to the router and try again.");
   }
-  if (openTwin && (start_.problem == JoinProblem::kNotFound || unclear))
-    out.raw(".</b> There is one with this name, but without a password. The blocker won’t join that one.");
+  const bool security = start_.problem == JoinProblem::kSecurity;
+  if (twin && (start_.problem == JoinProblem::kNotFound || security || unclear)) {
+    out.raw(security ? ", but" : ".</b> There is one with this name, but");
+    out.raw(" without a password.").raw(security ? "</b>" : "").raw(" The blocker won’t join that one. ");
+    renderOpenTwinHelp(out);
+  }
   out.raw("</div></div>");
 
-  const bool askAgain =
-      start_.savedHasPassword && (unclear || start_.problem == JoinProblem::kPassword || !canTryAgain());
+  const bool askAgain = start_.savedHasPassword ? unclear || start_.problem == JoinProblem::kPassword ||
+                                                      (security && twin) || !canTryAgain()
+                                                : security;
   if (askAgain || !canTryAgain()) {
     out.raw("<form action=/join><button class=bt name=x value=").hex(saved).raw(">");
     if (askAgain) {
-      out.raw("Enter the password again");
+      out.raw(start_.savedHasPassword ? "Enter the password again" : "Enter the password");
     } else {
       out.raw("Try ");
       name(out, saved);
@@ -339,7 +359,8 @@ void Flow::renderJoin(Html& out) const {
     const util::ScanEntry* listed = find(ssid_);
     out.raw("<input type=hidden name=o value=1><p class=h>")
         .raw(listed && listed->security == WifiSecurity::kOpen
-                 ? "This network has no password. Anyone nearby can join it."
+                 ? "This network has no password. Anyone nearby can join it. Does yours have a password? Go "
+                   "back and use Other network."
                  : "You entered no password. The blocker then joins any network with this name that has "
                    "none, and anyone nearby can set one up.")
         .raw("</p>");
@@ -354,12 +375,18 @@ void Flow::renderJoin(Html& out) const {
             " required minlength=8><p class=h id=ph>8 or more characters. It’s often on a sticker on the "
             "router.");
         break;
+      case WifiSecurity::kOldPsk:
       case WifiSecurity::kOther:
+        out.raw(security_ == WifiSecurity::kOldPsk ? " required minlength=8" : " required");
         out.raw(
-            " required><p class=h id=ph>This may not work: the blocker needs a network with a WPA2 or "
+            "><p class=h id=ph>This may not work: the blocker needs a network with a WPA2 or "
             "WPA3 password.");
         break;
       default: out.raw(" minlength=8><p class=h id=ph>Leave it empty if the network has none.");
+    }
+    if (openTwin() && strcmp(ssid_, start_.savedSsid) == 0) {
+      out.raw(" ");
+      renderOpenTwinHelp(out);
     }
     out.raw("</p>").raw(kShowPassword);
   }

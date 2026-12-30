@@ -31,8 +31,15 @@ struct Start {
   const char* hostname = "";     // without ".local"
   const char* savedSsid = "";    // the network that wasn't joined; "" if none is saved
   bool savedHasPassword = false;
+  bool savedInFirmware = false;  // from src/secrets.h, so forgetting it doesn't help
   util::JoinProblem problem = util::JoinProblem::kNone;
 };
+
+// Whether a form may come from a page of this Origin (header; "" if absent). The setup
+// network answers for every name, and a phone's own setup window opens the page under one of
+// them, so the board is whatever the request's Host says. "null" is what some of those
+// windows send.
+bool formAllowed(std::string_view origin, std::string_view host);
 
 class Flow {
  public:
@@ -73,6 +80,9 @@ class Flow {
 
   const util::ScanEntry* find(const char* ssid) const;
   util::WifiSecurity needed() const;
+  // Only an open network has the name of the saved, protected one: maybe a trap.
+  bool openTwin() const;
+  void renderOpenTwinHelp(Html& out) const;
   bool hasSaved() const { return start_.savedSsid[0] != 0; }
   // Without a password for the blocker a retry would end at the setup code on the console.
   bool canTryAgain() const { return hasSaved() && !passwords_.mustChange(); }

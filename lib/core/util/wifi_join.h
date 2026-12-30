@@ -48,6 +48,7 @@ enum class JoinProblem : uint8_t {
   kNotFound,   // every search came back without that name
   kNoAddress,  // joined, but no address came
   kUnclear,    // anything else, or a mix
+  kSecurity,   // it is there, but its security doesn't fit: WPA only, or another kind than saved
 };
 
 // Collects one attempt's events. They come from the Wi-Fi event task; start() and
@@ -65,6 +66,7 @@ class JoinWatch {
  private:
   std::atomic<uint16_t> handshakes_{0};  // failed key handshakes
   std::atomic<uint16_t> missing_{0};     // searches that didn't find the network
+  std::atomic<uint16_t> unfit_{0};       // found, but not with security we accept
   std::atomic<uint16_t> others_{0};
   std::atomic<bool> associated_{false};
   std::atomic<bool> everAssociated_{false};

@@ -24,6 +24,9 @@ class ButtonHold {
     return !pressed && continuous && held >= kMinMs && held <= kMaxMs;
   }
 
+  // Someone may be holding the button right now. Not true for a line held longer.
+  bool inProgress(uint32_t nowMs) const { return pressed_ && nowMs - sinceMs_ <= kMaxMs; }
+
  private:
   bool pressed_ = false;
   uint32_t sinceMs_ = 0;

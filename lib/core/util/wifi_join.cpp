@@ -14,6 +14,7 @@ JoinAction JoinRetryPolicy::onFailure() {
 void JoinWatch::start() {
   handshakes_ = 0;
   missing_ = 0;
+  unfit_ = 0;
   others_ = 0;
   associated_ = false;
   everAssociated_ = false;
@@ -32,7 +33,9 @@ void JoinWatch::onDisconnected(uint16_t reason) {
     case 36: break;                  // STA_LEAVING: our own disconnect before a retry
     case 15:                         // 4WAY_HANDSHAKE_TIMEOUT
     case 204: handshakes_++; break;  // HANDSHAKE_TIMEOUT
-    case 201: missing_++; break;     // NO_AP_FOUND (210-212: found, but it doesn't fit)
+    case 201: missing_++; break;     // NO_AP_FOUND
+    case 210:                        // NO_AP_FOUND_W_COMPATIBLE_SECURITY
+    case 211: unfit_++; break;       // NO_AP_FOUND_IN_AUTHMODE_THRESHOLD
     default: others_++;
   }
 }
@@ -41,7 +44,10 @@ JoinProblem JoinWatch::problem(bool hasPassword, uint32_t nowMs) const {
   if (associated_)
     return nowMs - associatedAt_ >= kAddressWaitMs ? JoinProblem::kNoAddress : JoinProblem::kUnclear;
   if (everAssociated_) return JoinProblem::kUnclear;  // joined once, so the password was right
-  const uint16_t handshakes = handshakes_, missing = missing_, others = others_;
+  const uint16_t handshakes = handshakes_, missing = missing_, unfit = unfit_;
+  if (unfit > 0)
+    return handshakes == 0 && missing == 0 && others_ == 0 ? JoinProblem::kSecurity : JoinProblem::kUnclear;
+  const uint16_t others = others_;
   if (missing > 0 && handshakes == 0 && others == 0) return JoinProblem::kNotFound;
   // One failed handshake can be a lost frame. AUTH_FAIL (202) isn't counted: a router that
   // refuses new devices causes it too.

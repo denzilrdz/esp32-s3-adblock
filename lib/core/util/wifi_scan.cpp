@@ -1,6 +1,7 @@
 #include "util/wifi_scan.h"
 
 #include <cstring>
+#include <initializer_list>
 
 namespace util {
 
@@ -8,7 +9,8 @@ namespace {
 
 // Which of two networks with one name asks for more.
 WifiSecurity stricter(WifiSecurity a, WifiSecurity b) {
-  if (a == WifiSecurity::kPsk || b == WifiSecurity::kPsk) return WifiSecurity::kPsk;
+  for (const WifiSecurity s : {WifiSecurity::kPsk, WifiSecurity::kOldPsk})
+    if (a == s || b == s) return s;
   return a == WifiSecurity::kOpen ? b : a;
 }
 
@@ -74,6 +76,7 @@ CredentialCheck checkCredentials(size_t ssidLength, const char* password, size_t
       if (passwordLength == 0) return CredentialCheck::kNeedPassword;
       return passwordLength <= kMaxPassphraseLength ? CredentialCheck::kOk : CredentialCheck::kBadPassword;
     case WifiSecurity::kPsk:
+    case WifiSecurity::kOldPsk:
       if (passwordLength == 0) return CredentialCheck::kNeedPassword;
       break;
     case WifiSecurity::kOpen:  // the list may show a twin: a password counts all the same
@@ -82,6 +85,36 @@ CredentialCheck checkCredentials(size_t ssidLength, const char* password, size_t
       break;
   }
   return validPassphrase(password, passwordLength) ? CredentialCheck::kOk : CredentialCheck::kBadPassword;
+}
+
+WifiSecurity securityOf(int authMode) {
+  switch (authMode) {
+    case 0:                                // OPEN
+    case 9: return WifiSecurity::kOpen;    // OWE
+    case 2: return WifiSecurity::kOldPsk;  // WPA_PSK
+    case 3:                                // WPA2_PSK
+    case 4:                                // WPA_WPA2_PSK
+    case 6:                                // WPA3_PSK
+    case 7:                                // WPA2_WPA3_PSK
+    case 8:                                // WAPI_PSK
+    case 11:                               // WPA3_EXT_PSK
+    case 12: return WifiSecurity::kPsk;    // WPA3_EXT_PSK_MIXED_MODE
+    default: return WifiSecurity::kOther;  // WEP, enterprise, DPP
+  }
+}
+
+const char* printableName(const char* ssid, char (&out)[kMaxSsidLength + 1]) {
+  size_t n = 0;
+  uint8_t before = 0;
+  for (; ssid[n] && n < kMaxSsidLength; n++) {
+    const auto c = static_cast<uint8_t>(ssid[n]);
+    const bool c1 = before == 0xC2 && c >= 0x80 && c < 0xA0;  // U+0080 to U+009F
+    if (c1) out[n - 1] = '?';
+    out[n] = c < 0x20 || c == 0x7F || c1 ? '?' : ssid[n];
+    before = c;
+  }
+  out[n] = 0;
+  return out;
 }
 
 int signalBars(int rssi) {

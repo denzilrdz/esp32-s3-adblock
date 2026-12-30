@@ -11,6 +11,7 @@
 #include "fakes/fake_random.h"
 #include "fakes/mem_kv_store.h"
 #include "portal/flow.h"
+#include "portal/saved_wifi.h"
 
 using portal::Flow;
 using portal::SearchGate;
@@ -357,6 +358,80 @@ static void test_a_saved_password_keeps_the_name_protected() {
   TEST_ASSERT_EQUAL(0, b.store.saves);
 }
 
+static void test_a_really_open_network_has_a_way_out() {
+  const char* const wayOut =
+      "Is your network really without a password? Hold BOOT for 10 seconds, let go, and set it up again.";
+  for (JoinProblem problem : {JoinProblem::kNotFound, JoinProblem::kUnclear, JoinProblem::kSecurity}) {
+    Board b(Board::failed(problem), "admin", "a-strong-default");
+    b.flow.home();
+    ASSERT_NOT(b.body(), "BOOT");
+    b.add("Home", -30, WifiSecurity::kOpen);
+    b.flow.home();
+    ASSERT_HAS(b.body(), "The blocker won’t join that one.");
+    ASSERT_HAS(b.body(), wayOut);
+    TEST_ASSERT_EQUAL(400, b.flow.saveWifi(hexOf("Home"), "", ""));  // where the user got stuck
+    ASSERT_HAS(b.body(), wayOut);
+  }
+  // Details compiled into the firmware come back after the reset.
+  portal::Start start = Board::failed(JoinProblem::kUnclear);
+  start.savedInFirmware = true;
+  Board b(start, "admin", "a-strong-default");
+  b.add("Home", -30, WifiSecurity::kOpen);
+  b.flow.home();
+  ASSERT_NOT(b.body(), "BOOT");
+  ASSERT_HAS(b.body(), "src/secrets.h");
+}
+
+static void test_an_open_twin_in_the_list_points_to_the_other_way() {
+  Board b;
+  b.add("Home", -30, WifiSecurity::kOpen);
+  const char* const words = "Does yours have a password? Go back and use Other network.";
+  b.flow.join(hexOf("Home"));
+  ASSERT_HAS(b.body(), words);
+  b.flow.saveWifi("", "Hidden", "");
+  ASSERT_NOT(b.body(), words);  // that is where it came from
+}
+
+static void test_networks_that_cannot_work_say_so() {
+  Board b;
+  b.add("Old", -40, WifiSecurity::kOldPsk);
+  b.add("Office", -50, WifiSecurity::kOther);
+  b.add("Home", -60);
+  b.flow.home();
+  TEST_ASSERT_EQUAL(2, count(b.body(), "<small>May not work</small>"));
+  TEST_ASSERT_EQUAL(3, count(b.body(), "needs a password"));
+  for (const char* n : {"Old", "Office"}) {
+    b.flow.join(hexOf(n));
+    ASSERT_HAS(b.body(), "This may not work: the blocker needs a network with a WPA2 or WPA3 password.");
+  }
+  // As strict as any other personal network.
+  TEST_ASSERT_EQUAL(400, b.flow.saveWifi(hexOf("Old"), "", ""));
+  TEST_ASSERT_EQUAL(400, b.flow.saveWifi(hexOf("Old"), "", "short"));
+  TEST_ASSERT_EQUAL(400, b.flow.saveWifi("", "Old", "short"));
+  TEST_ASSERT_EQUAL(200, b.flow.saveWifi("", "Old", "12345678"));
+}
+
+static void test_security_that_does_not_fit() {
+  Board b(Board::failed(JoinProblem::kSecurity), "admin", "a-strong-default");
+  b.add("Home", -40, WifiSecurity::kOldPsk);
+  b.flow.home();
+  std::string p = b.body();
+  ASSERT_HAS(p, "Found Home, but its security is too old or doesn’t fit.");
+  ASSERT_HAS(p, "WPA2 or WPA3");
+  ASSERT_NOT(p, "Enter the password");  // not the password's fault
+  TEST_ASSERT_EQUAL(1, count(p, "action=/retry"));
+
+  // Saved as open, and it has a password now.
+  Board open(Board::failed(JoinProblem::kSecurity, "Home", false), "admin", "a-strong-default");
+  open.add("Home", -40);
+  open.flow.home();
+  p = open.body();
+  ASSERT_HAS(p, "It may have a password now.");
+  ASSERT_HAS(p, ">Enter the password</button>");
+  open.flow.join(hexOf("Home"));
+  ASSERT_HAS(open.body(), "required minlength=8");
+}
+
 static void test_no_password_is_said_before_joining() {
   Board b(Board::fresh(), "admin", "a-strong-default");
   b.add("Guest", -50, WifiSecurity::kOpen);
@@ -571,6 +646,175 @@ static void test_pages_are_small_and_self_contained() {
   }
 }
 
+// ---- saved details
+
+static portal::SavedWifi load(const MemKvStore& kv, const char* ssid = nullptr, const char* pass = nullptr) {
+  return portal::loadWifi(kv, ssid, pass);
+}
+
+static void test_saved_wifi_round_trip() {
+  MemKvStore kv;
+  TEST_ASSERT_FALSE(load(kv).any());
+  portal::WifiStore store(kv);
+  const std::string longName(util::kMaxSsidLength, '\xFF'), longKey(util::kMaxPassphraseLength, 'a');
+  TEST_ASSERT_TRUE(store.saveWifi(longName.c_str(), longKey.c_str()));
+  portal::SavedWifi w = load(kv, "Built-in", "built-in-key");
+  TEST_ASSERT_EQUAL_STRING(longName.c_str(), w.ssid);  // before the built-in one
+  TEST_ASSERT_EQUAL_STRING(longKey.c_str(), w.password);
+  TEST_ASSERT_FALSE(w.joined);
+  TEST_ASSERT_FALSE(w.inFirmware);
+  TEST_ASSERT_TRUE(portal::markJoined(kv));
+  TEST_ASSERT_TRUE(load(kv).joined);
+  TEST_ASSERT_TRUE(store.saveWifi("Guest", ""));
+  w = load(kv);
+  TEST_ASSERT_EQUAL_STRING("Guest", w.ssid);
+  TEST_ASSERT_EQUAL_STRING("", w.password);
+  TEST_ASSERT_FALSE(w.joined);  // new details have never worked
+}
+
+static void test_a_lost_password_is_not_an_open_network() {
+  MemKvStore kv;
+  kv.setString("ssid", "Home");
+  kv.setBool("joined", true);
+  TEST_ASSERT_FALSE(load(kv).any());
+  kv.setString("pass", std::string(util::kMaxPassphraseLength + 1, 'a').c_str());  // unreadable
+  TEST_ASSERT_FALSE(load(kv).any());
+  // The built-in details take over, but they are not the ones that joined.
+  const portal::SavedWifi w = load(kv, "Built-in", "built-in-key");
+  TEST_ASSERT_EQUAL_STRING("Built-in", w.ssid);
+  TEST_ASSERT_FALSE(w.joined);
+}
+
+static void test_wifi_from_the_firmware() {
+  MemKvStore kv;
+  TEST_ASSERT_FALSE(load(kv, "", "").any());
+  TEST_ASSERT_FALSE(load(kv, "YOUR_WIFI_SSID", "YOUR_WIFI_PASSWORD").any());
+  portal::SavedWifi w = load(kv, "Built-in", "built-in-key");
+  TEST_ASSERT_TRUE(w.any());
+  TEST_ASSERT_TRUE(w.inFirmware);
+  TEST_ASSERT_FALSE(w.joined);
+  TEST_ASSERT_EQUAL_STRING("built-in-key", w.password);
+  // Once joined, it is waited for after a power cut, not set up again.
+  portal::markJoined(kv);
+  TEST_ASSERT_TRUE(load(kv, "Built-in", "built-in-key").joined);
+  // Too long for the driver: not shortened, and above all not without its password.
+  TEST_ASSERT_FALSE(load(kv, std::string(33, 'n').c_str(), "12345678").any());
+  TEST_ASSERT_FALSE(load(kv, "Built-in", std::string(65, 'a').c_str()).any());
+}
+
+static void test_a_cut_while_saving_never_mixes_details() {
+  const struct {
+    const char *ssid, *password;
+  } details[] = {{"Old", "old-password"}, {"New", "new-password"}, {"Open", ""}};
+  for (const auto& before : details) {
+    for (const auto& after : details) {
+      for (size_t cut = 0;; cut++) {
+        MemKvStore kv;
+        portal::WifiStore store(kv);
+        TEST_ASSERT_TRUE(store.saveWifi(before.ssid, before.password));
+        portal::markJoined(kv);
+        kv.failAfter = kv.writes + cut;
+        const bool saved = store.saveWifi(after.ssid, after.password);
+        const portal::SavedWifi w = load(kv);
+        const bool old = !strcmp(w.ssid, before.ssid) && !strcmp(w.password, before.password);
+        const bool complete = !strcmp(w.ssid, after.ssid) && !strcmp(w.password, after.password);
+        TEST_ASSERT_TRUE(!w.any() || old || complete);
+        if (cut > 0 && w.any()) TEST_ASSERT_FALSE(w.joined);  // setup opens again
+        TEST_ASSERT_TRUE(!saved || complete);
+        if (saved) break;
+        TEST_ASSERT_LESS_THAN(10, cut);
+      }
+    }
+  }
+}
+
+static void test_one_failed_write_never_mixes_details() {
+  for (size_t bad = 0; bad < 4; bad++) {
+    MemKvStore kv;
+    portal::WifiStore store(kv);
+    TEST_ASSERT_TRUE(store.saveWifi("Old", "old-password"));
+    kv.failOnce = kv.writes + bad;
+    TEST_ASSERT_FALSE(store.saveWifi("Open", ""));  // the page says so, and it can be sent again
+    const portal::SavedWifi w = load(kv);
+    TEST_ASSERT_TRUE(!w.any() || (!strcmp(w.ssid, "Old") && !strcmp(w.password, "old-password")));
+    TEST_ASSERT_TRUE(store.saveWifi("Open", ""));
+  }
+}
+
+static void test_forgetting_wifi_leaves_nothing() {
+  for (size_t cut = 0; cut < 4; cut++) {
+    MemKvStore kv;
+    portal::WifiStore(kv).saveWifi("Home", "wifi-password");
+    portal::markJoined(kv);
+    kv.failAfter = kv.writes + cut;
+    TEST_ASSERT_EQUAL(cut > 0, portal::forgetWifi(kv));  // the name goes first
+    TEST_ASSERT_EQUAL(cut == 0, load(kv).any());
+    if (cut == 3) TEST_ASSERT_EQUAL(0, kv.size());
+  }
+  MemKvStore empty;
+  TEST_ASSERT_TRUE(portal::forgetWifi(empty));
+}
+
+static void test_the_pages_start_from_the_saved_details() {
+  MemKvStore kv;
+  TEST_ASSERT_EQUAL_STRING("", portal::startFrom(load(kv), JoinProblem::kNone).savedSsid);
+  portal::WifiStore(kv).saveWifi("Home", "wifi-password");
+  portal::SavedWifi w = load(kv);
+  portal::Start s = portal::startFrom(w, JoinProblem::kPassword);
+  TEST_ASSERT_EQUAL_STRING("Home", s.savedSsid);
+  TEST_ASSERT_TRUE(s.savedHasPassword);
+  TEST_ASSERT_FALSE(s.savedInFirmware);
+  TEST_ASSERT_TRUE(s.problem == JoinProblem::kPassword);
+  portal::WifiStore(kv).saveWifi("Guest", "");
+  w = load(kv);
+  TEST_ASSERT_FALSE(portal::startFrom(w, JoinProblem::kNone).savedHasPassword);
+  w = load(MemKvStore(), "Built-in", "built-in-key");
+  TEST_ASSERT_TRUE(portal::startFrom(w, JoinProblem::kNone).savedInFirmware);
+}
+
+// ---- who may send a form
+
+static void test_forms_from_other_sites_are_refused() {
+  const struct {
+    const char *origin, *host;
+    bool ok;
+  } cases[] = {
+      {"", "192.168.4.1", true},      // older phones send none
+      {"null", "192.168.4.1", true},  // some captive browsers
+      {"http://192.168.4.1", "192.168.4.1", true},
+      {"http://captive.apple.com", "captive.apple.com", true},  // every name is the board here
+      {"http://Captive.Apple.com", "captive.apple.com", true},
+      {"http://evil.example", "192.168.4.1", false},
+      {"http://192.168.4.1.evil.example", "192.168.4.1", false},
+      {"http://192.168.4.1", "192.168.4.1.evil.example", false},
+      {"http://192.168.4.1:8080", "192.168.4.1", false},
+      {"https://192.168.4.1", "192.168.4.1", false},
+      {"192.168.4.1", "192.168.4.1", false},
+      {"http://", "", false},
+      {"http://evil.example", "", false},
+  };
+  for (const auto& c : cases)
+    TEST_ASSERT_EQUAL_MESSAGE(c.ok, portal::formAllowed(c.origin, c.host), c.origin);
+}
+
+static void test_names_with_nothing_to_see() {
+  for (const char* n : {" ", "\xC2\xA0", "\xE2\x80\x8B\xE2\x80\x8D", "\xEF\xBB\xBF",
+                        "\xE3\x80\x80 \xE2\x81\xA0", "\xE3\x85\xA4", "\xC2\xAD", "\xEF\xB8\x8F"}) {
+    Board b;
+    b.add(n, -40);
+    b.flow.home();
+    ASSERT_HAS(b.body(), "(name without letters)");
+  }
+  for (const char* n : {"\xE2\x80\x8B"
+                        "a",
+                        "\xFF", "\x01", "\xE2\x80\xAE"}) {
+    Board b;
+    b.add(n, -40);
+    b.flow.home();
+    ASSERT_NOT(b.body(), "(name without letters)");
+  }
+}
+
 // ---- searching again
 
 static void test_search_again_is_bounded_and_paused() {
@@ -648,6 +892,19 @@ int main(int, char**) {
   RUN_TEST(test_failed_page_details);
   RUN_TEST(test_hostile_names_on_every_page);
   RUN_TEST(test_pages_are_small_and_self_contained);
+  RUN_TEST(test_a_really_open_network_has_a_way_out);
+  RUN_TEST(test_an_open_twin_in_the_list_points_to_the_other_way);
+  RUN_TEST(test_networks_that_cannot_work_say_so);
+  RUN_TEST(test_security_that_does_not_fit);
+  RUN_TEST(test_saved_wifi_round_trip);
+  RUN_TEST(test_a_lost_password_is_not_an_open_network);
+  RUN_TEST(test_wifi_from_the_firmware);
+  RUN_TEST(test_a_cut_while_saving_never_mixes_details);
+  RUN_TEST(test_one_failed_write_never_mixes_details);
+  RUN_TEST(test_forgetting_wifi_leaves_nothing);
+  RUN_TEST(test_the_pages_start_from_the_saved_details);
+  RUN_TEST(test_forms_from_other_sites_are_refused);
+  RUN_TEST(test_names_with_nothing_to_see);
   RUN_TEST(test_search_again_is_bounded_and_paused);
   RUN_TEST(test_search_pages);
   return UNITY_END();

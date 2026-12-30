@@ -17,6 +17,9 @@ class IKeyValueStore {
   virtual bool getU32(const char* key, uint32_t& out) const = 0;
   virtual bool setU32(const char* key, uint32_t value) = 0;
 
+  virtual bool getBool(const char* key, bool& out) const = 0;
+  virtual bool setBool(const char* key, bool value) = 0;
+
   virtual bool getI64(const char* key, int64_t& out) const = 0;
   virtual bool setI64(const char* key, int64_t value) = 0;
 

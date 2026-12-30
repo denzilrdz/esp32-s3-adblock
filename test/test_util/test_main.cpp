@@ -264,12 +264,49 @@ static void test_the_strictest_twin_counts() {
     TEST_ASSERT_EQUAL_STRING("home", out[0].ssid);
     TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kPsk), static_cast<int>(out[0].security));
   }
+  util::ScanEntry old = scan("home", -30);
+  old.security = WifiSecurity::kOldPsk;
+  const util::ScanEntry both[] = {old, scan("home", -70)}, oldAndWep[] = {wep, old};
+  util::pickNetworks(both, 2, out, 2);
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kPsk), static_cast<int>(out[0].security));
+  util::pickNetworks(oldAndWep, 2, out, 2);
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kOldPsk), static_cast<int>(out[0].security));
   const util::ScanEntry open = scan("home", -30, false);
   const util::ScanEntry openFirst[] = {open, wep}, openLast[] = {wep, open};
   for (const util::ScanEntry* in : {openFirst, openLast}) {
     util::pickNetworks(in, 2, out, 2);
     TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kOther), static_cast<int>(out[0].security));
   }
+}
+
+static void test_security_of_the_scanned_mode() {
+  using util::WifiSecurity;
+  // By wifi_auth_mode_t; portal.cpp checks at compile time that the numbers still fit.
+  const WifiSecurity expected[] = {
+      WifiSecurity::kOpen,                                                 // open
+      WifiSecurity::kOther,                                                // WEP
+      WifiSecurity::kOldPsk,                                               // WPA only
+      WifiSecurity::kPsk,    WifiSecurity::kPsk,                           // WPA2, WPA/WPA2
+      WifiSecurity::kOther,                                                // enterprise
+      WifiSecurity::kPsk,    WifiSecurity::kPsk,   WifiSecurity::kPsk,     // WPA3, WPA2/WPA3, WAPI
+      WifiSecurity::kOpen,                                                 // OWE
+      WifiSecurity::kOther,                                                // WPA3 enterprise 192
+      WifiSecurity::kPsk,    WifiSecurity::kPsk,                           // WPA3 ext
+      WifiSecurity::kOther,  WifiSecurity::kOther, WifiSecurity::kOther,   // DPP, enterprise
+      WifiSecurity::kOther,  WifiSecurity::kOther, WifiSecurity::kOther};  // and unknown ones
+  for (int mode = 0; mode < 19; mode++)
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(expected[mode]), static_cast<int>(util::securityOf(mode)),
+                              std::to_string(mode).c_str());
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kOther), static_cast<int>(util::securityOf(-1)));
+}
+
+static void test_names_on_the_console_have_no_control_bytes() {
+  char out[util::kMaxSsidLength + 1];
+  TEST_ASSERT_EQUAL_STRING("Caf\xC3\xA9 ?[2J??", util::printableName("Caf\xC3\xA9 \x1B[2J\r\x7F", out));
+  TEST_ASSERT_EQUAL_STRING("a??b", util::printableName("a\xC2\x9B"
+                                                       "b",
+                                                       out));  // CSI as one character
+  TEST_ASSERT_EQUAL(util::kMaxSsidLength, strlen(util::printableName(std::string(40, 'x').c_str(), out)));
 }
 
 static void test_signal_bars_thresholds() {
@@ -335,7 +372,12 @@ static void test_join_problem_claims_only_what_the_events_prove() {
   TEST_ASSERT_EQUAL(missing, problemAfter({201}));
   TEST_ASSERT_EQUAL(missing, problemAfter({201, 8, 201}, false));
   TEST_ASSERT_EQUAL(unclear, problemAfter({201, 203}));
-  for (uint16_t r : {210, 211, 212}) TEST_ASSERT_EQUAL(unclear, problemAfter({r, r}));  // it is there
+  // Found, but it doesn't fit. Mixed with anything else (a mesh router that starts) nothing is claimed.
+  const int security = static_cast<int>(JoinProblem::kSecurity);
+  TEST_ASSERT_EQUAL(security, problemAfter({210}));
+  TEST_ASSERT_EQUAL(security, problemAfter({211, 8, 210}, false));
+  for (uint16_t r : {15, 201, 202, 212}) TEST_ASSERT_EQUAL(unclear, problemAfter({211, r}));
+  TEST_ASSERT_EQUAL(unclear, problemAfter({212, 212}));  // too weak
   TEST_ASSERT_EQUAL(unclear, problemAfter({}));
 }
 
@@ -920,6 +962,19 @@ static void test_button_hold_fires_on_release_after_ten_seconds() {
   TEST_ASSERT_FALSE(b.tick(false, t));
 }
 
+static void test_button_hold_in_progress() {
+  // Nothing may restart the board while someone holds BOOT (it would start in flashing mode),
+  // but a serial tool that holds the line must not stop it for good.
+  util::ButtonHold b;
+  TEST_ASSERT_FALSE(b.inProgress(0));
+  b.tick(true, 1000);
+  TEST_ASSERT_TRUE(b.inProgress(1000));
+  TEST_ASSERT_TRUE(b.inProgress(1000 + util::ButtonHold::kMaxMs));
+  TEST_ASSERT_FALSE(b.inProgress(1001 + util::ButtonHold::kMaxMs));
+  b.tick(false, 5000);
+  TEST_ASSERT_FALSE(b.inProgress(5000));
+}
+
 static void test_button_hold_ignores_samples_far_apart() {
   // The task was busy (a download) between two short presses.
   util::ButtonHold b;
@@ -970,6 +1025,8 @@ int main(int, char**) {
   RUN_TEST(test_pick_networks_keeps_strongest_within_cap);
   RUN_TEST(test_an_open_twin_does_not_hide_the_password);
   RUN_TEST(test_the_strictest_twin_counts);
+  RUN_TEST(test_security_of_the_scanned_mode);
+  RUN_TEST(test_names_on_the_console_have_no_control_bytes);
   RUN_TEST(test_signal_bars_thresholds);
   RUN_TEST(test_check_credentials);
   RUN_TEST(test_join_problem_claims_only_what_the_events_prove);
@@ -985,6 +1042,7 @@ int main(int, char**) {
   RUN_TEST(test_wifi_supervisor_ip_loss_without_disassociation_gets_dhcp_grace);
   RUN_TEST(test_wifi_supervisor_dhcp_hold_never_blocks_the_reboot);
   RUN_TEST(test_button_hold_fires_on_release_after_ten_seconds);
+  RUN_TEST(test_button_hold_in_progress);
   RUN_TEST(test_button_hold_ignores_samples_far_apart);
   return UNITY_END();
 }

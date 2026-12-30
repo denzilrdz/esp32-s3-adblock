@@ -96,11 +96,11 @@ def seeds():
             "add": b"\x03nas.home 192.168.1.10",
         },
         "portal": {
-            "join": b"\x90486f6d65\n\n\nHome",
-            "wifi": b"\x91486f6d65\n\n12345678\nHome",
-            "typed": b"\x01\nCaf\xc3\xa9\n12345678\n<b>\"'&\xff",
-            "password": b"\x0212345678\nblocker-password\nblocker-password\nHome",
-            "failed": b"\x8f\n\n\n\xe2\x80\xaeemoH",
+            "join": b"\x90\x0a486f6d65\n\n\nHome",
+            "wifi": b"\x91\x0a486f6d65\n\n12345678\nHome",
+            "typed": b"\x01\x06\nCaf\xc3\xa9\n12345678\n<b>\"'&\xff",
+            "password": b"\x02\x0612345678\nblocker-password\nblocker-password\nHome",
+            "failed": b"\xa7\x04\n\n\n\xe2\x80\xaeemoH",
         },
     }
 

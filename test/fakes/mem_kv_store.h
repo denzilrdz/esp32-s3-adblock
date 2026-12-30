@@ -22,6 +22,8 @@ class MemKvStore final : public hal::IKeyValueStore {
 
   bool getU32(const char* key, uint32_t& out) const override { return getPod(key, out); }
   bool setU32(const char* key, uint32_t v) override { return putPod(key, v); }
+  bool getBool(const char* key, bool& out) const override { return getPod(key, out); }
+  bool setBool(const char* key, bool v) override { return putPod(key, v); }
   bool getI64(const char* key, int64_t& out) const override { return getPod(key, out); }
   bool setI64(const char* key, int64_t v) override { return putPod(key, v); }
 
@@ -36,15 +38,29 @@ class MemKvStore final : public hal::IKeyValueStore {
     return put(key, std::string(reinterpret_cast<const char*>(d), len));
   }
 
-  bool erase(const char* key) override { return !failWrites && data_.erase(key) > 0; }
+  bool erase(const char* key) override {
+    if (failing() || data_.erase(key) == 0) return false;
+    writes++;
+    return true;
+  }
+  size_t size() const { return data_.size(); }
 
   bool failWrites = false;  // simulate a full/broken NVS
   size_t writes = 0;
-  size_t failAfter = SIZE_MAX;  // NVS breaks (or power is cut) after this many writes
+  size_t failAfter = SIZE_MAX;  // NVS breaks (or power is cut) after this many changes
+
+  size_t failOnce = SIZE_MAX;  // only the change after this many fails
 
  private:
+  bool failing() {
+    if (writes == failOnce) {
+      failOnce = SIZE_MAX;
+      return true;
+    }
+    return failWrites || writes >= failAfter;
+  }
   bool put(const std::string& key, const std::string& value) {
-    if (failWrites || writes >= failAfter) return false;
+    if (failing()) return false;
     data_[key] = value;
     writes++;
     return true;

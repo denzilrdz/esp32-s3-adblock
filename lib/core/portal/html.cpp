@@ -35,6 +35,13 @@ bool unprintable(uint32_t c) {
          (c >= 0x2066 && c <= 0x2069);  // line separators, direction marks
 }
 
+bool blank(uint32_t c) {
+  return c == ' ' || c == 0xA0 || c == 0xAD || c == 0x034F || c == 0x115F || c == 0x1160 || c == 0x1680 ||
+         c == 0x180E || (c >= 0x2000 && c <= 0x200D) || c == 0x202F || (c >= 0x205F && c <= 0x2064) ||
+         c == 0x2800 || c == 0x3000 || c == 0x3164 || (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF ||
+         c == 0xFFA0 || (c >= 0xE0000 && c <= 0xE0FFF);
+}
+
 int hexValue(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -78,6 +85,16 @@ Html& Html::hex(std::string_view bytes) {
     raw({pair, sizeof(pair)});
   }
   return *this;
+}
+
+bool hasVisible(std::string_view s) {
+  while (!s.empty()) {
+    uint32_t code = 0;
+    const size_t len = decode(s, code);
+    if (len == 0 || !blank(code)) return true;  // what isn't text is shown as U+FFFD
+    s.remove_prefix(len);
+  }
+  return false;
 }
 
 bool parseHex(std::string_view hex, char* out, size_t outSize) {

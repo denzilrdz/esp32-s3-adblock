@@ -75,6 +75,10 @@ class HtmlPieces final : public Html {
   bool ok_ = true;
 };
 
+// Whether a person would see anything of this text: not if it is only spaces and marks
+// without a width.
+bool hasVisible(std::string_view s);
+
 // Reads what Html::hex() wrote into `out` (NUL-terminated). False for anything else, an
 // empty name, one that doesn't fit, or one with a zero byte.
 bool parseHex(std::string_view hex, char* out, size_t outSize);
