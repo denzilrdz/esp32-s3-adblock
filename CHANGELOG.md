@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format follows
 - DNS rewrites that stay: choose _Always_ to give a device at home a name for good, such as
   `nas.home`. They work right after a restart, also without internet, and are part of settings
   exports and imports. Older firmware ignores them. For scripts: `m=0`.
+- Devices can have a name and a type (`POST /api/devices/set`, for scripts so far); the _Clients_
+  list shows the name. Names are part of settings exports and imports.
+- Bans follow a device to a new IP address, and no longer hit the device that gets its old one.
+  Your bans carry over. Exceptions, and what happens if you go back to v0.10.0: see _Device names
+  and bans_ in the README.
 - Allow a name for a while: an allow rule can end by itself after 1 minute to 24 hours, so
   blocking comes back without you having to remember it. It also ends on time after a restart.
   Up to 32 at once, not part of settings exports. For scripts so far
@@ -35,6 +40,9 @@ All notable changes to this project are documented here. The format follows
   fetch the page with curl need `--compressed`.
 - A large blocklist upload takes longer over a fast network, about 100 s for 880,000 domains,
   because the board now keeps answering DNS meanwhile. Uploads are cut off after 5 minutes.
+- Counts per device, and the query log's filter by device, stay with a device that gets another IP
+  address. `/api/stats` also lists devices with a name or ban that haven't asked since the last
+  start (`seen` is `false`, `ip` can be empty).
 - Adding an allow rule through the API answers with what now applies to the name, instead of `ok`.
 - `/api/stats` says whether the blocklist was uploaded (`blocklist.source`) and whether custom
   rules are not in use (`rulesState`); `/api/health` has the new issues `rules_off` and
@@ -43,6 +51,9 @@ All notable changes to this project are documented here. The format follows
   which URL the loaded one came from (`blocklist.from`).
 
 ### Fixed
+
+- A settings file with letters such as é or ü written as they are (not as `\u00e9`) was read
+  wrongly.
 
 **Blocklist**
 
@@ -71,7 +82,8 @@ All notable changes to this project are documented here. The format follows
   stay stored, and the rule cards have a button that loads them again.
 - If the stored rewrites can't be read, a settings file is still exported, without them, and says
   so. To make them editable again, import a settings file that has rewrites, or start again with
-  those that could be read (`POST /api/rewrites/reset`).
+  those that could be read (`POST /api/rewrites/reset`). Both lose what could not be read, rewrites
+  with an end included.
 - A settings import names each part that could not be saved. "List full" and "invalid domain" are
   separate messages.
 

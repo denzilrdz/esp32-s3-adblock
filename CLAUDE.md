@@ -86,11 +86,11 @@ docs/          ARCHITECTURE.md, ROUTER_SETUP.md
 - **DNS hot path** (`dns_io`/`dns_tcp`, policy, blocklist lookup, cache lookup): no
   heap allocation, no `String`, no blocking calls, no flash writes, no per-query
   logging above DEBUG. That includes **locks the hot path takes**
-  (`ClientTable::mutex_`, the lock of `rules::RewriteStore`, the cache mutex, the locks of the
+  (those of `clients::DeviceStore` and `rules::RewriteStore`, the cache mutex, the locks of the
   query log and of the chart counters, which are leaves: take nothing inside them): never hold one
   across file I/O, logging (a UART line blocks ~9 ms) or allocation. Copy under the
   lock, release, then write/log (`RewriteStore::write()`), or save a copy
-  first and apply it after (`ClientTable::saveBans()`). Small files on flash go through
+  first and apply it after (`DeviceStore::toggleBan()`). Small files on flash go through
   `util::SafeFile` (verified, survives a power cut, rests between writes: it sleeps).
 - **Anything one LAN host can drive needs a total bound**, not just a per-call
   timeout: a client trickling bytes resets per-call timeouts forever (TCP/53 replies:
@@ -183,7 +183,8 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   until the task watchdog restarts the board (happened with a 3.8 MB upload). Long reads
   need a callback that blocks (`listProgress()`), and a lock held across either is a
   `platform::LongLock`: a held `Mutex` keeps an inherited priority until it is released.
-- **ARP/lwIP core calls** (e.g. `etharp_find_addr`) only via `tcpip_callback`.
+- **ARP/lwIP core calls** (e.g. `etharp_find_addr`) only via `tcpip_callback`. In a DNS
+  task: `platform::ArpTable` (message allocated at boot, `tcpip_callbackmsg_trycallback`, short spin).
 - **C hooks from Arduino** (`verifyRollbackLater`, …) need `extern "C"` to override.
 - **CA bundle:** `#include <esp_crt_bundle.h>` (ESP-IDF's; core 3 has no Arduino copy).
   Roots are distrusted by exact common name in `util::kDistrustedRoots`, filtered out

@@ -253,7 +253,7 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
   lists aren't downloaded again (ETag); a bad download never replaces the working list.
   A list you upload yourself stays until you go back to the URL.
 - **Backup and restore**: export every setting, the reboot schedule, the blocklist
-  URL and time, your block/allow rules and banned clients to one JSON file, and import
+  URL and time, your block/allow rules, banned clients and device names to one JSON file, and import
   it on the same or a new board. A file with an error changes nothing.
 - **Scheduled reboot** (optional): every day or once a week at a time you pick, in
   the device's time zone, never twice in a day and never right after a start.
@@ -399,13 +399,13 @@ to avoid name collisions when copying settings to a second board.
 
 _Device → Backup & restore → Export settings_ downloads one JSON file
 (`s3adblock-settings-<date>-<time>.json`) with everything in the table above except
-rewrites and allow rules that end by themselves, plus your block/allow rules and banned clients. **Passwords and Wi-Fi
-are never in it**, so it is safe to keep with your notes. _Import settings_ takes that
+rewrites and allow rules that end by themselves, plus your block/allow rules, banned clients and
+device names. **Passwords and Wi-Fi are never in it**, so it is safe to keep with your notes. _Import settings_ takes that
 file back, on the same board after an erase or on a second board:
 
 - The whole file is checked first; one bad value (named in the error, e.g.
   `rules.block: invalid domain "ads..com"`) and nothing changes.
-- Each section in the file replaces that part of the device (rules, bans and rewrites as whole
+- Each section in the file replaces that part of the device (rules, bans, device names and rewrites as whole
   lists); a section you delete from the file leaves that part as it is. You can edit
   the file by hand.
 - Changing the upstream DNS restarts the device; everything else applies at once.
@@ -467,11 +467,40 @@ The same works for a printer or any other device. Good endings are `.home`, `.la
 - Firmware up to v0.10.0 doesn't know permanent rewrites. If you go back to it, they don't
   work there and can be lost there at any time: export your settings first.
 - If the saved rewrites can't be read (a flash error), those that could be read work, but nothing
-  can be changed, and a settings file is exported without them. To start again with what could be
-  read: `POST /api/rewrites/reset` (same `curl` as below, without fields). Or import a settings
-  file that has rewrites.
+  can be changed, and a settings file is exported without them. Restart the board first: that may
+  be enough. To start again with what could be read: `POST /api/rewrites/reset` (same `curl` as
+  below, without fields). Or import a settings file that has rewrites. Both lose what could not be read, rewrites with an end included.
 - Scripts: `curl -u admin:<password> -H 'X-Requested-With: adblock' -d d=nas.home -d t=192.168.1.20 -d m=60 http://s3adblock.local/api/rewrites/add`
   (`m` = minutes, 1 to 1440, or 0 for good; `/api/rewrites/remove` takes `d` and `t`).
+
+### Device names and bans
+
+A name says more than `192.168.1.23`. For now a command sets it; the _Clients_ list shows it:
+
+```bash
+curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --data-urlencode "name=Dana's phone" -d type=phone http://s3adblock.local/api/devices/set
+```
+
+- `ip` or `mac` says which device; it must have asked the board for a name before. `name` has up
+  to 32 characters; an empty one without `type` removes it. `type` is optional: `phone`,
+  `tablet`, `laptop`, `tv`, `speaker`, `console`, `camera`, `printer`, `watch` or `other`. Up to
+  96 devices.
+- Names and bans belong to the device's hardware (MAC) address, so they stay when your router
+  gives it another IP address. A banned device is normally blocked there from its first lookup, at
+  the latest a moment after it (0.2 s and its next lookup). A device that gets the old address
+  is free within 2 seconds.
+- **Repeaters and second routers** can show all devices behind them with one hardware address. The
+  board notices this once two of them ask in turn, and then treats each by its IP address. Until
+  then a ban can hit the wrong one of them for a while.
+- Behind a router with its own network, devices go by IP address too.
+- **Phones** use a private hardware address per Wi-Fi network and normally keep it. If yours is
+  set to change it regularly ("rotating" or "non-persistent"), it appears as a new device, without
+  its name or ban. Turn that off for your home network.
+- A ban isn't a lock: who changes the hardware address of a device escapes it.
+- If you go back to v0.10.0, names are ignored and bans apply to the last known IP address. A
+  banned device whose address has gone to another one is not banned there. Check your bans.
+- If the saved names can't be read (`devicesIncomplete` in `/api/stats`), restart the board first.
+  `POST /api/devices/reset` starts again with those that could be read; the others are lost.
 
 ### Why is this blocked?
 
@@ -533,7 +562,7 @@ curl -u admin:<password> 'http://s3adblock.local/api/log?outcome=blocked&limit=2
 
 | Parameter | Returns only                                                                            |
 | --------- | --------------------------------------------------------------------------------------- |
-| `client`  | queries from this IPv4 address                                                          |
+| `client`  | queries from the device with this IPv4 address, also at the addresses it had before     |
 | `q`       | names that contain this text                                                            |
 | `outcome` | `blocked`, `banned`, `rewritten`, `local`, `cached`, `forwarded` or `failed`            |
 | `since`   | records newer than this sequence number (poll with the last `newest`)                   |
@@ -689,22 +718,22 @@ The blocker sees which sites every device in your home looks up. This is what it
 who can see it:
 
 - **On the blocker, until it restarts:** the last 4,800 or so lookups (which device asked for
-  which name, and when), and today's most blocked names. For each device also its IP and MAC address and how many lookups
-  were allowed and blocked. Reading this needs the dashboard password. You can leave the
+  which name, and when), and today's most blocked names. For each device also its IP
+  addresses, its MAC address and how many lookups were allowed and blocked. Reading this needs the dashboard password. You can leave the
   device addresses out of the log or turn the log off; for now that takes a command, see
   [Query log](#query-log). That covers the most blocked names and today's lookups per device too.
 - **On the blocker for 8 days, also after a restart:** how many lookups there were in each hour,
   how many were blocked, and how long answers took. These are numbers without names or devices,
   and they are kept whatever you choose for the log.
-- **On the blocker, also after a restart:** settings, rules, banned devices, DNS rewrites and
-  the Wi-Fi password. The Wi-Fi password isn't encrypted there, so somebody who has the
+- **On the blocker, also after a restart:** settings, rules, banned devices, the names you
+  gave devices (both with MAC and last IP address), DNS rewrites and the Wi-Fi password. The Wi-Fi password isn't encrypted there, so somebody who has the
   blocker in hand could read it out. Of the dashboard password it keeps only a hash.
   [Erase the blocker](#stop-using-the-blocker) before you give it away.
 - **After a crash:** a technical crash record, which also survives a restart. It can contain a
   few of the names being looked up at that moment. The dashboard shows only its technical
   summary, without names; reading the rest takes the blocker in hand.
-- **In a backup file:** settings, the blocklist's address, rules, banned devices and permanent
-  DNS rewrites. Not in it: passwords, Wi-Fi details, the blocker's name and a static IP.
+- **In a backup file:** settings, the blocklist's address, rules, banned devices and device
+  names (with their addresses) and permanent DNS rewrites. Not in it: passwords, Wi-Fi details, the blocker's name and a static IP.
 - **Cloudflare or Quad9**, or the DNS provider you set, receive the lookups that the blocker
   can't answer itself. They are encrypted, so your internet provider can't read them. It can
   still see that you use such a provider, and which servers your devices then connect to.

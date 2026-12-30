@@ -131,7 +131,10 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               history_file.{h,cpp}  the hourly totals on flash
               history_api.h       GET /api/history: the JSON
               top_names.{h,cpp}   the names seen most often in fixed memory
-  clients/    ban_list.{h,cpp}    banned IPs, the only source of truth (/banned.txt)
+  clients/    device_list.{h,cpp} names, types and bans by MAC or address, and their files
+              device_text.{h,cpp} the text forms of names, types, MACs, addresses
+              client_directory.*  the devices seen since boot; who has which address now
+              device_store.*      the three together, for the DNS tasks and the dashboard (§5.9)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
   portal/     flow.{h,cpp}        the Wi-Fi setup pages' forms: checks, token, what comes next
               pages.cpp           the pages themselves (§9.1; design rules: skill web-ui)
@@ -156,8 +159,7 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
   tasks/      dns_service.*       dns_io, dns_tcp and dns_up tasks
   app/        blocklist_manager.* list install/update, rules, status
               rewrites.h          rules::RewriteStore in PSRAM with its locks (§5.7)
-              clients.*           client table (stats, MACs) using clients::BanList
-                                  and PauseTimer; bans apply even if the table is full
+              clients.h           clients::DeviceStore in PSRAM with its locks (§5.9), PauseTimer
               history.*           diag::History in PSRAM and its file (§4.5)
               app_policy.h        the DNS policy used by the tasks, and its read-only
                                   twin for GET /api/why
@@ -259,8 +261,9 @@ They wait for a startup notification until their shared queues, memory and socke
 are all ready. Failed starts release those resources and retry every 10 s; the web
 dashboard stays available. TCP is attempted twice before UDP-only is allowed.
 Blocklist downloads wait for both working DNS and the independent Wi-Fi supervisor.
-MAC addresses for the client table are read from the ARP table inside lwIP's own
-thread (`tcpip_callback`), never from the DNS task.
+MAC addresses are read from the ARP table inside lwIP's own thread. The DNS tasks ask for that
+with a message allocated at boot, post it without waiting and spin for the answer, at most
+200 µs (`platform::ArpTable`, §5.9).
 
 - DNS work is pinned to **core 1**, away from Wi-Fi/lwIP on core 0, and runs above
   everything we own. It stays well below `tcpip` (18) so it can never starve the
@@ -298,8 +301,8 @@ thread (`tcpip_callback`), never from the DNS task.
   binary semaphore without inheritance; `platform::Mutex` is for short locks. So are the
   locks held while rules, bans or rewrites are saved (a full rule list takes seconds).
   Without inheritance a waiter can wait long, so watched and DNS tasks only try a
-  `LongLock`: rules and bans are changed by the web task alone, and the maintenance task
-  leaves the rewrites and the timed allow rules to its next tick if the web task is saving.
+  `LongLock`: the owner's changes are made by the web task alone, and the maintenance task
+  leaves the rewrites, the timed allow rules and new addresses of devices to its next tick if the web task is saving.
 
 ### 4.3 Watchdog
 
@@ -515,15 +518,25 @@ request. 503 without memory for the tables.
     "since": 1767119400,
     "names": true,
     "devicesOn": true,
-    "devices": [{ "ip": "192.168.1.23", "mac": "aa:bb:cc:dd:ee:ff", "n": 2066, "b": 412 }],
-    "top": [{ "d": "doubleclick.net", "n": 412, "ip": "192.168.1.23" }]
+    "devices": [
+      {
+        "ip": "192.168.1.23",
+        "mac": "aa:bb:cc:dd:ee:ff",
+        "n": 2066,
+        "b": 412,
+        "name": "Dana's phone",
+        "type": "phone"
+      }
+    ],
+    "top": [{ "d": "doubleclick.net", "n": 412, "ip": "192.168.1.23", "name": "Dana's phone" }]
   }
 }
 ```
 
 An hour is start, lookups, blocked, cached, forwarded, and the summed milliseconds of these
 three; the last one is running. `now` is 0 and `hours` empty until the clock is set. `names`
-and `devicesOn` say what the level allows; `mac` is empty until it is known.
+and `devicesOn` say what the level allows; `mac` is empty until it is known. A
+device that gets another address keeps its counts (§5.9).
 
 ---
 
@@ -738,6 +751,50 @@ that the DNS service wouldn't answer.
   `MatchTrace`. A native test compares report and queries over random rule sets.
 - It counts nothing, creates no client entry, sends nothing and is not in the query log. The
   answer is for a query of type A.
+
+### 5.9 Devices: names and bans that follow them
+
+`lib/core/clients/device_store.*`; `app::ClientTable` adds the locks. A name, a type and a ban
+belong to the hardware address (MAC) once it is known, until then to the IPv4 address.
+
+- **Finding the MAC.** A device asks the network for our MAC before its first query, and lwIP
+  notes the sender in its ARP table. So `checkBanned()` reads that table before it decides: on the
+  first lookup from an address, and when the last check is over 2 s old. After a miss it tries
+  again after 200 ms, 10 times, then every 2 s. Nothing is sent, and between checks a query costs
+  one lookup in the client table.
+- **A banned device with a new address** is blocked from its first lookup if lwIP knows its MAC
+  then. If not (the table has 10 entries; the 200 µs were over), its lookups pass until our first
+  answer made lwIP ask for the MAC and the next check found it: 200 ms, plus the time until it
+  asks again.
+- **An address taken over by another device** is free of the ban at once if nobody used it for
+  2 s, else within 2 s.
+- **Behind another router** the MAC is never seen: everything goes by address there, as in v0.10.0.
+- **Several devices behind one MAC** (a repeater, a second router). They look like one device that
+  changes its address: the second one inherits the ban at first. When the first asks again, or at
+  the third change within an hour, the MAC counts as `shared`: names and bans are for an address on
+  that MAC only, and the ban is back on the address it was made for. This is stored for the devices
+  with a name or ban. `mac=` is refused for them (400). A device that goes back to
+  its old address within an hour looks the same and is then treated by address too. To start
+  again, remove its name and ban and restart.
+- **Limits of the idea.** Phones use a private MAC per network and keep it at home. One that
+  changes it (some do daily or every two weeks, if set so) appears as a new device without name and
+  ban. Whoever changes the MAC on purpose escapes a ban, as changing the IP address did before.
+- **Counters.** The client entry, the chart counters (`clients::IAddressChanges`) and the query log
+  filter follow a device. Log records keep the address they came from; the filter knows the
+  current and the last 4 addresses with their times.
+- **Files.** `/devices.txt` has one line per device: MAC, last address, `shared`, type, name (`-` for
+  unknown), the name last up to the line end, which it can't contain. `/banned.txt` starts
+  with plain addresses, all that v0.10.0 reads; `#<mac> <address> [shared]` lines follow.
+  The owner's changes are saved first and applied second. MACs and addresses found out are
+  saved at most every 10 min. If `/devices.txt` can't be read, `devicesIncomplete` is true in
+  `/api/stats` and names can't be changed until a restart, an import with `devices` or
+  `POST /api/devices/reset` (as for rewrites, §8.1).
+- **Going back to v0.10.0:** it bans by the last known address of each device (up to 10 min old; a
+  new one counts after an hour if the MAC might be shared). A device without a known address, because
+  another one has it now, is **not banned there**. Names are ignored. When it changes a ban it
+  writes addresses only; those apply here again and move to the MACs.
+- **Limits:** 32 bans, 96 names of up to 32 characters (UTF-8, no control characters or line
+  breaks), 96 devices seen since boot.
 
 ---
 
@@ -1226,8 +1283,8 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **`secrets.h`** (gitignored; `secrets.example.h` is committed) only provides
   first-boot defaults: optional Wi-Fi credentials, the initial dashboard password and
   the OTA password. Values set on the dashboard override them.
-- **Rules, bans and rewrites** (`/custom.txt`, `/allow.txt`, `/allow_until.txt`,
-  `/banned.txt`, `/rewrites.txt`) are written by `util::SafeFile`: write `<file>.new`, close it, read it
+- **Rules, bans, device names and rewrites** (`/custom.txt`, `/allow.txt`, `/allow_until.txt`,
+  `/banned.txt`, `/devices.txt`, `/rewrites.txt`) are written by `util::SafeFile`: write `<file>.new`, close it, read it
   back and compare (resting in between, §4.2), rename `<file>` to `<file>.old`, rename `.new` to `<file>`, delete
   `.old`. A load uses `<file>`, else `.old`, never `.new`, so a power cut at any step
   leaves the old or the new content, never a truncated file. (Older firmware only knows
@@ -1267,15 +1324,19 @@ metadata only and never imported):
   "blocklist": { "url": "", "time": "02:00" },
   "rules": { "block": ["ads.example.com"], "allow": [] },
   "bans": ["192.168.1.50"],
+  "bansByMac": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50" }],
+  "devices": [{ "mac": "aa:bb:cc:dd:ee:ff", "name": "Dana's phone", "type": "phone" }],
   "rewrites": [{ "name": "nas.home", "answer": "192.168.1.20" }]
 }
 ```
 
 - **Export** (`GET /api/settings/export`, logged in): while a rule list or the
   bans can't be read it is refused (507 `not exported: the allow rules …`), and without
-  memory for a list with `not exported: not enough free memory …`. Rewrites that can't be read
-  don't stop it: the file has no `rewrites` section then, so an import leaves them alone, and the
-  reply says so (`X-Not-Exported: rewrites`, shown by the page). `url` is empty
+  memory for a list with `not exported: not enough free memory …`. Rewrites and device
+  names that can't be read don't stop it: the file has no such section then, so an import leaves
+  them alone, and the reply says so (`X-Not-Exported: rewrites, device names`, shown by the page).
+  `bans` has the last known addresses, all that v0.10.0 imports, and `bansByMac` the rest (in any order;
+  a MAC in `bans` works too). An entry with `"shared": true` is for that address on that MAC (§5.9). `url` is empty
   for the built-in list, so a later default change still applies. An uploaded list isn't
   in it, nor that there is one. Never includes passwords, Wi-Fi credentials, rewrites
   and allow rules with an end, statistics or the query log. Permanent aliases that loop
@@ -1288,7 +1349,7 @@ metadata only and never imported):
   the form (starting from the current values, so a file with a few keys changes only
   those); rule domains use the same normal form as the dashboard
   (`rules/rule_domain`), duplicates collapse (found with a hash table: comparing each rule
-  with all before it read ~127 MB per full list); bans must be IPv4;
+  with all before it read ~127 MB per full list); bans must be IPv4 or MAC addresses;
   rewrites pass the checks of the form (loops once all are read, as the order doesn't matter,
   and at most 64). If the lists don't fit
   in PSRAM next to the file, nothing changes (507). A file with both lists doesn't need the old
@@ -1302,24 +1363,27 @@ metadata only and never imported):
 - **Measured** with 2 × 1000 long rules: an import takes 11 to 13 s, with DNS answers up to 155
   to 197 ms meanwhile and none lost; an export (429 KB) takes 1.6 s, right after a restart 2.6
   to 2.8 s. About 144 KB of internal heap stay free.
-- **Semantics:** a section present replaces that part (rules, bans and permanent rewrites
-  as whole lists);
+- **Semantics:** a section present replaces that part (rules, bans, device names and permanent
+  rewrites as whole lists);
   a missing section leaves it unchanged. Allow rules with an end (§6.1) are in no section:
   running ones survive an import and override an imported block rule until they end, unless
   the file allows the same name for good. Timed rewrites are kept in the same way, but for those
   that the file replaces (the same name and kind of answer, or an address against an alias), whose
   alias would loop with it (`*.lan.home` → `nas.lan.home` in the file, `nas.lan.home` → `x.lan.home`
-  timed), or that no longer fit into the 64; the reply says how many ended. `/rewrites.txt` that can't be read refuses edits
-  (`"rewrites":{"incomplete":true}` in `/api/stats`) until an import with a `rewrites` section
-  replaces it (`RewriteStore::replacePermanent()`) or `POST /api/rewrites/reset` does with what could
-  be read of it, after one more try (`startAgain()`; 409 if the file was read completely). `format` and `version` are required; a higher
+  timed), or that no longer fit into the 64; the reply says how many ended. `/rewrites.txt` that
+  can't be read refuses edits (`"rewrites":{"incomplete":true}` in `/api/stats`) until an import
+  with a `rewrites` section replaces it (`RewriteStore::replacePermanent()`) or
+  `POST /api/rewrites/reset` does with what could be read of it, after one more try
+  (`startAgain()`; 409 if the file was read completely). A file that can't be opened counts as
+  damaged there, whatever the cause (as in §6.1), so a restart comes first. Only a lack of memory
+  doesn't count. Both lose the timed rewrites that couldn't be read. `format` and `version` are required; a higher
   `version` is refused (newer firmware), unknown keys are skipped and counted, so a
   file from newer firmware with only new keys still imports.
 - **Parser limits** (hostile input): strict RFC 8259 syntax, nesting depth 16,
   unsigned integers only, strings longer than their field are errors (never
   truncated), `\u0000` and lone surrogates rejected, values decoded before validation.
 - **Apply order:** settings are saved to NVS first; if that fails nothing else changes.
-  Then blocklist URL/time, rules, bans, rewrites. A rule list, the bans or the rewrites that can't be saved stay
+  Then blocklist URL/time, rules, bans, device names, rewrites. A rule list, the bans or the rewrites that can't be saved stay
   as they were and the reply names them (`not saved: … (3 allow rules); imported …`; 507 if
   nothing at all was imported, else 200). An upstream change restarts the device.
 
@@ -1731,7 +1795,7 @@ BOOT button that is a press of it (§8.4).
 | **Flash full or failing** (rules, bans)                          | The change is refused (507 "not saved: storage is full or failing"); the previous list stays in memory and on flash (§8). A rewrite still applies, says it is not saved yet, and is retried every minute. A timed allow rule ends on time whatever flash does (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **Start hangs before Wi-Fi runs**                                | After 2 min one restart without the custom rules (§4.3), which stay on flash; the dashboard and `/api/health` say so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **No memory for a rule edit, import or export**                  | Refused (507 "… not enough free memory"); the lists stay as they were.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| **Rule, ban or rewrite file unreadable at boot**                 | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it, for rewrites also `POST /api/rewrites/reset` (§8.1). The timed allow rules are in no export: _Try again_ on the allowlist card gives up what can't be read of them (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Rule, ban, name or rewrite file unreadable at boot**           | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it, for rewrites also `POST /api/rewrites/reset` (§8.1), for device names `POST /api/devices/reset`. The timed allow rules are in no export: _Try again_ on the allowlist card gives up what can't be read of them (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **Hourly totals unreadable, damaged or not saved** (§4.5)        | Logged; counting starts from zero, or is tried again an hour later. Nothing else depends on them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **PSRAM missing / wrong memory_type**                            | The boot log prints an error (check `qio_opi`); the DNS service can't allocate its cache and does not start. The firmware requires the N16R8's PSRAM.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **Clock not synced**                                             | DoT still works (validity dates are only checked once synced; see §7.1); the scheduler does nothing until sync; the dashboard shows "time not synced". NTP uses `pool.ntp.org` plus hard-coded `time.cloudflare.com` IPs (162.159.200.1, 162.159.200.123), so it works even if the device's own DNS is not ready.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -1783,7 +1847,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                 |
 | Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                                  |
 | Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)           |
-| Stats, client table (96 clients)                                            | < 0.2 MB                                                                                                                                                                                                              |
+| Devices (§5.9): 96 seen, 128 with a name or ban                             | ~40 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                         |
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                |
 | Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                            |
