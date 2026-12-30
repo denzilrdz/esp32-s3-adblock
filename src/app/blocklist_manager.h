@@ -106,7 +106,8 @@ class BlocklistManager final : public update::IListInstaller {
   // The same for both, which needs no memory for the old lists.
   void replaceRules(const rules::RuleListPtr& block, const rules::RuleListPtr& allow,
                     rules::RuleStatus& blockStatus, rules::RuleStatus& allowStatus);
-  rules::RuleStatus reloadRules(bool& gaveUp);  // RuleStore::reload()
+  // RuleStore::reload(). `giveUp`: a damaged file of timed rules may be replaced.
+  rules::RuleStatus reloadRules(bool giveUp, bool& gaveUp);
   // Export: null if the list can't be read, or no memory (`why`).
   rules::RuleListPtr completeRules(bool allow, rules::RuleStatus& why);
   rules::RuleListPtr rules(bool allow) const { return rules_.list(allow); }

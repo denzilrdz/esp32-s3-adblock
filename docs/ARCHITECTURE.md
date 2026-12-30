@@ -687,11 +687,13 @@ that the DNS service wouldn't answer.
     those that are over; adding a timed rule is one of the things that load them.
   - **A damaged `/allow_until.txt`:** its whole lines apply; adding and removing timed rules is
     refused (507), the permanent ones work. `rulesState.timedIncomplete`, the allowlist card and
-    `rules_incomplete` (§9) say so. _Try again_ on that card (`POST /api/rules/load`) reads the
-    file once more and, if it still fails, replaces it with the rules that could be read. What
+    `rules_incomplete` (§9) say so. _Try again_ on that card (`POST /api/rules/load` with
+    `timed=1`) reads the file once more and, if it still fails, replaces it with the rules that
+    the better of the two reads gave. Without `timed=1` (the other card) the file stays. What
     is lost is at most 32 allow rules that would have ended within a day; refusing them forever
-    would be worse. A lack of memory never counts as damage, and the two lists are never given
-    up like this (§8).
+    would be worse. Without the memory for the rules in it the file isn't given up (but a file
+    that can't be opened counts as damaged whatever the cause, which can be a lack of memory
+    inside LittleFS). The two lists are never given up like this (§8).
   - **Time:** the end is a monotonic time; wall-clock steps don't move it. For a restart
     `/allow_until.txt` holds `<name> <from> <until>` in Unix seconds:
 
@@ -1136,7 +1138,8 @@ metadata only and never imported):
   works when they are too large for that (`RuleStore::replaceBoth()`). It saves the block rules,
   then the allow rules, and applies both at once. If the second save fails, the old allow rules
   stay on flash and apply with the new block rules, or, if they can't be loaded, no rule does
-  and the cards say so. The log says how long receiving, checking and applying took. The first problem is
+  and the cards say so. After a power loss between the two saves the board starts with the new
+  block rules and the old allow rules. The log says how long receiving, checking and applying took. The first problem is
   reported with its path (`rules.block: invalid domain "…"`).
 - **Measured** with 2 × 1000 long rules: an import takes 11 to 13 s, with DNS answers up to 155
   to 197 ms meanwhile and none lost; an export (429 KB) takes 1.6 s, right after a restart 2.6
@@ -1460,7 +1463,8 @@ stays: lowering it would move small driver and hot-path objects to slow memory.
 | Web server, mDNS, ArduinoOTA, misc                                                                          | ≈ 30 KB     |
 | **Headroom**                                                                                                | ≈ 60–100 KB |
 
-Lowest free stack measured, with 2 × 1000 long rules imported and timed rules ending: Wi-Fi
+Lowest free stack measured (before an ended timed rule was taken out of the published set
+instead of building a new one), with 2 × 1000 long rules imported and timed rules ending: Wi-Fi
 supervisor 2,120 of 4,096 bytes, `web` 3,040 of 8,192, `dns_io` 3,300 of 6,144.
 
 The forwarder keeps at most two TLS sessions open (`maxTlsConnections`). The daily

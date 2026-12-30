@@ -688,6 +688,43 @@ static void test_trying_again_gives_up_on_a_damaged_timed_file() {
   }
 }
 
+// The two reads can fail at different places: the longer one counts.
+static void test_giving_up_keeps_what_the_better_read_gave() {
+  const std::string first = span("ads.example.com", kUnix, kUnix + 500);
+  const std::string saved = first + span("lost.example.com", kUnix, kUnix + 500);
+  for (const bool secondIsBetter : {true, false}) {
+    Rig r;
+    r.put(kTimed, saved);
+    r.fs.shortReadPath = kTimed;
+    r.fs.shortReadAt = secondIsBetter ? 5 : first.size() + 5;
+    r.store.begin(true);
+    r.fs.shortReadAt = secondIsBetter ? first.size() + 5 : 5;
+    // Without permission to give up: what could be read applies, the file stays.
+    expect(RuleStatus::kTimedNotLoaded, r.store.reload());
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+    expectText(saved, r.file(kTimed));
+    TEST_ASSERT_TRUE(r.store.problems().timedIncomplete);
+    bool gaveUp = false;
+    expect(RuleStatus::kOk, r.store.reload(&gaveUp));
+    TEST_ASSERT_TRUE(gaveUp);
+    expectText(first, r.file(kTimed));
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+  }
+  // Both at once: nothing at the start, a part at "Try again".
+  Rig r;
+  r.put(kTimed, saved);
+  r.fs.failReadPath = kTimed;
+  r.store.begin(true);
+  r.fs.failReadPath.clear();
+  r.fs.shortReadPath = kTimed;
+  r.fs.shortReadAt = first.size() + 5;
+  bool gaveUp = false;
+  expect(RuleStatus::kOk, r.store.reload(&gaveUp));
+  TEST_ASSERT_TRUE(gaveUp);
+  expectText(first, r.file(kTimed));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+}
+
 static void test_trying_again_never_gives_up_on_a_list() {
   Rig r;
   r.put(kAllow, "good.example.com\nlost.example.com\n");
@@ -962,6 +999,7 @@ int main(int, char**) {
   RUN_TEST(test_a_damaged_timed_file);
   RUN_TEST(test_no_memory_while_reading_timed_rules_again);
   RUN_TEST(test_trying_again_gives_up_on_a_damaged_timed_file);
+  RUN_TEST(test_giving_up_keeps_what_the_better_read_gave);
   RUN_TEST(test_trying_again_never_gives_up_on_a_list);
   RUN_TEST(test_an_import_of_both_lists_needs_no_room_for_the_old_ones);
   RUN_TEST(test_an_import_of_both_lists_without_memory_changes_nothing);

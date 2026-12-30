@@ -817,15 +817,18 @@ void Dashboard::handleRule(bool add) {
 }
 
 // After a start without the custom rules, or one that could not read a list to its end.
+// timed=1, sent by the card that warns about it: timed rules that still can't be read go.
 void Dashboard::handleRulesLoad() {
   if (!guard(Access::kAuth)) return;
   bool gaveUp;
-  const rules::RuleStatus st = ctx_.blocklist->reloadRules(gaveUp);
+  const rules::RuleStatus st = ctx_.blocklist->reloadRules(ctx_.server->arg("timed") == "1", gaveUp);
   String msg = st == rules::RuleStatus::kOk         ? "custom rules loaded"
                : st == rules::RuleStatus::kNoMemory ? "not loaded: not enough free memory"
                : st == rules::RuleStatus::kNotSaved
                    ? "the timed allow rules can't be read, and their file can't be replaced: storage is "
                      "full or failing"
+               : st == rules::RuleStatus::kTimedNotLoaded
+                   ? "the timed allow rules can't be read completely; what could be read applies"
                    : "a rule list on flash can't be read completely; what could be read applies";
   if (gaveUp) msg += "; timed allow rules that could not be read were removed";
   sendText(st == rules::RuleStatus::kOk ? 200 : 507, msg);

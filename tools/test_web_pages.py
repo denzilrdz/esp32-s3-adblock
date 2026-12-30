@@ -465,7 +465,7 @@ class DashboardPageTest(unittest.TestCase):
         js = (
             r"""
         const assert = require('node:assert/strict');
-        const calls = [], api = p => calls.push(p);
+        const calls = [], sent = [], api = (p, b) => {calls.push(p); sent.push(b)};
         const el = (tag, text, cls) => ({tag, text, cls, style: {}, kids: [],
             append(...k) {this.kids.push(...k)}});
         """
@@ -478,6 +478,10 @@ class DashboardPageTest(unittest.TestCase):
             off.kids[1].onclick();
         }
         assert.deepEqual(calls, ['/api/rules/load', '/api/rules/load']);
+        // Only the card that warns about it lets go of timed rules.
+        const both = {allowIncomplete: true, blockIncomplete: true, timedIncomplete: true};
+        for (const list of ['block', 'allow']) rulesNote(both, list)[0].kids[1].onclick();
+        assert.deepEqual(sent, [{}, {}, {}, {timed: 1}]);
         assert.equal(rulesNote({allowIncomplete: true}, 'block').length, 0);
         assert.match(rulesNote({allowIncomplete: true}, 'allow')[0].kids[0].text, /completely/);
         const timed = {stale: /can't start yet: out of memory/, timedIncomplete: /removes what still can't be read/};

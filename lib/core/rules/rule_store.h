@@ -71,9 +71,10 @@ class RuleStore {
 
   // Reads again what is missing. kOk: all rules apply. kNoMemory: nothing changed.
   // kNotLoaded, kTimedNotLoaded: a file is damaged; what could be read applies.
-  // The user's "Try again": a damaged file of timed rules that fails here once more is
-  // replaced by what could be read of it (`gaveUp`), as it would block these rules forever
-  // and they last a day at most. The two lists are never given up.
+  // With `gaveUp`, the user's "Try again": a damaged file of timed rules that fails here once
+  // more is replaced by what could be read of it, now or before (then *gaveUp is true), as it
+  // would block these rules forever and they last a day at most. The two lists are never
+  // given up.
   RuleStatus reload(bool* gaveUp = nullptr);
 
   RuleListPtr list(bool allow) const;  // what applies; never null
@@ -142,6 +143,7 @@ class RuleStore {
   uint64_t timedRetryAtMs_ = 0;
   // Written under listsLock_.
   RuleListPtr block_, allow_;
+  size_t timedRead_ = 0;              // bytes of the timed file that went into timed_
   TimedAllowTable* timed_ = nullptr;  // from memory_ once it is needed (9 KB)
   uint32_t setsRevision_ = 0;         // counts what the matcher got
 };

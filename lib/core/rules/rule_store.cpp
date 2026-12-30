@@ -87,10 +87,10 @@ RuleStatus RuleStore::reload(bool* gaveUp) {
   if (!skipped_) {
     const RuleStatus block = retry(false), allow = retry(true);
     RuleStatus timed = retryTimed();
-    if (timed == RuleStatus::kTimedNotLoaded) {
+    if (timed == RuleStatus::kTimedNotLoaded && gaveUp) {
       timed = writeTimed(nullptr, util::SaveMode::kReplace);
       if (timed == RuleStatus::kOk) {
-        if (gaveUp) *gaveUp = true;
+        *gaveUp = true;
         noteProblems();
         log_.log(hal::LogLevel::kWarn, kTag, "timed allow rules that could not be read are removed");
       }
@@ -266,6 +266,7 @@ void RuleStore::take(RuleListPtr block, RuleListPtr allow, const TimedText* time
     block_.swap(block);  // the old lists are freed after the lock
     allow_.swap(allow);
     if (timed && timed_) timed_->parse(timed->data, timed->len);
+    if (timed) timedRead_ = timed->len;
     dropReplaced();
     // What ended during a save is out of the table before the sets are filled from it.
     // One reading of the clock: tick and edit must agree on what is over.
@@ -325,8 +326,8 @@ RuleStatus RuleStore::retryTimed() {
   if (!reserve(*block_, *allow_, sets)) return noMemory("reading the timed allow rules");
   TimedText text;
   const RuleStatus st = readTimed(text);
-  // Instead of the part from the start, which else stays.
-  if (st == RuleStatus::kOk) take(block_, allow_, &text, nullptr, std::move(sets));
+  // Instead of the part from an earlier read, which stays if this one gave no more.
+  if (st == RuleStatus::kOk || text.len > timedRead_) take(block_, allow_, &text, nullptr, std::move(sets));
   release(text);
   noteProblems();
   return st;

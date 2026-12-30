@@ -375,9 +375,10 @@ void BlocklistManager::replaceRules(const rules::RuleListPtr& block, const rules
   rules_.replaceBoth(block, allow, blockStatus, allowStatus);
 }
 
-rules::RuleStatus BlocklistManager::reloadRules(bool& gaveUp) {
+rules::RuleStatus BlocklistManager::reloadRules(bool giveUp, bool& gaveUp) {
   platform::LongLockGuard r(rulesLock_);
-  return rules_.reload(&gaveUp);
+  gaveUp = false;
+  return rules_.reload(giveUp ? &gaveUp : nullptr);
 }
 
 rules::RuleListPtr BlocklistManager::completeRules(bool allow, rules::RuleStatus& why) {

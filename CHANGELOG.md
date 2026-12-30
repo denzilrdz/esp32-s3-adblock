@@ -41,7 +41,8 @@ All notable changes to this project are documented here. The format follows
 - An uploaded blocklist stays. Before, the next daily update replaced it. Daily updates are off
   while it is in use; _Update now_ or a different URL goes back to the URL's list.
 - A new list URL is downloaded right away instead of at the next daily update. A failed _Update
-  now_ is tried again every hour, and one asked for just before a restart is not lost.
+  now_ is tried again hourly, up to 6 times, and one asked for just before a restart is not
+  lost.
 - Updates and uploads no longer fail with "not enough flash" after an earlier one went wrong
   (#34). An upload during a running update is refused with a message.
 - The previous list is kept until the new one is installed and checked, and a read error on
@@ -51,9 +52,10 @@ All notable changes to this project are documented here. The format follows
 **Custom rules, bans and rewrites**
 
 - "Saved" now means saved. If flash is full or failing, the dashboard says so and nothing
-  changes. A power cut during a save can no longer empty a list.
+  changes (a rewrite works until the next restart, and the board keeps trying to save it). A
+  power cut during a save can no longer empty a list.
 - A list that can't be read completely is never overwritten by an edit or left out of an export
-  without a word. The dashboard marks it.
+  without a word. The rule cards mark it.
 - Many long rules no longer use up the memory that Wi-Fi needs, which could stop the board from
   starting. If memory is short, a change, import or export is refused with that reason, and
   nothing is lost.
@@ -67,7 +69,8 @@ All notable changes to this project are documented here. The format follows
 - Uploading or downloading a large blocklist or new firmware, or importing many rules, no longer
   delays DNS answers by seconds or restarts the board.
 - Lookups survive a dropped connection to the DNS provider: waiting queries go to another one at
-  once, and a provider that is only slow is no longer given up as down.
+  once, and a provider that is only slow is no longer given up as down. One that has really
+  stopped answering is noticed, so the plain-DNS fallback can take over if you allowed it.
 - A burst of queries can no longer hold up answers that are already on their way.
 - The board gets back on its feet by itself when the router loses its address, when Wi-Fi drops
   during a blocklist download, or when the DNS service can't start at first. The dashboard stays
