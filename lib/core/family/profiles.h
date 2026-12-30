@@ -56,8 +56,8 @@ enum class Status : uint8_t {
 const char* statusMessage(Status s);  // "" for kOk; else words for the user
 
 struct Profile {
-  static constexpr size_t kMaxRules = 64;  // allowed and blocked together
-  static constexpr size_t kMaxRuleText = 4096;
+  static constexpr size_t kMaxRules = 64;       // allowed and blocked together
+  static constexpr size_t kMaxRuleText = 3072;  // so that any profile fits a request of 8 KB
   static constexpr size_t kMaxBedtimes = 8;
 
   uint8_t id = 0;
@@ -72,6 +72,7 @@ struct Profile {
 
   Status setName(const char* text, size_t len);
   Status addRule(bool allow, const char* text, size_t len);  // any form; twice in one list: kOk
+  void clearRules() { ruleCount_ = allowCount_ = 0, ruleBytes_ = 0; }
   Status addService(const char* id, size_t len);
   Status addBedtime(const Bedtime& b);
 
@@ -133,6 +134,9 @@ class ProfileTable {
   size_t devices() const { return deviceCount_; }
   const Device& device(size_t i) const { return devices_[i]; }
   Status assign(const Device& d);  // `d.profile` 0: takes it out
+  // Exactly these for profile `id`. One that another profile has moves; one that it loses is back
+  // at "Everyone".
+  Status setDevices(uint8_t id, const Device* list, size_t n);
   // `mac` null: not known yet. Several devices behind one MAC (a repeater): ask without it.
   uint8_t profileOf(const uint8_t* mac, uint32_t ip) const;
   // A device was seen. An entry by this address gets its MAC, one with this MAC its address.
@@ -143,6 +147,7 @@ class ProfileTable {
   void parse(const char* text, size_t len);       // into an empty table
 
  private:
+  size_t find(const Device& d) const;  // the same address in the same form, or deviceCount_
   void dropDevice(size_t i) { devices_[i] = devices_[--deviceCount_]; }
 
   uint8_t count_ = 0, deviceCount_ = 0;

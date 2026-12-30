@@ -12,5 +12,6 @@ int main(int, char**) {
   runScheduleTests();
   runProfileTests();
   runStoreTests();
+  runJsonTests();
   return UNITY_END();
 }

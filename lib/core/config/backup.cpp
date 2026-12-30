@@ -5,8 +5,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <utility>
 
+#include "family/profile_json.h"
 #include "rules/rule_domain.h"
 #include "util/civil_time.h"
 #include "util/json.h"
@@ -144,6 +146,8 @@ class Parser {
         ok = devices(b);
       } else if (!strcmp(key, "rewrites")) {
         ok = rewrites(b);
+      } else if (!strcmp(key, "profiles")) {
+        ok = profiles(b);
       } else if (!strcmp(key, "firmware") || !strcmp(key, "hostname") || !strcmp(key, "exported")) {
         ok = r_.skipValue();  // informational only
       } else {
@@ -425,6 +429,30 @@ class Parser {
     return rules::rewriteOk(st) || say("rewrites: \"%.60s\": %s", name, rules::rewriteStatusMessage(st));
   }
 
+  bool profiles(Backup& b) {
+    if (!r_.beginArray()) return false;
+    b.hasProfiles = true;
+    b.profiles = family::makeProfileTable(memory_);
+    util::Block<char> room(memory_);
+    if (!b.profiles || !room.reserve(sizeof(family::ProfileInput))) {
+      noMemory_ = true;
+      return say("not enough free memory for the profiles");
+    }
+    while (r_.nextElement()) {
+      auto* const in = new (room.data()) family::ProfileInput();
+      char why[160] = "";
+      if (!family::readProfile(r_, family::Source::kFile, *in, why, sizeof(why)))
+        return *why && say("profiles: %s", why);
+      b.ignoredKeys += in->ignored;
+      uint8_t id = 0;
+      family::Status st = b.profiles->put(in->profile, id);
+      if (st == family::Status::kOk) st = b.profiles->setDevices(id, in->device, in->devices);
+      if (st != family::Status::kOk)
+        return say("profiles: \"%.60s\": %s", in->profile.name, family::statusMessage(st));
+    }
+    return r_.ok();
+  }
+
   util::JsonReader r_;
   char* why_;
   size_t cap_;
@@ -443,6 +471,7 @@ size_t backupTextSize(const Backup& b) {
   if (b.bans) n += b.bans->bans() * 240;
   if (b.names) n += b.names->named() * (2 * clients::kMaxNameBytes + 280);  // a quote takes two
   if (b.rewrites) n += b.rewrites->size() * (sizeof(rules::RewriteView) + 80);
+  if (b.profiles && b.profiles->size()) n += family::kMaxJsonBytes;
   return n;
 }
 
@@ -539,6 +568,13 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) 
     w.endObject();
   }
   if (b.rewrites) w.endArray();
+
+  if (b.profiles) {
+    w.key("profiles");
+    w.beginArray();
+    for (size_t i = 0; i < b.profiles->size(); i++) family::writeProfile(w, *b.profiles, b.profiles->at(i));
+    w.endArray();
+  }
   w.endObject();
   out.push('\n');
 }

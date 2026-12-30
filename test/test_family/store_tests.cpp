@@ -127,6 +127,14 @@ void test_pauses() {
   ASSERT_SAME(Status::kNotFound, b.store->pause(5, 30));
   ASSERT_SAME(Status::kOk, b.store->pause(id, 30));
   ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
+  // Profile and devices are one step.
+  const family::Device d = device("02:00:00:00:00:0a", 0);
+  Profile withDevice = profile("Kids");
+  withDevice.id = id;
+  uint8_t same;
+  ASSERT_SAME(Status::kOk, b.store->put(withDevice, same, &d, 1));
+  TEST_ASSERT_EQUAL(id, b.store->profileOf(kMac, 0));
+  ASSERT_SAME(FamilyStep::kPaused, b.ask(id));
   // An edit keeps it, and so does an import with a profile of this name.
   Profile p = profile("Kids");
   p.id = id;

@@ -68,7 +68,7 @@ const char* statusMessage(Status s) {
     case Status::kNotFound: return "this profile no longer exists";
     case Status::kBadRule: return "not a valid domain";
     case Status::kRuleInBothLists: return "the same domain can't be allowed and blocked";
-    case Status::kTooManyRules: return "too many rules in this profile (at most 64, and 4 KB of text)";
+    case Status::kTooManyRules: return "too many rules in this profile (at most 64, and 3 KB of text)";
     case Status::kBadBedtime: return "a bedtime needs at least one day, a start and an end";
     case Status::kTooManyBedtimes: return "a profile can have 8 bedtimes";
     case Status::kUnknownService: return "this service is unknown";
@@ -153,13 +153,35 @@ void formatDevice(const Device& d, char (&out)[clients::kMacText]) {
   memcpy(out, ip, sizeof(ip));
 }
 
+size_t ProfileTable::find(const Device& d) const {
+  size_t i = 0;
+  while (i < deviceCount_ && !(devices_[i].hasMac == d.hasMac &&
+                               (d.hasMac ? !memcmp(devices_[i].mac, d.mac, 6) : devices_[i].ip == d.ip)))
+    i++;
+  return i;
+}
+
+Status ProfileTable::setDevices(uint8_t id, const Device* list, size_t n) {
+  if (indexOf(id) < 0) return Status::kNotFound;
+  for (size_t i = deviceCount_; i-- > 0;) {
+    if (devices_[i].profile != id) continue;
+    bool stays = false;
+    for (size_t k = 0; k < n && !stays; k++) stays = find(list[k]) == i;
+    if (!stays) dropDevice(i);
+  }
+  for (size_t k = 0; k < n; k++) {
+    Device d = list[k];
+    d.profile = id;
+    const Status st = assign(d);
+    if (st != Status::kOk) return st;
+  }
+  return Status::kOk;
+}
+
 Status ProfileTable::assign(const Device& d) {
   if (!d.hasMac && !d.ip) return Status::kBadDevice;
   if (d.profile && indexOf(d.profile) < 0) return Status::kNotFound;
-  size_t at = 0;
-  while (at < deviceCount_ && !(devices_[at].hasMac == d.hasMac &&
-                                (d.hasMac ? !memcmp(devices_[at].mac, d.mac, 6) : devices_[at].ip == d.ip)))
-    at++;
+  const size_t at = find(d);
   if (d.profile == kEveryoneId) {
     if (at < deviceCount_) dropDevice(at);
     return Status::kOk;

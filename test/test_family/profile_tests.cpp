@@ -317,7 +317,7 @@ void test_the_file_round_trip() {
 
 void test_a_full_table_fits_its_file() {
   const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
-  const std::string label(57, 'x');
+  const std::string label(41, 'x');
   uint8_t id;
   for (int i = 0; i < 8; i++) {
     std::string name;

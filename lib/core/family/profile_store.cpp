@@ -130,13 +130,14 @@ Status ProfileStore::edit(Fn change) {
   return st == Status::kOk ? commit(next, util::SaveMode::kEdit) : st;
 }
 
-Status ProfileStore::put(const Profile& p, uint8_t& id) {
+Status ProfileStore::put(const Profile& p, uint8_t& id, const Device* devices, size_t deviceCount) {
   return edit([&](ProfileTable& t) {
     const int before = p.id ? t.indexOf(p.id) : -1;
     const int64_t paused = before < 0 ? 0 : t.at(static_cast<size_t>(before)).pausedUntil;
     const Status st = t.put(p, id);
-    if (st == Status::kOk) t.setPause(static_cast<size_t>(t.indexOf(id)), paused);
-    return st;
+    if (st != Status::kOk) return st;
+    t.setPause(static_cast<size_t>(t.indexOf(id)), paused);
+    return devices ? t.setDevices(id, devices, deviceCount) : st;
   });
 }
 

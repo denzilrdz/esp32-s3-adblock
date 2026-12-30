@@ -698,6 +698,47 @@ static void test_devices_in_a_file_are_checked() {
   HeapMemory::reset();
 }
 
+static void test_profiles_round_trip_without_their_pauses() {
+  Backup in, out;
+  TEST_ASSERT_NULL(strstr(write(in).c_str(), "profiles"));  // no table: they can't be read
+  in.profiles = family::makeProfileTable(HeapMemory::get());
+  family::Profile p;
+  p.setName("Kids", 4);
+  p.safeSearch = true;
+  p.addService("tiktok", 6);
+  p.addBedtime({0x3E, 21 * 60, 7 * 60});
+  p.addRule(true, "school.example", 14);
+  p.pausedUntil = family::kUntilEnded;
+  uint8_t id;
+  in.profiles->put(p, id);
+  family::Device d;
+  TEST_ASSERT_TRUE(family::parseDevice("02:00:00:00:00:0a", 17, d));
+  TEST_ASSERT_TRUE(in.profiles->setDevices(id, &d, 1) == family::Status::kOk);
+  const std::string text = write(in);
+  char why[config::kMaxWhy] = "";
+  TEST_ASSERT_TRUE_MESSAGE(parse(text, out, why, sizeof(why)), why);
+  TEST_ASSERT_TRUE(out.hasProfiles);
+  TEST_ASSERT_EQUAL(0, out.ignoredKeys);
+  TEST_ASSERT_EQUAL_STRING(text.c_str(), write(out).c_str());
+  TEST_ASSERT_EQUAL(1, out.profiles->profileOf(d.mac, 0));
+  TEST_ASSERT_EQUAL_INT64(0, out.profiles->at(0).pausedUntil);
+  // Missing: the device keeps its own. Empty: none.
+  TEST_ASSERT_TRUE(parse(wrap("\"bans\":[]"), out));
+  TEST_ASSERT_FALSE(out.hasProfiles);
+  TEST_ASSERT_TRUE(parse(wrap("\"profiles\":[]"), out));
+  TEST_ASSERT_TRUE(out.hasProfiles && out.profiles && out.profiles->size() == 0);
+  TEST_ASSERT_TRUE(parse(wrap("\"profiles\":[{\"name\":\"K\",\"services\":[\"later\"],\"new\":1}]"), out));
+  TEST_ASSERT_EQUAL(2, out.ignoredKeys);
+  expectError(wrap("\"profiles\":[{\"name\":\"K\"},{\"name\":\"k\"}]"), "profiles: \"k\": there is already");
+  expectError(wrap("\"profiles\":[{\"name\":\"K\",\"youtube\":\"off\"}]"), "profiles: \"youtube\" is any");
+  expectError(wrap("\"profiles\":[{\"name\":7}]"), "profiles: ");
+  out = Backup{};
+  HeapMemory::limit = HeapMemory::used + sizeof(family::ProfileTable) + 1000;
+  TEST_ASSERT_FALSE(parse(wrap("\"profiles\":[{\"name\":\"K\"}]"), out, why, sizeof(why)));
+  TEST_ASSERT_TRUE(out.noMemory);
+  HeapMemory::reset();
+}
+
 static void test_a_backup_without_the_rewrites_leaves_them_alone() {
   Backup in, out;  // no table: they can't be read
   util::TextBlock text(HeapMemory::get());
@@ -777,6 +818,18 @@ static Backup fullBackup() {
   for (size_t i = 0; i < rules::RewriteTable::kMax; i++)
     b.rewrites->add(("*." + longName(i)).c_str(), longName(i + 100).c_str(), 0, 0);
   TEST_ASSERT_EQUAL(rules::RewriteTable::kMax, b.rewrites->size());
+  b.profiles = family::makeProfileTable(HeapMemory::get());
+  for (size_t i = 0; i < family::ProfileTable::kMaxProfiles; i++) {
+    family::Profile p;
+    const std::string name = "Profile " + std::to_string(i);
+    p.setName(name.data(), name.size());
+    for (size_t r = 0; r < family::Profile::kMaxRules; r++) {
+      const std::string n = std::to_string(r) + "." + std::string(38, 'x') + ".com";
+      p.addRule(r % 2, n.data(), n.size());
+    }
+    uint8_t id;
+    b.profiles->put(p, id);
+  }
   return b;
 }
 
@@ -792,6 +845,7 @@ static void test_the_largest_lists_round_trip() {
   TEST_ASSERT_TRUE(textOf(in.allowRules) == textOf(out.allowRules));
   TEST_ASSERT_TRUE(rewritesOf(in) == rewritesOf(out));
   TEST_ASSERT_LESS_THAN(40, HeapMemory::allocs);  // blocks, not one per rule
+  TEST_ASSERT_TRUE(text == write(out));
 }
 
 static void test_import_without_memory_is_refused() {
@@ -885,6 +939,7 @@ int main(int, char**) {
   RUN_TEST(test_rewrites_round_trip_without_the_timed_ones);
   RUN_TEST(test_bans_and_names_by_mac_round_trip);
   RUN_TEST(test_devices_in_a_file_are_checked);
+  RUN_TEST(test_profiles_round_trip_without_their_pauses);
   RUN_TEST(test_a_backup_without_the_rewrites_leaves_them_alone);
   RUN_TEST(test_rewrites_are_checked_like_the_form);
   RUN_TEST(test_the_largest_lists_round_trip);

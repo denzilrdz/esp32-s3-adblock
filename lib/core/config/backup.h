@@ -4,10 +4,11 @@
 //
 // Included: the settings form (config.h keys, the reboot schedule too), the blocklist
 // URL and update time, custom block/allow rules, banned clients, device names and
-// types, permanent DNS rewrites. Left out on purpose: passwords (dashboard, OTA), Wi-Fi credentials, device
-// hostname (metadata only), rewrites and allow rules with an end, statistics. A section
-// missing from a file leaves that part of the device unchanged; a section that is present
-// replaces it completely (rules, bans, names and permanent rewrites too).
+// types, permanent DNS rewrites, the profiles with their devices. Left out on purpose:
+// passwords (dashboard, OTA), Wi-Fi credentials, device hostname (metadata only), rewrites
+// and allow rules with an end, pauses, statistics. A section missing from a file leaves that
+// part of the device unchanged; a section that is present replaces it completely (rules, bans,
+// names, permanent rewrites and profiles too).
 //
 // parseBackup() validates the whole file before anything is applied, so a bad file
 // changes nothing.
@@ -18,6 +19,7 @@
 
 #include "clients/device_list.h"
 #include "config/config.h"
+#include "family/profiles.h"
 #include "hal/kv_store.h"
 #include "rules/rewrites.h"
 #include "rules/rule_list.h"
@@ -27,7 +29,7 @@ namespace config {
 
 constexpr const char* kBackupFormat = "esp32-s3-adblock-settings";
 constexpr uint32_t kBackupVersion = 1;
-constexpr size_t kMaxBackupBytes = 640 * 1024;  // 2 x 1000 rules of up to 253 characters, 64 rewrites
+constexpr size_t kMaxBackupBytes = 640 * 1024;  // 2 x 1000 rules of up to 253 characters, the rest
 constexpr size_t kMaxBackupRules = 1000;        // per list (BlocklistManager::kMaxRules)
 constexpr size_t kMaxBlocklistUrl = 199;        // BlocklistManager keeps it in a 200-byte buffer
 
@@ -54,6 +56,10 @@ struct Backup {
   // Permanent entries only. Null counts as empty; never null after an import that has it.
   bool hasRewrites = false;
   rules::RewriteTablePtr rewrites;
+
+  // As the rewrites. Firmware before v1.0 skips this key of a file.
+  bool hasProfiles = false;
+  family::ProfileTablePtr profiles;
 
   uint32_t ignoredKeys = 0;  // unknown keys skipped (a file from newer firmware)
   bool noMemory = false;     // set by a failed parseBackup(): the file may be fine
@@ -104,8 +110,9 @@ const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& ke
 bool saveBlocklistTime(hal::IKeyValueStore& kv, const char* hourKey, const char* minuteKey, uint8_t hour,
                        uint8_t minute, uint8_t oldHour);
 
-// Writes every section of `b` (has* flags are ignored), but no `rewrites` and `devices` without
-// their table. Out of memory: out.ok() is false. backupTextSize() is enough room to reserve.
+// Writes every section of `b` (has* flags are ignored), but no `rewrites`, `devices` and
+// `profiles` without their table. Out of memory: out.ok() is false. backupTextSize() is enough
+// room to reserve.
 void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out);
 size_t backupTextSize(const Backup& b);
 

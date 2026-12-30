@@ -49,7 +49,8 @@ class ProfileStore {
   }
 
   // ---- Edits: anything but kOk changes nothing
-  Status put(const Profile& p, uint8_t& id);  // ProfileTable::put(); a pause goes on
+  // ProfileTable::put() and, with `devices`, setDevices() in one step. A pause goes on.
+  Status put(const Profile& p, uint8_t& id, const Device* devices = nullptr, size_t deviceCount = 0);
   Status remove(uint8_t id, size_t& devices);
   Status assign(const Device& d);
   // `minutes`: 0 ends the pause (a bedtime goes on), kUntilResumed, or up to kMaxPauseMinutes.

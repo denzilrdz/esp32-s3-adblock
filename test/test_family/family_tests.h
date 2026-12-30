@@ -7,6 +7,7 @@
 void runScheduleTests();
 void runProfileTests();
 void runStoreTests();
+void runJsonTests();
 
 inline uint32_t ipOf(const std::string& text) {
   uint32_t ip = 0;
