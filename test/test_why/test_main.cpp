@@ -55,6 +55,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   uint64_t now = kNow;
   std::unique_ptr<std::string> removed;  // no longer a rule, but still in the matcher
   int counted = 0;
+  bool rulesOff = false;  // the last start left the custom rules on flash
 
   void setList(const std::vector<std::string>& names) {
     std::unique_ptr<ListedNames> list(new ListedNames());
@@ -102,6 +103,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
            rewrites->matchedBy(q.qname, q.qnameLen, now, rule, sizeof(rule));
   }
   bool whyBlockingOn() override { return pause.blockingOn(now); }
+  bool whyRulesOff() override { return rulesOff; }
   diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& t) override {
     diag::WhyMatch m;
     m.result = matcher.match(q.qname, q.qnameLen, &t);
@@ -369,6 +371,16 @@ static void test_a_removed_rule_that_still_applies() {
   TEST_ASSERT_FALSE(b.why("ads.example.com").now.removed);
 }
 
+static void test_says_that_the_custom_rules_are_off() {
+  Board b;
+  b.setList({"ads.example.com"});
+  b.rulesOff = true;
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"name\":\"ads.example.com\",\"client\":\"\",\"rulesOff\":true,\"outcome\":\"blocked\","
+      "\"by\":\"blocklist\",\"rule\":\"ads.example.com\",\"next\":null}",
+      json(b.why("ads.example.com")).c_str());
+}
+
 static void test_text_after_allowing() {
   Board b;
   b.setList({"ads.example.com"});
@@ -496,6 +508,7 @@ int main(int, char**) {
   RUN_TEST(test_the_devices_own_lookups);
   RUN_TEST(test_input);
   RUN_TEST(test_a_removed_rule_that_still_applies);
+  RUN_TEST(test_says_that_the_custom_rules_are_off);
   RUN_TEST(test_text_after_allowing);
   RUN_TEST(test_agrees_with_real_queries);
   return UNITY_END();

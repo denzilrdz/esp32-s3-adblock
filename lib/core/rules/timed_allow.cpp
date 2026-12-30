@@ -78,6 +78,13 @@ void TimedAllowTable::drop(size_t i) {
   erase(i);
 }
 
+bool TimedAllowTable::takeOver(const char* domain, size_t len) {
+  const int i = find(domain, len);
+  if (i < 0) return false;
+  drop(static_cast<size_t>(i));
+  return true;
+}
+
 TimedAllowTable::Edit TimedAllowTable::planAdd(const char* domain, size_t len, uint32_t seconds,
                                                const AllowClock& now) const {
   Edit e;

@@ -1,11 +1,20 @@
 #include "rules/rules_json.h"
 
+#include <cstdio>
 #include <cstring>
 
 namespace rules {
 
-size_t RulesJson::size() const {
-  size_t n = strlen("{\"block\":[],\"allow\":[]}");
+size_t RulesJson::writeTimed(size_t i) {
+  const TimedAllowView& v = timed_[i];
+  return static_cast<size_t>(snprintf(item_, sizeof(item_), "%s{\"d\":\"%s\",\"s\":%lu,\"wait\":%s}",
+                                      i ? "," : "", v.domain, static_cast<unsigned long>(v.secondsLeft),
+                                      v.pending ? "true" : "false"));
+}
+
+size_t RulesJson::size() {
+  size_t n = strlen("{\"block\":[],\"allow\":[],\"allowUntil\":[]}");
+  for (size_t i = 0; i < timed_.size(); i++) n += writeTimed(i);
   for (const RuleListPtr& l : lists_) {
     // A rule's newline makes room for one quote; the other quote and the commas come on top.
     n += l->bytes() + l->count();
@@ -21,10 +30,20 @@ size_t RulesJson::read(char* out, size_t cap) {
       out[n++] = *pending_++;
       continue;
     }
-    if (list_ == 2) break;
+    if (list_ == 3) break;
+    if (list_ == 2) {
+      if (at_ < timed_.size()) {
+        writeTimed(at_++);
+        pending_ = item_;
+      } else {
+        pending_ = "]}";
+        list_++;
+      }
+      continue;
+    }
     const RuleList& l = *lists_[list_];
     if (at_ == l.bytes()) {
-      pending_ = list_ == 0 ? "],\"allow\":[" : "]}";
+      pending_ = list_ == 0 ? "],\"allow\":[" : "],\"allowUntil\":[";
       list_++;
       at_ = 0;
     } else if (!inRule_) {

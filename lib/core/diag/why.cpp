@@ -170,6 +170,7 @@ bool explain(IWhySources& src, const char* name, uint32_t client, const dns::Loc
   if (!dns::makeSelfQuery(name, dns::kTypeA, q) || q.qnameLen > kWhyNameMax) return false;
   memcpy(out.name, q.qname, q.qnameLen + size_t{1});
   out.client = client;
+  out.rulesOff = src.whyRulesOff();
   Probe probe(src);
   out.now = probe.run(q, client, zones);
   out.hasNext = probe.skipDecider();

@@ -107,6 +107,16 @@ class BlocklistManager final : public update::IListInstaller {
   rules::RuleListPtr completeRules(bool allow);  // export: null if the list can't be read
   rules::RuleListPtr rules(bool allow) const { return rules_.list(allow); }
   rules::RuleProblems ruleProblems() const { return rules_.problems(); }
+  // Allow rules that end by themselves. `thisRunOnly`: no clock yet, so a restart ends it.
+  rules::RuleStatus addTimedAllow(const String& domain, uint32_t seconds, bool& thisRunOnly);
+  bool timedAllows(util::Block<rules::TimedAllowView>& out) const { return rules_.timedAllows(out); }
+  // Starts and ends them. Not in the maintenance task, which a download keeps busy for minutes.
+  void tickTimedAllows() { rules_.tickTimed(); }
+  void saveTimedAllows();  // maintenance task: the file follows
+  // What the matcher says now, for GET /api/why.
+  diag::WhyMatch explain(const char* name, size_t len, blocklist::MatchTrace& trace) const {
+    return rules_.explain(name, len, trace);
+  }
 
   BlocklistStatus status(bool includeSettings = true);
   BlocklistHealth health();
@@ -141,9 +151,10 @@ class BlocklistManager final : public update::IListInstaller {
   util::HeldLock<platform::LongLock> uploadLock_{updateLock_};  // web task: a whole upload
   uint32_t uploadCheckMs_ = 0;                                  // web task: logged by endUpload()
   platform::Mutex stateMutex_;                                  // status + scheduler
-  // Held across a rule change and its save (web task and boot only).
+  // Held across a rule change and its save (web task and boot; the maintenance task only
+  // tries it).
   platform::LongLock rulesLock_;
-  platform::HalLock listsLock_;  // short: copying or swapping the list pointers
+  platform::HalLock listsLock_;  // short, never across flash or logging: see RuleStore
   rules::RuleStore rules_;       // changes under rulesLock_
   String url_;
   uint8_t hour_ = 2, minute_ = 0;

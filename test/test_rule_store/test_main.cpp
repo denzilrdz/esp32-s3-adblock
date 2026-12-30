@@ -6,10 +6,12 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "blocklist/index.h"
 #include "blocklist/matcher.h"
 #include "fakes/capturing_logger.h"
+#include "fakes/fake_clock.h"
 #include "fakes/heap_memory.h"
 #include "fakes/mem_file_system.h"
 #include "rules/rule_store.h"
@@ -21,6 +23,7 @@ using rules::RuleStore;
 
 static constexpr const char* kBlock = "/custom.txt";
 static constexpr const char* kAllow = "/allow.txt";
+static constexpr const char* kTimed = "/allow_until.txt";
 // The allow rule is an exception to the block rule: without it "good" is blocked too.
 static const std::string kBlockText = "example.com\n";
 static const std::string kAllowText = "good.example.com\n";
@@ -40,11 +43,14 @@ struct Rig {
   blocklist::Matcher matcher{index};
   CountingLock lock;
   CapturingLogger log;
-  RuleStore store{fs, {}, HeapMemory::get(), matcher, lock, log};
+  FakeClock clock;
+  RuleStore store{fs, {}, HeapMemory::get(), matcher, lock, log, clock};
 
   Rig() {
     put(kBlock, kBlockText);
     put(kAllow, kAllowText);
+    clock.setUnix(1798000000);
+    clock.setSynced(true);
   }
   void put(const char* path, const std::string& text) {
     fs.put(path, MemFileSystem::Bytes(text.begin(), text.end()));
@@ -295,8 +301,376 @@ static void test_no_memory_while_reading_again_never_loses_a_rule() {
   TEST_ASSERT_GREATER_THAN(20, refused);
 }
 
-static std::string json(const RuleListPtr& block, const RuleListPtr& allow, size_t piece) {
-  rules::RulesJson j(block, allow);
+// ---- allow rules with an end (rules/timed_allow.h) next to the lists ----
+
+static constexpr int64_t kUnix = 1798000000;
+
+static std::string span(const char* name, int64_t from, int64_t until) {
+  return std::string(name) + " " + std::to_string(from) + " " + std::to_string(until) + "\n";
+}
+
+static RuleStatus addTimed(Rig& r, const char* name, uint32_t seconds) {
+  bool thisRunOnly;
+  return r.store.addTimed(rule(name), seconds, thisRunOnly);
+}
+
+static diag::WhyMatch why(Rig& r, const char* name) {
+  blocklist::MatchTrace t;
+  const diag::WhyMatch m = r.store.explain(name, strlen(name), t);
+  // The answer is what a real query gets.
+  TEST_ASSERT_EQUAL(static_cast<int>(r.matcher.match(name, strlen(name))), static_cast<int>(m.result));
+  return m;
+}
+
+static size_t timedCount(Rig& r) {
+  util::Block<rules::TimedAllowView> v(HeapMemory::get());
+  TEST_ASSERT_TRUE(r.store.timedAllows(v));
+  return v.size();
+}
+
+static void test_timed_rules_apply_and_end() {
+  Rig r;
+  r.store.begin(true);
+  bool thisRunOnly = true;
+  expect(RuleStatus::kOk, r.store.addTimed(rule("ads.example.com"), 60, thisRunOnly));
+  TEST_ASSERT_FALSE(thisRunOnly);
+  expectText(span("ads.example.com", kUnix, kUnix + 60), r.file(kTimed));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("x.ads.example.com"));
+  TEST_ASSERT_TRUE(why(r, "x.ads.example.com").timed);
+  TEST_ASSERT_EQUAL_UINT32(60, why(r, "x.ads.example.com").secondsLeft);
+  TEST_ASSERT_EQUAL(1, timedCount(r));
+  r.clock.advanceSeconds(60);
+  r.store.tickTimed();
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("x.ads.example.com"));
+  TEST_ASSERT_EQUAL(0, timedCount(r));
+  r.store.saveTimedChanges();
+  expectText("", r.file(kTimed));
+}
+
+static void test_a_permanent_allow_rule_wins_over_a_timed_one() {
+  Rig r;
+  r.store.begin(true);
+  expect(RuleStatus::kOk, addTimed(r, "ads.example.com", 60));
+  expect(RuleStatus::kOk, r.store.add(true, rule("ads.example.com")));
+  expectText("", r.file(kTimed));
+  expect(RuleStatus::kOk, addTimed(r, "ads.example.com", 60));  // stays permanent
+  TEST_ASSERT_EQUAL(0, timedCount(r));
+  r.clock.advanceSeconds(61);
+  r.store.tickTimed();
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+  TEST_ASSERT_FALSE(why(r, "ads.example.com").timed);
+  // Also from an import, and removing takes either kind.
+  expect(RuleStatus::kOk, addTimed(r, "b.example.com", 60));
+  expect(RuleStatus::kOk, r.store.replace(true, listOf("b.example.com")));
+  TEST_ASSERT_EQUAL(0, timedCount(r));
+  expect(RuleStatus::kOk, addTimed(r, "c.example.com", 60));
+  expect(RuleStatus::kOk, r.store.remove(true, rule("c.example.com")));
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("c.example.com"));
+  expect(RuleStatus::kNotFound, r.store.remove(true, rule("c.example.com")));
+}
+
+// The supervisor ticks while a list is written to flash, for seconds. The sets for that list
+// were made before: they must not bring the ended rule back.
+static void test_a_rule_that_ends_during_a_save_stays_ended() {
+  for (int what = 0; what < 5; what++) {
+    Rig r;
+    r.store.begin(true);
+    expect(RuleStatus::kOk, addTimed(r, "short.example.com", 60));
+    if (what == 4) expect(RuleStatus::kOk, addTimed(r, "long.example.com", 3600));
+    bool ended = false;
+    r.fs.onChange = [&] {
+      TEST_ASSERT_FALSE(r.lock.held);
+      if (ended) return;
+      ended = true;
+      r.clock.advanceSeconds(60);
+      if (what) r.store.tickTimed();  // 0: no tick got through
+    };
+    switch (what) {
+      case 0:
+      case 1: expect(RuleStatus::kOk, r.store.add(false, rule("b.net"))); break;
+      case 2: expect(RuleStatus::kOk, r.store.replace(true, listOf("other.net"))); break;
+      case 3: expect(RuleStatus::kOk, addTimed(r, "long.example.com", 3600)); break;
+      default: expect(RuleStatus::kOk, r.store.remove(true, rule("long.example.com")));
+    }
+    TEST_ASSERT_TRUE(ended);
+    r.fs.onChange = nullptr;
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("short.example.com"));
+    TEST_ASSERT_EQUAL_STRING(what == 3 ? "a" : "b", r.verdict("long.example.com"));
+    TEST_ASSERT_FALSE(r.store.problems().stale);
+    r.store.saveTimedChanges();
+    TEST_ASSERT_EQUAL(std::string::npos, r.file(kTimed).find("short"));
+  }
+}
+
+// An edit needs its memory before the save. What ends by itself can't be refused: the old
+// sets stay, that is said, and the next tick tries again.
+static void test_no_memory_with_timed_rules() {
+  Rig r;
+  r.store.begin(true);
+  expect(RuleStatus::kOk, addTimed(r, "ads.example.com", 60));
+  const std::string saved = r.file(kTimed);
+  HeapMemory::limit = HeapMemory::used;
+  expect(RuleStatus::kNoMemory, addTimed(r, "b.example.com", 60));
+  expect(RuleStatus::kNoMemory, r.store.remove(true, rule("ads.example.com")));
+  expectText(saved, r.file(kTimed));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+  TEST_ASSERT_FALSE(why(r, "ads.example.com").removed);
+  TEST_ASSERT_FALSE(r.store.problems().stale);
+
+  r.clock.advanceSeconds(60);
+  for (int i = 0; i < 3; i++) r.store.tickTimed();
+  TEST_ASSERT_TRUE(r.store.problems().stale);
+  TEST_ASSERT_EQUAL(1, r.log.count(hal::LogLevel::kError, "out of memory"));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));  // still, and the report agrees
+  TEST_ASSERT_TRUE(why(r, "ads.example.com").removed);
+  TEST_ASSERT_FALSE(why(r, "good.example.com").removed);
+  TEST_ASSERT_FALSE(why(r, "example.com").removed);
+  expect(RuleStatus::kNoMemory, r.store.reload());
+
+  HeapMemory::reset();
+  r.store.tickTimed();
+  TEST_ASSERT_FALSE(r.store.problems().stale);
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+}
+
+static void test_a_rule_ends_during_a_save_and_memory_runs_out() {
+  Rig r;
+  r.store.begin(true);
+  expect(RuleStatus::kOk, addTimed(r, "short.example.com", 60));
+  bool done = false;
+  r.fs.onChange = [&] {
+    if (done) return;
+    done = true;
+    r.clock.advanceSeconds(60);
+    HeapMemory::limit = HeapMemory::used;
+  };
+  expect(RuleStatus::kOk, r.store.add(false, rule("b.net")));  // saved
+  TEST_ASSERT_TRUE(r.store.problems().stale);                  // but not applied yet
+  TEST_ASSERT_EQUAL_STRING("-", r.verdict("b.net"));
+  TEST_ASSERT_EQUAL(static_cast<int>(blocklist::MatchResult::kNone),
+                    static_cast<int>(why(r, "b.net").result));
+  HeapMemory::reset();
+  r.store.tickTimed();
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("b.net"));
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("short.example.com"));
+  TEST_ASSERT_FALSE(r.store.problems().stale);
+}
+
+static void test_a_failed_save_of_a_timed_rule_changes_nothing() {
+  Rig r;
+  r.store.begin(true);
+  expect(RuleStatus::kOk, addTimed(r, "ads.example.com", 60));
+  r.fs.failOpenWrite = true;
+  expect(RuleStatus::kNotSaved, addTimed(r, "b.example.com", 60));
+  expect(RuleStatus::kNotSaved, r.store.remove(true, rule("ads.example.com")));
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("b.example.com"));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+  // The end doesn't wait for flash; the file follows, at most one attempt a minute.
+  r.clock.advanceSeconds(60);
+  r.store.tickTimed();
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+  r.store.saveTimedChanges();
+  r.fs.failOpenWrite = false;
+  r.store.saveTimedChanges();
+  TEST_ASSERT_TRUE(r.file(kTimed).size() > 1);
+  r.clock.advanceSeconds(60);
+  r.store.saveTimedChanges();
+  expectText("", r.file(kTimed));
+}
+
+// A start without the custom rules leaves the timed ones off too: they are allow rules.
+static void expectAllOff(Rig& r) {
+  expectNothingActive(r);
+  TEST_ASSERT_EQUAL(0, timedCount(r));
+  r.store.tickTimed();  // the supervisor runs all the time
+  r.store.saveTimedChanges();
+  TEST_ASSERT_EQUAL_STRING("-", r.verdict("ads.example.com"));
+  why(r, "ads.example.com");
+}
+
+static void test_a_skipped_start_brings_timed_rules_back_with_the_lists() {
+  for (int what = 0; what < 6; what++) {
+    Rig r;
+    r.put(kTimed, span("ads.example.com", kUnix - 100, kUnix + 500) +
+                      span("over.example.com", kUnix - 100, kUnix + 200));
+    const std::string saved = r.file(kTimed);
+    r.store.begin(false);
+    expectAllOff(r);
+    expectText(saved, r.file(kTimed));
+    r.clock.advanceSeconds(300);  // their time goes on
+    switch (what) {
+      case 0: expect(RuleStatus::kOk, r.store.reload()); break;
+      case 1: expect(RuleStatus::kOk, r.store.add(false, rule("b.net"))); break;
+      case 2: expect(RuleStatus::kOk, addTimed(r, "b.net", 60)); break;
+      case 3: expect(RuleStatus::kNotFound, r.store.remove(true, rule("b.net"))); break;
+      case 4: TEST_ASSERT_NOT_NULL(r.store.complete(false).get()); break;
+      default: expect(RuleStatus::kOk, r.store.replace(true, listOf("good.example.com")));
+    }
+    expectProblems(false, false, false, r.store);
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("example.com"));
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("good.example.com"));
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+    TEST_ASSERT_EQUAL_UINT32(200, why(r, "ads.example.com").secondsLeft);
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("over.example.com"));
+    r.clock.advanceSeconds(200);
+    r.store.tickTimed();
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+  }
+}
+
+static void test_removing_a_timed_rule_after_a_skipped_start() {
+  Rig r;
+  r.put(kTimed, span("ads.example.com", kUnix, kUnix + 500));
+  r.store.begin(false);
+  expect(RuleStatus::kOk, r.store.remove(true, rule("ads.example.com")));
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("good.example.com"));
+  expectText("", r.file(kTimed));
+
+  Rig only;  // timed rules are a reason to say "off", also without any list
+  only.fs.remove(kBlock);
+  only.fs.remove(kAllow);
+  only.put(kTimed, span("ads.example.com", kUnix, kUnix + 500));
+  only.store.begin(false);
+  expectAllOff(only);
+}
+
+static void test_no_memory_after_a_skipped_start_keeps_timed_rules_off_too() {
+  int refused = 0;
+  for (size_t room = 0;; room += 50) {
+    Rig r;
+    r.put(kTimed, span("ads.example.com", kUnix, kUnix + 500));
+    const std::string saved = r.file(kTimed);
+    r.store.begin(false);
+    HeapMemory::limit = HeapMemory::used + room;
+    const RuleStatus st = r.store.reload();
+    if (st == RuleStatus::kOk) {
+      TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+      break;
+    }
+    refused++;
+    expect(RuleStatus::kNoMemory, st);
+    expect(RuleStatus::kNoMemory, addTimed(r, "b.net", 60));
+    HeapMemory::reset();
+    expectAllOff(r);
+    expectText(saved, r.file(kTimed));
+    expect(RuleStatus::kOk, r.store.reload());
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+  }
+  TEST_ASSERT_GREATER_THAN(20, refused);
+}
+
+static void test_a_damaged_timed_file() {
+  for (const bool skipped : {false, true}) {
+    Rig r;
+    r.put(kTimed, span("ads.example.com", kUnix, kUnix + 500) + span("lost.example.com", kUnix, kUnix + 500));
+    const std::string saved = r.file(kTimed);
+    r.fs.shortReadPath = kTimed;
+    r.fs.shortReadAt = saved.size() - 4;
+    r.store.begin(!skipped);
+    if (skipped) expect(RuleStatus::kTimedNotLoaded, r.store.reload());
+    TEST_ASSERT_TRUE(r.store.problems().timedIncomplete);
+    TEST_ASSERT_FALSE(r.store.problems().skipped);
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));  // the whole lines apply
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("lost.example.com"));
+    expect(RuleStatus::kTimedNotLoaded, addTimed(r, "b.net", 60));
+    expect(RuleStatus::kTimedNotLoaded, r.store.remove(true, rule("ads.example.com")));
+    expect(RuleStatus::kTimedNotLoaded, r.store.remove(true, rule("b.net")));  // it may be in there
+    expect(RuleStatus::kOk, r.store.remove(true, rule("good.example.com")));
+    expect(RuleStatus::kOk, r.store.add(true, rule("b.net")));  // the lists work
+    r.clock.advanceSeconds(500);                                // and an end doesn't need the file
+    r.store.tickTimed();
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+    r.store.saveTimedChanges();
+    expectText(saved, r.file(kTimed));
+    r.fs.shortReadPath.clear();
+    expect(RuleStatus::kOk, r.store.reload());
+    TEST_ASSERT_FALSE(r.store.problems().any());
+  }
+}
+
+// The part that a damaged start did read applies already. Reading the whole file must not
+// lose track of it, wherever memory runs out: it would never end.
+static void test_no_memory_while_reading_timed_rules_again() {
+  int refused = 0;
+  for (size_t room = 0;; room += 50) {
+    Rig r;
+    const std::string first = span("ads.example.com", kUnix, kUnix + 500);
+    r.put(kTimed, first + span("more.example.com", kUnix, kUnix + 500));
+    r.fs.shortReadPath = kTimed;
+    r.fs.shortReadAt = first.size() + 5;
+    r.store.begin(true);
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+    r.fs.shortReadPath.clear();
+    HeapMemory::limit = HeapMemory::used + room;
+    const RuleStatus st = r.store.reload();
+    HeapMemory::reset();
+    r.clock.advanceSeconds(500);
+    r.store.tickTimed();
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("more.example.com"));
+    if (st == RuleStatus::kOk) break;
+    expect(RuleStatus::kNoMemory, st);
+    refused++;
+  }
+  TEST_ASSERT_GREATER_THAN(20, refused);
+}
+
+// Time goes on between two readings of the clock.
+struct StepClock final : hal::IClock {
+  mutable uint64_t ms = 1000000;
+  uint64_t monotonicMs() const override { return ms++; }
+  bool wallClockSynced() const override { return true; }
+  int64_t unixTime() const override { return kUnix + static_cast<int64_t>(ms / 1000); }
+  util::CivilTime localTime() const override { return {}; }
+};
+
+static void test_a_rule_that_ends_between_two_clock_readings() {
+  for (uint64_t before = 0; before < 40; before++) {
+    Rig r;
+    StepClock clock;
+    RuleStore store(r.fs, {}, HeapMemory::get(), r.matcher, r.lock, r.log, clock);
+    store.begin(true);
+    bool thisRunOnly;
+    expect(RuleStatus::kOk, store.addTimed(rule("short.example.com"), 60, thisRunOnly));
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("short.example.com"));
+    clock.ms += 60000 - before;
+    expect(RuleStatus::kOk, store.addTimed(rule("long.example.com"), 3600, thisRunOnly));
+    clock.ms += 100;
+    store.tickTimed();
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("short.example.com"));
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("long.example.com"));
+  }
+}
+
+static void test_a_restored_rule_waits_for_the_clock() {
+  Rig r;
+  r.put(kTimed, span("ads.example.com", kUnix, kUnix + 86400));
+  r.clock.setSynced(false);
+  r.store.begin(true);
+  r.store.tickTimed();
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+  TEST_ASSERT_EQUAL(1, timedCount(r));
+  r.clock.setSynced(true);  // to a time that is too early
+  r.clock.setUnix(kUnix + 3600);
+  r.store.tickTimed();
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("ads.example.com"));
+  // Corrected while an edit is written: the edit must not publish it again.
+  bool done = false;
+  r.fs.onChange = [&] {
+    if (done) return;
+    done = true;
+    r.clock.setUnix(kUnix + 86400);
+  };
+  expect(RuleStatus::kOk, r.store.add(false, rule("b.net")));
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("ads.example.com"));
+}
+
+static std::string json(const RuleListPtr& block, const RuleListPtr& allow, size_t piece,
+                        const std::vector<rules::TimedAllowView>& timed = {}) {
+  util::Block<rules::TimedAllowView> views(HeapMemory::get());
+  for (const auto& v : timed) TEST_ASSERT_TRUE(views.push(v));
+  rules::RulesJson j(block, allow, std::move(views));
   const size_t size = j.size();
   std::string out;
   char buf[64];
@@ -315,10 +689,26 @@ static void test_rules_json_in_pieces_of_any_size() {
   two->add(rule("b.org"));
   const RuleListPtr one = listOf("c.net"), none = std::make_shared<rules::RuleList>(HeapMemory::get());
   for (const size_t piece : {1, 2, 3, 7, 64}) {
-    expectText("{\"block\":[\"a.com\",\"b.org\"],\"allow\":[\"c.net\"]}", json(two, one, piece));
-    expectText("{\"block\":[],\"allow\":[\"a.com\",\"b.org\"]}", json(none, two, piece));
-    expectText("{\"block\":[],\"allow\":[]}", json(none, none, piece));
+    expectText("{\"block\":[\"a.com\",\"b.org\"],\"allow\":[\"c.net\"],\"allowUntil\":[]}",
+               json(two, one, piece));
+    expectText("{\"block\":[],\"allow\":[\"a.com\",\"b.org\"],\"allowUntil\":[]}", json(none, two, piece));
+    expectText("{\"block\":[],\"allow\":[],\"allowUntil\":[]}", json(none, none, piece));
   }
+}
+
+static void test_rules_json_with_timed_rules() {
+  const RuleListPtr one = listOf("c.net"), none = std::make_shared<rules::RuleList>(HeapMemory::get());
+  std::vector<rules::TimedAllowView> v(2);
+  strcpy(v[0].domain, "a.com");
+  v[0].secondsLeft = 86400;
+  memset(v[1].domain, 'x', rules::kMaxRuleDomain);
+  v[1].pending = true;
+  for (const size_t piece : {1, 5, 64})
+    expectText(
+        "{\"block\":[],\"allow\":[\"c.net\"],\"allowUntil\":[{\"d\":\"a.com\",\"s\":86400,\"wait\":false},"
+        "{\"d\":\"" +
+            std::string(rules::kMaxRuleDomain, 'x') + "\",\"s\":0,\"wait\":true}]}",
+        json(none, one, piece, v));
 }
 
 static void test_rules_json_needs_no_memory() {
@@ -341,7 +731,21 @@ int main(int, char**) {
   RUN_TEST(test_a_damaged_other_list_after_a_skipped_start_is_shown);
   RUN_TEST(test_a_damaged_list_at_a_normal_start);
   RUN_TEST(test_no_memory_while_reading_again_never_loses_a_rule);
+  RUN_TEST(test_timed_rules_apply_and_end);
+  RUN_TEST(test_a_permanent_allow_rule_wins_over_a_timed_one);
+  RUN_TEST(test_a_rule_that_ends_during_a_save_stays_ended);
+  RUN_TEST(test_no_memory_with_timed_rules);
+  RUN_TEST(test_a_rule_ends_during_a_save_and_memory_runs_out);
+  RUN_TEST(test_a_failed_save_of_a_timed_rule_changes_nothing);
+  RUN_TEST(test_a_skipped_start_brings_timed_rules_back_with_the_lists);
+  RUN_TEST(test_removing_a_timed_rule_after_a_skipped_start);
+  RUN_TEST(test_no_memory_after_a_skipped_start_keeps_timed_rules_off_too);
+  RUN_TEST(test_a_damaged_timed_file);
+  RUN_TEST(test_no_memory_while_reading_timed_rules_again);
+  RUN_TEST(test_a_rule_that_ends_between_two_clock_readings);
+  RUN_TEST(test_a_restored_rule_waits_for_the_clock);
   RUN_TEST(test_rules_json_in_pieces_of_any_size);
+  RUN_TEST(test_rules_json_with_timed_rules);
   RUN_TEST(test_rules_json_needs_no_memory);
   return UNITY_END();
 }

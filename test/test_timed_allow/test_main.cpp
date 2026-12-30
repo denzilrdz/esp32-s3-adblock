@@ -21,7 +21,7 @@ namespace {
 constexpr int64_t kUnix = 1798000000;
 constexpr const char* kPath = "/allow_until.txt";
 
-// The device around the table, as src/app/blocklist_manager does it: plan, save, apply.
+// The device around the table, as rules::RuleStore does it: plan, save, apply.
 struct Device {
   FakeClock clock;
   MemFileSystem fs;
@@ -461,13 +461,12 @@ static void test_a_permanent_rule_takes_over() {
   Device d;
   d.add("example.com", 3600);
   d.add("other.com", 3600);
-  const auto permanent = [](const char* n, size_t len) { return len == 11 && !memcmp(n, "example.com", 11); };
-  TEST_ASSERT_EQUAL(1, d.table->dropIf(permanent));
+  TEST_ASSERT_TRUE(d.table->takeOver("example.com", 11));
   TEST_ASSERT_FALSE(d.allows("example.com"));
   TEST_ASSERT_TRUE(d.table->unsaved());
   d.tickAndSave();
   TEST_ASSERT_NULL(strstr(d.text().c_str(), "example.com"));
-  TEST_ASSERT_EQUAL(0, d.table->dropIf(permanent));
+  TEST_ASSERT_FALSE(d.table->takeOver("example.com", 11));
   TEST_ASSERT_FALSE(d.table->unsaved());
 }
 

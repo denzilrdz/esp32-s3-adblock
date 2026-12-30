@@ -132,8 +132,11 @@ class Dashboard {
   void handleRewrite(bool add);
   void handleBan();
   void handlePause();
-  void handleLog();       // dashboard_log.cpp
-  void handleLogClear();  // dashboard_log.cpp
+  void handleWhy();  // dashboard_why.cpp
+  // After an allow rule was set: what applies to the name now. "" if no query can ask for it.
+  String allowedText(const String& domain, uint32_t client);  // dashboard_why.cpp
+  void handleLog();                                           // dashboard_log.cpp
+  void handleLogClear();                                      // dashboard_log.cpp
   void handleBlocklistSettings();
   void handleListUpload();
   void handleListUploadDone();

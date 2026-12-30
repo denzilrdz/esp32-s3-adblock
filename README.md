@@ -421,6 +421,8 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
 - Blocking resumes by itself within a few seconds. A restart doesn't extend the time: the
   rule comes back once the clock is synced. If the clock wasn't synced when you added
   it, a restart ends it. Not in backups.
+- `"rulesOff":true` in the answer: the device left your rules off after a failed start (the
+  dashboard has a button that loads them). Rules with an end are off with them.
 
 ### Query log
 

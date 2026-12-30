@@ -63,7 +63,7 @@ BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http,
       scheduler_(sched::ScheduleConfig{}, clock, kv, random),
       updater_(limits_, fs, http, kv, *this, log),
       source_(kv, clock),
-      rules_(fs, platform::flashPacing(clock), platform::kLargeMemory, matcher_, listsLock_, log) {
+      rules_(fs, platform::flashPacing(clock), platform::kLargeMemory, matcher_, listsLock_, log, clock) {
   setProgress(tick);
   updater_.setWritePacing(clock, sleepMs);
 }
@@ -348,6 +348,20 @@ rules::RuleStatus BlocklistManager::removeRule(bool allow, const String& domain)
   if (!normalise(domain, d)) return rules::RuleStatus::kNotFound;
   platform::LongLockGuard r(rulesLock_);
   return rules_.remove(allow, {d.c_str(), d.length()});
+}
+
+rules::RuleStatus BlocklistManager::addTimedAllow(const String& domain, uint32_t seconds, bool& thisRunOnly) {
+  thisRunOnly = false;
+  String d;
+  if (!normalise(domain, d)) return rules::RuleStatus::kInvalidDomain;
+  platform::LongLockGuard r(rulesLock_);
+  return rules_.addTimed({d.c_str(), d.length()}, seconds, thisRunOnly);
+}
+
+void BlocklistManager::saveTimedAllows() {
+  // The web task may be saving rules, at idle priority: never wait for it here.
+  platform::TryLockGuard r(rulesLock_);
+  if (r) rules_.saveTimedChanges();
 }
 
 rules::RuleStatus BlocklistManager::replaceRules(bool allow, const rules::RuleListPtr& next) {

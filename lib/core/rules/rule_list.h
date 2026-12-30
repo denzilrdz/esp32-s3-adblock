@@ -17,7 +17,18 @@
 namespace rules {
 
 // kNotLoaded: the file can't be read, so an edit would lose what else is in it.
-enum class RuleStatus { kOk, kInvalidDomain, kListFull, kNotFound, kNotSaved, kNotLoaded, kNoMemory };
+// kTimedNotLoaded: the same for the allow rules with an end (timed_allow.h), whose file no
+// settings import replaces.
+enum class RuleStatus {
+  kOk,
+  kInvalidDomain,
+  kListFull,
+  kNotFound,
+  kNotSaved,
+  kNotLoaded,
+  kTimedNotLoaded,
+  kNoMemory
+};
 
 // A domain in normal form (rule_domain.h). Not NUL-terminated.
 struct Rule {
@@ -32,6 +43,7 @@ class RuleList {
   const char* text() const { return text_.data(); }  // each rule followed by '\n'
   size_t bytes() const { return text_.size(); }
   size_t count() const { return count_; }
+  bool contains(Rule r) const;
   util::Memory memory() const { return text_.memory(); }
 
   // For building a list. False: no memory, nothing added.

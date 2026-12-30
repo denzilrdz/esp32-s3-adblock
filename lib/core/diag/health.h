@@ -138,7 +138,7 @@ struct HealthInput {
   bool otaPending = false;
   bool otaRolledBack = false;
   bool rulesSkipped = false;     // rules::RuleProblems
-  bool rulesIncomplete = false;  // either list
+  bool rulesIncomplete = false;  // either list, or the timed ones
 };
 
 struct HealthReport {

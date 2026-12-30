@@ -102,7 +102,8 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
                                   matching, alias chains, loop checks, /rewrites.txt
               rule_domain.{h,cpp} normal form of custom block/allow rule domains
               rule_list.{h,cpp}   a rule list as one block of text (§11), edits, file reader
-              rule_store.{h,cpp}  both lists: files, what lookups use, starts without them
+              rule_store.{h,cpp}  both lists and the timed rules: files, what lookups use,
+                                  starts without them
               rules_json.{h,cpp}  both lists as JSON while it is sent
               timed_allow.{h,cpp} allow rules that end by themselves (§6.1)
   cache/      response_cache.{h,cpp}  fixed-pool LRU + TTL, slab payloads
@@ -326,9 +327,9 @@ the board crashes in between, the next start finds the mark and leaves the custo
 flash. It says so after either cause: the rule cards show that the rules are switched off but
 still stored, with a button that loads them, `/api/stats` has `rulesState.skipped`,
 `/api/health` the issue `rules_off`, and the log an error. The button (`POST /api/rules/load`),
-the first edit, import or export, and a power cycle bring them back, always **both lists or
-neither** (`rules::RuleStore`): an allow rule is often the exception to a block rule. Without
-the memory for both they stay off (507). If one file turns out to be damaged, what could be
+the first edit, import or export, and a power cycle bring them back, always **both lists and the
+timed allow rules (§6.1), or nothing** (`rules::RuleStore`): an allow rule is often the
+exception to a block rule. Without the memory for all of them they stay off (507). If one file turns out to be damaged, what could be
 read of it applies next to the other list, as at a normal start, and the card and
 `rules_incomplete` say so. The board restarts itself only once: a second start
 that hangs has another cause, and restarting would not help. A power cycle or the reset
@@ -594,6 +595,8 @@ that the DNS service wouldn't answer.
   custom rule: a second rule for a parent, or the blocklist behind a custom block rule.
 - `"removed":true` with `allow` or `block`: that rule is gone (removed, or its time is over),
   but there was no memory yet for new rule sets, so it still applies (§6.1).
+- `"rulesOff":true` at the top: the last start left the custom rules on flash (§4.3). The rest
+  of the answer is what queries get now, without any of them.
 - **It can't disagree with real queries by design:** `diag::explain()`
   (`lib/core/diag/why.*`) has no order of its own. It runs `dns::planQuery()`, as
   `DnsService` does, on sources that note who answered (`app::WhySources`: the same
@@ -665,12 +668,22 @@ that the DNS service wouldn't answer.
   - **Hot path:** queries see no times. The active ones are merged into the published allow
     set, which is rebuilt when one starts or ends. The Wi-Fi supervisor task does that every
     2 s, not the maintenance task, which a blocklist download keeps busy for minutes. So one
-    ends up to ~2.5 s late, and 2 s more each time the state lock is taken for over 100 ms
-    (settings written to NVS): the watched supervisor doesn't wait longer for it.
+    ends up to ~2.5 s late. The lock it takes (`listsLock_`) is never held across flash
+    access, logging or a lookup, at most while another task makes the hashes.
+  - **During an edit:** saving a list takes seconds, and a timed rule can end meanwhile. The
+    sets made before the save are then thrown away and made again (`RuleStore::apply()`).
     Addresses a device has already looked up stay in its own cache for their TTL.
-  - **Memory:** without enough for the new sets the old ones stay published, also with a rule
-    that is over, and the supervisor tries again on every tick (logged once). Adding and
-    removing rules then answer "saved, but not applied yet".
+  - **Memory:** an edit is refused before anything is saved (507), as for the lists. A start
+    or end by itself can't be refused: the old sets stay published, also with a rule that is
+    over, and the supervisor tries again on every tick (logged once). Until then
+    `rulesState.stale` is set, the rule cards say so, `/api/why` marks such a rule
+    (`removed`), and an edit that was saved meanwhile answers "saved, but not applied yet".
+  - **A start without the custom rules** (§4.3) leaves these off too, as they are allow rules,
+    while their time goes on. Whatever loads the lists brings them back with them, without
+    those that are over; adding a timed rule is one of the things that load them.
+  - **A damaged `/allow_until.txt`:** its whole lines apply; adding and removing timed rules is
+    refused (507), the permanent ones work. `rulesState.timedIncomplete` and
+    `rules_incomplete` (§9) say so.
   - **Time:** the end is a monotonic time; wall-clock steps don't move it. For a restart
     `/allow_until.txt` holds `<name> <from> <until>` in Unix seconds:
 

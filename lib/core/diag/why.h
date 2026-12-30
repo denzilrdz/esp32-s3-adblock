@@ -53,6 +53,7 @@ class IWhySources {
   virtual bool whyBanned(uint32_t clientIpv4) = 0;
   virtual bool whyRewrite(const dns::Query& q, dns::RewriteAnswer& out, char (&rule)[kWhyRuleText]) = 0;
   virtual bool whyBlockingOn() = 0;
+  virtual bool whyRulesOff() = 0;  // rules::RuleProblems::skipped
   virtual WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& trace) = 0;
 };
 
@@ -66,7 +67,8 @@ struct WhyVerdict {
 
 struct WhyReport {
   char name[kWhyNameMax + 1] = {0};
-  uint32_t client = 0;  // network byte order, 0 = none given
+  uint32_t client = 0;    // network byte order, 0 = none given
+  bool rulesOff = false;  // no custom rule applies, though there are some on flash
   WhyVerdict now;
   // Without the deciding custom rule, ban, rewrite or pause. Not for what the user can't
   // take away.
@@ -102,6 +104,7 @@ bool writeWhyJson(Buffer& out, const WhyReport& r) {
   char client[16];
   formatClient(r.client, client);
   j << "{\"name\":" << util::JsonQuoted{r.name, strlen(r.name)} << ",\"client\":\"" << client << "\",";
+  if (r.rulesOff) j << "\"rulesOff\":true,";
   writeWhyVerdict(j, r.now);
   j << ",\"next\":";
   if (r.hasNext) {

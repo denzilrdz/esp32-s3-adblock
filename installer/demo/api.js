@@ -541,7 +541,13 @@
         url: st.bl.url,
         time: st.bl.time,
       },
-      rulesState: { skipped: false, blockIncomplete: false, allowIncomplete: false },
+      rulesState: {
+        skipped: false,
+        blockIncomplete: false,
+        allowIncomplete: false,
+        timedIncomplete: false,
+        stale: false,
+      },
       rules: {
         block: st.rules.block.slice(),
         allow: st.rules.allow.slice(),

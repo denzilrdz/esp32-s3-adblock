@@ -8,6 +8,7 @@
 #include "app/blocklist_manager.h"
 #include "app/clients.h"
 #include "app/rewrites.h"
+#include "diag/why.h"
 #include "dns/query_policy.h"
 
 namespace app {
@@ -30,6 +31,29 @@ class AppPolicy final : public dns::IQueryPolicy, private dns::IPolicySources {
   }
   void record(uint32_t ip, bool blocked) override { clients_.record(ip, blocked); }
 
+  ClientTable& clients_;
+  BlocklistManager& blocklist_;
+  RewriteManager& rewrites_;
+};
+
+// What AppPolicy reads, for GET /api/why (web task): the same matcher, rewrites, bans and
+// pause, but nothing is counted and no client gets an entry.
+class WhySources final : public diag::IWhySources {
+ public:
+  WhySources(ClientTable& clients, BlocklistManager& blocklist, RewriteManager& rewrites)
+      : clients_(clients), blocklist_(blocklist), rewrites_(rewrites) {}
+
+  bool whyBanned(uint32_t ip) override { return clients_.isBanned(ip); }
+  bool whyRewrite(const dns::Query& q, dns::RewriteAnswer& out, char (&rule)[diag::kWhyRuleText]) override {
+    return rewrites_.explain(q, out, rule, sizeof(rule));
+  }
+  bool whyBlockingOn() override { return clients_.blockingOn(); }
+  bool whyRulesOff() override { return blocklist_.ruleProblems().skipped; }
+  diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& trace) override {
+    return blocklist_.explain(q.qname, q.qnameLen, trace);
+  }
+
+ private:
   ClientTable& clients_;
   BlocklistManager& blocklist_;
   RewriteManager& rewrites_;

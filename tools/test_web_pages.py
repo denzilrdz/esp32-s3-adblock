@@ -480,6 +480,8 @@ class DashboardPageTest(unittest.TestCase):
         assert.deepEqual(calls, ['/api/rules/load', '/api/rules/load']);
         assert.equal(rulesNote({allowIncomplete: true}, 'block').length, 0);
         assert.match(rulesNote({allowIncomplete: true}, 'allow')[0].kids[0].text, /completely/);
+        for (const list of ['block', 'allow'])
+            assert.match(rulesNote({stale: true}, list)[0].kids[0].text, /saved but does not apply yet/);
         """
         )
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
@@ -1107,7 +1109,11 @@ class SchedulingTest(unittest.TestCase):
         rules = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
         self.assertIn("rules_(fs, platform::flashPacing(clock),", rules)
         store = (ROOT / "lib/core/rules/rule_store.cpp").read_text(encoding="utf-8")
-        self.assertNotIn("lock_guard", self.body(store, "RuleStatus RuleStore::save("))
+        for fn in ("save", "writeTimed"):  # also tested natively
+            body = self.body(store, f"RuleStatus RuleStore::{fn}(")
+            before = body[: body.index(".save(")]
+            self.assertLessEqual(before.count("{"), before.count("}") + 2)
+            self.assertNotRegex(before, r"(?m)^  std::lock_guard")
 
     def test_arduino_ota_rests_after_each_write(self):
         body = self.main[self.main.index("ArduinoOTA.onProgress(") :]
@@ -1125,6 +1131,113 @@ class SchedulingTest(unittest.TestCase):
         self.assertNotIn(
             "LockGuard file", self.body(src, "RewriteManager::saveLocked()")
         )
+
+
+class WhyAndTimedAllowTest(unittest.TestCase):
+    """GET /api/why and allow rules with an end (lib/core/diag/why, rules/timed_allow)."""
+
+    dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+    why = (ROOT / "src/web/dashboard_why.cpp").read_text(encoding="utf-8")
+    store = (ROOT / "lib/core/rules/rule_store.cpp").read_text(encoding="utf-8")
+    manager = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
+    header = (ROOT / "src/app/blocklist_manager.h").read_text(encoding="utf-8")
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+
+    def body(self, src: str, name: str) -> str:
+        src = src[src.index(name) :]
+        return src[: src.index("\n}\n")]
+
+    def test_why_needs_a_login_and_leaves_no_trace(self):
+        self.assertIn(
+            'route("/api/why", HTTP_GET, [this]() { handleWhy(); });', self.dash
+        )
+        body = self.body(self.why, "void Dashboard::handleWhy()")
+        self.assertEqual(
+            body.splitlines()[1].strip(), "if (!guard(Access::kRead)) return;"
+        )
+        self.assertIn('sendHeader("Cache-Control", "no-store")', body)
+        self.assertNotIn("log->", self.why)
+        self.assertNotIn("queryLog", self.why)
+
+    def test_why_uses_the_code_of_real_queries(self):
+        core = (ROOT / "lib/core/diag/why.cpp").read_text(encoding="utf-8")
+        self.assertIn("dns::planQuery(", core)
+        self.assertIn("dns::decidePolicy(", core)
+        service = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+        self.assertIn("dns::planQuery(", service)
+        self.assertIn("cfg_.local, work.rewrite)", service)
+        self.assertIn("ctx.dns->localZones()", self.why)  # not the settings
+        # match() can read flash: no lock meanwhile. Rules that changed under it show in
+        # the revision of the published sets.
+        body = self.body(self.store, "RuleStore::explain(")
+        before = body[: body.index("matcher_.match(")]
+        self.assertEqual(before.count("{"), before.count("}") + 2)  # function and loop
+        self.assertRegex(before, r"\{\s+std::lock_guard<hal::ILock> g\(listsLock_\);")
+        self.assertIn("setsRevision_ == revision", body)
+        # Looks at the bans without counting the client.
+        policy = (ROOT / "src/app/app_policy.h").read_text(encoding="utf-8")
+        sources = policy[policy.index("class WhySources") :]
+        self.assertNotRegex(sources, r"checkBanned|record\(|\.resolve\(")
+        self.assertIn("return blocklist_.ruleProblems().skipped;", sources)
+
+    def test_timed_rules_are_checked_before_anything_changes(self):
+        body = self.body(self.dash, "void Dashboard::handleRule(bool add)")
+        self.assertEqual(
+            body.splitlines()[1].strip(), "if (!guard(Access::kAuth)) return;"
+        )
+        change = body.index("addTimedAllow(")
+        for check in ("only allow rules", "parseAllowSeconds(", "diag::whyClient("):
+            self.assertLess(body.index(check), change, check)
+
+    def test_a_download_does_not_let_a_timed_rule_run_on(self):
+        # loopTask is busy for minutes then; the supervisor task never is. What the two
+        # calls do is tested natively (test_rule_store).
+        tick = "gBlocklist->tickTimedAllows();"
+        self.assertEqual(self.main.count(tick), 1)
+        self.assertIn(tick, self.body(self.main, "void superviseNetwork()"))
+        # In that watched task: no lock that is held across a write.
+        self.assertIn("void tickTimedAllows() { rules_.tickTimed(); }", self.header)
+        body = self.body(self.store, "void RuleStore::tickTimed()")
+        self.assertNotRegex(body, r"File_|save|write")
+        save = self.body(self.manager, "void BlocklistManager::saveTimedAllows()")
+        self.assertIn("platform::TryLockGuard r(rulesLock_);", save)
+        self.assertNotIn("LongLockGuard", save)
+
+    def test_a_rule_change_that_does_not_apply_yet_is_said(self):
+        # One state for the replies, the stats and the page.
+        body = self.body(self.dash, "void Dashboard::handleRule(bool add)")
+        self.assertLess(
+            body.index("addTimedAllow("), body.index("ruleProblems().stale")
+        )
+        self.assertIn(
+            '"saved, but not applied yet: out of memory, trying again"', self.dash
+        )
+        state = self.body(self.dash, "void writeRulesState(")
+        for name in ("skipped", "blockIncomplete", "allowIncomplete"):
+            self.assertIn(f"p.{name}", state)
+        self.assertIn("p.timedIncomplete", state)
+        self.assertIn("p.stale", state)
+
+    def test_an_unreadable_timed_file_has_its_own_advice(self):
+        # An import doesn't replace that file.
+        body = self.body(self.dash, "void Dashboard::handleRule(bool add)")
+        self.assertRegex(
+            body,
+            r"kTimedNotLoaded:\s+sendText\(507, add \? kTimedNotAdded : kTimedNotRemoved\)",
+        )
+        for name in ("kTimedNotAdded", "kTimedNotRemoved"):
+            text = self.dash[self.dash.index(f"constexpr const char* {name}") :]
+            text = text[: text.index(";\n")]
+            self.assertIn("restart the device", text)
+            self.assertNotIn("import", text.split('"', 1)[1])
+
+    def test_timed_rules_are_listed_but_never_exported(self):
+        send = self.body(self.dash, "void Dashboard::sendWithRules(")
+        self.assertIn("ctx_.blocklist->timedAllows(timed)", send)
+        self.assertIn("timed(platform::kLargeMemory)", send)
+        helper = self.body(self.dash, "String collectLists(")
+        export = self.body(self.dash, "void Dashboard::handleExport()")
+        self.assertNotRegex(helper + export, r"(?i)timedAllow|allowUntil")
 
 
 class QueryLogTest(unittest.TestCase):

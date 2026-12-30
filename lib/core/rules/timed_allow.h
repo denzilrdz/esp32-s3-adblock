@@ -16,7 +16,7 @@
 //  - Added before the clock is synced it lasts for this run only and never reaches the file.
 //
 // Edits are planned and saved before they are applied, as in rule_list.h. Between the two,
-// tick() may run in another task. Not thread-safe: the owner (src/app/blocklist_manager)
+// tick() may run in another task. Not thread-safe: the owner (RuleStore)
 // locks around every call and publishes the active rules to the matcher after a change; the
 // DNS tasks never see this table.
 
@@ -104,17 +104,8 @@ class TimedAllowTable {
     for (size_t i = 0; i < count_; i++)
       if (!entries_[i].pending) fn(entries_[i].domain, entries_[i].len);
   }
-  // Drops the rules for which pred(domain, len): a permanent rule has taken over.
-  template <typename Pred>
-  size_t dropIf(Pred pred) {
-    size_t dropped = 0;
-    for (size_t i = count_; i-- > 0;)
-      if (pred(entries_[i].domain, entries_[i].len)) {
-        drop(i);
-        dropped++;
-      }
-    return dropped;
-  }
+  // A permanent rule for the same name has taken over. False if there was no such rule.
+  bool takeOver(const char* domain, size_t len);
 
   size_t list(TimedAllowView* out, size_t max, uint64_t nowMs) const;  // without those that are over
   size_t size() const { return count_; }

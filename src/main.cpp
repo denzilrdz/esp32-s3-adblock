@@ -546,6 +546,7 @@ void superviseWifi() {
 // from filesystem and HTTP operations, with an independent hardware watchdog.
 void superviseNetwork() {
   superviseWifi();
+  gBlocklist->tickTimedAllows();  // here, so that a download doesn't let one run on
   static uint32_t lastResolverFix = 0;
   if (millis() - lastResolverFix > 60000) {
     lastResolverFix = millis();
@@ -807,6 +808,7 @@ void loop() {
     }
     maintainOtaHealth();
     gRewrites->tick();  // restores saved rewrites once the clock syncs
+    gBlocklist->saveTimedAllows();
     maybeScheduledReboot();
   }
   static uint32_t lastDnsRetry = millis();

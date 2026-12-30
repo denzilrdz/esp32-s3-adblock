@@ -21,6 +21,10 @@ const char* find(const RuleList& list, Rule r) {
 
 }  // namespace
 
+bool RuleList::contains(Rule r) const {
+  return find(*this, r) != nullptr;
+}
+
 bool RuleList::add(Rule r) {
   const size_t before = text_.size();
   if (text_.append(r.text, r.len) && text_.push('\n')) {

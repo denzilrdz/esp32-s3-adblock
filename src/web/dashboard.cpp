@@ -39,6 +39,13 @@ constexpr const char* kNotSaved = "not saved: storage is full or failing";  // w
 constexpr const char* kNotLoaded =
     "not saved: the list on flash can't be read; restart the device, or import a settings file";  // with 507
 
+constexpr const char* kNotApplied = "saved, but not applied yet: out of memory, trying again";  // with 200
+// The same for the timed allow rules, which no import replaces.
+constexpr const char* kTimedNotAdded =
+    "not saved: the timed allow rules on flash can't be read; restart the device, or allow the name for good";
+constexpr const char* kTimedNotRemoved =
+    "not removed: it may be a timed allow rule, and those can't be read from flash; restart the device";
+
 // Where the dashboard's "Check for updates" looks for update.json and the firmware
 // (published to GitHub Pages by release.yml: Pages sends CORS headers, release
 // downloads don't). Forks: point this at their own Pages site.
@@ -102,7 +109,8 @@ void writeBlocklistSettings(DashboardJson& j, const app::BlocklistStatus& bl) {
 
 void writeRulesState(DashboardJson& j, const rules::RuleProblems& p) {
   j << ",\"rulesState\":{\"skipped\":" << b(p.skipped) << ",\"blockIncomplete\":" << b(p.blockIncomplete)
-    << ",\"allowIncomplete\":" << b(p.allowIncomplete) << "}";
+    << ",\"allowIncomplete\":" << b(p.allowIncomplete) << ",\"timedIncomplete\":" << b(p.timedIncomplete)
+    << ",\"stale\":" << b(p.stale) << "}";
 }
 
 String macString(const uint8_t* m) {
@@ -177,14 +185,15 @@ void Dashboard::sendBody(const char* data, size_t len, const char* type, bool pr
 // them however little memory is left.
 void Dashboard::sendWithRules(const String& json) {
   const platform::LargeBuffer piece = platform::makeLargeBuffer(kPageSendPiece);
-  if (!piece) {
+  util::Block<rules::TimedAllowView> timed(platform::kLargeMemory);
+  if (!piece || !ctx_.blocklist->timedAllows(timed)) {
     sendText(503, "not enough memory for dashboard JSON");
     return;
   }
   constexpr const char kKey[] = ",\"rules\":";
   constexpr size_t kKeyLen = sizeof(kKey) - 1;
   const size_t head = json.length();
-  rules::RulesJson rules(ctx_.blocklist->rules(false), ctx_.blocklist->rules(true));
+  rules::RulesJson rules(ctx_.blocklist->rules(false), ctx_.blocklist->rules(true), std::move(timed));
   sendPieces(head + kKeyLen + rules.size() + 1, "application/json", [&](size_t off, size_t n) {
     char* out = reinterpret_cast<char*>(piece.get());
     size_t have = 0;
@@ -314,6 +323,7 @@ void Dashboard::begin() {
   route("/api/password", HTTP_POST, [this]() { handlePassword(); });
   route("/api/rules/add", HTTP_POST, [this]() { handleRule(true); });
   route("/api/rules/remove", HTTP_POST, [this]() { handleRule(false); });
+  route("/api/why", HTTP_GET, [this]() { handleWhy(); });
   route("/api/rules/load", HTTP_POST, [this]() { handleRulesLoad(); });
   route("/api/rewrites/add", HTTP_POST, [this]() { handleRewrite(true); });
   route("/api/rewrites/remove", HTTP_POST, [this]() { handleRewrite(false); });
@@ -564,7 +574,7 @@ void Dashboard::handleHealth() {
   in.lastResult = bl.lastResult;
   const rules::RuleProblems rp = ctx_.blocklist->ruleProblems();
   in.rulesSkipped = rp.skipped;
-  in.rulesIncomplete = rp.blockIncomplete || rp.allowIncomplete;
+  in.rulesIncomplete = rp.blockIncomplete || rp.allowIncomplete || rp.timedIncomplete;
   if (const HealthSources* h = ctx_.health) {
     in.fsKnown = h->fsKnown.load();
     in.fsUsedPct = h->fsUsedPct.load();
@@ -762,17 +772,48 @@ void Dashboard::handlePassword() {
 
 void Dashboard::handleRule(bool add) {
   if (!guard(Access::kAuth)) return;
-  const bool allow = ctx_.server->arg("list") == "allow";
-  const String d = ctx_.server->arg("d");
-  switch (add ? ctx_.blocklist->addRule(allow, d) : ctx_.blocklist->removeRule(allow, d)) {
-    case rules::RuleStatus::kOk: sendText(200, "ok"); break;
+  WebServer& s = *ctx_.server;
+  const bool allow = s.arg("list") == "allow";
+  const String d = s.arg("d");
+  const bool timed = add && s.hasArg("s");  // for a while: seconds
+  uint32_t seconds = 0, client = 0;
+  if (timed && !allow) {
+    sendText(400, "only allow rules can have a duration");
+    return;
+  }
+  if (timed && !rules::parseAllowSeconds(s.arg("s").c_str(), s.arg("s").length(), seconds)) {
+    sendText(400, "duration must be 60 to 86400 seconds (24 h)");
+    return;
+  }
+  if (add && s.hasArg("client") &&
+      !diag::whyClient(s.arg("client").c_str(), s.arg("client").length(), client)) {
+    sendText(400, "client must be an IPv4 address of your network");
+    return;
+  }
+  bool thisRunOnly = false;
+  switch (timed ? ctx_.blocklist->addTimedAllow(d, seconds, thisRunOnly)
+          : add ? ctx_.blocklist->addRule(allow, d)
+                : ctx_.blocklist->removeRule(allow, d)) {
+    case rules::RuleStatus::kOk: {
+      String msg = add && allow ? allowedText(d, client) : String();
+      if (ctx_.blocklist->ruleProblems().stale)
+        msg = msg.length() ? msg + "; " + kNotApplied : String(kNotApplied);
+      else if (!msg.length())
+        msg = "ok";
+      if (thisRunOnly) msg += "; the clock isn't set yet, so a restart ends it";
+      sendText(200, msg);
+      break;
+    }
     case rules::RuleStatus::kInvalidDomain: sendText(400, "invalid domain"); break;
     case rules::RuleStatus::kNotFound: sendText(400, "not found"); break;
     case rules::RuleStatus::kListFull:
-      sendText(409, "list full (" + String(app::BlocklistManager::kMaxRules) + " rules): remove one first");
+      sendText(409, "list full (" +
+                        String(timed ? rules::TimedAllowTable::kMax : app::BlocklistManager::kMaxRules) +
+                        " rules): remove one first");
       break;
     case rules::RuleStatus::kNotSaved: sendText(507, kNotSaved); break;
     case rules::RuleStatus::kNotLoaded: sendText(507, kNotLoaded); break;
+    case rules::RuleStatus::kTimedNotLoaded: sendText(507, add ? kTimedNotAdded : kTimedNotRemoved); break;
     case rules::RuleStatus::kNoMemory: sendText(507, "not saved: not enough free memory"); break;
   }
 }
