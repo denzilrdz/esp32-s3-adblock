@@ -152,9 +152,9 @@ For scripts:
 ### Fixed
 
 - If the storage can't be read at a start, nothing on it is erased any more unless you ask for it.
-  The board answers DNS without lists and says so (`storage_unreadable` in `/api/health`). See
-  _Troubleshooting_ in the README. An uploaded blocklist is kept as well: a different list address is
-  refused until the storage can be read again.
+  The board answers DNS without lists and says so, on the dashboard too (`storage_unreadable` in
+  `/api/health`). See _Troubleshooting_ in the README. An uploaded blocklist is kept as well: a different
+  list address is refused until the storage can be read again.
 - A firmware upload that failed at the very end, or had two files, could still start after the next
   restart.
 - A `factory-…` image uploaded as an update is refused before anything is written.

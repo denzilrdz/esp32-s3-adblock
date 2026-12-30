@@ -1846,7 +1846,8 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   `GET /api/stats/settings`.
 - **What the dashboard asks for:** one request at a time, never a second one while one
   is on its way. A visible page asks once every 10 s for what is most overdue on the
-  open page: live statistics every 30 to 60 s, the full ones and `/api/history` every
+  open page: live statistics every 30 to 60 s (every 10 s while a blocklist is being downloaded, for up
+  to 6 minutes), the full ones and `/api/history` every
   minute, the query log every 20 s on _Activity_ (not while a line is open or the page is
   scrolled down) and once a minute on _Home_, `/api/health` every 1 to 3 minutes. Opening a page and
   an action read what they need at once, coming back to the tab everything that is overdue. A running provider test is followed every
@@ -1854,10 +1855,12 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   (mostly 503, no memory): only the short one goes on, and the long ones wait 5 s, twice as
   long each time up to a minute. A version other than the one the page started with makes
   the page load itself again (with unsaved settings it says so instead). A hidden tab reads live statistics once a
-  minute (subject to browser throttling). Uploads stop all of it. Without
+  minute (subject to browser throttling). Uploads stop all of it, and so does
+  "Is it working?" (§5.10) for its 6 to 8 s; any action ends that check at once. What is sent for a device
+  or the list depends on an answer from that moment (`sure()`): without one nothing is sent. Without
   `/api/history` (404, or 503: no memory for the counters) the page leaves the charts out.
 - **Dashboard page:** three files without data, so without a login: `/` (about 10 KB
-  gzipped, fetched on every visit), its script (`/a-<hash>.js`, about 47 KB, at most 56) and the font
+  gzipped, fetched on every visit), its script (`/a-<hash>.js`, about 53 KB, at most 60) and the font
   (`/f-<hash>.woff2`, about 13 KB). The names of the last two change with the content and
   browsers keep them for a year, so an ordinary visit transfers only the first. They
   are loaded one after the other or over at most two connections (§11). The CSP allows
