@@ -858,7 +858,7 @@ Tell the people in your home that lookups are logged.
   when it opens (since v0.2.0; older versions: _Device → Check for
   updates_). _Settings → Update → Install_ fetches it into the
   browser from this project's GitHub Pages site, checks it against its
-  published SHA-256 and installs it through the normal upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`. With a domain of your own, also add a DNS record for `*.check.<your domain>` that points at a web server of your own, not at GitHub, where others could take over such names ([why](docs/ARCHITECTURE.md#510-is-it-working-post-apicheckstart-get-apicheck)).
+  published SHA-256 and installs it through the normal upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`, and with `-DDEFAULT_BLOCKLIST_URL=\"https://<you>.github.io/<repo>/blocklist.bin\"`, or _Light_ still comes from this project. With a domain of your own, also add a DNS record for `*.check.<your domain>` that points at a web server of your own, not at GitHub, where others could take over such names ([why](docs/ARCHITECTURE.md#510-is-it-working-post-apicheckstart-get-apicheck)).
 - **Manual file:** _Settings → Update → Use a file_ with
   **`firmware-esp32s3-vX.Y.Z.bin`** from a [release](https://github.com/denzilrdz/esp32-s3-adblock/releases) (not the larger
   `factory-…` image, which is for first installs; the board rejects it). Settings, Wi-Fi
