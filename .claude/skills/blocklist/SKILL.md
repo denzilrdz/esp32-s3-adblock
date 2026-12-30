@@ -80,7 +80,7 @@ python3 -m unittest discover -s tools -p 'test_*.py'
     starts with `ADBL`) twice. If its version is 3 days old or missing, the job
     `lists-current` turns the run red after the deploy;
   - a failing default fails the run and nothing is deployed. So does an outage that hides whether
-    Pages has an extra (its boards would get a 404), an error page with status 200 included,
+    Pages has an extra (its boards would get a 404), or an answer with status 200 that is no list while the extra can't be built,
     and, in a release or manual deploy, a damaged extra;
   - the default list is built first; the sources of the others get 4 minutes together;
   - a new source needs its licence in `installer/lists-license.txt` (a test checks the URLs) and

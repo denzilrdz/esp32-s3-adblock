@@ -506,16 +506,29 @@ class SiteListsTest(unittest.TestCase):
         )
         self.assertEqual(self.web.clock, site_lists.EXTRA_SECONDS)
 
-    def test_an_error_page_with_status_200_is_an_outage(self):
-        # It says nothing about the list, which may be fine: a deploy would delete it.
-        self.publish()
+    def test_an_answer_that_is_no_list_stops_the_run_only_without_a_new_one(self):
+        # It says nothing about the published list, which may be fine: leaving it out could
+        # delete it. A new one repairs the site if that file really is broken.
+        old = self.publish()[FILES[2]]
         for body in (b"<html>oops</html>", b""):
-            for source in (503, text(names("threat", 50))):  # as with a 5xx: either way
-                with self.subTest(body=body, source=source):
-                    self.web.pages[PAGES + FILES[2]] = body
-                    self.web.pages[THREATS] = source
-                    self.run_tool(fails=True)
-                    self.run_tool(rebuild=False, fails=True)
+            with self.subTest(body=body):
+                self.web.pages[PAGES + FILES[2]] = body
+                self.run_tool(rebuild=False, fails=True)
+                site, changed, _ = self.run_tool()
+                self.assertEqual(changed, "true")
+                self.assertEqual((site / FILES[2]).read_bytes(), old)
+                self.assertEqual(self.stale, "")
+                self.web.pages[THREATS] = 503
+                self.assertIn("cannot tell whether", self.run_tool(fails=True)[2])
+                self.web.pages[THREATS] = text(names("threat", 50))
+
+    def test_the_second_request_gets_30_seconds(self):
+        old = self.publish()[FILES[2]]
+        self.web.pages[THREATS] = 503
+        for seconds, fails in ((29, False), (31, True)):
+            self.web.slow[PAGES + FILES[2]] = seconds  # fine for the first request
+            self.web.pages[PAGES + FILES[2]] = [old[:-4], old]
+            self.run_tool(fails=fails)
 
     def test_a_list_is_left_out_only_if_it_is_damaged_twice(self):
         old = self.publish()[FILES[2]]

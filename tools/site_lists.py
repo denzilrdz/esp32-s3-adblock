@@ -12,8 +12,9 @@ Every Pages deploy replaces the whole site, so each one carries the lists along:
 blocklist.bin is the firmware's default list (DEFAULT_BLOCKLIST_URL). Without a good one the
 run fails, so nothing is deployed and the site stays as it is. Any other list that can't be
 built keeps its published version, or is left out if there is none yet (404), with a warning.
-If Pages doesn't say whether it has one (an outage, or anything that isn't a list), the run
-fails too: a deploy would delete it, and the boards that use it would get a 404. A damaged one
+If Pages doesn't say whether it has one (an outage), the run fails too: a deploy would delete
+it, and the boards that use it would get a 404. The same if it sends something that isn't a list
+and there is no new one to replace it. A damaged one
 that can't be replaced is left out by the daily run (boards refuse it anyway), but only if Pages
 sends the same damaged file twice; without --rebuild it fails the run.
 
@@ -391,19 +392,22 @@ def make_site(repo: str, rebuild: bool, web, now: int, clock, accept_jump: str):
     extras = [(want, *published(want)) for want in LISTS if want is not DEFAULT]
     sources.limit(EXTRA_SECONDS)
     for want, status, old, body in extras:
-        # An error page can come with status 200 too. Only a file that starts like a list
-        # can be a damaged list.
-        if status != 404 and not (status == 200 and body.startswith(b"ADBL")):
-            raise BuildError(
-                f"cannot tell whether Pages has {want.file} (HTTP {status}): a deploy could "
-                "delete it"
-            )
+        unclear = BuildError(
+            f"cannot tell whether Pages has {want.file} (HTTP {status}): a deploy could "
+            "delete it"
+        )
+        if status not in (200, 404):
+            raise unclear
         good = old
         if rebuild:
             try:
                 good = build(want, sources, old, now, accept_jump == want.id)
             except BuildError as e:
                 warn(f"{want.id}: not updated, {e}")
+                # An error page can come with status 200 too. Only a file that starts like a
+                # list can be a damaged list.
+                if status == 200 and not body.startswith(b"ADBL"):
+                    raise unclear from e
                 if status == 200 and not old:
                     good = old = ask_again(want, body)
                 if not old or now - built_at(old) >= STALE_DAYS * 86400:
