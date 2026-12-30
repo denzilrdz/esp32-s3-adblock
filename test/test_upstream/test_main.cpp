@@ -559,6 +559,363 @@ static void test_malformed_reply_counts_as_failure_and_reroutes() {
   TEST_ASSERT_EQUAL(1, logger.count(hal::LogLevel::kWarn, "malformed reply"));
 }
 
+static void test_failed_send_reroutes_other_pipelined_queries() {
+  dot1->holdReplies = true;
+  fwd->submit(1, query("first.example"));
+  dot1->mode = FakeTransport::Mode::kFailSend;
+  fwd->submit(2, query("second.example"));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results[0].ok);
+  TEST_ASSERT_TRUE(sink.results[1].ok);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+  TEST_ASSERT_EQUAL(2, dot2->sent.size());
+}
+
+static void test_abandoned_doh_request_closes_stream() {
+  upstream::ForwarderConfig cfg;
+  cfg.allowPlainFallback = false;
+  upstream::ITransport* chain[] = {doh.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 1, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  fwd->submit(1, query("timeout.example"));
+  fakeClock.advanceMs(cfg.totalDeadlineMs + 1);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+  TEST_ASSERT_FALSE(doh->connected());
+  doh->mode = FakeTransport::Mode::kAnswer;
+  fwd->submit(2, query("next.example"));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results[1].ok);
+  TEST_ASSERT_EQUAL(2, doh->connects);
+}
+
+static void test_consecutive_slow_doh_queries_do_not_enable_plain_fallback() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 2, fakeClock, fakeRandom, logger, sink);
+  doh->holdReplies = true;
+  // Every reply takes 2.6 s, after the 2.5 s client deadline. Closing the HTTP
+  // stream discards that reply; a new TLS connection still succeeds each time.
+  for (int i = 0; i < 6; ++i) {
+    TEST_ASSERT_TRUE(fwd->submit(i, query("slow" + std::to_string(i) + ".example")));
+    fakeClock.advanceMs(cfg.totalDeadlineMs);
+    fwd->poll(0);
+    fakeClock.advanceMs(100);
+    TEST_ASSERT_FALSE(doh->held.empty());
+    doh->held.pop_front();  // abandoned client response, now 2.6 s old
+    if (!doh->held.empty()) {
+      // The independent check has a longer deadline and receives its 2.6 s reply.
+      fakeClock.advanceMs(2500);
+      doh->release();
+      fwd->poll(0);
+    }
+    TEST_ASSERT_EQUAL(0, fwd->inFlight());
+    TEST_ASSERT_FALSE(fwd->plainFallbackActive());
+    TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDegraded),
+                      static_cast<int>(fwd->upstreamStatus(0).state));
+  }
+  TEST_ASSERT_EQUAL(8, doh->sent.size());  // six client queries and two independent checks
+  TEST_ASSERT_EQUAL(6, doh->closes);
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+  TEST_ASSERT_EQUAL(6, sink.results.size());
+  for (const Result& r : sink.results) TEST_ASSERT_FALSE(r.ok);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+  doh->holdReplies = false;
+  fwd->submit(7, query("recovered.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.back().ok && sink.results.back().authenticated);
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kUp), static_cast<int>(fwd->upstreamStatus(0).state));
+}
+
+static void test_silent_doh_is_confirmed_down_and_plain_fallback_recovers() {
+  upstream::ForwarderConfig cfg;
+  cfg.health.jitterPercent = 0;
+  upstream::ITransport* chain[] = {doh.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 2, fakeClock, fakeRandom, logger, sink);
+  fwd->submit(0, query("working.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.back().ok);
+  doh->mode = FakeTransport::Mode::kSilent;
+  for (uint32_t i = 0; i < cfg.health.failuresToDown; ++i) {
+    fwd->submit(i + 1, query("silent.example"));
+    fakeClock.advanceMs(cfg.totalDeadlineMs);
+    fwd->poll(0);
+    TEST_ASSERT_FALSE(fwd->plainFallbackActive());
+  }
+  // Two more client deadlines pass while the longer independent probe runs.
+  for (uint32_t i = 0; i < 2; ++i) {
+    fwd->submit(4 + i, query("queued.example"));
+    fakeClock.advanceMs(cfg.totalDeadlineMs);
+    fwd->poll(0);
+  }
+  TEST_ASSERT_EQUAL(6, sink.results.size());  // no diagnostic result delivered to a client
+  TEST_ASSERT_EQUAL(static_cast<int>(upstream::ProbeResult::kNone),
+                    static_cast<int>(fwd->upstreamStatus(0).probe.result));
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDown), static_cast<int>(fwd->upstreamStatus(0).state));
+  fwd->submit(10, query("fallback.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.back().ok);
+  TEST_ASSERT_FALSE(sink.results.back().authenticated);
+  TEST_ASSERT_TRUE(fwd->plainFallbackActive());
+}
+
+static void test_silent_doh_recovery_probe_backs_off() {
+  upstream::ForwarderConfig cfg;
+  cfg.health.jitterPercent = 0;
+  upstream::ITransport* chain[] = {doh.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 2, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kRefuseConnect;
+  for (uint32_t i = 0; i < cfg.health.failuresToDown; ++i) {
+    fwd->submit(i, query("failed.example"));
+    fwd->poll(0);
+  }
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDown), static_cast<int>(fwd->upstreamStatus(0).state));
+  fakeClock.advanceMs(cfg.health.baseBackoffMs);
+  doh->mode = FakeTransport::Mode::kSilent;
+  fwd->submit(10, query("retry.example"));
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kProbing), static_cast<int>(fwd->upstreamStatus(0).state));
+  fakeClock.advanceMs(cfg.totalDeadlineMs);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDown), static_cast<int>(fwd->upstreamStatus(0).state));
+  TEST_ASSERT_EQUAL_UINT32(cfg.health.baseBackoffMs * 2, fwd->upstreamStatus(0).backoffMs);
+  fwd->submit(11, query("fallback.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.back().ok);
+  TEST_ASSERT_FALSE(sink.results.back().authenticated);
+}
+
+static void test_silent_doh_check_respects_strict_mode() {
+  upstream::ForwarderConfig cfg;
+  cfg.allowPlainFallback = false;
+  upstream::ITransport* chain[] = {doh.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 2, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  for (uint32_t i = 0; i < cfg.health.failuresToDown; ++i) {
+    fwd->submit(i, query("silent.example"));
+    fakeClock.advanceMs(cfg.totalDeadlineMs);
+    fwd->poll(0);
+  }
+  fakeClock.advanceMs(cfg.probeTimeoutMs);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDown), static_cast<int>(fwd->upstreamStatus(0).state));
+  fwd->submit(10, query("strict.example"));
+  fwd->poll(0);
+  TEST_ASSERT_FALSE(sink.results.back().ok);
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+}
+
+static void test_doh_health_check_does_not_delay_other_encrypted_resolver() {
+  upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), dot1.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 3, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  for (uint32_t i = 0; i < cfg.health.failuresToDown; ++i) {
+    fwd->submit(i, query("hedged.example"));
+    fakeClock.advanceMs(cfg.hedgeAfterMs);
+    fwd->poll(0);
+    fwd->poll(0);
+  }
+  TEST_ASSERT_EQUAL(cfg.health.failuresToDown + 1, doh->sent.size());
+  fwd->submit(10, query("next.example"));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(cfg.health.failuresToDown + 1, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results.back().ok && sink.results.back().authenticated);
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+}
+
+static void test_queued_doh_query_can_return_after_alternative_fails() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), dot1.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 3, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  // Build two silence strikes, with DoT successfully answering the hedges.
+  for (uint32_t i = 0; i + 1 < cfg.health.failuresToDown; ++i) {
+    fwd->submit(i, query("hedged.example"));
+    fakeClock.advanceMs(cfg.hedgeAfterMs);
+    fwd->poll(0);
+    fwd->poll(0);
+  }
+  dot1->close();
+  dot1->mode = FakeTransport::Mode::kRefuseConnect;
+  fwd->submit(10, query("third-silence.example"));
+  fakeClock.advanceMs(cfg.hedgeAfterMs - 100);
+  fwd->submit(11, query("queued.example"));  // hasn't been sent to DoH
+  fakeClock.advanceMs(100);
+  fwd->poll(0);  // third strike starts the check; both DoT connect attempts fail
+  TEST_ASSERT_EQUAL(cfg.health.failuresToDown + 1, doh->sent.size());
+  TEST_ASSERT_EQUAL(2, fwd->inFlight());  // check and token 11 still waiting
+  for (const Result& r : sink.results) TEST_ASSERT_NOT_EQUAL_UINT32(11, r.token);
+  // The check answers; the unsent client query can now use DoH.
+  doh->mode = FakeTransport::Mode::kAnswer;
+  doh->inbox.push_back(FakeTransport::defaultAnswer(doh->sent.back()));
+  fwd->poll(0);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL_UINT32(11, sink.results.back().token);
+  TEST_ASSERT_TRUE(sink.results.back().ok && sink.results.back().authenticated);
+  TEST_ASSERT_EQUAL(0, fwd->inFlight());
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+}
+
+static void test_hedge_keeps_waiting_when_doh_health_check_is_running() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), dot1.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 3, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  for (uint32_t i = 0; i < cfg.health.failuresToDown; ++i) {
+    fwd->submit(i, query("hedged.example"));
+    fakeClock.advanceMs(cfg.hedgeAfterMs);
+    fwd->poll(0);
+    fwd->poll(0);
+  }
+  TEST_ASSERT_EQUAL(cfg.health.failuresToDown + 1, doh->sent.size());
+  // DoT's reply arrives just after the hedge delay, but within the deadline.
+  dot1->holdReplies = true;
+  fwd->submit(10, query("slow-dot.example"));
+  fakeClock.advanceMs(cfg.hedgeAfterMs);
+  fwd->poll(0);
+  fakeClock.advanceMs(100);
+  dot1->release();
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL_UINT32(10, sink.results.back().token);
+  TEST_ASSERT_TRUE(sink.results.back().ok && sink.results.back().authenticated);
+  TEST_ASSERT_EQUAL(cfg.health.failuresToDown + 1, doh->sent.size());
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+  TEST_ASSERT_EQUAL(1, fwd->inFlight());  // only the independent check remains
+}
+
+static void test_doh_hard_failures_still_enable_plain_fallback_after_slow_reply() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 2, fakeClock, fakeRandom, logger, sink);
+  doh->mode = FakeTransport::Mode::kSilent;
+  fwd->submit(1, query("slow.example"));
+  fakeClock.advanceMs(cfg.totalDeadlineMs);
+  fwd->poll(0);
+  doh->mode = FakeTransport::Mode::kRefuseConnect;
+  for (uint32_t i = 0; i < cfg.health.failuresToDown; ++i) {
+    fwd->submit(2 + i, query("failed.example"));
+    fwd->poll(0);
+    if (i + 1 < cfg.health.failuresToDown) TEST_ASSERT_FALSE(fwd->plainFallbackActive());
+  }
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDown), static_cast<int>(fwd->upstreamStatus(0).state));
+  TEST_ASSERT_TRUE(fwd->plainFallbackActive());
+  TEST_ASSERT_EQUAL(1, plain->sent.size());
+}
+
+static void test_doh_hedges_stay_degraded_without_marking_down() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {doh.get(), dot1.get(), plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 3, fakeClock, fakeRandom, logger, sink);
+  doh->holdReplies = true;
+  for (int i = 0; i < 6; ++i) {
+    fwd->submit(i, query("hedged.example"));
+    fakeClock.advanceMs(cfg.hedgeAfterMs);
+    fwd->poll(0);
+    fwd->poll(0);
+    TEST_ASSERT_FALSE(doh->held.empty());
+    doh->held.pop_front();  // abandoned client response
+    if (!doh->held.empty()) {
+      fakeClock.advanceMs(2600);
+      doh->release();
+      fwd->poll(0);
+    }
+    TEST_ASSERT_EQUAL(0, fwd->inFlight());
+  }
+  TEST_ASSERT_EQUAL(8, doh->sent.size());
+  TEST_ASSERT_EQUAL(6, dot1->sent.size());
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+  TEST_ASSERT_EQUAL(static_cast<int>(HealthState::kDegraded), static_cast<int>(fwd->upstreamStatus(0).state));
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+}
+
+static void test_unmatched_udp_reply_is_not_health_evidence() {
+  const upstream::ForwarderConfig cfg;
+  upstream::ITransport* chain[] = {plain.get()};
+  fwd = std::make_unique<Forwarder>(cfg, chain, 1, fakeClock, fakeRandom, logger, sink);
+  plain->mode = FakeTransport::Mode::kSilent;
+  fwd->submit(1, query("silence.example"));
+  fakeClock.advanceMs(1000);
+  const uint16_t id = get16(plain->sent.front(), 0);
+  plain->inbox.push_back(ResponseBuilder(id, "unrelated.example", dns::kTypeA).build());
+  plain->inbox.push_back(ResponseBuilder(id ^ 1, "silence.example", dns::kTypeA).build());
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(0, sink.results.size());
+  fakeClock.advanceMs(cfg.totalDeadlineMs);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+}
+
+static void test_all_replies_after_hedge_still_show_authenticated_upstream_alive() {
+  dot1->holdReplies = true;
+  // New queries every 500 ms, each primary response arriving at 1500 ms (after
+  // the 1200 ms hedge). No primary response ever matches an active slot.
+  for (int tick = 0; tick <= 65; ++tick) {
+    if (tick <= 50 && tick % 5 == 0)
+      TEST_ASSERT_TRUE(fwd->submit(tick, query("late" + std::to_string(tick) + ".example")));
+    if (tick >= 15 && tick % 5 == 0 && !dot1->held.empty()) {
+      dot1->inbox.push_back(dot1->held.front());
+      dot1->held.pop_front();
+    }
+    fwd->poll(0);
+    fakeClock.advanceMs(100);
+  }
+  TEST_ASSERT_EQUAL(11, dot1->sent.size());
+  TEST_ASSERT_EQUAL(11, dot2->sent.size());
+  TEST_ASSERT_EQUAL(11, sink.results.size());
+  for (const Result& r : sink.results) TEST_ASSERT_TRUE(r.ok && r.authenticated);
+  TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.ok);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);  // first hedge sees no reply yet
+  TEST_ASSERT_NOT_EQUAL(static_cast<int>(HealthState::kDown), static_cast<int>(fwd->upstreamStatus(0).state));
+  TEST_ASSERT_EQUAL(0, plain->sent.size());
+}
+
+static void test_doh_too_big_keeps_connection_for_queued_query() {
+  upstream::ITransport* chain[] = {doh.get()};
+  fwd =
+      std::make_unique<Forwarder>(upstream::ForwarderConfig{}, chain, 1, fakeClock, fakeRandom, logger, sink);
+  doh->responder = [](const Bytes& q) {
+    Bytes r = FakeTransport::defaultAnswer(q);
+    dns::Query parsed;
+    dns::parseQuery(q.data(), q.size(), parsed);
+    if (std::string(parsed.qname) == "big.example") r.resize(Forwarder::kMaxAnswer + 100, 0);
+    return r;
+  };
+  fwd->submit(1, query("big.example"));
+  fwd->submit(2, query("small.example"));
+  TEST_ASSERT_EQUAL(1, doh->sent.size());
+  fwd->poll(0);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+  TEST_ASSERT_TRUE(sink.results[1].ok);
+  TEST_ASSERT_EQUAL(1, doh->connects);
+  TEST_ASSERT_EQUAL(0, doh->closes);
+  TEST_ASSERT_TRUE(doh->connected());
+  TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.failed);
+}
+
+static void test_doh_bad_probe_keeps_connection() {
+  upstream::ITransport* chain[] = {doh.get()};
+  fwd =
+      std::make_unique<Forwarder>(upstream::ForwarderConfig{}, chain, 1, fakeClock, fakeRandom, logger, sink);
+  doh->responder = [](const Bytes& q) {
+    Bytes r = FakeTransport::defaultAnswer(q);
+    r.resize(Forwarder::kMaxAnswer + 100, 0);
+    return r;
+  };
+  TEST_ASSERT_TRUE(fwd->startProbe(query("probe.example")));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(static_cast<int>(upstream::ProbeResult::kBadReply),
+                    static_cast<int>(fwd->upstreamStatus(0).probe.result));
+  TEST_ASSERT_TRUE(doh->connected());
+  TEST_ASSERT_EQUAL(0, doh->closes);
+}
+
 static void test_idle_connections_are_closed_before_the_server_does() {
   fwd->submit(1, query("a.example"));
   fwd->poll(0);
@@ -606,12 +963,33 @@ static void test_slow_failing_connects_respect_the_blocking_budget() {
   TEST_ASSERT_TRUE(fakeClock.monotonicMs() - t0 <= 4000);
   t0 = fakeClock.monotonicMs();
   fwd->poll(0);
-  TEST_ASSERT_EQUAL(1, dot2->connects);
+  TEST_ASSERT_EQUAL(0, dot2->connects);  // the first attempt used up the query deadline
   TEST_ASSERT_EQUAL(0, doh->connects);
   TEST_ASSERT_TRUE(fakeClock.monotonicMs() - t0 <= 4000);
-  // 6 s have passed: well beyond the 2.5 s deadline, so the client got SERVFAIL.
+  // The client gets SERVFAIL without wasting another 3 s connecting.
   TEST_ASSERT_EQUAL(1, sink.results.size());
   TEST_ASSERT_FALSE(sink.results[0].ok);
+}
+
+static void test_successful_connect_after_deadline_does_not_send_expired_query() {
+  const upstream::ForwarderConfig cfg;
+  // A full handshake may take up to 3 s, longer than the 2.5 s lookup deadline.
+  // Keep the connection for the next client, but never send the expired question.
+  fakeClock.advanceMs(cfg.idleCloseMs + 1);
+  dot1->onConnect = [&] { fakeClock.advanceMs(cfg.totalDeadlineMs + 100); };
+  TEST_ASSERT_TRUE(fwd->submit(1, query("expired.example")));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(0, dot1->sent.size());
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+  TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.failed);
+  TEST_ASSERT_TRUE(dot1->connected());
+  fwd->submit(2, query("next.example"));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(1, dot1->connects);
+  TEST_ASSERT_EQUAL(1, dot1->sent.size());
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results.back().ok);
 }
 
 static void test_deadline_does_not_blame_an_upstream_that_had_no_time_to_answer() {
@@ -1333,9 +1711,25 @@ int main(int, char**) {
   RUN_TEST(test_table_full_rejects_submit);
   RUN_TEST(test_closed_connection_reroutes_in_flight_queries);
   RUN_TEST(test_malformed_reply_counts_as_failure_and_reroutes);
+  RUN_TEST(test_failed_send_reroutes_other_pipelined_queries);
+  RUN_TEST(test_abandoned_doh_request_closes_stream);
+  RUN_TEST(test_consecutive_slow_doh_queries_do_not_enable_plain_fallback);
+  RUN_TEST(test_silent_doh_is_confirmed_down_and_plain_fallback_recovers);
+  RUN_TEST(test_silent_doh_recovery_probe_backs_off);
+  RUN_TEST(test_silent_doh_check_respects_strict_mode);
+  RUN_TEST(test_doh_health_check_does_not_delay_other_encrypted_resolver);
+  RUN_TEST(test_queued_doh_query_can_return_after_alternative_fails);
+  RUN_TEST(test_hedge_keeps_waiting_when_doh_health_check_is_running);
+  RUN_TEST(test_doh_hard_failures_still_enable_plain_fallback_after_slow_reply);
+  RUN_TEST(test_doh_hedges_stay_degraded_without_marking_down);
+  RUN_TEST(test_unmatched_udp_reply_is_not_health_evidence);
+  RUN_TEST(test_all_replies_after_hedge_still_show_authenticated_upstream_alive);
+  RUN_TEST(test_doh_too_big_keeps_connection_for_queued_query);
+  RUN_TEST(test_doh_bad_probe_keeps_connection);
   RUN_TEST(test_idle_connections_are_closed_before_the_server_does);
   RUN_TEST(test_reply_flood_cannot_trap_poll);
   RUN_TEST(test_slow_failing_connects_respect_the_blocking_budget);
+  RUN_TEST(test_successful_connect_after_deadline_does_not_send_expired_query);
   RUN_TEST(test_deadline_does_not_blame_an_upstream_that_had_no_time_to_answer);
   RUN_TEST(test_deadline_blames_an_upstream_that_had_time_to_answer);
   RUN_TEST(test_failed_doh_does_not_reconnect_for_each_queued_query);

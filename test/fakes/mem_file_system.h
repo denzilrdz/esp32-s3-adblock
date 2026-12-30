@@ -18,6 +18,7 @@ class MemFileSystem final : public hal::IFileSystem {
 
   std::unique_ptr<hal::IFile> open(const char* path, hal::FileMode mode) override {
     if (mode == hal::FileMode::kRead) {
+      if (failReadPath == path) return nullptr;
       auto it = files_.find(path);
       if (it == files_.end()) return nullptr;
       return std::make_unique<File>(*this, it->second, false);
@@ -50,6 +51,7 @@ class MemFileSystem final : public hal::IFileSystem {
     return it == files_.end() ? nullptr : &it->second;
   }
 
+  std::string failReadPath;
   bool failOpenWrite = false;
   bool failRename = false;
 

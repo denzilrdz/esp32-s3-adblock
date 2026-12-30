@@ -144,6 +144,13 @@ bool BlocklistUpdater::liveCrc(uint32_t& crc) {
   return true;
 }
 
+void BlocklistUpdater::saveEtag(const char* url, const char* etag) {
+  // Scope validators to the URL that actually returned them. Clear the old
+  // value first, so even a restart between NVS writes cannot cross-pair them.
+  kv_.erase(kEtagKey);
+  if (etag[0] && kv_.setString(kEtagUrlKey, url)) kv_.setString(kEtagKey, etag);
+}
+
 UpdateReport BlocklistUpdater::update(const char* url) {
   if (!url || !*url) return fail(UpdateStatus::kNoUrl, "no list URL configured");
   if (strncmp(url, "https://", 8) != 0) return fail(UpdateStatus::kNoUrl, "URL must be https://");
@@ -151,10 +158,19 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   char etag[96] = {0};
   size_t etagLen = 0;
   const bool haveLive = fs_.exists(paths_.live);
-  if (haveLive) kv_.getString(kEtagKey, etag, sizeof(etag));
+  uint32_t current = 0;
+  const bool active = haveLive && liveCrc(current) && installer_.matchesActiveList(current);
+  char etagUrl[200] = {0};
+  if (haveLive && active && kv_.getString(kEtagUrlKey, etagUrl, sizeof(etagUrl)) && !strcmp(etagUrl, url))
+    kv_.getString(kEtagKey, etag, sizeof(etag));
   etagLen = strlen(etag);
 
   fs_.remove(paths_.tmp);
+  // A failed install can leave both copies on disk. Reclaim space for the
+  // next download only after verifying that live is a complete stored list.
+  if (haveLive && fs_.exists(paths_.old) &&
+      blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_) == FormatError::kNone)
+    fs_.remove(paths_.old);
   DownloadSink sink(fs_, paths_.tmp, limits_);
   hal::HttpGetRequest req;
   req.url = url;
@@ -171,6 +187,7 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   }
   if (res.error == hal::HttpError::kRedirect) return fail(UpdateStatus::kNetworkError, "redirect refused");
   if (res.status == 304) {
+    if (!haveLive || !etagLen) return fail(UpdateStatus::kHttpError, "unexpected not modified", 304);
     fs_.remove(paths_.tmp);
     UpdateReport r;
     r.status = UpdateStatus::kUnchanged;
@@ -194,10 +211,9 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   const FormatError full = blocklist::validateFile(fs_, paths_.tmp, limits_, &h, tick_);
   if (full != FormatError::kNone) return fail(UpdateStatus::kInvalid, blocklist::formatErrorName(full), 200);
 
-  uint32_t current = 0;
-  if (haveLive && liveCrc(current) && current == h.crc) {
+  if (active && current == h.crc) {
     fs_.remove(paths_.tmp);
-    if (res.etag[0]) kv_.setString(kEtagKey, res.etag);
+    saveEtag(url, res.etag);
     UpdateReport r;
     r.status = UpdateStatus::kUnchanged;
     r.httpStatus = 200;
@@ -207,7 +223,9 @@ UpdateReport BlocklistUpdater::update(const char* url) {
     log_.log(LogLevel::kInfo, kTag, "list unchanged (same CRC)");
     return r;
   }
-  return swapAndInstall(paths_.tmp, h, res.etag);
+  const UpdateReport r = swapAndInstall(paths_.tmp, h, res.etag);
+  if (r.success()) saveEtag(url, res.etag);
+  return r;
 }
 
 UpdateReport BlocklistUpdater::installFile(const char* path) {
@@ -228,20 +246,49 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
   // live -> old, new -> live, delete old. A crash in between is repaired by recover().
   // prepareSwap() may have released the live index (file-backed lite boards), so
   // every failure below must reinstall the list that is live on disk afterwards.
+  // Invalidate before changing the live file, including power loss mid-swap.
+  kv_.erase(kEtagKey);
   installer_.prepareSwap();
-  fs_.remove(paths_.old);
-  const bool hadLive = fs_.exists(paths_.live);
-  if (hadLive && !fs_.rename(paths_.live, paths_.old)) {
-    reinstallLive();
-    return fail(UpdateStatus::kFsError, "rename live->old");
+  bool hadLive = fs_.exists(paths_.live);
+  bool haveBackup = fs_.exists(paths_.old);
+  if (hadLive && haveBackup) {
+    // A previous rollback may have failed. Never discard the only valid copy
+    // just because another file occupies the live path.
+    const FormatError live = blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_);
+    const FormatError old = live == FormatError::kNone
+                                ? FormatError::kNone
+                                : blocklist::validateFile(fs_, paths_.old, limits_.stored(), nullptr, tick_);
+    if (live != FormatError::kNone && old == FormatError::kNone) {
+      if (!fs_.remove(paths_.live)) {
+        reinstallLive();
+        return fail(UpdateStatus::kFsError, "cannot clear invalid live file");
+      }
+      hadLive = false;  // leave the valid backup in place
+    } else {
+      // If neither file could be validated because of an I/O error, retry without
+      // destroying either copy. Otherwise prefer the live file.
+      if ((live != FormatError::kNone && (live == FormatError::kIoError || old == FormatError::kIoError)) ||
+          !fs_.remove(paths_.old)) {
+        reinstallLive();
+        return fail(UpdateStatus::kFsError, "cannot clear previous backup");
+      }
+      haveBackup = false;
+    }
+  }
+  if (hadLive) {
+    if (!fs_.rename(paths_.live, paths_.old)) {
+      reinstallLive();
+      return fail(UpdateStatus::kFsError, "rename live->old");
+    }
+    haveBackup = true;
   }
   if (!fs_.rename(from, paths_.live)) {
-    if (hadLive) fs_.rename(paths_.old, paths_.live);  // put the old list back
+    if (haveBackup) fs_.rename(paths_.old, paths_.live);  // put the old list back
     fs_.remove(from);
     reinstallLive();
     return fail(UpdateStatus::kFsError, "rename new->live");
   }
-  fs_.remove(paths_.old);
+  // Keep the previous file until the new index has actually been installed.
 
   UpdateReport r;
   r.entries = h.count;
@@ -249,14 +296,27 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
   r.httpStatus = etag ? 200 : 0;
   if (!installer_.install(paths_.live, h)) {
     r.status = UpdateStatus::kInstallFailed;
-    snprintf(r.detail, sizeof(r.detail), "saved, but could not load (reboot to apply)");
-    log_.log(LogLevel::kError, kTag, "new list saved but not loaded");
+    // A validated file is not necessarily a loadable index (e.g. a short read).
+    // Roll back only to a validated backup. Otherwise the new file is the only
+    // recoverable list; retain it for a later install or boot, without an ETag.
+    kv_.erase(kEtagKey);
+    const FormatError old = haveBackup
+                                ? blocklist::validateFile(fs_, paths_.old, limits_.stored(), nullptr, tick_)
+                                : FormatError::kIoError;
+    if (old != FormatError::kNone) {
+      // A read error is not proof of corruption: leave that backup for recovery.
+      if (haveBackup && old != FormatError::kIoError) fs_.remove(paths_.old);
+      snprintf(r.detail, sizeof(r.detail), "could not load new list; retained for retry");
+    } else if (fs_.remove(paths_.live) && fs_.rename(paths_.old, paths_.live)) {
+      reinstallLive();
+      snprintf(r.detail, sizeof(r.detail), "could not load new list; restored previous file");
+    } else {
+      snprintf(r.detail, sizeof(r.detail), "could not load new list; check filesystem");
+    }
+    log_.log(LogLevel::kError, kTag, "%s", r.detail);
     return r;
   }
-  if (etag && etag[0])
-    kv_.setString(kEtagKey, etag);
-  else if (!etag)
-    kv_.erase(kEtagKey);  // manual upload: next download must be full
+  fs_.remove(paths_.old);
   r.status = UpdateStatus::kUpdated;
   snprintf(r.detail, sizeof(r.detail), "%u domains", static_cast<unsigned>(h.count));
   log_.log(LogLevel::kInfo, kTag, "blocklist updated: %u domains", static_cast<unsigned>(h.count));

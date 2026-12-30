@@ -81,7 +81,7 @@ void BlocklistManager::begin() {
   const update::RecoveryResult rec = update::BlocklistUpdater::recover(fs_, limits_, update::Paths{}, tick_);
   if (rec.restoredOld) log_.log(LogLevel::kWarn, kTag, "restored previous list after an interrupted update");
   if (rec.haveList) {
-    install(kLivePath, rec.header);
+    if (!install(kLivePath, rec.header)) scheduler_.requestNow();
   } else {
     log_.log(LogLevel::kWarn, kTag, "no valid blocklist (%s): blocking only custom rules until the download",
              blocklist::formatErrorName(rec.liveError));
@@ -94,7 +94,7 @@ void BlocklistManager::prepareSwap() {
   // A file-backed index (the PSRAM-short bridge) keeps the live file open; LittleFS
   // can't rename it while open, so drop it. Only custom rules block during the swap.
   if (fileBacked_) {
-    holder_.publish(nullptr);
+    publish(nullptr, false, 0, 0);
     fileBacked_ = false;
   }
 }
@@ -107,10 +107,9 @@ bool BlocklistManager::install(const char* path, const blocklist::Header& h) {
     // so blocking never stops, free the old list, then load into memory.
     auto f = fs_.open(path, hal::FileMode::kRead);
     if (!f) return false;
-    holder_.publish(std::unique_ptr<blocklist::IIndex>(new blocklist::FileIndex(std::move(f), h.count)));
+    publish(std::unique_ptr<blocklist::IIndex>(new blocklist::FileIndex(std::move(f), h.count)), false,
+            h.buildTime, h.crc);
     fileBacked_ = true;
-    inMemory_ = false;
-    buildTime_ = h.buildTime;
     mem = platform::allocLarge(size);
     if (!mem) {
       log_.log(LogLevel::kWarn, kTag, "PSRAM exhausted: serving the list from flash");
@@ -130,18 +129,32 @@ bool BlocklistManager::install(const char* path, const blocklist::Header& h) {
              static_cast<unsigned>(got), static_cast<unsigned>(size));
     return fileBacked_;  // keep whatever is live
   }
-  holder_.publish(std::unique_ptr<blocklist::IIndex>(
-      new blocklist::MemoryIndex(p + blocklist::kHeaderSize, h.count, std::move(owner))));
+  publish(std::unique_ptr<blocklist::IIndex>(
+              new blocklist::MemoryIndex(p + blocklist::kHeaderSize, h.count, std::move(owner))),
+          true, h.buildTime, h.crc);
   fileBacked_ = false;
-  inMemory_ = true;
-  buildTime_ = h.buildTime;
   log_.log(LogLevel::kInfo, kTag, "loaded %u domains into PSRAM (%u KB)", static_cast<unsigned>(h.count),
            static_cast<unsigned>(size / 1024));
   return true;
 }
 
-void BlocklistManager::record(const update::UpdateReport& r) {
+void BlocklistManager::publish(std::unique_ptr<blocklist::IIndex> index, bool inMemory, int64_t buildTime,
+                               uint32_t crc) {
+  // DNS readers still use the lock-free holder. Dashboard readers see the count,
+  // storage mode and 64-bit build time from the same publication.
   platform::LockGuard g(stateMutex_);
+  holder_.publish(std::move(index));
+  inMemory_ = inMemory;
+  buildTime_ = buildTime;
+  activeCrc_ = crc;
+}
+
+bool BlocklistManager::matchesActiveList(uint32_t crc) {
+  platform::LockGuard g(stateMutex_);
+  return holder_.count() != 0 && activeCrc_ == crc;
+}
+
+void BlocklistManager::record(const update::UpdateReport& r) {
   lastAttempt_ = clock_.wallClockSynced() ? clock_.unixTime() : 0;
   lastOk_ = r.success();
   lastCode_ = update::updateStatusCode(r.status);
@@ -153,33 +166,43 @@ void BlocklistManager::record(const update::UpdateReport& r) {
 }
 
 void BlocklistManager::loop() {
-  const bool due = scheduler_.due();
-  nextRunInMin_.store(scheduler_.minutesUntilNext());  // for GET /api/health (web task)
-  if (!due) return;
+  // Never wait behind a potentially slow dashboard upload on the watched task.
+  platform::TryLockGuard updateLock(updateMutex_);
+  if (!updateLock) return;
   String url;
+  uint32_t revision;
   {
     platform::LockGuard g(stateMutex_);
+    if (updateRequested_.exchange(false)) scheduler_.requestNow();
+    const bool due = scheduler_.due();
+    nextRunInMin_.store(scheduler_.minutesUntilNext());
+    if (!due) return;
     url = url_;
+    revision = urlRevision_;
   }
   log_.log(LogLevel::kInfo, kTag, "updating blocklist from %s", url.c_str());
-  update::UpdateReport r;
+  const update::UpdateReport r = updater_.update(url.c_str());
   {
-    platform::LockGuard g(updateMutex_);
-    r = updater_.update(url.c_str());
+    platform::LockGuard g(stateMutex_);
+    record(r);
+    // setUrl() can run during the download. Never retain the previous URL's
+    // ETag or mark the new URL as already updated today.
+    if (revision != urlRevision_) {
+      kv_.erase(update::BlocklistUpdater::kEtagKey);
+      scheduler_.requestNow();
+    } else if (r.success()) {
+      scheduler_.markSuccess();
+    } else {
+      scheduler_.markFailure();
+    }
+    nextRunInMin_.store(scheduler_.minutesUntilNext());
   }
-  record(r);
-  if (r.success())
-    scheduler_.markSuccess();
-  else
-    scheduler_.markFailure();
 }
 
 update::UpdateReport BlocklistManager::installUpload(const char* path) {
-  update::UpdateReport r;
-  {
-    platform::LockGuard g(updateMutex_);
-    r = updater_.installFile(path);
-  }
+  platform::LockGuard updateLock(updateMutex_);
+  const update::UpdateReport r = updater_.installFile(path);
+  platform::LockGuard g(stateMutex_);
   record(r);
   return r;
 }
@@ -193,8 +216,10 @@ bool BlocklistManager::setUrl(const String& url) {
   // (begin() reads it into 200 bytes) and made exports that imports refuse.
   if (!config::validBlocklistUrl(url.c_str(), url.length(), nullptr)) return false;
   platform::LockGuard g(stateMutex_);
+  const String previous = url_;
   url_ =
       config::saveBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, url.c_str(), url.length(), url_.c_str());
+  if (previous != url_) ++urlRevision_;
   return true;
 }
 
@@ -312,11 +337,11 @@ std::vector<String> BlocklistManager::rules(bool allow) {
 
 BlocklistHealth BlocklistManager::health() {
   BlocklistHealth h;
+  platform::LockGuard g(stateMutex_);
   h.entries = holder_.count();
   h.inMemory = inMemory_;
   h.timeSynced = scheduler_.timeValid();
   h.lastSuccessDate = scheduler_.lastSuccessDate();
-  platform::LockGuard g(stateMutex_);
   h.buildTime = buildTime_;
   h.lastAttempt = lastAttempt_;
   h.lastOk = lastOk_;
@@ -327,11 +352,11 @@ BlocklistHealth BlocklistManager::health() {
 
 BlocklistStatus BlocklistManager::status(bool includeSettings) {
   BlocklistStatus s;
+  platform::LockGuard g(stateMutex_);
   s.entries = holder_.count();
   s.inMemory = inMemory_;
   s.timeSynced = scheduler_.timeValid();
   s.lastSuccessDate = scheduler_.lastSuccessDate();
-  platform::LockGuard g(stateMutex_);
   s.buildTime = buildTime_;
   s.lastAttempt = lastAttempt_;
   s.lastOk = lastOk_;

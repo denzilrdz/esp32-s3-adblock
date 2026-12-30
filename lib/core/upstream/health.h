@@ -48,8 +48,13 @@ class UpstreamHealth {
   }
 
   void onSuccess(uint32_t latencyMs);
-  // `random` supplies the jitter (any 32-bit value).
-  void onFailure(uint64_t nowMs, uint32_t random);
+  // An abandoned DoH exchange is ambiguous: degrade without counting a hard failure.
+  void onSlow();
+  // A diagnostic reply proves life, but is not a successful client lookup.
+  void onCheckSuccess() { failures_ = 0; }
+  // `random` supplies the jitter (any 32-bit value). A failed independent health
+  // check confirms Down without waiting for more ordinary failures.
+  void onFailure(uint64_t nowMs, uint32_t random, bool confirmed = false);
   // Back to Unknown, keeping the stats: its recent failures weren't its own fault (e.g.
   // the local internet connection was down).
   void reset();

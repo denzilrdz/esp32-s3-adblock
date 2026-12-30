@@ -6,7 +6,8 @@ using hal::LogLevel;
 
 namespace {
 constexpr const char* kTag = "up";
-}
+constexpr const char* kHealthCheckName = "example.com";
+}  // namespace
 
 const char* probeResultName(ProbeResult r) {
   switch (r) {
@@ -67,7 +68,10 @@ void Forwarder::recordSuccess(int u, uint32_t latencyMs) {
     // connection, so don't leave the others "down" on stale evidence.
     outage_ = false;
     for (size_t i = 0; i < count_; i++)
-      if (static_cast<int>(i) != u && health_[i].state() != HealthState::kUp) health_[i].reset();
+      if (static_cast<int>(i) != u && health_[i].state() != HealthState::kUp) {
+        health_[i].reset();
+        dohSilences_[i] = 0;
+      }
     log_.log(LogLevel::kInfo, kTag, "connectivity restored via %s: other upstreams back to unknown",
              transports_[u]->name());
   }
@@ -82,13 +86,14 @@ void Forwarder::recordSuccess(int u, uint32_t latencyMs) {
   }
 }
 
-void Forwarder::recordFailure(int u) {
+void Forwarder::recordFailure(int u, bool confirmed) {
   // A plain upstream is only judged while plain fallback is in use: outside it, a failure
   // is a leftover (e.g. a query from an outage timing out after recovery).
   if (!transports_[u]->authenticated() && !plainActive_) return;
   const uint64_t now = clock_.monotonicMs();
   const HealthState before = health_[u].state();
-  health_[u].onFailure(now, random_.next32());
+  dohSilences_[u] = 0;
+  health_[u].onFailure(now, random_.next32(), confirmed);
   const bool everythingDown = allDown();
   // Cap first, so the log below shows the real retry delay. Every upstream down: our
   // own internet is the likely cause. Every encrypted one down while plain DNS still
@@ -111,8 +116,27 @@ void Forwarder::recordFailure(int u) {
 }
 
 void Forwarder::blameSilence(int u, uint64_t sentMs, uint64_t now) {
-  if (lastReplyMs_[u] > sentMs || now < nextBlameMs_[u]) return;
+  if (lastReplyMs_[u] > sentMs) return;
+  // A retry already in Probing must decide the circuit breaker even if DoH
+  // never delivers an HTTP response.
+  if (transports_[u]->kind() == TransportKind::kDoH && health_[u].state() == HealthState::kProbing) {
+    recordFailure(u);
+    return;
+  }
+  if (now < nextBlameMs_[u]) return;
   nextBlameMs_[u] = now + cfg_.hedgeAfterMs;
+  // We close abandoned HTTP exchanges ourselves, so a late reply can never clear
+  // their silence. Confirm repeated silence with an independent, longer query
+  // before allowing it to drive DoH Down.
+  if (transports_[u]->kind() == TransportKind::kDoH) {
+    const HealthState before = health_[u].state();
+    health_[u].onSlow();
+    if (before != HealthState::kDown && dohSilences_[u] < cfg_.health.failuresToDown) ++dohSilences_[u];
+    if (health_[u].state() != before)
+      log_.log(LogLevel::kInfo, kTag, "%s: %s -> degraded (slow response)", transports_[u]->name(),
+               healthStateName(before));
+    return;
+  }
   recordFailure(u);
 }
 
@@ -163,11 +187,19 @@ bool Forwarder::roomToConnect(int u, bool makeRoom) {
   return true;
 }
 
-int Forwarder::selectUpstream(const Slot& s, uint64_t now) {
+int Forwarder::selectUpstream(const Slot& s, uint64_t now, bool waitForCheck) {
+  int checking = -1;
+  const Slot& check = slots_[kMaxInFlight];
   for (size_t i = 0; i < count_; i++) {
     if ((s.tried >> i) & 1u) continue;
-    if (transports_[i]->authenticated() && health_[i].available(now)) return static_cast<int>(i);
+    if (!transports_[i]->authenticated() || !health_[i].available(now)) continue;
+    if (check.used && check.healthProbe && check.upstream == static_cast<int>(i)) {
+      checking = static_cast<int>(i);
+      continue;
+    }
+    return static_cast<int>(i);
   }
+  if (checking >= 0) return waitForCheck ? checking : -1;  // do not leak or hedge to a busy check
   if (!cfg_.allowPlainFallback || !allEncryptedDown(now)) return -1;
   for (size_t i = 0; i < count_; i++) {
     if ((s.tried >> i) & 1u) continue;
@@ -218,6 +250,13 @@ bool Forwarder::submit(uint32_t token, const dns::Query& q) {
   return false;
 }
 
+void Forwarder::closeAbandoned(const Slot& s) {
+  // HTTP/1.1 cannot reuse a stream with an abandoned response still pending.
+  // A fully consumed response (even malformed or too big) needs no such close.
+  if (!s.needsSend && s.upstream >= 0 && !transports_[s.upstream]->pipelined())
+    transports_[s.upstream]->close();
+}
+
 void Forwarder::finishFailed(Slot& s) {
   const uint32_t token = s.token;
   const dns::Query q = s.q;
@@ -234,6 +273,15 @@ void Forwarder::reroute(Slot& s) {
 void Forwarder::trySend(Slot& s) {
   while (s.used && s.needsSend) {
     const uint64_t now = clock_.monotonicMs();
+    // A previous connect (or waiting behind another query) may have consumed the
+    // whole deadline. Do not spend another blocking connect on an expired slot.
+    if (now >= s.deadlineMs) {
+      if (s.probe)
+        finishProbe(s, ProbeResult::kTimeout);
+      else
+        finishFailed(s);
+      return;
+    }
     if (s.upstream < 0) {
       s.upstream = selectUpstream(s, now);
       if (s.upstream < 0) {
@@ -244,6 +292,26 @@ void Forwarder::trySend(Slot& s) {
       health_[s.upstream].beginProbe();
     }
     const int u = s.upstream;
+    if (!s.probe && !health_[u].available(now)) {
+      reroute(s);  // a queued request may have become ineligible since selection
+      continue;
+    }
+    if (s.healthProbe && !dohSilences_[u]) {
+      s.used = false;  // another authenticated answer arrived while waiting
+      return;
+    }
+    const Slot& check = slots_[kMaxInFlight];
+    if (!s.probe && check.used && check.healthProbe && check.upstream == u) {
+      // Avoid delaying traffic behind the diagnostic when another encrypted
+      // resolver is available. If there isn't one, wait rather than leak it.
+      if (selectUpstream(s, now, false) >= 0) {
+        // Nothing was sent here. Leave DoH untried so a failed alternative
+        // can return to it; selection prefers alternatives while the check runs.
+        s.upstream = -1;
+        continue;
+      }
+      return;
+    }
     ITransport* t = transports_[u];
     if (!t->pipelined() && busy(u)) return;  // DoH: wait for the current request
 
@@ -269,6 +337,16 @@ void Forwarder::trySend(Slot& s) {
         reroute(s);
         continue;
       }
+      // A successful handshake can itself outlast the client deadline. Keep
+      // the warm connection for the next query, but don't send an expired one.
+      lastActivityMs_[u] = clock_.monotonicMs();
+      if (lastActivityMs_[u] >= s.deadlineMs) {
+        if (s.probe)
+          finishProbe(s, ProbeResult::kTimeout);
+        else
+          finishFailed(s);
+        return;
+      }
     }
     s.wireId = freshId(u);
     const size_t n = dns::buildUpstreamQuery(s.q, s.wireId, cfg_.query, txBuf_, sizeof(txBuf_));
@@ -277,48 +355,55 @@ void Forwarder::trySend(Slot& s) {
       return;
     }
     if (t->send(txBuf_, n) != IoStatus::kOk) {
-      t->close();
-      if (s.probe) {
+      if (s.healthProbe) {
+        // DoH is not pipelined: there are no other outstanding replies.
+        t->close();
         finishProbe(s, ProbeResult::kSendFailed);
         return;
       }
-      recordFailure(u);
-      reroute(s);
+      // Closing a pipelined connection loses every outstanding reply, not just
+      // the query whose send failed. Reroute all of them without recursion.
+      failTransport(u, ProbeResult::kSendFailed);
       continue;
     }
     const uint64_t sent = clock_.monotonicMs();
     s.needsSend = false;
     s.sentMs = sent;
     s.hedgeAtMs = sent + cfg_.hedgeAfterMs;
+    // Give the independent check a full response window after TLS setup.
+    if (s.healthProbe) s.deadlineMs = sent + cfg_.probeTimeoutMs;
     s.attempts++;
     lastActivityMs_[u] = sent;
   }
 }
 
-void Forwarder::failTransport(int u) {
+void Forwarder::failTransport(int u, ProbeResult probeResult) {
   transports_[u]->close();
   // A probe alone on the connection doesn't count against its health.
   bool clientQueries = false;
-  for (const Slot& s : slots_)
-    if (s.used && s.upstream == u && !s.probe) clientQueries = true;
-  if (clientQueries) recordFailure(u);
+  bool healthCheck = false;
+  for (const Slot& s : slots_) {
+    if (!s.used || s.upstream != u) continue;
+    clientQueries |= !s.probe;
+    healthCheck |= s.healthProbe && !s.needsSend;
+  }
+  if (clientQueries && !healthCheck) recordFailure(u);
   // Reroute everything assigned to it, including queries queued behind a busy DoH
   // connection (needsSend with upstream == u): left alone, each would reconnect to the
   // failed server on its own.
   for (Slot& s : slots_) {
     if (!s.used || s.upstream != u) continue;
-    if (s.probe)
-      finishProbe(s, ProbeResult::kClosed);
+    if (s.healthProbe && s.needsSend)
+      s.used = false;  // the failed exchange was not the independent check
+    else if (s.probe)
+      finishProbe(s, probeResult);
     else
       reroute(s);
   }
-  for (Slot& s : slots_)
-    if (s.used && s.needsSend) trySend(s);
 }
 
 void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
   if (len < dns::kHeaderSize) return;
-  lastReplyMs_[u] = clock_.monotonicMs();
   const uint16_t id = static_cast<uint16_t>((msg[0] << 8) | msg[1]);
   Slot* match = nullptr;
   for (Slot& s : slots_) {
@@ -329,6 +414,13 @@ void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
     }
   }
   if (!match) {
+    // Late authenticated replies prove the server is alive, even after a hedge.
+    // Unmatched UDP replies may be forged and must not suppress failure detection.
+    dns::ResponseInfo late;
+    if (transports_[u]->authenticated() && dns::inspectResponse(msg, len, late)) {
+      lastReplyMs_[u] = lastActivityMs_[u] = clock_.monotonicMs();
+      dohSilences_[u] = 0;
+    }
     log_.log(LogLevel::kDebug, kTag, "%s: ignoring unmatched reply id %u", transports_[u]->name(), id);
     return;
   }
@@ -339,6 +431,11 @@ void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
     const size_t stripped = dns::stripTrailingOpt(msg, len, info);
     ok = stripped != 0 && dns::inspectResponse(msg, stripped, info);
     len = stripped;
+  }
+  // A matching but malformed packet is not evidence that the upstream is healthy.
+  if (ok) {
+    lastReplyMs_[u] = clock_.monotonicMs();
+    dohSilences_[u] = 0;
   }
   if (match->probe) {
     const uint32_t latency = static_cast<uint32_t>(clock_.monotonicMs() - match->sentMs);
@@ -351,7 +448,8 @@ void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
     // traffic: OK count, latency and an Up state are left alone. Plain upstreams keep
     // their state (only judged while plain fallback is in use).
     const HealthState before = health_[u].state();
-    if (transports_[u]->authenticated() && before != HealthState::kUp && before != HealthState::kUnknown) {
+    if (!match->healthProbe && transports_[u]->authenticated() && before != HealthState::kUp &&
+        before != HealthState::kUnknown) {
       health_[u].reset();
       log_.log(LogLevel::kInfo, kTag, "%s: %s -> unknown (test passed)", transports_[u]->name(),
                healthStateName(before));
@@ -377,8 +475,11 @@ void Forwarder::handleTooBig(int u, const uint8_t* msg, size_t len) {
   // The upstream answered (so it is alive), but the answer exceeds kMaxAnswer: no other
   // upstream will do better, so that one client gets SERVFAIL now instead of at the
   // deadline, and nobody is blamed (audit 2026-11).
-  lastReplyMs_[u] = clock_.monotonicMs();
-  lastActivityMs_[u] = lastReplyMs_[u];
+  // Only authenticated transports can provide trustworthy evidence from a discarded
+  // body whose full question is unavailable. UDP must match ID and question.
+  if (!transports_[u]->authenticated()) return;
+  lastReplyMs_[u] = lastActivityMs_[u] = clock_.monotonicMs();
+  dohSilences_[u] = 0;
   const bool haveId = len >= 2;
   const uint16_t id = haveId ? static_cast<uint16_t>((msg[0] << 8) | msg[1]) : 0;
   for (Slot& s : slots_) {
@@ -389,7 +490,7 @@ void Forwarder::handleTooBig(int u, const uint8_t* msg, size_t len) {
     log_.log(LogLevel::kDebug, kTag, "%s: answer for %s larger than %u bytes, answering SERVFAIL",
              transports_[u]->name(), s.q.qname, static_cast<unsigned>(kMaxAnswer));
     if (s.probe)
-      finishProbe(s, ProbeResult::kBadReply);
+      finishProbe(s, s.healthProbe ? ProbeResult::kOk : ProbeResult::kBadReply);
     else
       finishFailed(s);
     return;
@@ -452,8 +553,7 @@ void Forwarder::poll(uint32_t waitMs) {
 
   // 2. Send anything waiting (new, rerouted, or queued behind a busy DoH).
   driveProbe();
-  for (Slot& s : slots_)
-    if (s.used && s.needsSend) trySend(s);
+  sendPending();
 
   // 3. Receive. Only the first receive call may block, and each transport yields at
   //    most kMaxRepliesPerPoll messages, so a flood of forged replies cannot keep
@@ -477,6 +577,7 @@ void Forwarder::poll(uint32_t waitMs) {
         log_.log(LogLevel::kInfo, kTag, "%s: connection %s with queries in flight", transports_[i]->name(),
                  st == IoStatus::kClosed ? "closed" : "failed");
         failTransport(u);
+        sendPending();
       }
       break;
     }
@@ -487,7 +588,10 @@ void Forwarder::poll(uint32_t waitMs) {
   for (Slot& s : slots_) {
     if (!s.used) continue;
     if (s.probe) {
-      if (now >= s.deadlineMs) finishProbe(s, ProbeResult::kTimeout);
+      if (now >= s.deadlineMs) {
+        closeAbandoned(s);
+        finishProbe(s, ProbeResult::kTimeout);
+      }
       continue;  // never hedged
     }
     if (now >= s.deadlineMs) {
@@ -497,26 +601,28 @@ void Forwarder::poll(uint32_t waitMs) {
       if (!s.needsSend && s.upstream >= 0 && now - s.sentMs >= cfg_.hedgeAfterMs)
         blameSilence(s.upstream, s.sentMs, now);
       log_.log(LogLevel::kInfo, kTag, "timeout for %s, answering SERVFAIL", s.q.qname);
+      closeAbandoned(s);
       finishFailed(s);
       continue;
     }
     if (!s.needsSend && now >= s.hedgeAtMs && s.attempts == 1) {
       Slot probe = s;
       probe.tried |= 1u << s.upstream;
-      const int next = selectUpstream(probe, now);
+      const int next = selectUpstream(probe, now, false);
       if (next < 0 || !roomToConnect(next, false)) continue;  // nowhere better: keep waiting
       // Only blame an upstream that has gone silent. One that answered anything since
       // this query was sent is alive, just slow (e.g. a congested link right after the
       // internet comes back); marking it down would push every query onto the next one.
       blameSilence(s.upstream, s.sentMs, now);
+      closeAbandoned(s);
       reroute(s);
       trySend(s);
     }
   }
 
-  // 5. Replies may have freed a non-pipelined (DoH) connection: send what queued behind it.
-  for (Slot& s : slots_)
-    if (s.used && s.needsSend) trySend(s);
+  // 5. A newly confirmed need for a check gets the freed DoH connection before queued clients.
+  if (!probeActive_) driveProbe();
+  sendPending();
 }
 
 bool Forwarder::startProbe(const dns::Query& q) {
@@ -529,21 +635,45 @@ bool Forwarder::startProbe(const dns::Query& q) {
   return true;
 }
 
+void Forwarder::sendPending() {
+  Slot& probe = slots_[kMaxInFlight];
+  if (probe.used && probe.needsSend && probe.healthProbe) trySend(probe);
+  for (Slot& s : slots_)
+    if (s.used && s.needsSend) trySend(s);
+}
+
 void Forwarder::driveProbe() {
-  if (!probeActive_) return;
   Slot& s = slots_[kMaxInFlight];
-  if (s.used) return;          // one at a time
-  if (probeNext_ >= count_) {  // only with an empty chain; finishProbe() ends a run
-    probeActive_ = false;
-    return;
+  if (s.used) return;  // share the existing reserved slot, one test at a time
+  int u = -1;
+  dns::Query q;
+  bool automatic = false;
+  if (probeActive_) {
+    if (probeNext_ >= count_) {
+      probeActive_ = false;
+      return;
+    }
+    u = static_cast<int>(probeNext_++);
+    q = probeQ_;
+  } else {
+    for (size_t i = 0; i < count_; ++i) {
+      if (transports_[i]->kind() != TransportKind::kDoH || !dohSilences_[i] ||
+          dohSilences_[i] < cfg_.health.failuresToDown || health_[i].state() != HealthState::kDegraded)
+        continue;
+      u = static_cast<int>(i);
+      break;
+    }
+    if (u < 0 || !dns::makeSelfQuery(kHealthCheckName, dns::kTypeA, q)) return;
+    automatic = true;
   }
   const uint64_t now = clock_.monotonicMs();
   s = Slot{};
   s.used = true;
   s.needsSend = true;
   s.probe = true;
-  s.q = probeQ_;
-  s.upstream = static_cast<int>(probeNext_++);
+  s.healthProbe = automatic;
+  s.q = q;
+  s.upstream = u;
   s.arrivalMs = now;
   s.deadlineMs = now + cfg_.probeTimeoutMs;
 }
@@ -551,6 +681,26 @@ void Forwarder::driveProbe() {
 void Forwarder::finishProbe(Slot& s, ProbeResult r, int32_t tlsError, uint32_t latencyMs, uint8_t rcode) {
   const int u = s.upstream;
   s.used = false;
+  // Probes are pinned to an upstream. Guard the index even if a slot loses that
+  // assignment, so a failed probe cannot access memory outside the chain.
+  if (u < 0 || static_cast<size_t>(u) >= count_) {
+    probeActive_ = false;
+    log_.log(LogLevel::kError, kTag, "test: invalid upstream index");
+    return;
+  }
+  if (s.healthProbe) {
+    dohSilences_[u] = 0;
+    // A check that never got onto the wire (e.g. all TLS slots occupied) is
+    // not evidence of silence. A hard transport failure is conclusive.
+    if (r == ProbeResult::kOk) {
+      health_[u].onCheckSuccess();
+    } else if (r != ProbeResult::kTimeout || !s.needsSend) {
+      log_.log(LogLevel::kWarn, kTag, "%s: independent health check %s", transports_[u]->name(),
+               probeResultName(r));
+      recordFailure(u, true);
+    }
+    return;
+  }
   probe_[u] = ProbeStatus{r, latencyMs, rcode, tlsError};
   if (probeNext_ >= count_) probeActive_ = false;  // that was the last one
   if (r == ProbeResult::kOk)

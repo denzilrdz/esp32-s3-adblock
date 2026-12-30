@@ -45,6 +45,29 @@ board stays on DHCP until you change it.
 
 ### Fixed
 
+- Synchronise blocklist publication and scheduling across tasks, preserve update requests
+  made during a download, and avoid blocking maintenance behind an upload.
+- Keep the previous blocklist file until installation succeeds, scope HTTP validators
+  to their URL, and never skip installing a list that is not active. If installation
+  fails without a valid backup, retain the new validated file for retry. Preserve
+  a valid backup across repeated swap failures.
+- Synchronise Wi-Fi event state, give DHCP address loss a recovery window, restore
+  the local resolver on reconnect, and avoid mistaking lease renewals for reconnects.
+- Keep Wi-Fi supervision and resolver repair running during blocklist downloads.
+- Clean up partial DNS startup failures, retry startup, and keep the dashboard safe
+  while DNS is unavailable; retry TCP before falling back to UDP only.
+- Reroute all outstanding DNS queries if their connection fails during a send, close
+  only abandoned DoH exchanges, keep healthy DoH connections after oversized or
+  malformed replies, and avoid reconnecting or sending after a query expires. Late authenticated
+  replies count as evidence of life; unmatched plain UDP replies do not. Abandoned
+  DoH exchanges initially mark an upstream Degraded. After three consecutive silences,
+  an independent encrypted `example.com` A check has its own 5 s reply window.
+  A failed check, silence while Probing, or repeated transport failures can mark DoH
+  Down and allow configured plain fallback. Keep unsent queries eligible for DoH after
+  an alternative fails, and avoid hedging to DoH while its check is running.
+- Bound DNS queue draining so upstream replies and timeouts cannot be starved, poll
+  without sleeping while submissions are queued, and avoid stale-descriptor and
+  full-buffer reads in the TCP listener.
 - Keep unsaved dashboard settings when a session expires and the user logs in again.
 
 ## [0.9.0] - 2026-12-24

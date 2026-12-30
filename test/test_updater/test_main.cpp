@@ -28,6 +28,8 @@ class RecordingInstaller final : public update::IListInstaller {
     lastCount = h.count;
     return succeed;
   }
+  bool matchesActiveList(uint32_t) override { return active; }
+  bool active = true;
   int calls = 0;
   int prepared = 0;
   std::string lastPath;
@@ -96,6 +98,7 @@ static void test_successful_update_swaps_file_installs_and_stores_etag() {
 
 static void test_sends_if_none_match_and_handles_304() {
   kv.setString(BlocklistUpdater::kEtagKey, "\"v1\"");
+  kv.setString(BlocklistUpdater::kEtagUrlKey, kUrl);
   http.next.status = 304;
   const auto r = run();
   TEST_ASSERT_EQUAL_STRING("unchanged", update::updateStatusName(r.status));
@@ -206,6 +209,164 @@ static void test_install_failure_is_reported() {
   TEST_ASSERT_FALSE(r.success());
   char etag[8];
   TEST_ASSERT_FALSE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));  // retry downloads again
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);
+  TEST_ASSERT_EQUAL(2, installer.calls);  // also attempts to reload the old index
+  installer.succeed = true;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kUpdated), static_cast<int>(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+}
+
+static void assertFailedInstallKeepsNewList() {
+  http.next.body = newList;
+  http.next.etag = "new";
+  installer.succeed = false;
+  installer.active = false;
+  const auto r = run();
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kInstallFailed), static_cast<int>(r.status));
+  TEST_ASSERT_FALSE(r.success());
+  TEST_ASSERT_NOT_NULL(fs->get("/blocklist.bin"));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+  TEST_ASSERT_EQUAL(1, installer.calls);
+  char etag[8];
+  TEST_ASSERT_FALSE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));
+  const auto recovery = BlocklistUpdater::recover(*fs, limits());
+  TEST_ASSERT_TRUE(recovery.haveList);
+  TEST_ASSERT_EQUAL_UINT32(1200, recovery.header.count);
+  // A CRC match must still install the retained file before reporting success.
+  installer.succeed = true;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kUpdated), static_cast<int>(run().status));
+  TEST_ASSERT_EQUAL(2, installer.calls);
+}
+
+static void test_install_failure_without_previous_list_keeps_new_file() {
+  fs->remove("/blocklist.bin");
+  assertFailedInstallKeepsNewList();
+}
+
+static void test_install_failure_with_corrupt_previous_list_keeps_new_file() {
+  Bytes corrupt = oldList;
+  corrupt[corrupt.size() / 2] ^= 0x55;
+  fs->put("/blocklist.bin", corrupt);
+  assertFailedInstallKeepsNewList();
+}
+
+// A failed rollback can leave the only known-good file at .old until recovery
+// succeeds. A later update must not erase it before committing a new list.
+static void test_retry_preserves_only_backup_when_rename_still_fails() {
+  fs->rename("/blocklist.bin", "/blocklist.old");
+  http.next.body = newList;
+  fs->failRename = true;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kFsError), static_cast<int>(run().status));
+  TEST_ASSERT_NOT_NULL(fs->get("/blocklist.old"));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.bin"));
+  fs->failRename = false;
+  const auto recovery = BlocklistUpdater::recover(*fs, limits());
+  TEST_ASSERT_TRUE(recovery.haveList && recovery.restoredOld);
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);
+}
+
+static void test_retry_rolls_back_to_existing_backup_instead_of_corrupt_live() {
+  fs->rename("/blocklist.bin", "/blocklist.old");
+  Bytes corrupt = oldList;
+  corrupt[corrupt.size() / 2] ^= 0x55;
+  fs->put("/blocklist.bin", corrupt);
+  http.next.body = newList;
+  installer.succeed = false;
+  installer.active = false;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kInstallFailed), static_cast<int>(run().status));
+  TEST_ASSERT_NOT_NULL(fs->get("/blocklist.bin"));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+}
+
+static void test_retry_preserves_backup_when_validation_has_io_error() {
+  fs->rename("/blocklist.bin", "/blocklist.old");
+  Bytes corrupt = oldList;
+  corrupt[corrupt.size() / 2] ^= 0x55;
+  fs->put("/blocklist.bin", corrupt);
+  http.next.body = newList;
+  fs->failReadPath = "/blocklist.old";
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kFsError), static_cast<int>(run().status));
+  TEST_ASSERT_NOT_NULL(fs->get("/blocklist.old"));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == corrupt);
+  fs->failReadPath.clear();
+  TEST_ASSERT_TRUE(BlocklistUpdater::recover(*fs, limits()).restoredOld);
+}
+
+static void test_failed_install_keeps_new_file_when_backup_cannot_be_read() {
+  http.next.body = newList;
+  installer.succeed = false;
+  fs->failReadPath = "/blocklist.old";
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kInstallFailed), static_cast<int>(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_NOT_NULL(fs->get("/blocklist.old"));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+  fs->failReadPath.clear();
+  TEST_ASSERT_TRUE(BlocklistUpdater::recover(*fs, limits()).haveList);
+}
+
+static void test_retry_reclaims_backup_space_without_reboot() {
+  delete fs;
+  fs = new MemFileSystem(2 * newList.size() + 4096);
+  fs->put("/blocklist.bin", oldList);
+  http.next.body = newList;
+  installer.succeed = false;
+  fs->failReadPath = "/blocklist.old";
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kInstallFailed), static_cast<int>(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+  TEST_ASSERT_TRUE(fs->freeBytes() < newList.size());
+  fs->failReadPath.clear();
+  installer.succeed = true;
+  installer.active = false;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kUpdated), static_cast<int>(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+  TEST_ASSERT_EQUAL(2, installer.calls);
+}
+
+static void test_successful_retry_replaces_only_backup() {
+  fs->rename("/blocklist.bin", "/blocklist.old");
+  http.next.body = newList;
+  TEST_ASSERT_TRUE(run().success());
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+}
+
+static void test_unconditional_304_is_not_success() {
+  fs->remove("/blocklist.bin");
+  http.next.status = 304;
+  TEST_ASSERT_FALSE(run().success());
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.bin"));
+}
+
+static void test_etag_from_other_url_is_never_sent() {
+  kv.setString(BlocklistUpdater::kEtagKey, "old");
+  kv.setString(BlocklistUpdater::kEtagUrlKey, "https://other.example/list.bin");
+  http.next.body = newList;
+  TEST_ASSERT_TRUE(run().success());
+  TEST_ASSERT_EQUAL_STRING("", http.requests[0].ifNoneMatch.c_str());
+}
+
+static void test_disk_list_without_active_index_is_reinstalled() {
+  installer.active = false;
+  kv.setString(BlocklistUpdater::kEtagKey, "old");
+  kv.setString(BlocklistUpdater::kEtagUrlKey, kUrl);
+  http.next.body = oldList;
+  TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kUpdated), static_cast<int>(run().status));
+  TEST_ASSERT_EQUAL(1, installer.calls);
+  TEST_ASSERT_EQUAL_STRING("", http.requests[0].ifNoneMatch.c_str());
+}
+
+static void test_new_content_without_etag_clears_previous_validator() {
+  kv.setString(BlocklistUpdater::kEtagKey, "old");
+  http.next.body = newList;
+  TEST_ASSERT_TRUE(run().success());
+  char etag[32];
+  TEST_ASSERT_FALSE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));
 }
 
 static void test_rejects_non_https_and_empty_urls() {
@@ -321,6 +482,18 @@ int main(int, char**) {
   RUN_TEST(test_identical_content_without_etag_support_is_unchanged);
   RUN_TEST(test_rename_failure_restores_old_list_and_reloads_it);
   RUN_TEST(test_install_failure_is_reported);
+  RUN_TEST(test_install_failure_without_previous_list_keeps_new_file);
+  RUN_TEST(test_install_failure_with_corrupt_previous_list_keeps_new_file);
+  RUN_TEST(test_retry_preserves_only_backup_when_rename_still_fails);
+  RUN_TEST(test_retry_rolls_back_to_existing_backup_instead_of_corrupt_live);
+  RUN_TEST(test_retry_preserves_backup_when_validation_has_io_error);
+  RUN_TEST(test_failed_install_keeps_new_file_when_backup_cannot_be_read);
+  RUN_TEST(test_retry_reclaims_backup_space_without_reboot);
+  RUN_TEST(test_successful_retry_replaces_only_backup);
+  RUN_TEST(test_unconditional_304_is_not_success);
+  RUN_TEST(test_new_content_without_etag_clears_previous_validator);
+  RUN_TEST(test_etag_from_other_url_is_never_sent);
+  RUN_TEST(test_disk_list_without_active_index_is_reinstalled);
   RUN_TEST(test_rejects_non_https_and_empty_urls);
   RUN_TEST(test_manual_upload_install_and_rejection);
   RUN_TEST(test_boot_recovery_paths);

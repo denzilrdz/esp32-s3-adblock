@@ -201,14 +201,34 @@ void startTimeSync() {
 
 // The device's own lookups (blocklist host, NTP pool) go through our own DNS service
 // on 127.0.0.1, so they are encrypted too. DHCP renewals overwrite the resolver, so
-// this is re-applied periodically.
+// this is re-applied on GOT_IP and periodically (some renewals emit no event).
+std::atomic<bool> gSelfResolverReady{false};
 void pointResolverToSelf() {
   esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-  if (!nif) return;
+  if (!nif || !gSelfResolverReady.load()) return;
   esp_netif_dns_info_t dns = {};
   dns.ip.type = ESP_IPADDR_TYPE_V4;
   dns.ip.u_addr.ip4.addr = ESP_IP4TOADDR(127, 0, 0, 1);
+  // DHCP can also supply a backup resolver. Keep all device-originated DNS on
+  // the local forwarder, including its configured encrypted/plain policy.
   esp_netif_set_dns_info(nif, ESP_NETIF_DNS_MAIN, &dns);
+  esp_netif_set_dns_info(nif, ESP_NETIF_DNS_BACKUP, &dns);
+  esp_netif_set_dns_info(nif, ESP_NETIF_DNS_FALLBACK, &dns);
+}
+
+// Retry a failed DNS startup without recreating the transports or the service
+// referenced by the dashboard. Allow UDP-only after two attempts at full DNS.
+void tryStartDns() {
+  if (!gDns || gDns->running()) return;
+  static unsigned attempts = 0;
+  const bool allowUdpOnly = attempts >= 2;
+  if (attempts < 2) ++attempts;
+  if (!gDns->start(allowUdpOnly)) {
+    gLog.log(hal::LogLevel::kError, "boot", "DNS service failed to start; retrying in 10 s");
+    return;
+  }
+  gSelfResolverReady.store(true);
+  pointResolverToSelf();
 }
 
 // Upstream chain from the settings (ARCHITECTURE.md §7.1): DoT, then DoH, then plain.
@@ -252,10 +272,7 @@ void startDnsService() {
   cfg.selftestHang = &gSelftestUpstream;
 #endif
   gDns = new app::DnsService(cfg, *gPolicy, gClock, gRandom, gLog, chain, n);
-  if (gDns->start())
-    gLiveness.arm(gUpstreamAlive);  // dns_up beats from its first loop on
-  else
-    gLog.log(hal::LogLevel::kError, "boot", "DNS service failed to start");
+  tryStartDns();
 }
 
 // web task (core 0): dashboard + ArduinoOTA, so a slow HTTP client or a blocklist
@@ -397,10 +414,10 @@ void disarmBootRollbackGuard() {
 // Wi-Fi events, recorded by the Arduino event task and reported by superviseWifi().
 // Reasons 8 (ASSOC_LEAVE) and 36 (STA_LEAVING) come from our own or the core's
 // disconnect before a retry, so they don't hide the router's reason.
-volatile uint16_t gWifiReason = 0;
-volatile uint32_t gWifiDisconnects = 0;
-std::atomic<uint32_t> gWifiGotIp{0};    // GOT_IP events: the first is the boot connect
-volatile bool gWifiAssociated = false;  // joined the access point, with or without an IP
+std::atomic<uint16_t> gWifiReason{0};
+std::atomic<uint32_t> gWifiDisconnects{0};
+std::atomic<bool> gWifiHasIp{true};       // watchWifiEvents() starts after the boot join
+std::atomic<bool> gWifiAssociated{true};  // joined the access point, with or without an IP
 util::WifiSupervisor gWifiSup;
 
 const char* wifiReasonName(uint16_t r) {
@@ -425,7 +442,8 @@ void watchWifiEvents() {
         const uint16_t r = info.wifi_sta_disconnected.reason;
         if (r != WIFI_REASON_ASSOC_LEAVE && r != WIFI_REASON_STA_LEAVING) gWifiReason = r;
         gWifiAssociated = false;
-        gWifiDisconnects = gWifiDisconnects + 1;
+        gWifiHasIp.store(false);
+        gWifiDisconnects.fetch_add(1);
         gLog.log(hal::LogLevel::kDebug, "wifi", "event: disconnected, reason %u %s, rssi %d", r,
                  wifiReasonName(r), info.wifi_sta_disconnected.rssi);
       },
@@ -441,29 +459,34 @@ void watchWifiEvents() {
       ARDUINO_EVENT_WIFI_STA_CONNECTED);
   WiFi.onEvent(
       [](arduino_event_id_t, arduino_event_info_t) {
-        // watchWifiEvents() runs after the boot connect: every GOT_IP here is a reconnect.
-        gHealth.wifiReconnects.store(gWifiGotIp.fetch_add(1) + 1);
+        // A DHCP renewal with no preceding loss is not a reconnect.
+        gWifiAssociated.store(true);
+        if (!gWifiHasIp.exchange(true)) gHealth.wifiReconnects.fetch_add(1);
+        pointResolverToSelf();
         gLog.log(hal::LogLevel::kDebug, "wifi", "event: got IP");
       },
       ARDUINO_EVENT_WIFI_STA_GOT_IP);
-  WiFi.onEvent([](arduino_event_id_t,
-                  arduino_event_info_t) { gLog.log(hal::LogLevel::kDebug, "wifi", "event: lost IP"); },
-               ARDUINO_EVENT_WIFI_STA_LOST_IP);
+  WiFi.onEvent(
+      [](arduino_event_id_t, arduino_event_info_t) {
+        gWifiHasIp.store(false);
+        gLog.log(hal::LogLevel::kDebug, "wifi", "event: lost IP");
+      },
+      ARDUINO_EVENT_WIFI_STA_LOST_IP);
 }
 
 // Arduino's auto-reconnect stops for good on some reasons, so we retry ourselves
 // (util::WifiSupervisor: 10 s, 20 s, then every 30 s) and reboot after 10 minutes down
 // (a never-configured device still gets the setup portal).
 void superviseWifi() {
-  const util::WifiStep st = gWifiSup.tick(WiFi.status() == WL_CONNECTED, gWifiAssociated, millis());
+  const util::WifiStep st = gWifiSup.tick(WiFi.status() == WL_CONNECTED, gWifiAssociated.load(), millis());
+  const uint16_t reason = gWifiReason.load();
   static bool heldLogged = false;
   if (st.heldForDhcp && !heldLogged) {
     gLog.log(hal::LogLevel::kInfo, "wifi", "joined, waiting for an address (DHCP) before retrying");
   }
   heldLogged = st.heldForDhcp;
   if (st.wentDown) {
-    gLog.log(hal::LogLevel::kWarn, "wifi", "disconnected (reason %u %s)", gWifiReason,
-             wifiReasonName(gWifiReason));
+    gLog.log(hal::LogLevel::kWarn, "wifi", "disconnected (reason %u %s)", reason, wifiReasonName(reason));
   } else if (st.cameBack) {
     gLog.log(hal::LogLevel::kInfo, "wifi", "reconnected after %lu s (%lu retries, rssi %d)",
              static_cast<unsigned long>(st.downMs / 1000), static_cast<unsigned long>(st.attempt),
@@ -472,17 +495,55 @@ void superviseWifi() {
   if (st.action == util::WifiAction::kReconnect) {
     gLog.log(hal::LogLevel::kInfo, "wifi",
              "still down after %lu s (last reason %u %s, %lu events): retry %lu",
-             static_cast<unsigned long>(st.downMs / 1000), gWifiReason, wifiReasonName(gWifiReason),
-             static_cast<unsigned long>(gWifiDisconnects), static_cast<unsigned long>(st.attempt));
+             static_cast<unsigned long>(st.downMs / 1000), reason, wifiReasonName(reason),
+             static_cast<unsigned long>(gWifiDisconnects.load()), static_cast<unsigned long>(st.attempt));
     esp_wifi_disconnect();  // stops a stuck attempt; a no-op when idle
     const esp_err_t err = esp_wifi_connect();
     if (err != ESP_OK) gLog.log(hal::LogLevel::kWarn, "wifi", "esp_wifi_connect: %s", esp_err_to_name(err));
   } else if (st.action == util::WifiAction::kReboot) {
-    gLog.log(hal::LogLevel::kError, "wifi", "down for 10 min (last reason %u %s): rebooting", gWifiReason,
-             wifiReasonName(gWifiReason));
+    gLog.log(hal::LogLevel::kError, "wifi", "down for 10 min (last reason %u %s): rebooting", reason,
+             wifiReasonName(reason));
     delay(200);
     platform::restart("Wi-Fi down for 10 min");
   }
+}
+
+// Wi-Fi and the checker must keep being supervised while loopTask is blocked
+// downloading or validating a list (up to five minutes). Keep their work separate
+// from filesystem and HTTP operations, with an independent hardware watchdog.
+void superviseNetwork() {
+  superviseWifi();
+  static uint32_t lastResolverFix = 0;
+  if (millis() - lastResolverFix > 60000) {
+    lastResolverFix = millis();
+    pointResolverToSelf();
+  }
+  if (gLivenessRunning && gLiveness.checkerStalled(kCheckerStalledMs)) {
+    gLog.log(hal::LogLevel::kError, "boot", "software watchdog stopped running: rebooting");
+    delay(200);
+    platform::restart("software watchdog stopped");
+  }
+}
+
+void wifiSupervisorTask(void*) {
+  esp_task_wdt_add(nullptr);
+  while (true) {
+    platform::feedWatchdog();
+    superviseNetwork();
+    vTaskDelay(pdMS_TO_TICKS(2000));
+  }
+}
+
+bool gWifiSupervisorStarted = false;  // only setup()/loopTask read or write this
+
+void startWifiSupervisor() {
+  if (gWifiSupervisorStarted) return;
+  gWifiSupervisorStarted =
+      xTaskCreatePinnedToCore(wifiSupervisorTask, "wifi_supervisor", 4096, nullptr, 2, nullptr, 1) == pdPASS;
+  if (gWifiSupervisorStarted)
+    gLog.log(hal::LogLevel::kInfo, "wifi", "independent supervisor started");
+  else
+    gLog.log(hal::LogLevel::kError, "wifi", "cannot start supervisor; deferring downloads and retrying");
 }
 
 // Runs every kLivenessPeriodMs in the esp_timer task, independent of the tasks it
@@ -633,7 +694,6 @@ void setup() {
 
   startDnsService();
   startTimeSync();
-  pointResolverToSelf();
 
   web::DashboardContext ctx;
   ctx.server = &gServer;
@@ -671,8 +731,10 @@ void setup() {
   startOta();
   xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, tskIDLE_PRIORITY, nullptr, 0);
   startLivenessChecks();
+  startWifiSupervisor();
   disarmBootRollbackGuard();
-  gLog.log(hal::LogLevel::kInfo, "boot", "ready: DNS :53, dashboard http://%s.local", gHostname);
+  gLog.log(hal::LogLevel::kInfo, "boot", "%s: dashboard http://%s.local",
+           gDns->running() ? "ready (DNS :53)" : "DNS pending recovery", gHostname);
 }
 
 // Maintenance task: everything slow or periodic. Never touches DNS sockets.
@@ -693,7 +755,10 @@ void loop() {
   if (millis() - lastSlow > 2000) {
     lastSlow = millis();
     gClients.resolvePendingMacs();
-    superviseWifi();
+    if (!gWifiSupervisorStarted) {
+      superviseNetwork();  // no concurrent owner until task creation succeeds
+      startWifiSupervisor();
+    }
     if (gIpTrial.expired(millis())) {
       gLog.log(hal::LogLevel::kWarn, "wifi", "nobody logged in at the new static IP: back to DHCP");
       delay(200);
@@ -702,23 +767,20 @@ void loop() {
     maintainOtaHealth();
     gRewrites->tick();  // restores saved rewrites once the clock syncs
     maybeScheduledReboot();
-    if (gLivenessRunning && gLiveness.checkerStalled(kCheckerStalledMs)) {  // who watches the watchdog
-      gLog.log(hal::LogLevel::kError, "boot", "software watchdog stopped running: rebooting");
-      delay(200);
-      platform::restart("software watchdog stopped");
-    }
   }
-  static uint32_t lastResolverFix = 0;
-  if (millis() - lastResolverFix > 60000) {
-    lastResolverFix = millis();
-    pointResolverToSelf();
+  static uint32_t lastDnsRetry = millis();
+  if (!gDns->running() && millis() - lastDnsRetry >= 10000) {
+    tryStartDns();
+    lastDnsRetry = millis();
   }
   static uint32_t lastHealthSample = 0;
   if (lastHealthSample == 0 || millis() - lastHealthSample > 60000) {
     lastHealthSample = millis() | 1;
     sampleHealthMinutely();
   }
-  gBlocklist->loop();  // daily update (feeds the watchdog itself)
+  // Keep update requests pending until local DNS and independent Wi-Fi recovery
+  // are available; otherwise a long download could delay the next startup attempt.
+  if (gWifiSupervisorStarted && gDns->running()) gBlocklist->loop();
 #ifdef ADBLOCK_SELFTEST
   if (gSelftestDownload.load()) {  // what EspHttpClient::get() does around a stuck open()
     platform::WatchdogPause noWatchdog;
