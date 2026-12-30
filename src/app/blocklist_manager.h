@@ -17,12 +17,11 @@
 #include "hal/random.h"
 #include "platform/rtos.h"
 #include "platform/watchdog.h"
-#include "rules/rule_list.h"
+#include "rules/rule_store.h"
 #include "sched/daily_scheduler.h"
 #include "update/list_source.h"
 #include "update/updater.h"
 #include "util/held_lock.h"
-#include "util/safe_file.h"
 
 namespace app {
 
@@ -39,8 +38,6 @@ struct BlocklistStatus {
   uint8_t minute = 0;
   update::ListSource source = update::ListSource::kUrl;
   String url;
-  size_t customBlock = 0;
-  size_t customAllow = 0;
 };
 
 // The part of BlocklistStatus that GET /api/health needs, without its Strings: the
@@ -61,7 +58,7 @@ struct BlocklistHealth {
 
 class BlocklistManager final : public update::IListInstaller {
  public:
-  static constexpr size_t kMaxRules = 1000;
+  static constexpr size_t kMaxRules = rules::RuleStore::kMaxRules;
 
   BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http, hal::IKeyValueStore& kv,
                    const hal::IClock& clock, hal::IRandom& random, hal::ILogger& log,
@@ -71,7 +68,7 @@ class BlocklistManager final : public update::IListInstaller {
   void setProgress(blocklist::ProgressFn tick);
 
   // Boot: recover files, load the list and the custom rules. Without `withRules` those stay
-  // on flash, unused, until the first edit or export (platform/hung_start.h).
+  // on flash, unused, until reloadRules() or the first edit, import or export.
   void begin(bool withRules);
   void loop();  // maintenance task: run the daily update when due
 
@@ -100,17 +97,16 @@ class BlocklistManager final : public update::IListInstaller {
   static const char* defaultUrl();
   void setTime(uint8_t hour, uint8_t minute);
 
-  // Custom rules (`allow` selects the allowlist). Domains are normalised/validated. A
-  // change applies only once it is on flash: kNotSaved leaves both lists as they were, and
-  // so do kNotLoaded (the file could not be read at boot, nor now) and kNoMemory.
+  // Custom rules (`allow` selects the allowlist), see rules/rule_store.h. Domains are
+  // normalised/validated. Web task only: a change waits for flash.
   rules::RuleStatus addRule(bool allow, const String& domain);
   rules::RuleStatus removeRule(bool allow, const String& domain);
-  rules::RuleListPtr rules(bool allow);  // never null; a later edit doesn't change it
-  // The complete list (settings export). Null if it can't be read.
-  rules::RuleListPtr completeRules(bool allow);
-  // Replaces a whole list (settings import; `next` in PSRAM, without duplicates). kOk,
-  // kNotSaved or kNoMemory: then the previous list stays, in memory and on flash.
-  rules::RuleStatus replaceRules(bool allow, rules::RuleListPtr next);
+  // Import: `next` in PSRAM, without duplicates.
+  rules::RuleStatus replaceRules(bool allow, const rules::RuleListPtr& next);
+  rules::RuleStatus reloadRules();
+  rules::RuleListPtr completeRules(bool allow);  // export: null if the list can't be read
+  rules::RuleListPtr rules(bool allow) const { return rules_.list(allow); }
+  rules::RuleProblems ruleProblems() const { return rules_.problems(); }
 
   BlocklistStatus status(bool includeSettings = true);
   BlocklistHealth health();
@@ -118,20 +114,6 @@ class BlocklistManager final : public update::IListInstaller {
  private:
   uint32_t runDueUpdate();  // UpdateReport::checkMs, 0 if there was nothing to check
   void logCheckTime(uint32_t ms);
-  struct RuleSets {
-    blocklist::DomainSet block, allow;
-  };
-  // These five: caller holds rulesLock_, not stateMutex_ (a full list takes seconds to
-  // write). loadRules() is false if the file could not be read to its end; `keepPartial`
-  // then still uses the part that was read (boot).
-  bool loadRules(bool allow, bool keepPartial);
-  bool rulesLoaded(bool allow);  // tries again if not
-  // Saves `next`, then makes it the list. Everything that needs memory comes before.
-  rules::RuleStatus commitRules(bool allow, rules::RuleListPtr next, util::SaveMode mode);
-  // What lookups use once `next` is the list. False: no memory.
-  bool buildSets(bool allow, const rules::RuleList& next, RuleSets& out) const;
-  void applyRules(bool allow, rules::RuleListPtr next, RuleSets sets);
-  util::SafeFile& ruleFile(bool allow) { return allow ? allowFile_ : blockFile_; }
   void record(const update::UpdateReport& r);  // caller holds stateMutex_
   void publish(std::unique_ptr<blocklist::IIndex> index, bool inMemory, int64_t buildTime, uint32_t crc);
   void warnUnlessSaved(bool saved);  // not under stateMutex_: logging is slow
@@ -158,13 +140,11 @@ class BlocklistManager final : public update::IListInstaller {
   platform::LongLock updateLock_;                               // one update/upload at a time
   util::HeldLock<platform::LongLock> uploadLock_{updateLock_};  // web task: a whole upload
   uint32_t uploadCheckMs_ = 0;                                  // web task: logged by endUpload()
-  platform::Mutex stateMutex_;                                  // rules + status + scheduler
-  // Held across a rule change and its save (web task and boot only); always taken before
-  // stateMutex_. The lists change only under both, so either is enough to read them.
+  platform::Mutex stateMutex_;                                  // status + scheduler
+  // Held across a rule change and its save (web task and boot only).
   platform::LongLock rulesLock_;
-  util::SafeFile blockFile_{fs_, "/custom.txt", platform::flashPacing(clock_)};  // rulesLock_
-  util::SafeFile allowFile_{fs_, "/allow.txt", platform::flashPacing(clock_)};   // rulesLock_
-  rules::RuleListPtr block_, allow_;                                             // never null
+  platform::HalLock listsLock_;  // short: copying or swapping the list pointers
+  rules::RuleStore rules_;       // changes under rulesLock_
   String url_;
   uint8_t hour_ = 2, minute_ = 0;
   int64_t lastAttempt_ = 0;

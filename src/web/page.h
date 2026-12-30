@@ -430,7 +430,7 @@ async function readStats(){
  const full=fullRequested||!last||(!document.hidden&&Date.now()-fullAt>=60000);
  fullRequested=false;
  let s=await fetchStats('/api/stats'+(full?'':'?view=live'));if(!s)return null;
- if(!full&&!s.rules&&(s.hostname!==last.hostname||s.version!==last.version||s.uptimeSec<last.uptimeSec)){
+ if(!full&&!s.rules&&(JSON.stringify(s.rulesState)!==JSON.stringify(last.rulesState)||s.hostname!==last.hostname||s.version!==last.version||s.uptimeSec<last.uptimeSec)){
   s=await fetchStats('/api/stats');if(!s)return null}
  if(s.rules){fullAt=Date.now();return s}
  return {...s,updateUrl:last.updateUrl,restart:last.restart,rules:last.rules,
@@ -447,6 +447,9 @@ function blocklistInfo(bl){const up=bl.source==='uploaded',st=el('div',undefined
  const dl=el('dl',undefined,'kv');for(const [k,v] of [['Domains',fmt(bl.entries)+(bl.inMemory?' (in PSRAM)':' (from flash)')],['Built',bl.built],...(up?[]:[['Next update','daily at '+bl.time]])])dl.append(el('dt',k),el('dd',v));
  const row=el('div',undefined,'row');row.append(st);
  return up?[dl,row,el('div','Uploaded list: daily updates are off. Update now, or saving a different URL, returns to the list URL.','hint')]:[dl,row]}
+// Rules that are stored but don't apply: never show them as "No rules yet".
+function rulesNote(p,list){const text=p.skipped?'Custom rules are switched off after a failed start. They are still stored.':p[list+'Incomplete']?'This list could not be read completely. Only the rules shown here apply.':'';if(!text)return [];
+ const n=el('div',undefined,'banner warn'),b=el('button',p.skipped?'Load custom rules':'Try again');n.style.width='100%';b.onclick=()=>api('/api/rules/load');n.append(el('p',text),b);return [n]}
 let renderedRules=null;
 function render(s){const d=s.dns,bl=s.blocklist;
  document.title=(s.blocking?'':'(paused) ')+'AdBlock · '+s.hostname;
@@ -492,8 +495,8 @@ function render(s){const d=s.dns,bl=s.blocklist;
  $('blInfo').replaceChildren(...blocklistInfo(bl));
  if(renderedRules!==s.rules){if(!$('blUrl').dataset.dirty&&$('blUrl').value!==bl.url)$('blUrl').value=bl.url;if(!$('blTime').dataset.dirty)tpSet('blTime',bl.time);}
  const rb=s.reboot||{mode:'off'};$('rbNext').textContent=rb.mode==='off'?'The device restarts only when it needs to (updates, settings).':rb.next?'Next reboot: '+DAYS[rb.nextDay]+' '+rb.next.slice(0,10)+', '+rb.next.slice(11)+' (device time)':'Waiting for the clock to sync before scheduling.';
- if(renderedRules!==s.rules){renderedRules=s.rules;for(const [list,id] of [['block','ruleBlock'],['allow','ruleAllow']]){const items=s.rules[list];
-  $(id).replaceChildren(...(items.length?items.map(dm=>{const c=el('span',undefined,'chip'),b=el('button','×');b.title='Remove '+dm;b.setAttribute('aria-label','Remove '+dm);b.onclick=()=>api('/api/rules/remove',{list,d:dm});c.append(el('span',dm,'mono'),b);return c}):[el('span','No rules yet','hint')]))}}
+ if(renderedRules!==s.rules){renderedRules=s.rules;for(const [list,id] of [['block','ruleBlock'],['allow','ruleAllow']]){const items=s.rules[list],note=rulesNote(s.rulesState||{},list);
+  $(id).replaceChildren(...note,...(items.length?items.map(dm=>{const c=el('span',undefined,'chip'),b=el('button','×');b.title='Remove '+dm;b.setAttribute('aria-label','Remove '+dm);b.onclick=()=>api('/api/rules/remove',{list,d:dm});c.append(el('span',dm,'mono'),b);return c}):note.length?[]:[el('span','No rules yet','hint')]))}}
  renderClients();renderRewrites(s);
  // Device health
  const q=s.rssi>=-55?'excellent':s.rssi>=-67?'good':s.rssi>=-75?'fair':'weak',qp=Math.max(5,Math.min(100,(s.rssi+95)*100/60));

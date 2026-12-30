@@ -495,25 +495,27 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 
 `ok` is `true` when `issues` is empty. Alert on `ok == false` and show `issues`:
 
-| Issue                     | Meaning                                                                       |
-| ------------------------- | ----------------------------------------------------------------------------- |
-| `blocking_off`            | Blocking is paused                                                            |
-| `blocklist_empty`         | No blocklist loaded                                                           |
-| `blocklist_stale`         | No list update for over 48 h (needs a synced clock; not for an uploaded list) |
-| `blocklist_update_failed` | The latest list update failed (not for an uploaded list)                      |
-| `plain_fallback`          | DNS is going out unencrypted (plain fallback)                                 |
-| `upstream_down`           | No encrypted upstream is working                                              |
-| `heap_low`                | Largest free RAM block under 32 KB (a new TLS connection may fail)            |
-| `crashed`                 | The last restart was a crash or watchdog reset                                |
-| `clock_unsynced`          | Clock still not synced 10 min after boot                                      |
-| `wifi_weak`               | Wi-Fi signal below -80 dBm                                                    |
-| `dns_slow`                | Answers took over 200 ms on average (5 min, at least 20 answers)              |
-| `socket_pressure`         | 14 or more of the 16 network sockets in use                                   |
-| `queries_dropped`         | 10 or more queries discarded or refused in the last 10 minutes                |
-| `fs_low`                  | Not enough flash left to download the next blocklist                          |
-| `temp_high`               | Chip above 80 °C                                                              |
-| `task_stalled`            | A watched task stopped making progress (the board restarts itself soon after) |
-| `ota_rolled_back`         | A firmware update was rolled back since the last boot                         |
+| Issue                     | Meaning                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| `blocking_off`            | Blocking is paused                                                                         |
+| `blocklist_empty`         | No blocklist loaded                                                                        |
+| `blocklist_stale`         | No list update for over 48 h (needs a synced clock; not for an uploaded list)              |
+| `blocklist_update_failed` | The latest list update failed (not for an uploaded list)                                   |
+| `plain_fallback`          | DNS is going out unencrypted (plain fallback)                                              |
+| `upstream_down`           | No encrypted upstream is working                                                           |
+| `heap_low`                | Largest free RAM block under 32 KB (a new TLS connection may fail)                         |
+| `crashed`                 | The last restart was a crash or watchdog reset                                             |
+| `clock_unsynced`          | Clock still not synced 10 min after boot                                                   |
+| `wifi_weak`               | Wi-Fi signal below -80 dBm                                                                 |
+| `dns_slow`                | Answers took over 200 ms on average (5 min, at least 20 answers)                           |
+| `socket_pressure`         | 14 or more of the 16 network sockets in use                                                |
+| `queries_dropped`         | 10 or more queries discarded or refused in the last 10 minutes                             |
+| `fs_low`                  | Not enough flash left to download the next blocklist                                       |
+| `temp_high`               | Chip above 80 °C                                                                           |
+| `task_stalled`            | A watched task stopped making progress (the board restarts itself soon after)              |
+| `ota_rolled_back`         | A firmware update was rolled back since the last boot                                      |
+| `rules_off`               | Custom rules are off after a failed start (still stored; load them again on the dashboard) |
+| `rules_incomplete`        | A custom rule list could not be read completely                                            |
 
 The response never includes client addresses, names, settings, URLs or crash
 details, but anyone on your network can read it (firmware version and build

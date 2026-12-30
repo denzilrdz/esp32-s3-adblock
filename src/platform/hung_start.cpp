@@ -24,7 +24,7 @@ esp_timer_handle_t gTimer = nullptr;
 void onHungStart(void*) {
   if (gStartMark != kMark) return;
   esp_rom_printf("[E][boot] Wi-Fi did not start: restarting without the custom rules\n");
-  noteRestart("start hung: custom rules not loaded");
+  noteRestart("start hung before Wi-Fi was up");
   // Not esp_restart(): it first runs shutdown handlers, esp_wifi_stop() among them, which
   // could wait for the very call that hangs.
   vTaskSuspendAll();

@@ -166,7 +166,8 @@ class DashboardPageTest(unittest.TestCase):
         settings = src[start:end]
         self.assertIn("if (!guard(Access::kRead)) return;", settings)
         self.assertIn('route("/api/stats/settings", HTTP_GET', src)
-        self.assertIn("writeRules(", settings)
+        self.assertIn("sendWithRules(body);", settings)
+        self.assertIn("writeRulesState(", settings)
         self.assertIn("writeBlocklistSettings(", settings)
         self.assertNotIn("ctx_.dns->", settings)
         self.assertNotIn("ctx_.clients->", settings)
@@ -448,6 +449,37 @@ class DashboardPageTest(unittest.TestCase):
             await refresh;
             assert.equal(timer, null);
         })().catch(e => {console.error(e); process.exitCode = 1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_rules_that_do_not_apply_are_never_shown_as_none(self):
+        note = self.html[
+            self.html.index("function rulesNote(") : self.html.index(
+                "let renderedRules="
+            )
+        ]
+        self.assertIn(":note.length?[]:[el('span','No rules yet','hint')]", self.html)
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        const calls = [], api = p => calls.push(p);
+        const el = (tag, text, cls) => ({tag, text, cls, style: {}, kids: [],
+            append(...k) {this.kids.push(...k)}});
+        """
+            + note
+            + r"""
+        for (const list of ['block', 'allow']) {
+            assert.deepEqual(rulesNote({}, list), []);
+            const [off] = rulesNote({skipped: true}, list);
+            assert.match(off.kids[0].text, /switched off after a failed start.*still stored/);
+            off.kids[1].onclick();
+        }
+        assert.deepEqual(calls, ['/api/rules/load', '/api/rules/load']);
+        assert.equal(rulesNote({allowIncomplete: true}, 'block').length, 0);
+        assert.match(rulesNote({allowIncomplete: true}, 'allow')[0].kids[0].text, /completely/);
         """
         )
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
@@ -842,37 +874,49 @@ class DashboardServerTest(unittest.TestCase):
         self.assertLess(body.index("applyLive("), body.index("platform::restart("))
 
     def test_rules_are_written_first_and_applied_after(self):
+        # The order inside is tested natively (test_rule_store); here: always under the lock.
         src = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
-        for fn, edit in (("addRule", "withRule("), ("removeRule", "withoutRule(")):
-            self.assert_steps(
-                src,
-                fn,
-                "LongLockGuard r(rulesLock_)",
-                "if (!rulesLoaded(allow))",
-                edit,
-                "commitRules(",
+        for fn, call in (
+            ("addRule", "rules_.add("),
+            ("removeRule", "rules_.remove("),
+            ("replaceRules", "rules_.replace("),
+            ("reloadRules", "rules_.reload("),
+            ("completeRules", "rules_.complete("),
+        ):
+            body = src[src.index(f"BlocklistManager::{fn}(") :]
+            body = body[: body.index("\n}\n")]
+            self.assertLess(
+                body.index("LongLockGuard r(rulesLock_)"), body.index(call), fn
             )
-        # A whole new list doesn't need the old one.
-        self.assert_steps(
-            src, "replaceRules", "LongLockGuard r(rulesLock_)", "commitRules("
-        )
-        # What can run out of memory comes first, then the file, then the lists in use.
-        self.assert_steps(
-            src, "commitRules", "if (!buildSets(", ".save(", "applyRules("
-        )
-        self.assert_steps(src, "applyRules", ".swap(next)", "matcher_.setCustom(")
 
-    def assert_steps(self, src, fn, *steps):
-        body = src[src.index(f"BlocklistManager::{fn}(") :]
+    def test_the_dashboard_shows_rules_that_do_not_apply(self):
+        body = self.src[self.src.index("void Dashboard::handleStats()") :]
         body = body[: body.index("\n}\n")]
-        at = [body.index(s) for s in steps]
-        self.assertEqual(at, sorted(at), fn)
+        # Not only in the full view: a change must reach an open page.
+        self.assertIn("\n  writeRulesState(j, ctx_.blocklist->ruleProblems());", body)
+        # Full lists are never one text in memory (503 = "offline" for the page).
+        self.assertIn("sendWithRules(body);", body)
+        self.assertNotIn("->rules(", body)
+        health = self.src[self.src.index("void Dashboard::handleHealth()") :]
+        self.assertIn("in.rulesSkipped = rp.skipped;", health)
+        load = self.src[self.src.index("void Dashboard::handleRulesLoad()") :]
+        self.assertIn("guard(Access::kAuth)", load[: load.index("reloadRules()")])
+
+    def test_import_without_memory_does_not_blame_the_storage(self):
+        body = self.src[self.src.index("void Dashboard::handleImportDone()") :]
+        body = body[: body.index("\n}\n")]
+        self.assertIn('(noMemory ? "not saved" : kNotSaved)', body)
 
     def test_rule_lists_stay_out_of_internal_ram(self):
         # 2 x 1000 long rules as Strings left 6 KB of internal RAM, and the next boot hung
         # in WiFi.mode() (2026-12). malloc() puts up to 4 KB there first, so no path may
         # hold a list as one object per rule.
-        core = ("rules/rule_list", "config/backup", "blocklist/matcher")
+        core = (
+            "rules/rule_list",
+            "rules/rule_store",
+            "config/backup",
+            "blocklist/matcher",
+        )
         files = [ROOT / f"lib/core/{n}.{e}" for n in core for e in ("h", "cpp")]
         files += [ROOT / f"src/app/blocklist_manager.{e}" for e in ("h", "cpp")]
         files += [ROOT / f"src/web/dashboard.{e}" for e in ("h", "cpp")]
@@ -893,7 +937,9 @@ class DashboardServerTest(unittest.TestCase):
                 self.assertEqual(made, "platform::kLargeMemory", path.name)
             self.assertNotRegex(code, r"std::string\s*\(?.*(->|\.)text\(\)")
         manager = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
-        self.assertEqual(manager.count("kLargeMemory"), 4)
+        self.assertIn(
+            "rules_(fs, platform::flashPacing(clock), platform::kLargeMemory,", manager
+        )
         psram = (ROOT / "src/platform/psram.h").read_text(encoding="utf-8")
         self.assertIn("kLargeMemory{allocLarge, heap_caps_free}", psram)
 
@@ -1041,13 +1087,13 @@ class SchedulingTest(unittest.TestCase):
             self.assertNotIn(f"{lock}.", code)
 
     def test_small_files_rest_between_writes(self):
-        for name, files in (("blocklist_manager", 2), ("clients", 1), ("rewrites", 1)):
+        for name in ("clients", "rewrites"):
             src = "".join(
                 (ROOT / f"src/app/{name}.{ext}").read_text(encoding="utf-8")
                 for ext in ("h", "cpp")
             )
             made = re.findall(r'"/\w+\.txt", platform::flashPacing\(', src)
-            self.assertEqual(len(made), files, name)
+            self.assertEqual(len(made), 1, name)
         hook = (ROOT / "src/platform/watchdog.h").read_text(encoding="utf-8")
         hook = self.body(hook, "inline void sleepFed(uint32_t ms)")
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(ms));", hook)  # blocks
@@ -1059,9 +1105,9 @@ class SchedulingTest(unittest.TestCase):
         self.assertEqual(before.count("{"), before.count("}") + 1)  # no open scope
         self.assertNotRegex(before, r"(?m)^  platform::LockGuard")
         rules = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
-        self.assertNotIn(
-            "Guard", self.body(rules, "RuleStatus BlocklistManager::commitRules(")
-        )
+        self.assertIn("rules_(fs, platform::flashPacing(clock),", rules)
+        store = (ROOT / "lib/core/rules/rule_store.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("lock_guard", self.body(store, "RuleStatus RuleStore::save("))
 
     def test_arduino_ota_rests_after_each_write(self):
         body = self.main[self.main.index("ArduinoOTA.onProgress(") :]
@@ -1290,11 +1336,11 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
 (async () => {
   const out = {}, s0 = await get('/api/stats');
   const live = await get('/api/stats?view=live');
-  out.live = !!live.dns && !!live.clients && !!live.rewrites && !('rules' in live) &&
+  out.live = !!live.dns && !!live.rulesState && !!live.clients && !!live.rewrites && !('rules' in live) &&
     !('restart' in live) && !('updateUrl' in live) && !('url' in live.blocklist) &&
     !('time' in live.blocklist) && Number.isInteger(live.uptimeSec);
   const settings = await get('/api/stats/settings');
-  out.settings = Object.keys(settings).every(k => ['updateUrl', 'restart', 'blocklist', 'rules'].includes(k))
+  out.settings = Object.keys(settings).every(k => ['updateUrl', 'restart', 'blocklist', 'rules', 'rulesState'].includes(k))
     && settings.updateUrl === s0.updateUrl && JSON.stringify(settings.rules) === JSON.stringify(s0.rules)
     && settings.blocklist.url === s0.blocklist.url && settings.blocklist.time === s0.blocklist.time
     && settings.blocklist.source === 'url' && live.blocklist.source === 'url'

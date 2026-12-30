@@ -15,6 +15,7 @@
 #include "platform/arp_probe.h"
 #include "platform/restart_info.h"
 #include "platform/watchdog.h"
+#include "rules/rules_json.h"
 #include "util/civil_time.h"
 #include "util/compact_json.h"
 #include "util/send_deadline.h"
@@ -99,19 +100,9 @@ void writeBlocklistSettings(DashboardJson& j, const app::BlocklistStatus& bl) {
   j << "\"url\":" << q(bl.url) << ",\"time\":" << q(hhmm);
 }
 
-void writeRules(DashboardJson& j, app::BlocklistManager& blocklist) {
-  const auto write = [&j](const rules::RuleListPtr& list) {
-    const char* comma = "";
-    for (const rules::Rule r : *list) {
-      j << comma << util::JsonQuoted{r.text, r.len};
-      comma = ",";
-    }
-  };
-  j << ",\"rules\":{\"block\":[";
-  write(blocklist.rules(false));
-  j << "],\"allow\":[";
-  write(blocklist.rules(true));
-  j << "]}";
+void writeRulesState(DashboardJson& j, const rules::RuleProblems& p) {
+  j << ",\"rulesState\":{\"skipped\":" << b(p.skipped) << ",\"blockIncomplete\":" << b(p.blockIncomplete)
+    << ",\"allowIncomplete\":" << b(p.allowIncomplete) << "}";
 }
 
 String macString(const uint8_t* m) {
@@ -154,17 +145,15 @@ bool parseBasicAuth(const String& header, String& user, String& pass) {
 // one deadline: a client reading a trickle at a time would otherwise hold the single web
 // task for hours (each byte sent resets NetworkClient's retry count). Normal clients
 // take well under a second; a cut-off page just reloads.
-void Dashboard::sendBody(const char* data, size_t len, const char* type, bool progmem) {
+template <typename Write>
+void Dashboard::sendPieces(size_t len, const char* type, Write write) {
   WebServer& s = *ctx_.server;
   const String peer = s.client().remoteIP().toString();  // before the client can go away
   s.setContentLength(len);
   s.send(200, type, "");
   const util::SendResult r =
       util::sendWithDeadline(len, kPageSendPiece, kPageSendBudgetMs, *ctx_.clock, [&](size_t off, size_t n) {
-        if (progmem)
-          s.sendContent_P(data + off, n);
-        else
-          s.sendContent(data + off, n);
+        write(off, n);
         if (ctx_.alive) ctx_.alive();
         return s.client().connected();
       });
@@ -173,6 +162,40 @@ void Dashboard::sendBody(const char* data, size_t len, const char* type, bool pr
                   peer.c_str(), static_cast<unsigned>(r.sent), static_cast<unsigned>(len));
     s.client().stop();
   }
+}
+
+void Dashboard::sendBody(const char* data, size_t len, const char* type, bool progmem) {
+  sendPieces(len, type, [&](size_t off, size_t n) {
+    if (progmem)
+      ctx_.server->sendContent_P(data + off, n);
+    else
+      ctx_.server->sendContent(data + off, n);
+  });
+}
+
+// The rules can be 0.5 MB: made while they are sent, so that the page can show and remove
+// them however little memory is left.
+void Dashboard::sendWithRules(const String& json) {
+  const platform::LargeBuffer piece = platform::makeLargeBuffer(kPageSendPiece);
+  if (!piece) {
+    sendText(503, "not enough memory for dashboard JSON");
+    return;
+  }
+  constexpr const char kKey[] = ",\"rules\":";
+  constexpr size_t kKeyLen = sizeof(kKey) - 1;
+  const size_t head = json.length();
+  rules::RulesJson rules(ctx_.blocklist->rules(false), ctx_.blocklist->rules(true));
+  sendPieces(head + kKeyLen + rules.size() + 1, "application/json", [&](size_t off, size_t n) {
+    char* out = reinterpret_cast<char*>(piece.get());
+    size_t have = 0;
+    for (; have < n && off + have < head + kKeyLen; have++) {
+      const size_t at = off + have;
+      out[have] = at < head ? json[at] : kKey[at - head];
+    }
+    have += rules.read(out + have, n - have);
+    if (have < n) out[have] = '}';
+    ctx_.server->sendContent(out, n);
+  });
 }
 
 void Dashboard::uploadProgress() {
@@ -291,6 +314,7 @@ void Dashboard::begin() {
   route("/api/password", HTTP_POST, [this]() { handlePassword(); });
   route("/api/rules/add", HTTP_POST, [this]() { handleRule(true); });
   route("/api/rules/remove", HTTP_POST, [this]() { handleRule(false); });
+  route("/api/rules/load", HTTP_POST, [this]() { handleRulesLoad(); });
   route("/api/rewrites/add", HTTP_POST, [this]() { handleRewrite(true); });
   route("/api/rewrites/remove", HTTP_POST, [this]() { handleRewrite(false); });
   route("/api/log", HTTP_GET, [this]() { handleLog(); });
@@ -422,7 +446,7 @@ void Dashboard::handleStats() {
     writeBlocklistSettings(j, bl);
   }
   j << "}";
-  if (!live) writeRules(j, *ctx_.blocklist);
+  writeRulesState(j, ctx_.blocklist->ruleProblems());
   j << ",\"rewrites\":{\"max\":" << (rules::RewriteTable::kMax) << ",\"items\":[";
   if (ctx_.rewrites) {
     const auto rw = ctx_.rewrites->list();
@@ -443,12 +467,16 @@ void Dashboard::handleStats() {
     j << "{\"ip\":" << q(IPAddress(c.ip).toString()) << ",\"mac\":" << q(macString(c.mac))
       << ",\"blocked\":" << c.blocked << ",\"allowed\":" << c.allowed << ",\"banned\":" << b(c.banned) << "}";
   }
-  j << "]}";
+  j << "]";
+  if (live) j << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
     return;
   }
-  ctx_.server->send(200, "application/json", body);
+  if (live)
+    ctx_.server->send(200, "application/json", body);
+  else
+    sendWithRules(body);
 }
 
 // Independent settings view for clients that already have current live stats.
@@ -464,13 +492,12 @@ void Dashboard::handleStatsSettings() {
   j << ",\"blocklist\":{\"source\":" << q(update::listSourceName(bl.source)) << ",";
   writeBlocklistSettings(j, bl);
   j << "}";
-  writeRules(j, *ctx_.blocklist);
-  j << "}";
+  writeRulesState(j, ctx_.blocklist->ruleProblems());
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
     return;
   }
-  ctx_.server->send(200, "application/json", body);
+  sendWithRules(body);
 }
 
 // Password-free status for uptime monitors (ARCHITECTURE.md §9): only the fixed,
@@ -535,6 +562,9 @@ void Dashboard::handleHealth() {
   in.tempC = in.tempKnown ? temp : 0;
   in.nextUpdateInMin = bl.nextRunInMin;
   in.lastResult = bl.lastResult;
+  const rules::RuleProblems rp = ctx_.blocklist->ruleProblems();
+  in.rulesSkipped = rp.skipped;
+  in.rulesIncomplete = rp.blockIncomplete || rp.allowIncomplete;
   if (const HealthSources* h = ctx_.health) {
     in.fsKnown = h->fsKnown.load();
     in.fsUsedPct = h->fsUsedPct.load();
@@ -744,6 +774,16 @@ void Dashboard::handleRule(bool add) {
     case rules::RuleStatus::kNotSaved: sendText(507, kNotSaved); break;
     case rules::RuleStatus::kNotLoaded: sendText(507, kNotLoaded); break;
     case rules::RuleStatus::kNoMemory: sendText(507, "not saved: not enough free memory"); break;
+  }
+}
+
+// After a start without the custom rules, or one that could not read a list to its end.
+void Dashboard::handleRulesLoad() {
+  if (!guard(Access::kAuth)) return;
+  switch (ctx_.blocklist->reloadRules()) {
+    case rules::RuleStatus::kOk: sendText(200, "custom rules loaded"); break;
+    case rules::RuleStatus::kNoMemory: sendText(507, "not loaded: not enough free memory"); break;
+    default: sendText(507, "a rule list on flash can't be read completely; what could be read applies");
   }
 }
 
@@ -1154,6 +1194,7 @@ void Dashboard::handleImportDone() {
     return;
   }
   String done, failed;  // what was imported, what could not be saved (and stays as it was)
+  bool noMemory = false;
   auto part = [&](const String& what, bool saved = true) {
     String& to = saved ? done : failed;
     to += (to.length() ? ", " : "") + what;
@@ -1169,6 +1210,7 @@ void Dashboard::handleImportDone() {
   const auto ruleList = [&](bool allow, const rules::RuleListPtr& list) {
     const size_t n = list->count();
     const rules::RuleStatus st = ctx_.blocklist->replaceRules(allow, list);
+    noMemory |= st == rules::RuleStatus::kNoMemory;
     part(String(n) + (allow ? " allow rule" : " block rule") + (n == 1 ? "" : "s") +
              (st == rules::RuleStatus::kNoMemory ? ": not enough free memory" : ""),
          st == rules::RuleStatus::kOk);
@@ -1180,7 +1222,7 @@ void Dashboard::handleImportDone() {
     part(String(b.bans.size()) + " banned client" + (b.bans.size() == 1 ? "" : "s"), saved);
   }
   // Each part that could not be saved stays as it was, and is named first.
-  String msg = failed.length() ? kNotSaved + (" (" + failed + ")") : String();
+  String msg = failed.length() ? (noMemory ? "not saved" : kNotSaved) + (" (" + failed + ")") : String();
   if (done.length())
     msg += (msg.length() ? "; imported " : "imported ") + done;
   else

@@ -3,8 +3,10 @@
 // (platform::kLargeMemory): malloc() puts everything up to 4 KB into internal RAM first, so
 // thousands of small objects (Strings) use up what Wi-Fi and TLS need.
 //
-// Running out of memory never aborts: append() returns false and changes nothing, and ok()
+// Running out of this memory never aborts: append() returns false and changes nothing, and ok()
 // stays false from then on, so a gap can't go unnoticed.
+// The few small objects around a block (a RuleList from make_shared: ~60 bytes) are ordinary
+// allocations from internal RAM and abort like any `new` in this firmware.
 
 #include <cstddef>
 #include <cstring>

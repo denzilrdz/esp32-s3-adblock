@@ -38,8 +38,10 @@ enum HealthIssue : uint32_t {
   kIssueTempHigh = 1u << 14,
   kIssueTaskStalled = 1u << 15,
   kIssueOtaRolledBack = 1u << 16,
+  kIssueRulesOff = 1u << 17,
+  kIssueRulesIncomplete = 1u << 18,
 };
-constexpr size_t kHealthIssueCount = 17;
+constexpr size_t kHealthIssueCount = 19;
 
 // The last successful blocklist update may be this old (the daily run plus a day of
 // failed retries); one second more is stale.
@@ -135,6 +137,8 @@ struct HealthInput {
   bool livenessOk = true;
   bool otaPending = false;
   bool otaRolledBack = false;
+  bool rulesSkipped = false;     // rules::RuleProblems
+  bool rulesIncomplete = false;  // either list
 };
 
 struct HealthReport {

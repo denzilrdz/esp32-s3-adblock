@@ -46,6 +46,8 @@ test/
                                  every step, failed loads never saved over
   test_rule_list/test_main.cpp   util::Block and rule lists: edits, full lists of the longest
                                  names, duplicates, no memory at every step (HeapMemory fake)
+  test_rule_store/test_main.cpp  both rule lists with their files: saves first, a start without
+                                 them, damaged files, no memory; rules as JSON in pieces
   test_soak/test_main.cpp        DNS pipeline soak under ASan (-DSOAK_SCALE=10 for long)
   test_netsim/test_main.cpp      90 days of bad internet: scheduler + updater + watchdog
   test_local_zones/test_main.cpp localhost, canaries, private zones, resolver.arpa

@@ -454,6 +454,7 @@
         url: st.bl.url,
         time: st.bl.time,
       },
+      rulesState: { skipped: false, blockIncomplete: false, allowIncomplete: false },
       rules: { block: st.rules.block.slice(), allow: st.rules.allow.slice() },
       rewrites: {
         max: 64,
@@ -537,6 +538,7 @@
           updateUrl: s.updateUrl,
           restart: s.restart,
           blocklist: { url: s.blocklist.url, time: s.blocklist.time, source: s.blocklist.source },
+          rulesState: s.rulesState,
           rules: s.rules,
         });
       }
@@ -609,6 +611,9 @@
         }
         break;
       }
+      case "/api/rules/load":
+        msg = "custom rules loaded";
+        break;
       case "/api/rewrites/add": {
         const d = (a.get("d") || "").trim().toLowerCase(),
           t = (a.get("t") || "").trim(),

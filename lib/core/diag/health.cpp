@@ -35,6 +35,8 @@ HealthReport evaluateHealth(const HealthInput& in) {
   if (in.tempKnown && in.tempC > kTempHighAboveC) r.issues |= kIssueTempHigh;
   if (!in.livenessOk) r.issues |= kIssueTaskStalled;
   if (in.otaRolledBack) r.issues |= kIssueOtaRolledBack;
+  if (in.rulesSkipped) r.issues |= kIssueRulesOff;
+  if (in.rulesIncomplete) r.issues |= kIssueRulesIncomplete;
   return r;
 }
 
@@ -61,6 +63,8 @@ const char* healthIssueCode(uint32_t issue) {
     case kIssueTempHigh: return "temp_high";
     case kIssueTaskStalled: return "task_stalled";
     case kIssueOtaRolledBack: return "ota_rolled_back";
+    case kIssueRulesOff: return "rules_off";
+    case kIssueRulesIncomplete: return "rules_incomplete";
     default: return nullptr;
   }
 }

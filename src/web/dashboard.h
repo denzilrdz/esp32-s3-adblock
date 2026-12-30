@@ -115,6 +115,9 @@ class Dashboard {
   size_t pacedWrite(Write write);  // an upload's flash write, after a rest (util::WritePacer)
   // Sends a body in TCP-sized pieces under one deadline (slow clients can't hold the task).
   void sendBody(const char* data, size_t len, const char* type, bool progmem);
+  void sendWithRules(const String& json);  // an unfinished object: adds the rules and "}"
+  template <typename Write>
+  void sendPieces(size_t len, const char* type, Write write);
 
   void handleStats();
   void handleStatsSettings();
@@ -125,6 +128,7 @@ class Dashboard {
   void handleLogout();
   void handlePassword();
   void handleRule(bool add);
+  void handleRulesLoad();
   void handleRewrite(bool add);
   void handleBan();
   void handlePause();
