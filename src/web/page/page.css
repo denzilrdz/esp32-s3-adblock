@@ -739,6 +739,7 @@ main {
   margin-top: 10px;
   font-weight: 300;
   max-width: 44ch;
+  overflow-wrap: anywhere;
 }
 .say b {
   font-weight: 500;
