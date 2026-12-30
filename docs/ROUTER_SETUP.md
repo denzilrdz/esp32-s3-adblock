@@ -10,13 +10,20 @@ check the result. The same ideas apply to any router.
 
 > **No internet at home?**
 >
-> 1. Unplug the blocker, wait 10 seconds and plug it in again. Wait 2 minutes.
-> 2. Still nothing? Open your router by its number address (this works without internet) and
->    set DNS back to automatic.
-> 3. Turn Wi-Fi off and on on your devices.
+> Only a phone at hand? Take a screenshot of these steps first: the router page opens only over
+> your home Wi-Fi.
 >
-> Still no internet? Then the blocker is probably not the cause: contact your internet provider.
-> To read this page meanwhile, use mobile data.
+> 1. Unplug the blocker, wait 10 seconds and plug it in again. Wait 2 minutes.
+> 2. Still nothing? Join your home Wi-Fi and turn mobile data off for now. Open your router by
+>    its number address, such as `http://192.168.1.1`. This works without internet. Your phone's
+>    Wi-Fi settings show the address as _Router_ or _Gateway_. The password is often on a label
+>    on the router.
+> 3. Set the router's DNS back to automatic, or to what you wrote down, and save.
+> 4. Turn Wi-Fi off and on on your devices. If you typed the blocker's address into a device by
+>    hand, set its DNS to automatic there.
+>
+> Still no internet? Then the blocker is probably not the cause: turn mobile data on again and
+> contact your internet provider.
 
 **Before you start, write down on paper:** your router's current DNS setting, its address as a
 number (such as `http://192.168.1.1`; your phone's Wi-Fi settings show it as _Router_ or
@@ -28,18 +35,18 @@ internet is down. Keep the note with the steps above.
 The blocker's address must not change, or your devices will lose DNS.
 
 - **In the router (best):** open **LAN → DHCP → Static lease / Address reservation** and
-  reserve the address the blocker has now, if the router lets you. If you chose another one,
-  unplug the blocker and plug it in again. In the router's list of connected devices it should
+  reserve the address the blocker has now, if the router lets you (the dashboard shows it under
+  _Device → Health → Address_). If you chose another one, unplug the blocker and plug it in again. In the router's list of connected devices it should
   appear as `s3adblock`, unless you renamed it.
 - **The router asks for a MAC address?** Copy it from the same list. The dashboard
   doesn't show the blocker's own MAC address. To be sure you have the right entry, compare the
   end: the four characters after `S3-AdBlock-` in the name of the setup Wi-Fi are the last
   four of the MAC address.
 - **The router can't do this?** Use a static IP. In the dashboard, open _Settings → IP address_
-  and set _Mode_ to _Static_. Pick an address outside the router's DHCP range: the addresses
-  the router hands out by itself, for example 192.168.1.100 to 192.168.1.200. Press _Save
-  settings_ and wait for the restart. Then log in at the new address within 10 minutes, or the
-  blocker goes back to an automatic one.
+  and set _Mode_ to _Static_. Pick an address the router doesn't hand out by itself (outside
+  its _DHCP range_). If that range is 192.168.1.100 to 192.168.1.200, for example,
+  192.168.1.50 is fine. Press _Save settings_ and wait for the restart. Then log in at the new
+  address within 10 minutes, or the blocker goes back to an automatic one.
 
 **Check before you go on:** open `http://` followed by that address. The blocker's login page must
 appear. If you point the router at an address the blocker doesn't have, your home loses its

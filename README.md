@@ -181,7 +181,8 @@ back everything you exported before.
    password. You need them [if the internet stops](#no-internet-at-home), when you can't look
    anything up.
 2. **Give the blocker a fixed address:** in the router's DHCP settings, reserve the address
-   the blocker has now. If you chose another one, unplug the blocker and plug it in again.
+   the blocker has now (the dashboard shows it under _Device → Health → Address_). If you
+   chose another one, unplug the blocker and plug it in again.
    Router can't do that? Use a [static IP](docs/ROUTER_SETUP.md#1-give-the-blocker-a-fixed-address).
 3. **Check that address:** open `http://` followed by it, for example `http://192.168.1.50`.
    The blocker's login page must appear. Don't go on until it does.
@@ -685,10 +686,10 @@ or doesn't get there within 5 minutes, the device rolls back to the previous ver
 
 1. In your router, set DNS back to automatic, or to what you wrote down before. If you turned
    off IPv6 or its DNS for the blocker, turn that on again.
-2. Reconnect your devices, so they pick up the change: turn their Wi-Fi off and on, or unplug
-   the network cable for a moment.
-3. Set up the router in another way, such as DNS typed into each device? Undo that too: see
+2. Set up the router in another way, such as DNS typed into each device? Undo that too: see
    the [router guide](docs/ROUTER_SETUP.md#7-stop-using-the-blocker).
+3. Reconnect your devices, so they pick up the change: turn their Wi-Fi off and on, or unplug
+   the network cable for a moment.
 4. Now unplug the blocker.
 
 **Giving it away?** Erase it after these steps, or the next owner gets your Wi-Fi password and
@@ -700,15 +701,20 @@ remove only the Wi-Fi details and a static IP.)
 
 ### No internet at home?
 
-1. Unplug the blocker, wait 10 seconds and plug it in again. Wait 2 minutes.
-2. Still nothing? Open your router by its number address, such as `http://192.168.1.1`. This
-   works without internet. Your phone's Wi-Fi settings show the address as _Router_ or
-   _Gateway_.
-3. Set the router's DNS back to automatic, or to what you wrote down.
-4. Turn Wi-Fi off and on on your devices.
+Only a phone at hand? Take a screenshot of these steps first: the router page opens only over
+your home Wi-Fi.
 
-Still no internet? Then the blocker is probably not the cause: contact your internet
-provider. To read this page meanwhile, use mobile data.
+1. Unplug the blocker, wait 10 seconds and plug it in again. Wait 2 minutes.
+2. Still nothing? Join your home Wi-Fi and turn mobile data off for now. Open your router by
+   its number address, such as `http://192.168.1.1`. This works without internet. Your phone's
+   Wi-Fi settings show the address as _Router_ or _Gateway_. The password is often on a label
+   on the router.
+3. Set the router's DNS back to automatic, or to what you wrote down, and save.
+4. Turn Wi-Fi off and on on your devices. If you typed the blocker's address into a device by
+   hand, set its DNS to automatic there.
+
+Still no internet? Then the blocker is probably not the cause: turn mobile data on again and
+contact your internet provider.
 
 ### Forgot the dashboard password?
 
@@ -720,11 +726,13 @@ banned devices and DNS rewrites stay.
 2. Open the [web installer](https://denzilrdz.github.io/esp32-s3-adblock/), install again and
    leave _Erase device_ **unticked**.
 3. Do the [Wi-Fi setup](#2-connect-it-to-wi-fi) again and choose a new password.
-4. Import your backup if you have one. Without it, set your own choices again, including the
-   query log setting. A static IP and a blocklist file you uploaded are never in a backup:
-   set or upload them again.
-5. Check that the blocker still has the address your router uses as DNS, or do
-   [step 4](#4-point-your-network-at-it) again.
+4. Put the computer back on your home Wi-Fi, log in to the dashboard and import your backup if
+   you have one. Without it, set your own choices again, including the query log setting. A
+   static IP, a changed name and a blocklist file you uploaded are never in a backup: set or
+   upload them again.
+5. Check that the blocker still has the address your router used as DNS, as in
+   [step 4](#4-point-your-network-at-it). Then, if you changed the router's DNS in step 1, set
+   it back to the blocker and reconnect your devices.
 
 ### Other problems
 
