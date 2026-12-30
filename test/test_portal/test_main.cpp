@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "fakes/fake_clock.h"
 #include "fakes/fake_random.h"
@@ -87,8 +88,10 @@ struct Board {
     strncpy(e.ssid, ssid, util::kMaxSsidLength);
     e.rssi = rssi;
     e.security = security;
-    flow.addNetwork(e);
+    around.push_back(e);
+    flow.setNetworks(around.data(), around.size());
   }
+  std::vector<util::ScanEntry> around;  // what the scan found
 };
 
 std::string hexOf(const std::string& s) {
@@ -263,7 +266,7 @@ static void test_the_whole_way() {
 
 static void test_own_user_name_is_shown() {
   Board b(Board::fresh(), "b<oss");
-  b.flow.saveWifi("", "Home", "");
+  b.flow.saveWifi("", "Home", "12345678");
   ASSERT_HAS(b.body(), "value=\"b&lt;oss\"");
   b.flow.choosePassword(b.token(), "blocker-password", "blocker-password");
   ASSERT_HAS(b.body(), "log in as <b>b&lt;oss</b> with");
@@ -299,11 +302,88 @@ static void test_wifi_form_checks() {
   // A long typed name is cut between letters: 31 x 'n' and a two-byte letter.
   b.flow.saveWifi("", std::string(31, 'n') + "éé", "12345678");
   ASSERT_HAS(b.body(), ("value=\"" + std::string(31, 'n') + "\"").c_str());
-  // An open network ignores whatever was sent as its password.
-  b.flow.saveWifi(hexOf("Guest"), "", "ignored-password");
-  b.flow.choosePassword(b.token(), "blocker-password", "blocker-password");
-  TEST_ASSERT_EQUAL_STRING("Guest", b.store.savedSsid.c_str());
+}
+
+// An open network with the name of the home network is all an attacker needs to be near.
+static void test_a_password_is_never_dropped_because_of_the_scan() {
+  const struct {
+    std::string id, name;
+  } ways[] = {{"", "Home"}, {hexOf("Home"), ""}};  // typed; picked before the list changed
+  for (const auto& w : ways) {
+    Board b;
+    b.add("Home", -30, WifiSecurity::kOpen);
+    TEST_ASSERT_EQUAL(400, b.flow.saveWifi(w.id, w.name, "short"));  // checked as always
+    ASSERT_HAS(b.body(), "name=p type=password");                    // and can be corrected
+    TEST_ASSERT_EQUAL(200, b.flow.saveWifi(w.id, w.name, "wifi-secret"));
+    TEST_ASSERT_EQUAL(400, b.flow.choosePassword(b.token(), "wifi-secret", "wifi-secret"));
+    b.flow.choosePassword(b.token(), "blocker-password", "blocker-password");
+    TEST_ASSERT_EQUAL_STRING("Home", b.store.savedSsid.c_str());
+    TEST_ASSERT_EQUAL_STRING("wifi-secret", b.store.savedPassword.c_str());
+  }
+}
+
+static void test_the_scan_only_makes_a_typed_name_stricter() {
+  Board b;
+  b.add("Home", -30, WifiSecurity::kOther);  // a WEP twin takes any password
+  TEST_ASSERT_EQUAL(400, b.flow.saveWifi("", "Home", ""));
+  TEST_ASSERT_EQUAL(400, b.flow.saveWifi("", "Home", "short"));
+  TEST_ASSERT_EQUAL(200, b.flow.saveWifi(hexOf("Home"), "", "short"));  // picked: the router decides
+}
+
+static void test_a_protected_name_stays_protected() {
+  Board b;
+  b.add("Home", -80);
+  for (int i = 0; i < 20; i++) b.add(("Near " + std::to_string(i)).c_str(), -50);
+  b.add("Home", -30, WifiSecurity::kOpen);  // the real one is too weak for the list by itself
+  b.flow.home();
+  ASSERT_NOT(b.body(), "No password");
+  b.flow.join(hexOf("Home"));
+  ASSERT_HAS(b.body(), "required minlength=8");
+  TEST_ASSERT_EQUAL(400, b.flow.saveWifi(hexOf("Home"), "", "", true));
+  TEST_ASSERT_EQUAL(400, b.flow.saveWifi("", "Home", "", true));
+}
+
+static void test_a_saved_password_keeps_the_name_protected() {
+  Board b(Board::failed(JoinProblem::kNotFound), "admin", "a-strong-default");
+  b.add("Home", -30, WifiSecurity::kOpen);
+  b.flow.home();
+  ASSERT_NOT(b.body(), "It shows up now");
+  ASSERT_HAS(b.body(), "The blocker won’t join that one.");
+  b.flow.join(hexOf("Home"));
+  ASSERT_HAS(b.body(), "required minlength=8");
+  ASSERT_NOT(b.body(), "This network has no password");
+  TEST_ASSERT_EQUAL(400, b.flow.saveWifi(hexOf("Home"), "", "", true));
+  TEST_ASSERT_EQUAL(400, b.flow.saveWifi("", "Home", "", true));
+  TEST_ASSERT_EQUAL(0, b.store.saves);
+}
+
+static void test_no_password_is_said_before_joining() {
+  Board b(Board::fresh(), "admin", "a-strong-default");
+  b.add("Guest", -50, WifiSecurity::kOpen);
+  b.flow.join(hexOf("Guest"));
+  std::string p = b.body();
+  ASSERT_HAS(p, "This network has no password. Anyone nearby can join it.");
+  ASSERT_HAS(p, "name=o value=1");
+  TEST_ASSERT_EQUAL(200, b.flow.saveWifi(hexOf("Guest"), "", "", true));
+  TEST_ASSERT_TRUE(b.flow.finished());
   TEST_ASSERT_EQUAL_STRING("", b.store.savedPassword.c_str());
+
+  // A form that didn't say it: a typed name, or a page from before the list changed.
+  b.flow.home();
+  b.store.saves = 0;
+  for (const std::string& id : {std::string(), hexOf("Guest")}) {
+    TEST_ASSERT_EQUAL(200, b.flow.saveWifi(id, "Guest", ""));
+    TEST_ASSERT_FALSE(b.flow.finished());
+    ASSERT_HAS(b.body(), "This network has no password.");
+  }
+  b.flow.saveWifi("", "Hidden", "");
+  p = b.body();
+  ASSERT_HAS(p, "You entered no password.");  // not "has none": the blocker can't know
+  ASSERT_HAS(p, ("value=" + hexOf("Hidden")).c_str());
+  TEST_ASSERT_EQUAL(0, b.store.saves);
+  b.flow.saveWifi(hexOf("Hidden"), "", "", true);
+  TEST_ASSERT_TRUE(b.flow.finished());
+  TEST_ASSERT_EQUAL_STRING("Hidden", b.store.savedSsid.c_str());
 }
 
 static void test_blocker_password_checks() {
@@ -482,7 +562,7 @@ static void test_pages_are_small_and_self_contained() {
   TEST_ASSERT_LESS_OR_EQUAL(10 * 1024, typical.page().size());
   typical.flow.join("");
   TEST_ASSERT_LESS_OR_EQUAL(10 * 1024, typical.page().size());
-  typical.flow.saveWifi("", "Home", "");
+  typical.flow.saveWifi("", "Home", "12345678");
   TEST_ASSERT_LESS_OR_EQUAL(10 * 1024, typical.page().size());
   for (const std::string& p : {longest, typical.page()}) {
     for (const char* outside : {"src=", "https:", "<link", "@import", "url(", "data-go"})
@@ -534,7 +614,7 @@ static void test_search_pages() {
 
   b.flow.searchAgain(10000 + SearchGate::kPauseMs);
   b.flow.pollSearch(12000 + SearchGate::kPauseMs);
-  b.flow.clearNetworks();
+  b.around.clear();
   b.add("New", -50);
   b.flow.searchFinished(true, 14000 + SearchGate::kPauseMs);
   b.flow.home();
@@ -556,6 +636,11 @@ int main(int, char**) {
   RUN_TEST(test_the_whole_way);
   RUN_TEST(test_own_user_name_is_shown);
   RUN_TEST(test_wifi_form_checks);
+  RUN_TEST(test_a_password_is_never_dropped_because_of_the_scan);
+  RUN_TEST(test_the_scan_only_makes_a_typed_name_stricter);
+  RUN_TEST(test_a_protected_name_stays_protected);
+  RUN_TEST(test_a_saved_password_keeps_the_name_protected);
+  RUN_TEST(test_no_password_is_said_before_joining);
   RUN_TEST(test_blocker_password_checks);
   RUN_TEST(test_only_the_phone_with_the_token_sets_the_password);
   RUN_TEST(test_storage_that_fails_is_not_called_saved);

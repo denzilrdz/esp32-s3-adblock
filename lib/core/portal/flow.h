@@ -41,17 +41,18 @@ class Flow {
   Flow(const Start& start, auth::PasswordStore& passwords, hal::IRandom& random, ICredentialStore& store)
       : start_(start), passwords_(passwords), random_(random), store_(store) {}
 
-  // The networks around. addNetwork() after clearNetworks(), once per scan result.
-  void clearNetworks() { count_ = 0; }
-  void addNetwork(const util::ScanEntry& found) {
-    count_ = util::addNetwork(networks_, count_, kMaxNetworks, found);
+  // The networks around: everything the scan found, in any order.
+  void setNetworks(const util::ScanEntry* found, size_t n) {
+    count_ = util::pickNetworks(found, n, networks_, kMaxNetworks);
   }
   size_t networkCount() const { return count_; }
 
   int home();  // also the answer to every unknown address
   // `id`: a listed network's name in hex. `name`: one typed by hand.
   int join(std::string_view id);
-  int saveWifi(std::string_view id, std::string_view name, std::string_view password);
+  // `withoutPassword`: the form said that this joins a network without a password.
+  int saveWifi(std::string_view id, std::string_view name, std::string_view password,
+               bool withoutPassword = false);
   int choosePassword(std::string_view token, std::string_view first, std::string_view second);
   int searchAgain(uint32_t nowMs);
   int tryAgain();  // the saved network, as it is
@@ -71,6 +72,7 @@ class Flow {
   enum class Page : uint8_t { kNetworks, kFailed, kSearching, kJoin, kPassword, kSaved };
 
   const util::ScanEntry* find(const char* ssid) const;
+  util::WifiSecurity needed() const;
   bool hasSaved() const { return start_.savedSsid[0] != 0; }
   // Without a password for the blocker a retry would end at the setup code on the console.
   bool canTryAgain() const { return hasSaved() && !passwords_.mustChange(); }

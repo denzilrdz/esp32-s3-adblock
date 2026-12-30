@@ -247,6 +247,25 @@ static void test_an_open_twin_does_not_hide_the_password() {
   }
 }
 
+static void test_the_strictest_twin_counts() {
+  using util::WifiSecurity;
+  util::ScanEntry wep = scan("home", -40), out[2];
+  wep.security = WifiSecurity::kOther;
+  const util::ScanEntry wepFirst[] = {wep, scan("home", -70)}, wepLast[] = {scan("home", -70), wep};
+  // Too weak for the list when it comes, but it still marks the name.
+  const util::ScanEntry full[] = {scan("home", -80), scan("a", -50), scan("b", -50),
+                                  scan("home", -30, false)};
+  const struct {
+    const util::ScanEntry* in;
+    size_t n;
+  } cases[] = {{wepFirst, 2}, {wepLast, 2}, {full, 4}};
+  for (const auto& c : cases) {
+    util::pickNetworks(c.in, c.n, out, 2);
+    TEST_ASSERT_EQUAL_STRING("home", out[0].ssid);
+    TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kPsk), static_cast<int>(out[0].security));
+  }
+}
+
 static void test_signal_bars_thresholds() {
   TEST_ASSERT_EQUAL(4, util::signalBars(-30));
   TEST_ASSERT_EQUAL(4, util::signalBars(-55));
@@ -277,7 +296,8 @@ static void test_check_credentials() {
   TEST_ASSERT_EQUAL(bad, check(4, notHex.c_str(), WifiSecurity::kPsk));
   TEST_ASSERT_EQUAL(bad, check(4, tooLong.c_str(), WifiSecurity::kPsk));
   TEST_ASSERT_EQUAL(ok, check(4, "", WifiSecurity::kOpen));
-  TEST_ASSERT_EQUAL(ok, check(4, "ignored", WifiSecurity::kOpen));
+  TEST_ASSERT_EQUAL(ok, check(4, "longenough", WifiSecurity::kOpen));  // never thrown away
+  TEST_ASSERT_EQUAL(bad, check(4, "short", WifiSecurity::kOpen));
   TEST_ASSERT_EQUAL(need, check(4, "", WifiSecurity::kOther));
   TEST_ASSERT_EQUAL(ok, check(4, "wep13", WifiSecurity::kOther));
   TEST_ASSERT_EQUAL(ok, check(4, "", WifiSecurity::kUnknown));
@@ -943,6 +963,7 @@ int main(int, char**) {
   RUN_TEST(test_pick_networks_dedupes_sorts_and_drops_hidden);
   RUN_TEST(test_pick_networks_keeps_strongest_within_cap);
   RUN_TEST(test_an_open_twin_does_not_hide_the_password);
+  RUN_TEST(test_the_strictest_twin_counts);
   RUN_TEST(test_signal_bars_thresholds);
   RUN_TEST(test_check_credentials);
   RUN_TEST(test_join_problem_claims_only_what_the_events_prove);

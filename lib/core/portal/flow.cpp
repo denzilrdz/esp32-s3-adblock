@@ -40,6 +40,17 @@ const util::ScanEntry* Flow::find(const char* ssid) const {
   return nullptr;
 }
 
+// What ssid_ needs. Anyone can put up an open network with the name of a protected one, so
+// the scan may ask for more than the user or the saved details do, never for less.
+WifiSecurity Flow::needed() const {
+  const util::ScanEntry* listed = find(ssid_);
+  const WifiSecurity seen = listed ? listed->security : WifiSecurity::kUnknown;
+  const bool none = seen == WifiSecurity::kOpen || seen == WifiSecurity::kUnknown;
+  if (none && start_.savedHasPassword && strcmp(ssid_, start_.savedSsid) == 0) return WifiSecurity::kPsk;
+  if (typed_) return none ? WifiSecurity::kUnknown : WifiSecurity::kPsk;
+  return seen;
+}
+
 int Flow::show(Page page, int status) {
   page_ = page;
   error_ = nullptr;
@@ -63,20 +74,21 @@ int Flow::home() {
 int Flow::join(std::string_view id) {
   typed_ = !parseHex(id, ssid_, sizeof(ssid_));
   if (typed_) ssid_[0] = 0;
-  const util::ScanEntry* listed = typed_ ? nullptr : find(ssid_);
-  security_ = listed ? listed->security : WifiSecurity::kUnknown;
+  security_ = needed();
   return show(Page::kJoin);
 }
 
-int Flow::saveWifi(std::string_view id, std::string_view name, std::string_view password) {
+int Flow::saveWifi(std::string_view id, std::string_view name, std::string_view password,
+                   bool withoutPassword) {
   join(id);
   bool plain = true;  // no zero byte, which would cut the name or password short
   if (typed_) {
     size_t shown = name.size() < util::kMaxSsidLength ? name.size() : util::kMaxSsidLength;
     while (shown < name.size() && shown > 0 && (name[shown] & 0xC0) == 0x80) shown--;  // whole letters
     plain = copy(name.substr(0, shown), ssid_);
-    if (const util::ScanEntry* listed = plain ? find(ssid_) : nullptr) security_ = listed->security;
+    if (plain) security_ = needed();
   }
+  if (security_ == WifiSecurity::kOpen && !password.empty()) security_ = WifiSecurity::kUnknown;
   const size_t nameLength = typed_ ? name.size() : strlen(ssid_);
   CredentialCheck check = util::checkCredentials(nameLength, password.data(), password.size(), security_);
   if (!plain)
@@ -84,9 +96,14 @@ int Flow::saveWifi(std::string_view id, std::string_view name, std::string_view 
   else if (check == CredentialCheck::kOk && password.find('\0') != std::string_view::npos)
     check = CredentialCheck::kBadPassword;
   if (const char* error = explain(check, nameLength, password.size())) return refuse(Page::kJoin, error);
+  if (password.empty() && !withoutPassword) {  // say first what that means
+    typed_ = false;
+    security_ = WifiSecurity::kOpen;
+    return show(Page::kJoin);
+  }
 
   copy(ssid_, pendingSsid_);
-  copy(security_ == WifiSecurity::kOpen ? std::string_view() : password, pendingPassword_);
+  copy(password, pendingPassword_);
   token_[0] = 0;
   if (!passwords_.canSetInitial()) return finish();
   for (size_t i = 0; i < 4; i++)

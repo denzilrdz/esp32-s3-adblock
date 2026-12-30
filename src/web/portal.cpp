@@ -13,6 +13,7 @@
 #include "platform/boot_button.h"
 #include "platform/esp_random.h"
 #include "platform/hung_start.h"
+#include "platform/psram.h"
 #include "platform/restart_info.h"
 #include "portal/flow.h"
 #include "secrets.h"
@@ -37,11 +38,25 @@ bool secretsConfigured() {
   return WIFI_SSID && *WIFI_SSID && strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0;
 }
 
-bool hasCredentials() {
+struct SavedWifi {
+  String ssid, pass;
+  bool joined = false;
+};
+
+SavedWifi readSaved() {
+  SavedWifi saved;
   prefs.begin("wifi", true);
-  const bool nvs = prefs.getString("ssid", "").length() > 0;
+  saved.ssid = prefs.getString("ssid", "");
+  saved.pass = prefs.getString("pass", "\n");  // no password can be that
+  saved.joined = prefs.getBool("joined", false);
   prefs.end();
-  return nvs || secretsConfigured();
+  // A lost password must not turn into "open": without it nothing counts as saved.
+  if (saved.pass == "\n") return SavedWifi();
+  return saved;
+}
+
+bool hasCredentials() {
+  return readSaved().ssid.length() > 0 || secretsConfigured();
 }
 
 // delay() that notices the BOOT button: a board waiting for a network that is gone (or a
@@ -60,17 +75,18 @@ void waitOrReset(uint32_t ms, hal::IKeyValueStore& kv) {
 }  // namespace
 
 bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
-  prefs.begin("wifi", true);
-  const String ss = prefs.getString("ssid", "");
-  const String pw = prefs.getString("pass", "");
-  const bool joinedBefore = prefs.getBool("joined", false);
-  prefs.end();
+  const SavedWifi saved = readSaved();
+  const String &ss = saved.ssid, &pw = saved.pass;
+  const bool joinedBefore = saved.joined;
   const char* ssid = ss.length() ? ss.c_str() : WIFI_SSID;
   const char* pass = ss.length() ? pw.c_str() : WIFI_PASS;
   if (!ssid || !*ssid || (!ss.length() && !secretsConfigured())) return false;  // unconfigured
   Serial.printf("WiFi: connecting to \"%s\"%s\n", ssid, ss.length() ? " (provisioned)" : " (secrets.h)");
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // power save adds DNS latency
+  // With a password only WPA2 or better, for every later reconnect too: an open network of
+  // the same name is not joined. (Arduino's default, but this must not depend on it.)
+  WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
   if (ip.enabled) {
     IPAddress addr, mask, gateway;
     // The resolver is our own DNS service, as with DHCP (pointResolverToSelf()).
@@ -158,11 +174,16 @@ util::ScanEntry entryOf(const char* ssid, int rssi, wifi_auth_mode_t mode) {
 class WifiStore final : public portal::ICredentialStore {
  public:
   // The marker first: after a power cut in between, details that never worked must open
-  // setup again, not be retried for good.
+  // setup again, not be retried for good. The old name goes before the password changes and
+  // the new one comes last, so that no name is ever saved with another network's password,
+  // or with none.
   bool saveWifi(const char* ssid, const char* password) override {
     if (!prefs.begin("wifi", false)) return false;
-    const bool ok = prefs.putBool("joined", false) == 1 && prefs.putString("ssid", ssid) == strlen(ssid) &&
-                    prefs.putString("pass", password) == strlen(password);
+    bool ok = prefs.putBool("joined", false) == 1 && (!prefs.isKey("ssid") || prefs.remove("ssid"));
+    if (ok) {
+      prefs.putString("pass", password);  // returns 0 for "" and for a failure: read it back
+      ok = prefs.getString("pass", "\n") == password && prefs.putString("ssid", ssid) == strlen(ssid);
+    }
     prefs.end();
     return ok;
   }
@@ -171,7 +192,7 @@ class WifiStore final : public portal::ICredentialStore {
 constexpr int kMaxForm = 2048;   // the longest form: two 64-character passwords, URL-encoded
 constexpr size_t kPiece = 1436;  // one TCP segment
 constexpr uint32_t kSendBudgetMs = 8000;
-constexpr int kMaxScanResults = 64;
+constexpr size_t kMaxScanResults = 64;
 
 // Sends the page the flow has chosen, in pieces under one deadline: a phone that reads a
 // trickle at a time must not hold the setup page for the others.
@@ -207,25 +228,26 @@ bool startSearch() {
   return err == ESP_OK;
 }
 
-// Takes the results one by one: the driver's list can be larger than what is shown.
-void readResults(portal::Flow& flow) {
-  flow.clearNetworks();
+// Takes the results one by one: the driver's whole list would be a large copy.
+void readResults(portal::Flow& flow, util::ScanEntry* found) {
+  size_t count = 0;
   wifi_ap_record_t ap;
-  for (int i = 0; i < kMaxScanResults && esp_wifi_scan_get_ap_record(&ap) == ESP_OK; i++)
-    flow.addNetwork(entryOf(reinterpret_cast<const char*>(ap.ssid), ap.rssi, ap.authmode));
+  while (count < kMaxScanResults && esp_wifi_scan_get_ap_record(&ap) == ESP_OK)
+    found[count++] = entryOf(reinterpret_cast<const char*>(ap.ssid), ap.rssi, ap.authmode);
   esp_wifi_clear_ap_list();
+  flow.setNetworks(found, count);
 }
 
-void driveSearch(portal::Flow& flow) {
+void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
   const portal::SearchGate::Step step = flow.pollSearch(millis());
   if (step == portal::SearchGate::Step::kStart) {
-    if (!startSearch()) flow.searchFinished(false, millis());
+    if (!found || !startSearch()) flow.searchFinished(false, millis());
     return;
   }
   const ScanDone done = scanDone.exchange(ScanDone::kNo);
   if (!flow.searching()) return;
   if (done == ScanDone::kOk) {
-    readResults(flow);
+    readResults(flow, found);
   } else if (done == ScanDone::kFailed || step == portal::SearchGate::Step::kGiveUp) {
     esp_wifi_scan_stop();
     esp_wifi_clear_ap_list();
@@ -245,10 +267,9 @@ void driveSearch(portal::Flow& flow) {
   String savedSsid, savedPass;
   const bool configured = hasCredentials();
   if (configured) {
-    prefs.begin("wifi", true);
-    savedSsid = prefs.getString("ssid", "");
-    savedPass = prefs.getString("pass", "");
-    prefs.end();
+    const SavedWifi saved = readSaved();
+    savedSsid = saved.ssid;
+    savedPass = saved.pass;
     if (!savedSsid.length()) {
       savedSsid = WIFI_SSID;
       savedPass = WIFI_PASS;
@@ -283,8 +304,12 @@ void driveSearch(portal::Flow& flow) {
   // Setup mode only (this function never returns), so these are never freed.
   const std::unique_ptr<portal::Flow> flow(new portal::Flow(start, passwords, random, store));
   const std::unique_ptr<char[]> buffer(new char[kPiece]);
-  for (int i = 0; i < n && i < kMaxScanResults; i++)
-    flow->addNetwork(entryOf(WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.encryptionType(i)));
+  const platform::LargeBuffer results = platform::makeLargeBuffer(kMaxScanResults * sizeof(util::ScanEntry));
+  auto* const found = reinterpret_cast<util::ScanEntry*>(results.get());
+  size_t count = 0;
+  for (int i = 0; found && i < n && count < kMaxScanResults; i++)
+    found[count++] = entryOf(WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.encryptionType(i));
+  flow->setNetworks(found, count);
   WiFi.scanDelete();
   WiFi.onEvent(
       [](arduino_event_id_t, arduino_event_info_t info) {
@@ -311,7 +336,7 @@ void driveSearch(portal::Flow& flow) {
   route("/join", HTTP_GET, [&]() { send(flow->join(view(arg("x")))); });
   route("/wifisave", HTTP_POST, [&]() {
     const String id = arg("x"), name = arg("s"), password = arg("p");
-    send(flow->saveWifi(view(id), view(name), view(password)));
+    send(flow->saveWifi(view(id), view(name), view(password), server.hasArg("o")));
   });
   route("/password", HTTP_POST, [&]() {
     const String token = arg("k"), first = arg("n"), second = arg("r");
@@ -327,7 +352,7 @@ void driveSearch(portal::Flow& flow) {
   while (true) {
     dnsPortal.processNextRequest();
     server.handleClient();
-    driveSearch(*flow);
+    driveSearch(*flow, found);
     delay(2);
     if (WiFi.softAPgetStationNum() > 0) t0 = millis();  // someone is setting it up
     if (configured && millis() - t0 > 180000UL) {

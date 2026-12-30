@@ -1578,8 +1578,19 @@ moves bytes and drives the radio. Nothing is saved before the last step.
   themselves. No page may be cached.
 - **Network names are hostile input**: 32 bytes of anything. `Html::text()` escapes markup and
   replaces invalid UTF-8, control characters and direction marks. Forms carry the name as
-  hex, so the exact bytes come back. An open network with a protected one's name doesn't
-  make it look open (`util::addNetwork()`).
+  hex, so the exact bytes come back.
+- **Open twins.** Anyone near can put up an open network with the name of the home network; a
+  blocker that joins it hands over all DNS traffic. So:
+  - A password that was entered is always checked, saved and used, whatever the scan shows. For
+    a typed name the scan can only ask for more, never for less (`Flow::needed()`).
+  - Of several networks with one name the strictest security counts (`util::pickNetworks()`),
+    and a network saved with a password stays protected even if only an open one is in sight.
+  - With a password the station joins nothing below WPA2 (`WiFi.setMinSecurity()`, part of the
+    station configuration, so it holds for every reconnect; WEP and WPA-only never worked).
+  - Joining without a password takes a form that said so (field `o`). A typed name with an
+    empty password gets that page first.
+  - NVS: the old name is removed first and the new one written last, so a power cut can't leave
+    a name without its password. A name without a readable password counts as not saved.
 - **Bounds:** 2 KB per form (`BoundedRoute`), one 1.4 KB buffer per page instead of the whole
   page in internal RAM, 8 s per page, 15 networks.
 - **Search again** (`portal::SearchGate`): 1 s after the answer the board scans with the setup

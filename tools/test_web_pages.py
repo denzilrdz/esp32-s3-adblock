@@ -1448,11 +1448,32 @@ class PortalPageTest(unittest.TestCase):
         self.assertLess(
             save.index('putBool("joined", false)'), save.index('putString("ssid"')
         )
+        # No name is ever stored next to a missing or foreign password: that would join
+        # an open network of that name.
+        self.assertLess(save.index('remove("ssid")'), save.index('putString("pass"'))
+        self.assertLess(save.index('putString("pass"'), save.index('putString("ssid"'))
         # The password is final once Wi-Fi has joined.
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         self.assertLess(
             main.index("web::connectWifi("), main.index("gPasswords->lockInitial()")
         )
+
+
+class WifiSecurityTest(unittest.TestCase):
+    def test_open_twin_is_refused_on_every_connect(self):
+        # The threshold is part of the station configuration that WiFi.begin() writes; it
+        # stays for every reconnect, so nothing else may write one.
+        src = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
+        self.assertLess(
+            src.index("WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);"),
+            src.index("WiFi.begin("),
+        )
+        code = "".join(
+            p.read_text(encoding="utf-8") for p in sorted((ROOT / "src").rglob("*.cpp"))
+        )
+        self.assertEqual(code.count("WiFi.begin("), 1)
+        self.assertEqual(code.count("setMinSecurity("), 1)
+        self.assertNotIn("esp_wifi_set_config(", code)
 
 
 class StaticIpTest(unittest.TestCase):

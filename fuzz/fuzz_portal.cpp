@@ -25,8 +25,10 @@ class Page final : public portal::Html {
 
 class Store final : public portal::ICredentialStore {
  public:
+  std::string saved;  // the password
   bool saveWifi(const char* ssid, const char* password) override {
     const size_t n = strlen(ssid);
+    saved = password;
     if (n == 0 || n > util::kMaxSsidLength || strlen(password) > util::kMaxPassphraseLength) abort();
     return true;
   }
@@ -59,12 +61,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   MemKvStore kv;
   FakeRandom random;
   Store store;
-  auth::PasswordStore passwords(kv, random, "admin", "");
+  auth::PasswordStore passwords(kv, random, "admin", (data[0] & 0x20) ? "a-strong-default" : "");
   portal::Flow flow(start, passwords, random, store);
-  flow.addNetwork(near);
+  flow.setNetworks(&near, 1);
   switch (data[0] & 7) {
     case 0: flow.join(fields[0]); break;
-    case 1: flow.saveWifi(fields[0], fields[1], fields[2]); break;
+    case 1:
+      flow.saveWifi(fields[0], fields[1], fields[2], (data[0] & 0x40) != 0);
+      // Whatever the scan shows, a password that was sent is the one that is saved.
+      if (flow.finished() && fields[2] != store.saved) abort();
+      break;
     case 2: {  // the second step, with the token its page carries
       Page form;
       flow.saveWifi("", "Home", fields[0]);
