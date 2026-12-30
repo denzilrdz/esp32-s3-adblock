@@ -126,6 +126,7 @@ class BuildBlocklistTests(unittest.TestCase):
                 "||com^",
                 "||co.uk^",
                 "0.0.0.0 com.au",
+                "0.0.0.0 com.br",
                 "0.0.0.0 ads.co.uk",
                 "0.0.0.0 co.example",
             ]

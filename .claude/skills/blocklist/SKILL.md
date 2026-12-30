@@ -73,12 +73,14 @@ python3 -m unittest discover -s tools -p 'test_*.py'
   - **a source needs at least `MIN_NAMES`**, about half of what it had in Dec 2026: a moved file
     often leaves a stub with HTTP 200. If one really shrinks that far, lower its number;
   - a list that really halves or doubles is refused every day until someone runs Actions →
-    blocklist → Run workflow with `accept-size-jump` (skips that comparison only);
-  - a failing extra list keeps its published version with a `::warning::` (left out of
-    `lists.json` if Pages answers 404). If its version is 3 days old or missing, the job
-    `lists-current` turns the run red after the deploy;
-  - a failing default fails the run and nothing is deployed. So does an extra that Pages has but
-    that can't be carried over (outage, damaged file): its boards would get a 404;
+    blocklist → Run workflow with that list as `accept-size-jump` (skips that comparison only).
+    If the default is among them, accept it first: without it nothing is deployed;
+  - a failing extra list keeps its published version with a `::warning::`. It is left out of the
+    site and `lists.json` if there is none (404) or that file is damaged. If its version is
+    3 days old or missing, the job `lists-current` turns the run red after the deploy;
+  - a failing default fails the run and nothing is deployed. So does an outage that hides whether
+    Pages has an extra (its boards would get a 404), and, in a release or manual deploy, a damaged
+    extra;
   - the default list is built first; the sources of the others get 4 minutes together;
   - a new source needs its licence in `installer/lists-license.txt` (a test checks the URLs) and
     a number in `MIN_NAMES`. The GPL's full text (`installer/gpl-3.0.txt`) goes on the site too.

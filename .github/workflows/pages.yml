@@ -16,9 +16,9 @@ on:
         type: boolean
         default: false
       accept-size-jump:
-        description: Publish lists that have less than half or more than double the names of before
-        type: boolean
-        default: false
+        description: Id of a list to accept with less than half or more than double the names
+        type: string
+        default: none
 
 permissions: {}
 

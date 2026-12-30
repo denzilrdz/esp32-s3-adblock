@@ -12,12 +12,13 @@ Every Pages deploy replaces the whole site, so each one carries the lists along:
 blocklist.bin is the firmware's default list (DEFAULT_BLOCKLIST_URL). Without a good one the
 run fails, so nothing is deployed and the site stays as it is. Any other list that can't be
 built keeps its published version, or is left out if there is none yet (404), with a warning.
-If Pages has one but it can't be carried over (an outage, a damaged file), the run fails too:
-a deploy would delete it, and the boards that use it would get a 404.
+If Pages doesn't say whether it has one (an outage), the run fails too: a deploy would delete
+it, and the boards that use it would get a 404. A damaged one that can't be replaced is left out
+by the daily run (boards refuse it anyway); without --rebuild it fails the run.
 
 A source with far fewer names than usual (MIN_NAMES) counts as failed. So does a list with less
 than half or more than double the names of its published version. If such a jump is right:
-Actions -> blocklist -> Run workflow, with "accept-size-jump" (here: ACCEPT_SIZE_JUMP=true).
+Actions -> blocklist -> Run workflow, with that list as "accept-size-jump" (here: ACCEPT_SIZE_JUMP=<id>).
 
 Only while Pages has no blocklist.bin (404: before the first such deploy) the old 'blocklist'
 release asset stands in. It is immutable, so frozen since Dec 2026: during any other error it
@@ -173,9 +174,11 @@ KEEP_WORKING = {
     "update.microsoft.com",
     "a.windowsupdate.com",
     "a.delivery.mp.microsoft.com",
-    # People's own servers at home have names under it (Synology's DDNS; in Pro++)
-    "mysynology.net",
 }
+
+# Entries of the sources that are left out on purpose, so without the warning that the names
+# above give: people's own servers at home have names under it (Synology's DDNS; in Pro++).
+LEAVE_OUT = {"mysynology.net"}
 
 
 def pages_url(repo: str) -> str:
@@ -294,7 +297,7 @@ def build(want: SiteList, sources: Sources, previous: bytes, now: int, any_size:
         names, allowed, _ = sources.get(url)
         domains |= names
         allow |= allowed
-    domains = build_blocklist.drop_unsafe(domains - allow, KEEP_WORKING)
+    domains = build_blocklist.drop_unsafe(domains - allow - LEAVE_OUT, KEEP_WORKING)
     if want.compact:
         domains = without_covered(domains)
     new = build_blocklist.encode_v2(domains, now)
@@ -332,9 +335,10 @@ def index(files: dict) -> bytes:
     return (json.dumps({"schema": SCHEMA, "lists": lists}, indent=1) + "\n").encode()
 
 
-def make_site(repo: str, rebuild: bool, web, now: int, clock, any_size: bool):
+def make_site(repo: str, rebuild: bool, web, now: int, clock, accept_jump: str):
     """({file name: bytes}, anything to deploy?, ids of stale lists). BuildError: deploy
-    nothing."""
+    nothing. `accept_jump`: id of the list that may be far smaller or larger than before.
+    """
     base = pages_url(repo)
 
     def fetch(name):
@@ -364,7 +368,7 @@ def make_site(repo: str, rebuild: bool, web, now: int, clock, any_size: bool):
         frozen = web(url, MAX_SECONDS)[1]
         good = frozen if valid(frozen) else b""
     if rebuild:
-        good = build(DEFAULT, sources, good, now, any_size)
+        good = build(DEFAULT, sources, good, now, accept_jump == DEFAULT.id)
     if not good:
         raise BuildError(f"no published {DEFAULT.file} to carry over")
     files[DEFAULT.file] = good
@@ -381,7 +385,7 @@ def make_site(repo: str, rebuild: bool, web, now: int, clock, any_size: bool):
         good = old
         if rebuild:
             try:
-                good = build(want, sources, old, now, any_size)
+                good = build(want, sources, old, now, accept_jump == want.id)
             except BuildError as e:
                 warn(f"{want.id}: not updated, {e}")
                 if not old or now - built_at(old) >= STALE_DAYS * 86400:
@@ -389,13 +393,12 @@ def make_site(repo: str, rebuild: bool, web, now: int, clock, any_size: bool):
         if good:
             files[want.file] = good
             changed |= good != old
-        elif status == 200:
+        elif status == 200 and not rebuild:
             raise BuildError(
-                f"{want.file} on Pages is damaged and there is no new one: a deploy would "
-                "delete it"
+                f"{want.file} on Pages is damaged: run the daily build first"
             )
         else:
-            warn(f"{want.id}: left out, there is no published {want.file}")
+            warn(f"{want.id}: left out, there is no good published {want.file}")
 
     files["lists.json"] = index(files)
     status, old = fetch("lists.json")
@@ -417,7 +420,7 @@ def main(argv, web=download, now=None, clock=time.monotonic) -> int:
             web,
             int(now or time.time()),
             clock,
-            any_size=os.environ.get("ACCEPT_SIZE_JUMP") == "true",
+            accept_jump=os.environ.get("ACCEPT_SIZE_JUMP", ""),
         )
     except BuildError as e:
         print(

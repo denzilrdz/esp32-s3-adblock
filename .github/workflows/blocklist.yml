@@ -14,9 +14,10 @@ on:
   workflow_dispatch:
     inputs:
       accept-size-jump:
-        description: Accept lists with less than half or more than double the names of before
-        type: boolean
-        default: false
+        description: Accept this list with less than half or more than double the names of before
+        type: choice
+        options: [none, light, balanced, strong]
+        default: none
 
 permissions: {}
 
@@ -37,4 +38,4 @@ jobs:
     uses: ./.github/workflows/pages.yml # zizmor: ignore[self-repository]
     with:
       rebuild-blocklist: true
-      accept-size-jump: ${{ inputs.accept-size-jump || false }}
+      accept-size-jump: ${{ inputs.accept-size-jump || 'none' }}

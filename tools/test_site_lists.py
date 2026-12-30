@@ -210,7 +210,6 @@ class SiteListsTest(unittest.TestCase):
             "appleid.apple.com",
             "captive.apple.com",
             "connectivitycheck.gstatic.com",
-            "mysynology.net",
             "a.pages.dev",
         ):
             for parent in (name, name.split(".", 1)[1]):
@@ -221,6 +220,22 @@ class SiteListsTest(unittest.TestCase):
                         ),
                         parent,
                     )
+
+    def test_a_known_entry_is_left_out_without_a_warning(self):
+        # A daily warning would hide the ones that matter.
+        self.web.pages[STRONGER] += b"\nmysynology.net\nbad.mysynology.net\n"
+        site, _, said = self.run_tool()
+        self.assertNotIn("::warning::", said)
+        self.assertEqual(self.index(site)["lists"][2]["count"], 271)
+        want = set().union(
+            names("sb", 40),
+            names("light", 60),
+            names("pro", 80),
+            names("plus", 40),
+            names("threat", 50),
+            {"bad.mysynology.net"},
+        )
+        self.assertEqual((site / FILES[2]).read_bytes(), encode_v2(want, self.now))
 
     # ---- nothing changed, or only one ----
 
@@ -336,9 +351,24 @@ class SiteListsTest(unittest.TestCase):
         site, changed, _ = self.run_tool()
         self.assertEqual(changed, "true")
         self.assertEqual((site / FILES[1]).read_bytes(), old[FILES[1]])
-        # Without a new one nothing is deployed: its boards would get a 404.
+        # A release doesn't build one, so it isn't deployed.
         self.run_tool(rebuild=False, fails=True)
-        self.web.pages[PRO] = 503
+
+    def test_a_damaged_extra_does_not_stop_the_daily_run(self):
+        # Boards refuse that file anyway, so leaving it out takes nothing from them.
+        self.publish()
+        self.web.pages[PAGES + FILES[2]] = b"<html>oops</html>"
+        self.web.pages[THREATS] = 503
+        self.web.pages[LIGHT] = text(names("light", 61))
+        site, changed, said = self.run_tool()
+        self.assertEqual(changed, "true")
+        self.assertEqual(
+            [x["id"] for x in self.index(site)["lists"]], ["light", "balanced"]
+        )
+        self.assertEqual(self.stale, "strong")
+        self.assertIn("::warning::strong: left out", said)
+        # An outage says nothing about the file, which may be fine.
+        self.web.pages[PAGES + FILES[2]] = 503
         self.run_tool(fails=True)
 
     def test_a_source_that_became_a_stub_is_refused(self):
@@ -390,14 +420,33 @@ class SiteListsTest(unittest.TestCase):
         old = self.publish()
         self.web.pages[LIGHT] = text(names("light", 1000))
         self.run_tool(fails=True)
-        self.accept_jump = "false"  # what the workflow passes on normal days
-        self.run_tool(fails=True)
-        self.accept_jump = "true"
+        # "none" is what the workflow passes on normal days. Another list's id doesn't help.
+        for no in ("none", "true", "strong"):
+            self.accept_jump = no
+            self.run_tool(fails=True)
+        self.accept_jump = "light"
         site, changed, _ = self.run_tool()
         self.assertEqual(changed, "true")
         self.assertNotEqual((site / FILES[0]).read_bytes(), old[FILES[0]])
         self.web.pages[LIGHT] = text(names("light", 2))  # still no stub
         self.run_tool(fails=True)
+
+    def test_a_jump_is_accepted_for_that_list_only(self):
+        old = self.publish()
+        self.web.pages[PRO] = text(names("more", 1000))  # both lists more than double
+        self.accept_jump = "strong"
+        site, _, said = self.run_tool()
+        self.assertEqual((site / FILES[1]).read_bytes(), old[FILES[1]])
+        self.assertNotEqual((site / FILES[2]).read_bytes(), old[FILES[2]])
+        self.assertIn("::warning::balanced: not updated", said)
+
+    def test_the_minimum_per_source_is_exact(self):
+        self.web.pages[THREATS] = text(names("threat", 24))
+        site, _, _ = self.run_tool()
+        self.assertFalse((site / FILES[2]).exists())
+        self.web.pages[THREATS] = text(names("threat", 25))
+        site, _, _ = self.run_tool()
+        self.assertTrue((site / FILES[2]).exists())
 
     def test_half_to_double_is_the_limit(self):
         for count, good in ((49, False), (50, True), (200, True), (201, False)):
@@ -438,6 +487,16 @@ class SiteListsTest(unittest.TestCase):
         self.run_tool()
         self.assertLess(self.web.clock, 17 * 60)
 
+    def test_slow_sources_that_answer_use_up_the_time_of_the_extras(self):
+        # 90 s each: two fit into the 240 s, the third gets only the 60 s that are left.
+        for source in (PRO, STRONGER, THREATS):
+            self.web.slow[source] = 90
+        site, _, _ = self.run_tool()
+        self.assertEqual(
+            [x["id"] for x in self.index(site)["lists"]], ["light", "balanced"]
+        )
+        self.assertEqual(self.web.clock, site_lists.EXTRA_SECONDS)
+
     def test_an_extra_that_fails_for_days_is_reported(self):
         self.publish()
         self.web.pages[THREATS] = 503
@@ -459,9 +518,10 @@ class SiteListsTest(unittest.TestCase):
 
     def test_only_a_404_means_that_a_list_is_not_there(self):
         self.publish()
-        self.web.pages[PAGES + FILES[1]] = 403
-        self.run_tool(fails=True)
-        self.run_tool(rebuild=False, fails=True)
+        for status in (403, 410):
+            self.web.pages[PAGES + FILES[1]] = status
+            self.run_tool(fails=True)
+            self.run_tool(rebuild=False, fails=True)
 
     def test_the_cdn_cache_is_bypassed(self):
         self.publish()
@@ -538,9 +598,12 @@ class SiteListsTest(unittest.TestCase):
         # By hand only: a list that really changed its size. Never through ${{ }} in run:.
         self.assertIn("ACCEPT_SIZE_JUMP: ${{ inputs.accept-size-jump }}", pages)
         self.assertIn(
-            "accept-size-jump: ${{ inputs.accept-size-jump || false }}", daily
+            "accept-size-jump: ${{ inputs.accept-size-jump || 'none' }}", daily
         )
+        ids = ", ".join(x.id for x in site_lists.LISTS)
+        self.assertIn("options: [none, %s]\n" % ids, daily)
         # A list that stays old turns the run red, after the others were deployed.
+        self.assertIn("stale: ${{ steps.bl.outputs.stale }}\n", pages)
         self.assertIn("needs.blocklist.outputs.stale != ''", pages)
         notice = (ROOT / "installer/lists-license.txt").read_text(encoding="utf-8")
         for source in {s for x in site_lists.LISTS for s in x.sources}:
