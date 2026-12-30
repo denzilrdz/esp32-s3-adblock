@@ -1376,6 +1376,28 @@ static void test_bans_that_could_be_read_hold_while_the_file_is_damaged() {
   TEST_ASSERT_FALSE(n.store->bansIncomplete());
 }
 
+// The "#" line of a ban is lost, and its last address may be somebody else's by now.
+static void test_a_ban_without_its_mac_does_not_move_while_bans_are_missing() {
+  const std::string plain = "192.168.1.20\n192.168.1.21\n";
+  Net n(plain + "#02:00:00:00:00:01 192.168.1.20 192.168.1.20 -\n#02:00:00:00:00:02 192.168.1.21 x\n",
+        "- 192.168.1.21 192.168.1.21 - - b\n");
+  TEST_ASSERT_TRUE(n.store->bansIncomplete());
+  TEST_ASSERT_TRUE(n.ask(ip(21), 3));  // a visitor
+  TEST_ASSERT_FALSE(n.ask(ip(40), 3));
+  TEST_ASSERT_TRUE(n.ask(ip(21), 2));  // the device that was meant
+  TEST_ASSERT_TRUE(n.ask(ip(20), 1));
+  TEST_ASSERT_TRUE(n.ask(ip(50), 1));  // one with its line moves as always
+  DeviceView v;
+  TEST_ASSERT_TRUE(n.store->describe(ip(40), v));
+  TEST_ASSERT_EQUAL_STRING("b", v.name);  // names go their own way
+  // After the reset the bans are what the owner sees, and follow the devices again.
+  bool readable;
+  TEST_ASSERT_TRUE(n.store->startAgain(true, readable) == DeviceStatus::kOk);
+  TEST_ASSERT_TRUE(n.again(ip(21)));
+  TEST_ASSERT_TRUE(n.ask(ip(41), 2));
+  TEST_ASSERT_TRUE(n.ask(ip(51), 1));
+}
+
 static void test_a_line_cut_short_bans_nobody_else() {
   Net n("192.168.1.20\n192.168.1.21\n");
   n.fs.shortReadPath = kBans;
@@ -1669,6 +1691,7 @@ int main() {
   RUN_TEST(test_starting_again_keeps_the_read_that_got_further);
   RUN_TEST(test_starting_again_after_a_boot_without_memory);
   RUN_TEST(test_bans_that_could_be_read_hold_while_the_file_is_damaged);
+  RUN_TEST(test_a_ban_without_its_mac_does_not_move_while_bans_are_missing);
   RUN_TEST(test_a_line_cut_short_bans_nobody_else);
   RUN_TEST(test_without_memory_bans_count_as_incomplete);
   RUN_TEST(test_without_a_file_system_bans_and_names_count_as_not_loaded);

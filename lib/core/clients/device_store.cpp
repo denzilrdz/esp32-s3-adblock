@@ -142,7 +142,8 @@ void DeviceStore::refresh(ClientEntry& e, uint64_t nowMs, uint32_t profilesRevis
   if (e.key.hasMac &&
       (t_->list.shared(e.key.mac) || (profiles_ && !e.sharingEnded && profiles_->shared(e.key.mac))))
     ClientDirectory::share(e, nowMs);
-  learned(t_->list.learn(e.key, e.settled));
+  // With a damaged file the line with the MAC of a ban may be lost, and its address somebody else's.
+  learned(t_->list.learn(e.key, e.settled, !bansIncomplete()));
   e.banned = banOf(e.key) != nullptr;
   e.listRevision = listRevision_;
   e.profile = profileFor(e.key);
@@ -478,7 +479,10 @@ DeviceStatus DeviceStore::startAgain(bool bans, bool& readable) {
     return st;
   }
   const DeviceListPtr l = copy();
-  return l ? save(*l, bans, util::SaveMode::kReplace) : DeviceStatus::kNoMemory;
+  if (!l) return DeviceStatus::kNoMemory;
+  const DeviceStatus saved = save(*l, bans, util::SaveMode::kReplace);
+  if (saved == DeviceStatus::kOk) apply(*l);  // learn() ties bans to MACs again
+  return saved;
 }
 
 void DeviceStore::saveLearned() {

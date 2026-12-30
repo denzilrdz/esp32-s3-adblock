@@ -106,8 +106,9 @@ class DeviceList {
   };
   // A device with a known MAC is at `seen.ip` (0 = no address now). An entry by that address gets
   // its MAC, unless that has one already; another device's entry has it no more. `settled`: at
-  // its address for long enough to note it as the last one.
-  Changed learn(const DeviceKey& seen, bool settled);
+  // its address for long enough to note it as the last one. `tieBans` false: a ban without a MAC stays
+  // at its address.
+  Changed learn(const DeviceKey& seen, bool settled, bool tieBans = true);
   Changed endSharing(const uint8_t* mac);
 
   static constexpr size_t kBanLine = 1 + 17 + 1 + 15 + 1 + 15 + 1 + 6 + 1;

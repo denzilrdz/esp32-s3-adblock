@@ -205,10 +205,10 @@ void DeviceList::takeNames(const DeviceList& from) {
   for (size_t i = 0; i < nameCount_; i++) names_[i] = from.names_[i];
 }
 
-DeviceList::Changed DeviceList::learn(const DeviceKey& seen, bool settled) {
+DeviceList::Changed DeviceList::learn(const DeviceKey& seen, bool settled, bool tieBans) {
   Changed c;
   if (!seen.hasMac) return c;
-  c.bans = learnIn(bans_, banCount_, seen, settled);
+  c.bans = learnIn(bans_, banCount_, seen, settled, tieBans);
   c.names = learnIn(names_, nameCount_, seen, settled);
   return c;
 }

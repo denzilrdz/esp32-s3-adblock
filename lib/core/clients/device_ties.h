@@ -103,8 +103,9 @@ inline void tieTo(DeviceTie& t, const DeviceKey& k) {
 }
 
 // What was found out about a device with a known MAC: DeviceList::learn(). True: something is new.
+// `tie`: an entry without a MAC gets that of the device at its address.
 template <typename Entry>
-bool learnIn(Entry* list, size_t count, const DeviceKey& k, bool settled) {
+bool learnIn(Entry* list, size_t count, const DeviceKey& k, bool settled, bool tie = true) {
   bool changed = false;
   for (size_t i = 0; i < count; i++) {
     DeviceTie& t = list[i];
@@ -128,7 +129,7 @@ bool learnIn(Entry* list, size_t count, const DeviceKey& k, bool settled) {
     if (first) own.madeFor = k.ip;
     if (moved) own.lastIp = k.ip;
     changed |= first || moved;
-  } else if (m.address >= 0 && !list[m.address].hasMac) {
+  } else if (tie && m.address >= 0 && !list[m.address].hasMac) {
     DeviceTie& t = list[m.address];
     memcpy(t.mac, k.mac, 6);
     t.hasMac = changed = true;
