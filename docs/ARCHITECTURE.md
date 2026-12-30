@@ -892,6 +892,9 @@ which address.
 - **Bounds:** 4 checks of 60 s in internal RAM (`sizeof(diag::DnsCheck)` < 512 bytes, tested), one
   more replaces the oldest. Other names cost one length check and one comparison of the suffix.
   Only names with the form of a check's take the lock, which is held for a scan of the 4.
+- **The page** (`src/web/page/check.js`) decides when all six arrived and no fetch is open, else after 6 to
+  8 s. It then looks at pause, ban and blocklist first, as arriving isn't blocking, and says that
+  lookups reach the blocker only if nothing points elsewhere.
 - **Trust:** ids have 62 random bits, and a wrong one gets the same NXDOMAIN whether or not a
   check runs. A LAN host can forge a sender, so the result is a hint for the owner and permits
   nothing. The board's own lookups (127.x.x.x) never count.
@@ -1924,7 +1927,7 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     magic, and uploads it to `/api/firmware` (password required, same health check
     and rollback). It goes through the browser because GitHub release downloads send
     no CORS headers while Pages does; the device itself never contacts the update
-    site. The page's CSP allows `connect-src` to the device and that one origin only
+    site. The page's CSP allows `connect-src` to the device, that one origin and the names of §5.10 only
     (`auth::urlOrigin()` builds it and refuses anything but `http(s)://host[:port]`).
     The browser can't hash the file on a plain-HTTP page (WebCrypto needs a secure
     context); the device rejects a corrupted image when it verifies the image hash

@@ -30,7 +30,7 @@ wrong line into the page and run them: something has to fail.
 `load.js` (loads the script, retries) and the script, joined in the order of `SCRIPT` in
 `tools/web_page.py` into one scope (so names must be unique): `ui.js` (DOM, motion, colour
 menu), `data.js` (asking the blocker, time, words; no drawing), `parts.js` (cards, fields,
-dialogs), `entry.js` (login, restart, update, first steps), `home.js`, `activity.js`,
+dialogs), `entry.js` (login, restart, update, first steps), `check.js` ("Is it working?"), `home.js`, `activity.js`,
 `devices.js`, `blocking.js`, `settings.js`, `main.js` (page change, start).
 
 `tools/embed_page.py` minifies and gzips them into a generated `page_gz.h`. Three files go out:
@@ -106,6 +106,8 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 
 ## Asking the blocker
 
+- "Is it working?" (`check.js`) may never sound surer than what it saw (ARCHITECTURE.md §5.10). Its
+  states and words are a table in `test_every_answer_of_the_check`; change both together.
 - One request at a time, for everything: `round()` in `data.js` picks what is most overdue for
   the open page, one request every 10 s. The charts come from `GET /api/history`, where the board
   counts hours for 8 days (ARCHITECTURE.md §4.5); the page only keeps the last answer times of the

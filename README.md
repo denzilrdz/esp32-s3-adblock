@@ -207,7 +207,8 @@ back everything from a backup file.
 
 ### 5. Check it works
 
-Open _Devices_ on the dashboard. Then, on your phone, open a website you haven't
+On the dashboard, _Home → Check this device_ tests the browser you are using. For a phone,
+open the dashboard there. Or watch it from here: open _Devices_. Then, on your phone, open a website you haven't
 visited today. The phone's address should appear within about a minute.
 (You find that address in the phone's Wi-Fi settings.) If it doesn't appear, the phone
 still uses another DNS: turn its Wi-Fi off and on, then go through
@@ -544,8 +545,10 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
 
 ### Is it working?
 
-The device can tell a browser whether its lookups arrive (`POST /api/check/start`, then
-`GET /api/check?id=…`; there is no dashboard page for this yet). The browser asks for six names that
+_Home → Check this device_ tells whether the lookups of the browser in front of you arrive, and
+what else is in the way: a pause, no blocklist, or a second DNS server. It is the last of the first
+steps too. It says what arrived just now, for this browser only, and nothing about why.
+(Scripts: `POST /api/check/start`, then `GET /api/check?id=…`.) The browser asks for six names that
 are used only once. If its lookups bypass the blocker, it asks GitHub Pages for these random
 names instead; they contain nothing about you or your network.
 

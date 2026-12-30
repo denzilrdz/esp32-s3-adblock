@@ -48,8 +48,8 @@ network as hostile.
 - [ ] The page still names the SHA-256 of its script (`integrity` in `load.js`), and the
       script and font routes use `sendVersionedHeaders()`.
 - [ ] The page's CSP (`pageCsp()` in `dashboard.cpp`) keeps `connect-src` to
-      `'self'` plus the update origin only; a new external fetch needs its origin
-      added there deliberately, never `*`.
+      `'self'`, the update origin and `http://*.<zone of the check>` (ARCHITECTURE.md §5.10) only; a new external fetch needs its origin
+      added there deliberately, never a bare `*`.
 - [ ] All values rendered into HTML are escaped (setup pages: `portal::Html::text()`); JSON strings are
       escaped (`q()` in `dashboard.cpp`, `util::JsonWriter` for the settings file); no markup from strings in
       `src/web/page/`, build elements with `h()`/`s()` (text only). `tools/test_web_pages.py` checks the pages
