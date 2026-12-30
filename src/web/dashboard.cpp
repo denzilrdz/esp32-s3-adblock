@@ -830,6 +830,7 @@ void Dashboard::handleListUpload() {
       const Check c = check(Access::kAuth);
       uploadAuthorized_ = c.ok;
       uploadResult_ = c.ok ? "upload incomplete" : c.message;
+      uploadSaved_ = true;
       if (!uploadAuthorized_) {
         rejectUpload(c);
         break;
@@ -871,8 +872,9 @@ void Dashboard::handleListUpload() {
       if (file) {
         file.close();
         uploadProgress();  // checking and loading a large list takes a while
-        const update::UpdateReport r = ctx_.blocklist->installUpload(kUploadTmp);
+        const update::UpdateReport r = ctx_.blocklist->installUpload(kUploadTmp, uploadSaved_);
         uploadResult_ = String(update::updateStatusName(r.status)) + ": " + r.detail;
+        if (!uploadSaved_) uploadResult_ += "; not saved, a restart may replace it";
       }
       drop();
       break;
@@ -915,7 +917,8 @@ bool Dashboard::uploadDoneAllowed() {
 void Dashboard::handleListUploadDone() {
   uploadDeadline_.stop();
   if (!uploadDoneAllowed()) return;
-  sendText(uploadResult_.startsWith("updated") ? 200 : 400, uploadResult_);
+  const int ok = uploadSaved_ ? 200 : 500;  // the page shows anything but 2xx as a problem
+  sendText(uploadResult_.startsWith("updated") ? ok : 400, uploadResult_);
 }
 
 void Dashboard::handleFirmwareUpload() {

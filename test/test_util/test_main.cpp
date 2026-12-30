@@ -45,10 +45,13 @@ static void test_held_lock_is_released_on_every_way_out() {
   {
     util::HeldLock<FakeLockable> upload(m);
     upload.release();  // aborted before it started
+    TEST_ASSERT_FALSE(upload.held());
     TEST_ASSERT_TRUE(upload.acquire(0));
+    TEST_ASSERT_TRUE(upload.held());
     TEST_ASSERT_TRUE(m.locked);
     upload.release();  // end...
     upload.release();  // ...then aborted: the client left before the reply
+    TEST_ASSERT_FALSE(upload.held());
     TEST_ASSERT_FALSE(m.locked);
     TEST_ASSERT_TRUE(upload.acquire(0));  // neither end nor aborted came: no self-deadlock
     TEST_ASSERT_TRUE(upload.acquire(0));
@@ -62,6 +65,7 @@ static void test_held_lock_never_releases_somebody_elses_lock() {
   {
     util::HeldLock<FakeLockable> upload(m);
     TEST_ASSERT_FALSE(upload.acquire(0));
+    TEST_ASSERT_FALSE(upload.held());
     upload.release();
   }
   TEST_ASSERT_TRUE(m.locked);

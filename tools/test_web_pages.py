@@ -621,6 +621,13 @@ class DashboardServerTest(unittest.TestCase):
                 '\\"source\\":" << q(update::listSourceName(bl.source))', part
             )
 
+    def test_upload_that_is_not_saved_is_shown_as_a_problem(self):
+        # The page shows a reply in red only if its status isn't 2xx.
+        self.assertIn('"; not saved, a restart may replace it"', self.src)
+        done = self.src[self.src.index("void Dashboard::handleListUploadDone()") :]
+        done = done[: done.index("\n}\n")]
+        self.assertIn("uploadSaved_ ? 200 : 500", done)
+
     def test_every_route_bounds_the_request_body(self):
         # WebServer buffers a plain POST body of any size before a handler runs (also
         # for unknown URLs); BoundedRoute refuses that with 413. s.on()/onNotFound()
@@ -742,6 +749,20 @@ class BlocklistSourceTest(unittest.TestCase):
             "if (!r.success()) return r;",
             "source_.uploadInstalled(ticket)",
             "record(r)",
+        )
+        self.assert_order(
+            self.body("beginUpload"),
+            "uploadLock_.acquire(",
+            "updater_.reclaimSpace()",
+            "source_.liveListChecked()",
+        )
+        # Only while the lock is held: an update may be mid-swap, with no list, otherwise.
+        self.assert_order(
+            self.body("endUpload"),
+            "if (!uploadLock_.held()) return;",
+            "holder_.count() == 0",
+            "requestUpdate()",
+            "uploadLock_.release()",
         )
         self.assert_order(
             self.body("setUrl"), "config::saveBlocklistUrl(", "source_.requestUpdate()"

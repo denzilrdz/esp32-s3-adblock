@@ -6,7 +6,7 @@
 // Order: requests for the URL's list ("Update now", a different URL) are numbered. A
 // download serves the requests made before it started, an upload replaces those made
 // before its file had arrived; a later request stays pending and wins. The caller takes
-// ticket() at that moment, before it waits for a lock.
+// ticket() at that moment (updates are locked out from the first byte of an upload on).
 //
 // NVS holds one 64-bit value under kKey, so a restart never sees half a change. High half:
 // missing or 0 = URL, 1 = uploaded (low half: CRC of that list), 2 = URL with a requested
@@ -47,13 +47,17 @@ class ListSourceState {
   // When the user left an uploaded list, until the URL's list has arrived; otherwise 0.
   int64_t leftUploadAt() const { return leftUploadAt_; }
 
-  // begin() and the three calls below return false if NVS couldn't be written (the change
+  // begin() and the four calls below return false if NVS couldn't be written (the change
   // then lasts until the next restart). This one: back to the URL at once, and download.
   bool requestUpdate();
   // `ticket` from when the download started. After a failure the scheduler retries.
   bool downloadFinished(uint32_t ticket, bool ok);
   // `ticket` from when the file had arrived; setLiveCrc() has its CRC. Not called for a failed upload.
   bool uploadInstalled(uint32_t ticket);
+  // After setLiveCrc(), once something else may have changed the live list for good (the
+  // repair before an upload): "uploaded" ends if its list isn't live any more. Not mid-swap,
+  // when no list is live for a moment.
+  bool liveListChecked();
 
  private:
   bool store(uint32_t state, uint32_t detail = 0);
@@ -63,8 +67,9 @@ class ListSourceState {
   int64_t stored_ = 0;
   uint32_t leftUploadAt_ = 0;
   uint32_t liveCrc_ = 0;
-  uint32_t requests_ = 0;  // number of the latest request
-  uint32_t served_ = 0;    // requests up to this one are done
+  uint32_t uploadedCrc_ = 0;  // while uploaded_
+  uint32_t requests_ = 0;     // number of the latest request
+  uint32_t served_ = 0;       // requests up to this one are done
   bool uploaded_ = false;
 };
 

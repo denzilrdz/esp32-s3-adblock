@@ -138,6 +138,7 @@ class Dashboard {
   DashboardContext ctx_;
   bool uploadAuthorized_ = false;
   String uploadResult_;
+  bool uploadSaved_ = true;  // false: list installed, but NVS couldn't record the upload
   // A blocklist upload holds the update lock; a slow 4 MB one takes a minute or two.
   util::Deadline uploadDeadline_{5 * 60 * 1000};
   util::WritePacer pacer_;

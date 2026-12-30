@@ -220,25 +220,38 @@ void BlocklistManager::loop() {
 bool BlocklistManager::beginUpload() {
   if (!uploadLock_.acquire(kUploadLockWaitMs)) return false;
   updater_.reclaimSpace();
+  // That can replace a damaged uploaded list with its backup, or leave none, and this
+  // upload may never arrive.
+  bool saved;
+  {
+    platform::LockGuard g(stateMutex_);
+    saved = source_.liveListChecked();
+  }
+  warnUnlessSaved(saved);
   return true;
 }
 
-update::UpdateReport BlocklistManager::installUpload(const char* path) {
+void BlocklistManager::endUpload() {
+  if (!uploadLock_.held()) return;
+  if (holder_.count() == 0) requestUpdate();  // blocking must not stay off
+  uploadLock_.release();
+}
+
+update::UpdateReport BlocklistManager::installUpload(const char* path, bool& sourceSaved) {
+  sourceSaved = true;
   uint32_t ticket;
   {
     platform::LockGuard g(stateMutex_);
     ticket = source_.ticket();  // the file has arrived; updates are locked out since beginUpload()
   }
   const update::UpdateReport r = updater_.installFile(path);
-  if (!r.success() && holder_.count() == 0) requestUpdate();  // blocking must not stay off
   if (!r.success()) return r;  // only the uploader is told: schedule and last result stay
-  bool saved;
   {
     platform::LockGuard g(stateMutex_);
-    saved = source_.uploadInstalled(ticket);
+    sourceSaved = source_.uploadInstalled(ticket);
     record(r);
   }
-  warnUnlessSaved(saved);
+  warnUnlessSaved(sourceSaved);
   return r;
 }
 

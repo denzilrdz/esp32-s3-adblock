@@ -82,8 +82,9 @@ class BlocklistManager final : public update::IListInstaller {
   // After it, call endUpload() on every way out (harmless when repeated or not begun).
   bool beginUpload();
   // On success the uploaded list stays until requestUpdate() or a different URL.
-  update::UpdateReport installUpload(const char* path);  // between the two
-  void endUpload() { uploadLock_.release(); }
+  // `sourceSaved` = false: installed, but a restart won't know that it was uploaded.
+  update::UpdateReport installUpload(const char* path, bool& sourceSaved);  // between the two
+  void endUpload();      // also requests an update if no list is left
   void requestUpdate();  // back to the URL's list, downloaded by the maintenance task
   // "" = the built-in default list. A different URL requests an update.
   enum class SetUrl { kSaved, kInvalid, kNotSaved };  // kNotSaved: NVS write failed, old URL kept

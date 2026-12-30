@@ -138,13 +138,13 @@ static void test_upload_drops_older_requests() {
   TEST_ASSERT_FALSE(rebooted().requested());
 }
 
-static void test_upload_that_waited_for_a_download_drops_its_request() {
+static void test_upload_after_a_download_drops_its_request() {
   ListSourceState s = rebooted();
   const uint32_t scheduled = s.ticket();  // the 02:00 download starts
   s.requestUpdate();                      // pressed while it runs
-  const uint32_t file = s.ticket();       // then a file arrives and waits for the lock
   s.downloadFinished(scheduled, true);
   TEST_ASSERT_TRUE(s.requested());
+  const uint32_t file = s.ticket();  // before that request is served, a file has arrived
   swapIn(s, kMyList);
   s.uploadInstalled(file);
   TEST_ASSERT_TRUE(s.uploaded());
@@ -162,8 +162,8 @@ static void test_request_during_an_upload_wins_over_it() {
   TEST_ASSERT_TRUE(rebooted().requested());
 }
 
-// The file waited so long that the newer request was already served: the upload is
-// installed over that download, so the request must run again.
+// BlocklistManager locks updates out for a whole upload, so no download can finish in
+// between. If one did, the upload would be installed over it: the request must run again.
 static void test_newer_request_served_before_the_upload_runs_again() {
   ListSourceState s = rebooted();
   const uint32_t file = s.ticket();
@@ -209,6 +209,57 @@ static void test_uploaded_only_while_that_file_is_live() {
   TEST_ASSERT_FALSE(b.requested());  // a valid list is live: no forced download
   onFlash = kMyList;                 // settled: the old record is gone
   TEST_ASSERT_FALSE(rebooted().uploaded());
+}
+
+// Before an upload, a damaged live file can be replaced by its backup, or be lost
+// (BlocklistUpdater::reclaimSpace()). The upload itself may then never arrive.
+static void test_another_list_live_before_an_upload_ends_uploaded() {
+  ListSourceState s = rebooted();
+  upload(s);
+  const size_t writes = kv.writes;
+  TEST_ASSERT_TRUE(s.liveListChecked());
+  TEST_ASSERT_TRUE(s.uploaded());  // its own list is still live
+  TEST_ASSERT_EQUAL(writes, kv.writes);
+  swapIn(s, kOtherList);
+  TEST_ASSERT_TRUE(s.uploaded());  // setLiveCrc() alone never decides: it also runs mid-swap
+  TEST_ASSERT_TRUE(s.liveListChecked());
+  TEST_ASSERT_FALSE(s.uploaded());
+  TEST_ASSERT_FALSE(s.requested());  // a list is live: the normal schedule
+  TEST_ASSERT_FALSE(rebooted().uploaded());
+  // The upload does arrive: uploaded again.
+  upload(s);
+  TEST_ASSERT_TRUE(s.uploaded());
+  TEST_ASSERT_TRUE(rebooted().uploaded());
+  // No list at all.
+  s.setLiveCrc(0);
+  TEST_ASSERT_TRUE(s.liveListChecked());
+  TEST_ASSERT_FALSE(s.uploaded());
+}
+
+static void test_live_list_check_leaves_the_url_and_requests_alone() {
+  ListSourceState s = rebooted();
+  s.setLiveCrc(kOtherList);
+  TEST_ASSERT_TRUE(s.liveListChecked());
+  TEST_ASSERT_EQUAL(0, kv.writes);
+  s.requestUpdate();
+  TEST_ASSERT_TRUE(s.liveListChecked());
+  TEST_ASSERT_TRUE(s.requested());
+  TEST_ASSERT_TRUE(rebooted().requested());
+}
+
+// The check compares with the uploaded list itself, not with what NVS could store.
+static void test_live_list_check_when_nvs_fails() {
+  ListSourceState s = rebooted();
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(upload(s));
+  TEST_ASSERT_TRUE(s.liveListChecked());
+  TEST_ASSERT_TRUE(s.uploaded());
+  kv.failWrites = false;
+  upload(s);
+  kv.failWrites = true;
+  swapIn(s, kOtherList);
+  TEST_ASSERT_FALSE(s.liveListChecked());  // reported, and in effect
+  TEST_ASSERT_FALSE(s.uploaded());
 }
 
 static void test_failed_write_after_update_now_heals_at_the_next_boot() {
@@ -315,12 +366,15 @@ int main(int, char**) {
   RUN_TEST(test_request_survives_a_restart_until_a_download_succeeds);
   RUN_TEST(test_request_during_a_download_runs_afterwards);
   RUN_TEST(test_upload_drops_older_requests);
-  RUN_TEST(test_upload_that_waited_for_a_download_drops_its_request);
+  RUN_TEST(test_upload_after_a_download_drops_its_request);
   RUN_TEST(test_request_during_an_upload_wins_over_it);
   RUN_TEST(test_newer_request_served_before_the_upload_runs_again);
   RUN_TEST(test_boot_without_a_list_returns_to_the_url);
   RUN_TEST(test_a_failed_nvs_write_is_reported_and_retried);
   RUN_TEST(test_uploaded_only_while_that_file_is_live);
+  RUN_TEST(test_another_list_live_before_an_upload_ends_uploaded);
+  RUN_TEST(test_live_list_check_leaves_the_url_and_requests_alone);
+  RUN_TEST(test_live_list_check_when_nvs_fails);
   RUN_TEST(test_failed_write_after_update_now_heals_at_the_next_boot);
   RUN_TEST(test_power_loss_while_replacing_an_uploaded_list);
   RUN_TEST(test_power_loss_during_update_now);

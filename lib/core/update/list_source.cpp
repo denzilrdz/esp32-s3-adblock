@@ -22,8 +22,15 @@ bool ListSourceState::begin(bool listLoaded) {
   if (state == kStoredUrlRequested) leftUploadAt_ = detail;
   if (!listLoaded || state == kStoredUrlRequested) return requestUpdate();
   if (state != kStoredUploaded) return true;
-  uploaded_ = detail == liveCrc_;
-  return uploaded_ || store(kStoredUrl);  // another list is live: the normal schedule
+  uploaded_ = true;
+  uploadedCrc_ = detail;
+  return liveListChecked();
+}
+
+bool ListSourceState::liveListChecked() {
+  if (!uploaded_ || uploadedCrc_ == liveCrc_) return true;
+  uploaded_ = false;
+  return store(kStoredUrl);  // another list is live: the normal schedule
 }
 
 bool ListSourceState::requestUpdate() {
@@ -45,8 +52,9 @@ bool ListSourceState::uploadInstalled(uint32_t ticket) {
   served_ = ticket;
   if (requested()) return store(kStoredUrlRequested, leftUploadAt_);  // newer than the file
   uploaded_ = true;
+  uploadedCrc_ = liveCrc_;
   leftUploadAt_ = 0;
-  return store(kStoredUploaded, liveCrc_);
+  return store(kStoredUploaded, uploadedCrc_);
 }
 
 bool ListSourceState::store(uint32_t state, uint32_t detail) {

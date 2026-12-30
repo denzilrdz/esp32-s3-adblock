@@ -23,6 +23,7 @@ class HeldLock {
     held_ = m_.tryLock(waitMs);
     return held_;
   }
+  bool held() const { return held_; }
   void release() {
     if (held_) m_.unlock();
     held_ = false;

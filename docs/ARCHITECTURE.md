@@ -636,7 +636,8 @@ stateDiagram-v2
   | ------------------------------------------------- | ------------ | ------------------------------------- |
   | Upload installed                                  | uploaded     | requests older than the file dropped  |
   | Upload failed                                     | unchanged    | unchanged                             |
-  | Upload failed and no list is loaded any more      | URL          | requested                             |
+  | Upload ended (any way), no list is loaded         | URL          | requested                             |
+  | Upload began, its repair left another list live   | URL          | normal schedule                       |
   | "Update now", or a different URL (form or import) | URL, at once | requested                             |
   | Same URL, or only the time                        | unchanged    | unchanged                             |
   | Boot, uploaded, but no list can be loaded         | URL          | requested                             |
@@ -645,15 +646,16 @@ stateDiagram-v2
 
   _Order:_ requests are numbered. A download serves those made before it started; an
   upload replaces those made before its file had arrived (`installUpload()` takes the
-  number before it waits for a running download); a later request wins over the upload.
-  Downloads and uploads never overlap (`updateMutex_`).
+  number then); a later request wins over the upload. Downloads and uploads never
+  overlap: updates are locked out from `beginUpload()` to `endUpload()`.
 
   _Power loss:_ an upload is recorded after the swap, so one cut off in between counts as
   never confirmed (the URL's list replaces it at the next run). A new URL is saved
   before the source changes, so a cut there keeps the uploaded list. A request is cleared
   last, after the download is installed and recorded: a cut there only repeats it.
   The CRC check also covers a lost NVS write and older firmware that replaced the list
-  (downgrade, OTA rollback). If the new URL itself can't be saved, nothing changes (500).
+  (downgrade, OTA rollback). An upload that is installed but can't be recorded in NVS
+  answers 500 "… not saved, a restart may replace it". If the new URL itself can't be saved, nothing changes (500).
 
 ---
 
