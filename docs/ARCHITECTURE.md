@@ -427,17 +427,17 @@ other than QUERY, and sources outside the LAN.
   places per name, so it can be wrong when many devices ask for one name. Names that share a
   hash chain (at most 8 are kept, the hash is seeded at boot) can't make a lookup slow.
 
-  Under a flood of made-up names, simulated with 5,000 ordinary blocked lookups a day, 30 runs
+  Under a flood of made-up names, simulated with 5,000 ordinary blocked lookups a day, 300 runs
   each; "shown" is the lowest part of its true count that one of the five most blocked names had,
-  the average of the runs and the worst one:
+  on average (0% if it was missing):
 
-  | Made-up lookups a day      | Of the ten names shown, made up | The real first five                |
-  | -------------------------- | ------------------------------- | ---------------------------------- |
-  | 100,000, each name once    | 0                               | all there, shown 98% (89%)         |
-  | 850,000, each name once    | 0                               | all there, shown 80% (50%)         |
-  | 300,000, each name twice   | 1.4                             | 1 of 150 missing, shown 49%        |
-  | 300,000, each name 3 times | 5.5                             | 34 of 150 missing, shown 9%        |
-  | 850,000, each name 3 times | 8                               | most missing: the list says little |
+  | Made-up lookups a day      | Of the ten names shown, made up | The real first five                               |
+  | -------------------------- | ------------------------------- | ------------------------------------------------- |
+  | 100,000, each name once    | 0                               | all there, shown 97%                              |
+  | 850,000, each name once    | 0                               | nearly always all there (0.3% missing), shown 76% |
+  | 300,000, each name twice   | 1.3                             | 2% missing, shown 53%                             |
+  | 300,000, each name 3 times | 5                               | 19% missing, shown 9%                             |
+  | 850,000, each name 3 times | 8                               | 61% missing: the list says little                 |
 
   The made-up names shown there are real counts too: they were asked for that often.
 

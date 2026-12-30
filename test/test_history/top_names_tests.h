@@ -98,16 +98,21 @@ struct Flood {
 inline Flood flood(uint32_t seed, uint32_t madeUpLookups, uint32_t timesEach) {
   Names t(seed);
   std::mt19937 rnd(seed);
-  std::vector<double> share;
-  for (int i = 0; i < 300; i++) share.push_back(1.0 / (i + 1));
-  std::discrete_distribution<int> ordinary(share.begin(), share.end());
+  // Name i comes 1 / (i + 1) times as often as the first. Not std::discrete_distribution: it may
+  // draw differently in another C++ library, std::mt19937 may not.
+  std::vector<uint32_t> upTo;
+  uint32_t sum = 0;
+  for (uint32_t i = 0; i < 300; i++) upTo.push_back(sum += 1000000 / (i + 1));
+  const auto ordinary = [&] {
+    return std::upper_bound(upTo.begin(), upTo.end(), rnd() % sum) - upTo.begin();
+  };
   std::map<std::string, uint32_t> truth;
   uint32_t made = 0, left = 0;
   const uint32_t total = 5000 + madeUpLookups;
   for (uint32_t i = 0; i < total; i++) {
     std::string n;
     if (rnd() % total < 5000) {
-      n = "real" + std::to_string(ordinary(rnd)) + ".example";
+      n = "real" + std::to_string(ordinary()) + ".example";
     } else {
       if (!left) {
         made++;
@@ -141,7 +146,8 @@ inline void test_flood_of_made_up_names() {
       TEST_ASSERT_FALSE(f.tooHigh);
       TEST_ASSERT_EQUAL_UINT(0, f.madeUp);
       TEST_ASSERT_EQUAL_UINT(5, f.leaders);
-      TEST_ASSERT_TRUE(f.lowest > (lookups == 100000 ? 0.8 : 0.4));
+      // True for these seeds. Of 300 others a few are below, and at 850,000 a leader can be missing.
+      TEST_ASSERT_TRUE(f.lowest > (lookups == 100000 ? 0.85 : 0.5));
     }
     // Asked for again and again they do count, but never for more than they were asked.
     TEST_ASSERT_FALSE(flood(seed, 100000, 3).tooHigh);
