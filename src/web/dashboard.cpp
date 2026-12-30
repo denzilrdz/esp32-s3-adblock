@@ -852,6 +852,10 @@ void Dashboard::handleRule(bool add) {
 // timed=1, sent by the card that warns about it: timed rules that still can't be read go.
 void Dashboard::handleRulesLoad() {
   if (!guard(Access::kAuth)) return;
+  if (!storageOk()) {
+    sendText(507, kNoStorage);
+    return;
+  }
   bool gaveUp;
   const rules::RuleStatus st = ctx_.blocklist->reloadRules(ctx_.server->arg("timed") == "1", gaveUp);
   String msg = st == rules::RuleStatus::kOk         ? "custom rules loaded"

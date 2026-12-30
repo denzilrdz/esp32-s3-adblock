@@ -147,8 +147,9 @@ names. Names and devices stay in memory and follow the query log setting.
   lookups locally_.
 - The dashboard loads faster: it is sent compressed, at about a third of the size.
 - A large blocklist upload takes longer over a fast network, about 100 s for 880,000 names,
-because the blocker now keeps answering DNS meanwhile. Uploads are cut off after 5 minutes.
-<!-- after merge of feat/polish: "Uploads of lists, firmware and settings are cut off after 5 minutes." -->
+  because the blocker now keeps answering DNS meanwhile.
+- Uploads of lists, firmware and settings are cut off after 5 minutes.
+- Refused settings and failed updates say in plain words what is wrong.
 - The blocker's own address (127.x) can't be banned any more. That ban never did anything.
 - Going back to 0.10.0 is possible, but it ignores device names, can lose rewrites without an end,
   and applies bans to the last known IP address. Export your settings first.
@@ -161,12 +162,20 @@ For scripts:
 - `/api/stats` lists devices with a name or ban that haven't asked since the last start (`seen` is
   `false`, `ip` can be empty). Counts per device stay with a device that gets another IP address.
 - `/api/stats` has new fields: where the blocklist came from (`blocklist.source`,
-  `blocklist.from`), whether one is being downloaded (`blocklist.downloading`), and whether custom
-  rules are not in use (`rulesState`). `/api/health` has the new issues `rules_off` and
-  `rules_incomplete`.
+  `blocklist.from`), whether one is being downloaded (`blocklist.downloading`), whether custom
+  rules are not in use (`rulesState`), whether the storage can be read (`storage`) and whether the
+  DNS service runs (`dnsRunning`). `/api/health` has the new issues `rules_off`,
+  `rules_incomplete`, `storage_unreadable` and `dns_down`.
+- `POST /api/storage/reset` starts with empty storage if the board can't read it any more.
 
 ### Fixed
 
+- If the storage can't be read at a start, nothing on it is erased any more unless you ask for it.
+  The board answers DNS without lists and says so (`storage_unreadable` in `/api/health`). See
+  _Troubleshooting_ in the README.
+- A firmware upload that failed at the very end, or had two files, could still start after the next
+  restart.
+- A `factory-…` image uploaded as an update is refused before anything is written.
 - A settings file with letters such as é or ü written as they are (not as `\u00e9`) was read
   wrongly.
 
@@ -182,6 +191,7 @@ For scripts:
 - The previous list is kept until the new one is installed and checked, and a read error on
   flash is no longer taken for a damaged list.
 - A list URL or update time that can't be saved is reported, also by a settings import.
+- "Back to the default list" is only reported as saved once it is.
 - The daily default list no longer shrinks when one of its sources is suddenly almost empty: the last
   good one stays online.
 
@@ -215,11 +225,6 @@ For scripts:
 - The board gets back on its feet by itself when the router loses its address, when Wi-Fi drops
   during a blocklist download, or when the DNS service can't start at first. The dashboard stays
   reachable in the last case.
-
-<!-- after merge of feat/polish, under "Blocklist" and "Custom rules, bans and rewrites":
-- "Back to the default list" is only reported as saved once it is.
-- If the storage can't be read at a start, nothing on it is erased any more. The board answers DNS
-  without lists and says so (`storage_unreadable` in `/api/health`). See _Troubleshooting_ in the README. -->
 
 ### Documentation
 
