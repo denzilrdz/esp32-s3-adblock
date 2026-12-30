@@ -178,6 +178,20 @@ static void test_uploaded_list_is_never_stale_or_failed() {
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistEmpty, issuesOf(in));
 }
 
+// Back from an uploaded list: 48 h to get the URL's list, then stale like any other.
+static void test_stale_waits_48_hours_after_leaving_an_uploaded_list() {
+  HealthInput in = healthy();
+  in.lastSuccessUnix = kNow - 90 * 86400;
+  in.leftUploadUnix = kNow - diag::kBlocklistStaleAfterS;
+  const HealthReport r = diag::evaluateHealth(in);
+  TEST_ASSERT_EQUAL_UINT32(0, r.issues);
+  TEST_ASSERT_EQUAL_INT32(90 * 24, r.successAgeH);  // the age itself isn't hidden
+  in.lastUpdateOk = false;                          // a failed attempt is still reported
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistUpdateFailed, issuesOf(in));
+  in.leftUploadUnix -= 1;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistUpdateFailed | diag::kIssueBlocklistStale, issuesOf(in));
+}
+
 static void test_plain_fallback() {
   HealthInput in = healthy();
   in.plainFallback = true;
@@ -743,6 +757,7 @@ int main(int, char**) {
   RUN_TEST(test_blocklist_empty_when_no_entries_or_not_loaded);
   RUN_TEST(test_blocklist_stale_boundary_is_48_hours);
   RUN_TEST(test_uploaded_list_is_never_stale_or_failed);
+  RUN_TEST(test_stale_waits_48_hours_after_leaving_an_uploaded_list);
   RUN_TEST(test_blocklist_stale_skipped_while_clock_unsynced);
   RUN_TEST(test_unknown_success_time_is_not_stale);
   RUN_TEST(test_success_in_the_future_counts_as_now);

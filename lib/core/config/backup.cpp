@@ -386,11 +386,16 @@ const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& ke
                              const char* url, size_t len, const char* current) {
   const bool isDefault = isDefaultBlocklistUrl(url, len, defaultUrl);
   const char* next = isDefault ? defaultUrl : url;
+  if (isDefault) {
+    // Nothing stored = the default, wherever a later firmware moves it.
+    char left[kMaxBlocklistUrl + 1];
+    if (!kv.erase(keys.url) && kv.getString(keys.url, left, sizeof(left))) return nullptr;
+  } else if (!kv.setString(keys.url, url)) {
+    return nullptr;
+  }
+  // After the URL: the updater sends an ETag only to the URL it came from, so a restart in
+  // between can't mix them up.
   if (!current || strcmp(next, current) != 0) kv.erase(keys.etag);  // that ETag is for the old list
-  if (isDefault)
-    kv.erase(keys.url);  // nothing stored = the default, wherever a later firmware moves it
-  else
-    kv.setString(keys.url, url);
   return next;
 }
 

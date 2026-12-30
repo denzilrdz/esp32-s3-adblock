@@ -53,6 +53,7 @@ struct BlocklistHealth {
   uint32_t lastSuccessDate = 0;
   const char* lastResult = "never";  // update::updateStatusCode() or "never" (static strings)
   int32_t nextRunInMin = -1;         // -1 while the clock isn't synced or `uploaded`
+  int64_t leftUploadAt = 0;          // update::ListSourceState::leftUploadAt()
   bool uploaded = false;             // an uploaded list: no scheduled updates
 };
 
@@ -76,8 +77,10 @@ class BlocklistManager final : public update::IListInstaller {
 
   // On success the uploaded list stays until requestUpdate() or a different URL.
   update::UpdateReport installUpload(const char* path);
-  void requestUpdate();            // back to the URL's list, downloaded by the maintenance task
-  bool setUrl(const String& url);  // "" = the built-in default list; a different URL requests an update
+  void requestUpdate();  // back to the URL's list, downloaded by the maintenance task
+  // "" = the built-in default list. A different URL requests an update.
+  enum class SetUrl { kSaved, kInvalid, kNotSaved };  // kNotSaved: NVS write failed, old URL kept
+  SetUrl setUrl(const String& url);
   static const char* defaultUrl();
   void setTime(uint8_t hour, uint8_t minute);
 
@@ -98,6 +101,7 @@ class BlocklistManager final : public update::IListInstaller {
   void rebuildSets();
   void record(const update::UpdateReport& r);  // caller holds stateMutex_
   void publish(std::unique_ptr<blocklist::IIndex> index, bool inMemory, int64_t buildTime, uint32_t crc);
+  void warnUnlessSaved(bool saved);  // not under stateMutex_: logging is slow
   static bool normalise(const String& in, String& out);
 
   hal::IFileSystem& fs_;

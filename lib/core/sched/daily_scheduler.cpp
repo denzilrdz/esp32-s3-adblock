@@ -42,6 +42,13 @@ bool DailyScheduler::due() {
   return static_cast<uint32_t>(t.hour * 60 + t.minute) >= targetMinuteOfDay();
 }
 
+void DailyScheduler::requestNow() {
+  manual_ = owed_ = true;
+  retries_ = 0;
+  retryPending_ = false;
+  gaveUp_ = false;
+}
+
 int32_t DailyScheduler::minutesUntilNext() const {
   if (manual_) return 0;
   if (!timeValid()) return -1;

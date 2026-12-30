@@ -9,6 +9,7 @@
 (() => {
   const VERSION = "__VERSION__";
   const KEY = "demo.state";
+  const DEFAULT_LIST = "https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin";
   const realFetch = window.fetch.bind(window);
   const MIN = 60000;
 
@@ -140,7 +141,7 @@
         lastAttempt: day.getTime(),
         lastOk: true,
         lastResult: "updated",
-        url: "https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin",
+        url: DEFAULT_LIST,
         time: "02:00",
         source: "url",
       },
@@ -360,11 +361,13 @@
     }
   }
 
+  const timeOk = (t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t);
   // Going back to the list URL ends an uploaded list, like on the board.
   function downloadList(now, result) {
     Object.assign(st.bl, { source: "url", lastAttempt: now, lastOk: true, lastResult: result });
   }
-  function setListUrl(url, now) {
+  function setListUrl(input, now) {
+    const url = input || DEFAULT_LIST;
     if (url === st.bl.url) return;
     st.bl.url = url;
     downloadList(now, "updated");
@@ -523,8 +526,13 @@
         msg = "cache flushed";
         break;
       case "/api/blocklist/settings":
-        if (a.get("u")) setListUrl(a.get("u"), now);
-        if (/^\d\d:\d\d$/.test(a.get("t") || "")) st.bl.time = a.get("t");
+        if (a.has("t") && !timeOk(a.get("t"))) {
+          code = 400;
+          msg = "time must be HH:MM";
+          break;
+        }
+        if (a.has("u")) setListUrl(a.get("u"), now);
+        if (a.has("t")) st.bl.time = a.get("t").padStart(5, "0");
         msg = "saved";
         break;
       case "/api/blocklist/update":
@@ -580,8 +588,8 @@
               for (const k in j.config)
                 if (k in st.cfg && k !== "hostname" && !k.startsWith("ip_")) st.cfg[k] = j.config[k];
             if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow)) st.rules = j.rules;
-            if (j.blocklist && j.blocklist.url) setListUrl(j.blocklist.url, now);
-            if (j.blocklist && /^\d\d:\d\d$/.test(j.blocklist.time)) st.bl.time = j.blocklist.time;
+            if (j.blocklist && typeof j.blocklist.url === "string") setListUrl(j.blocklist.url, now);
+            if (j.blocklist && timeOk(j.blocklist.time)) st.bl.time = j.blocklist.time.padStart(5, "0");
             ok = true;
           }
         } catch (e) {}

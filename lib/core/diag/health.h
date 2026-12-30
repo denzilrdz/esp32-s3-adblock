@@ -87,6 +87,7 @@ constexpr double kTempHighAboveC = 80.0;
 struct HealthInput {
   // --- 8 bytes ---
   int64_t lastSuccessUnix = 0;  // blocklist: see blocklistSuccessUnix(); 0 = unknown
+  int64_t leftUploadUnix = 0;   // update::ListSourceState::leftUploadAt(): stale only 48 h after it too
   int64_t nowUnix = 0;          // only meaningful when timeSynced
   double answerMsAvg = 0;       // rolling averages (diag::LatencyRing)
   double upstreamMsAvg = 0;

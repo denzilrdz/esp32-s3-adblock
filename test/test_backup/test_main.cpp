@@ -347,6 +347,22 @@ static void test_blocklist_url_save() {
   TEST_ASSERT_TRUE(kv.getString("bl_etag", buf, sizeof(buf)));
 }
 
+static void test_blocklist_url_save_failure_changes_nothing() {
+  char buf[config::kMaxBlocklistUrl + 1];
+  const char* mine = "https://example.com/list.bin";
+  const char* next = "https://example.com/next.bin";
+  for (const char* u : {next, ""}) {  // a write, and the default's erase
+    MemKvStore kv;
+    kv.setString("bl_url", mine);
+    kv.setString("bl_etag", "\"e1\"");
+    kv.failWrites = true;
+    TEST_ASSERT_NULL(config::saveBlocklistUrl(kv, kUrlKeys, kDefaultUrl, u, strlen(u), mine));
+    TEST_ASSERT_TRUE(kv.getString("bl_url", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING(mine, buf);
+    TEST_ASSERT_TRUE(kv.getString("bl_etag", buf, sizeof(buf)));
+  }
+}
+
 static void test_missing_sections_leave_the_device_unchanged() {
   AppConfig current;
   config::setField(current, "up_pri", "quad9");
@@ -529,6 +545,7 @@ int main(int, char**) {
   RUN_TEST(test_default_blocklist_urls);
   RUN_TEST(test_blocklist_url_on_boot);
   RUN_TEST(test_blocklist_url_save);
+  RUN_TEST(test_blocklist_url_save_failure_changes_nothing);
   RUN_TEST(test_missing_sections_leave_the_device_unchanged);
   RUN_TEST(test_settings_values_accept_text_too);
   RUN_TEST(test_rules_are_normalised_and_deduplicated);

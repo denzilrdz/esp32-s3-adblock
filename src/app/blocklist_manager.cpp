@@ -56,7 +56,7 @@ BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http,
       matcher_(holder_),
       scheduler_(sched::ScheduleConfig{}, clock, kv, random),
       updater_(limits_, fs, http, kv, *this, log),
-      source_(kv) {
+      source_(kv, clock) {
   updater_.setProgress(tick);
 }
 
@@ -85,7 +85,7 @@ void BlocklistManager::begin() {
     log_.log(LogLevel::kWarn, kTag, "no valid blocklist (%s): blocking only custom rules until the download",
              blocklist::formatErrorName(rec.liveError));
   // Without a list: from the URL (also after an upload), as soon as the network is up.
-  source_.begin(rec.haveList && install(kLivePath, rec.header));
+  warnUnlessSaved(source_.begin(rec.haveList && install(kLivePath, rec.header)));
   loadRules();
 }
 
@@ -146,6 +146,7 @@ void BlocklistManager::publish(std::unique_ptr<blocklist::IIndex> index, bool in
   inMemory_ = inMemory;
   buildTime_ = buildTime;
   activeCrc_ = crc;
+  source_.setLiveCrc(crc);
 }
 
 bool BlocklistManager::matchesActiveList(uint32_t crc) {
@@ -183,6 +184,7 @@ void BlocklistManager::loop() {
   }
   log_.log(LogLevel::kInfo, kTag, "updating blocklist from %s", url.c_str());
   const update::UpdateReport r = updater_.update(url.c_str());
+  bool saved;
   {
     platform::LockGuard g(stateMutex_);
     record(r);
@@ -195,9 +197,11 @@ void BlocklistManager::loop() {
     } else {
       scheduler_.markFailure();
     }
-    source_.downloadFinished(ticket, r.success());  // last: a restart before this downloads again
+    // Last: a restart before this downloads again.
+    saved = source_.downloadFinished(ticket, r.success());
     nextRunInMin_.store(scheduler_.minutesUntilNext());
   }
+  warnUnlessSaved(saved);
 }
 
 update::UpdateReport BlocklistManager::installUpload(const char* path) {
@@ -208,6 +212,7 @@ update::UpdateReport BlocklistManager::installUpload(const char* path) {
   }
   platform::LockGuard updateLock(updateMutex_);
   const update::UpdateReport r = updater_.installFile(path);
+  if (!r.success() && holder_.count() == 0) requestUpdate();  // blocking must not stay off
   if (!r.success()) return r;  // only the uploader is told: schedule and last result stay
   bool saved;
   {
@@ -215,32 +220,46 @@ update::UpdateReport BlocklistManager::installUpload(const char* path) {
     saved = source_.uploadInstalled(ticket);
     record(r);
   }
-  if (!saved) log_.log(LogLevel::kWarn, kTag, "could not save that the list was uploaded");
+  warnUnlessSaved(saved);
   return r;
 }
 
 void BlocklistManager::requestUpdate() {
-  platform::LockGuard g(stateMutex_);
-  source_.requestUpdate();
+  bool saved;
+  {
+    platform::LockGuard g(stateMutex_);
+    saved = source_.requestUpdate();
+  }
+  warnUnlessSaved(saved);
+}
+
+void BlocklistManager::warnUnlessSaved(bool saved) {
+  if (!saved)
+    log_.log(LogLevel::kWarn, kTag, "could not save where the list comes from: a restart may forget it");
 }
 
 const char* BlocklistManager::defaultUrl() {
   return DEFAULT_BLOCKLIST_URL;
 }
 
-bool BlocklistManager::setUrl(const String& url) {
+BlocklistManager::SetUrl BlocklistManager::setUrl(const String& url) {
   // Same rules as a settings import: an unchecked long URL worked until the next boot
   // (begin() reads it into 200 bytes) and made exports that imports refuse.
-  if (!config::validBlocklistUrl(url.c_str(), url.length(), nullptr)) return false;
-  platform::LockGuard g(stateMutex_);
-  const String previous = url_;
-  url_ =
-      config::saveBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, url.c_str(), url.length(), url_.c_str());
-  if (previous != url_) {
-    ++urlRevision_;
-    source_.requestUpdate();  // after the URL: a restart in between keeps an uploaded list
+  if (!config::validBlocklistUrl(url.c_str(), url.length(), nullptr)) return SetUrl::kInvalid;
+  bool saved = true;
+  {
+    platform::LockGuard g(stateMutex_);
+    const char* next = config::saveBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, url.c_str(),
+                                                url.length(), url_.c_str());
+    if (!next) return SetUrl::kNotSaved;
+    if (url_ != next) {
+      url_ = next;
+      ++urlRevision_;
+      saved = source_.requestUpdate();  // after the URL: a restart in between keeps an uploaded list
+    }
   }
-  return true;
+  warnUnlessSaved(saved);
+  return SetUrl::kSaved;
 }
 
 void BlocklistManager::setTime(uint8_t hour, uint8_t minute) {
@@ -367,6 +386,7 @@ BlocklistHealth BlocklistManager::health() {
   h.lastOk = lastOk_;
   h.lastResult = lastCode_;
   h.uploaded = source_.uploaded();
+  h.leftUploadAt = source_.leftUploadAt();
   h.nextRunInMin = h.uploaded ? -1 : nextRunInMin_.load();
   return h;
 }

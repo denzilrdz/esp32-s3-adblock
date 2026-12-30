@@ -562,17 +562,20 @@ stateDiagram-v2
 - **A requested run that fails** ("Update now", a new URL) is retried hourly like a
   scheduled one, even if today's run had already succeeded.
 - **Uploaded list** (`update::ListSourceState`): a list uploaded on the dashboard stays
-  until the user goes back to the URL. One NVS value, `bl_src`: missing or 0 = URL,
-  1 = uploaded (no scheduled updates), 2 = URL with a requested download that hasn't
-  succeeded yet, so a request survives a restart.
+  until the user goes back to the URL. One 64-bit NVS value, `bl_src`: missing or 0 =
+  URL; uploaded (no scheduled updates) plus the CRC of that list; or URL with a requested
+  download that hasn't succeeded yet (it survives a restart), plus the time an uploaded
+  list was left. `blocklist_stale` waits 48 h from that time too.
 
   | Event                                             | Source       | Download                              |
   | ------------------------------------------------- | ------------ | ------------------------------------- |
   | Upload installed                                  | uploaded     | requests older than the file dropped  |
   | Upload failed                                     | unchanged    | unchanged                             |
+  | Upload failed and no list is loaded any more      | URL          | requested                             |
   | "Update now", or a different URL (form or import) | URL, at once | requested                             |
   | Same URL, or only the time                        | unchanged    | unchanged                             |
   | Boot, uploaded, but no list can be loaded         | URL          | requested                             |
+  | Boot, uploaded, but another list (CRC) is live    | URL          | normal schedule                       |
   | Download finished                                 | URL          | requests made since it started remain |
 
   _Order:_ requests are numbered. A download serves those made before it started; an
@@ -584,6 +587,8 @@ stateDiagram-v2
   never confirmed (the URL's list replaces it at the next run). A new URL is saved
   before the source changes, so a cut there keeps the uploaded list. A request is cleared
   last, after the download is installed and recorded: a cut there only repeats it.
+  The CRC check also covers a lost NVS write and older firmware that replaced the list
+  (downgrade, OTA rollback). If the new URL itself can't be saved, nothing changes (500).
 
 ---
 

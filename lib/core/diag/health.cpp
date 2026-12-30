@@ -17,7 +17,9 @@ HealthReport evaluateHealth(const HealthInput& in) {
   if (in.timeSynced && in.lastSuccessUnix > 0) {
     const int64_t age = in.nowUnix > in.lastSuccessUnix ? in.nowUnix - in.lastSuccessUnix : 0;
     r.successAgeH = static_cast<int32_t>(age / 3600 > INT32_MAX ? INT32_MAX : age / 3600);
-    if (age > kBlocklistStaleAfterS && !in.listUploaded) r.issues |= kIssueBlocklistStale;
+    // Back from an uploaded list: the URL's list gets the same time to arrive.
+    const bool justLeftUpload = in.nowUnix - in.leftUploadUnix <= kBlocklistStaleAfterS;
+    if (age > kBlocklistStaleAfterS && !in.listUploaded && !justLeftUpload) r.issues |= kIssueBlocklistStale;
   }
   if (in.updateAttempted && !in.lastUpdateOk && !in.listUploaded) r.issues |= kIssueBlocklistUpdateFailed;
   if (in.plainFallback) r.issues |= kIssuePlainFallback;

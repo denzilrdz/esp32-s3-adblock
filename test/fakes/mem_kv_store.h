@@ -36,7 +36,7 @@ class MemKvStore final : public hal::IKeyValueStore {
     return put(key, std::string(reinterpret_cast<const char*>(d), len));
   }
 
-  bool erase(const char* key) override { return data_.erase(key) > 0; }
+  bool erase(const char* key) override { return !failWrites && data_.erase(key) > 0; }
 
   bool failWrites = false;  // simulate a full/broken NVS
   size_t writes = 0;

@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "config/backup.h"
+#include "fakes/fake_clock.h"
 #include "fakes/mem_kv_store.h"
 #include "update/list_source.h"
 
@@ -14,34 +15,53 @@ using update::ListSource;
 using update::ListSourceState;
 
 static MemKvStore kv;
+static FakeClock fakeClock;
+
+constexpr uint32_t kUrlList = 0xD0000001, kMyList = 0xFEDCBA98, kOtherList = 0x12345678;
+static uint32_t onFlash;  // CRC of the live file
 
 void setUp() {
   kv = MemKvStore{};
+  fakeClock = FakeClock{};
+  fakeClock.setSynced(true);
+  fakeClock.setLocal(2026, 12, 30, 12, 0);
+  onFlash = kUrlList;
 }
 void tearDown() {}
 
 // The state a restart would load from the current NVS (with a valid list on flash).
 static ListSourceState rebooted(bool haveList = true) {
-  ListSourceState s(kv);
+  ListSourceState s(kv, fakeClock);
+  s.setLiveCrc(haveList ? onFlash : 0);
   s.begin(haveList);
   return s;
 }
 
-static void upload(ListSourceState& s, bool ok = true) {
+// The swap: the new file is live, nothing recorded yet.
+static void swapIn(ListSourceState& s, uint32_t crc) {
+  onFlash = crc;
+  s.setLiveCrc(crc);
+}
+
+static bool upload(ListSourceState& s, bool ok = true, uint32_t crc = kMyList) {
   const uint32_t t = s.ticket();
-  if (ok) s.uploadInstalled(t);
+  if (!ok) return true;
+  swapIn(s, crc);
+  return s.uploadInstalled(t);
 }
 
 static void download(ListSourceState& s, bool ok = true) {
-  s.downloadFinished(s.ticket(), ok);
+  const uint32_t t = s.ticket();
+  if (ok) swapIn(s, kUrlList);
+  s.downloadFinished(t, ok);
 }
 
 static void test_missing_or_unknown_key_means_url() {
   ListSourceState s = rebooted();
   TEST_ASSERT_FALSE(s.uploaded());
   TEST_ASSERT_FALSE(s.requested());
-  TEST_ASSERT_EQUAL(0, kv.writes);         // an upgraded board writes nothing
-  kv.setU32(ListSourceState::kKey, 1234);  // written by a newer firmware
+  TEST_ASSERT_EQUAL(0, kv.writes);              // an upgraded board writes nothing
+  kv.setI64(ListSourceState::kKey, INT64_MAX);  // written by a newer firmware
   TEST_ASSERT_FALSE(rebooted().uploaded());
 }
 
@@ -125,6 +145,7 @@ static void test_upload_that_waited_for_a_download_drops_its_request() {
   const uint32_t file = s.ticket();       // then a file arrives and waits for the lock
   s.downloadFinished(scheduled, true);
   TEST_ASSERT_TRUE(s.requested());
+  swapIn(s, kMyList);
   s.uploadInstalled(file);
   TEST_ASSERT_TRUE(s.uploaded());
   TEST_ASSERT_FALSE(s.requested());
@@ -170,11 +191,89 @@ static void test_boot_without_a_list_returns_to_the_url() {
 static void test_a_failed_nvs_write_is_reported_and_retried() {
   ListSourceState s = rebooted();
   kv.failWrites = true;
-  TEST_ASSERT_FALSE(s.uploadInstalled(s.ticket()));
+  TEST_ASSERT_FALSE(upload(s));
   TEST_ASSERT_TRUE(s.uploaded());  // kept at least until the next restart
   kv.failWrites = false;
-  TEST_ASSERT_TRUE(s.uploadInstalled(s.ticket()));
+  TEST_ASSERT_TRUE(upload(s));
   TEST_ASSERT_TRUE(rebooted().uploaded());
+}
+
+// "uploaded" belongs to one file: if another list is live after a restart, the URL is
+// followed again, on the normal schedule.
+static void test_uploaded_only_while_that_file_is_live() {
+  ListSourceState s = rebooted();
+  upload(s);
+  onFlash = kUrlList;  // older firmware (downgrade, OTA rollback) replaced the list
+  ListSourceState b = rebooted();
+  TEST_ASSERT_FALSE(b.uploaded());
+  TEST_ASSERT_FALSE(b.requested());  // a valid list is live: no forced download
+  onFlash = kMyList;                 // settled: the old record is gone
+  TEST_ASSERT_FALSE(rebooted().uploaded());
+}
+
+static void test_failed_write_after_update_now_heals_at_the_next_boot() {
+  ListSourceState s = rebooted();
+  upload(s);
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(s.requestUpdate());
+  TEST_ASSERT_TRUE(rebooted().uploaded());  // not downloaded yet: the upload is still live
+  swapIn(s, kUrlList);
+  TEST_ASSERT_FALSE(s.downloadFinished(s.ticket(), true));
+  kv.failWrites = false;
+  TEST_ASSERT_FALSE(rebooted().uploaded());
+}
+
+// A second upload over the first: power lost before the swap, after it, after the record.
+static void test_power_loss_while_replacing_an_uploaded_list() {
+  ListSourceState s = rebooted();
+  upload(s);
+  const uint32_t t = s.ticket();
+  TEST_ASSERT_TRUE(rebooted().uploaded());
+  const MemKvStore before = kv;
+  swapIn(s, kOtherList);
+  TEST_ASSERT_FALSE(rebooted().uploaded());  // never confirmed: like a first upload cut here
+  TEST_ASSERT_FALSE(rebooted().requested());
+  kv = before;
+  s.uploadInstalled(t);
+  TEST_ASSERT_TRUE(rebooted().uploaded());
+}
+
+// Update now after an upload: a restart after every step.
+static void test_power_loss_during_update_now() {
+  ListSourceState s = rebooted();
+  upload(s);
+  s.requestUpdate();
+  TEST_ASSERT_TRUE(rebooted().requested());
+  const uint32_t t = s.ticket();
+  swapIn(s, kUrlList);
+  TEST_ASSERT_TRUE(rebooted().requested());  // repeats the download
+  TEST_ASSERT_FALSE(rebooted().uploaded());
+  s.downloadFinished(t, true);
+  TEST_ASSERT_FALSE(rebooted().requested());
+  TEST_ASSERT_FALSE(rebooted().uploaded());
+}
+
+static void test_time_of_leaving_an_uploaded_list() {
+  ListSourceState s = rebooted();
+  s.requestUpdate();
+  TEST_ASSERT_EQUAL_INT64(0, s.leftUploadAt());  // was on the URL anyway
+  upload(s);
+  TEST_ASSERT_EQUAL_INT64(0, s.leftUploadAt());
+  const int64_t left = fakeClock.unixTime();
+  s.requestUpdate();
+  TEST_ASSERT_EQUAL_INT64(left, s.leftUploadAt());
+  fakeClock.advanceSeconds(7200);
+  download(s, false);
+  s.requestUpdate();  // asking again doesn't restart the 48 h
+  TEST_ASSERT_EQUAL_INT64(left, s.leftUploadAt());
+  TEST_ASSERT_EQUAL_INT64(left, rebooted().leftUploadAt());  // nor does a restart
+  download(s);
+  TEST_ASSERT_EQUAL_INT64(0, s.leftUploadAt());
+  TEST_ASSERT_EQUAL_INT64(0, rebooted().leftUploadAt());
+  upload(s);
+  fakeClock.setSynced(false);
+  s.requestUpdate();
+  TEST_ASSERT_EQUAL_INT64(0, s.leftUploadAt());  // no time: the normal rule applies
 }
 
 static void test_scheduled_downloads_do_not_write_the_source() {
@@ -221,6 +320,11 @@ int main(int, char**) {
   RUN_TEST(test_newer_request_served_before_the_upload_runs_again);
   RUN_TEST(test_boot_without_a_list_returns_to_the_url);
   RUN_TEST(test_a_failed_nvs_write_is_reported_and_retried);
+  RUN_TEST(test_uploaded_only_while_that_file_is_live);
+  RUN_TEST(test_failed_write_after_update_now_heals_at_the_next_boot);
+  RUN_TEST(test_power_loss_while_replacing_an_uploaded_list);
+  RUN_TEST(test_power_loss_during_update_now);
+  RUN_TEST(test_time_of_leaving_an_uploaded_list);
   RUN_TEST(test_scheduled_downloads_do_not_write_the_source);
   RUN_TEST(test_power_loss_while_saving_a_new_url);
   return UNITY_END();

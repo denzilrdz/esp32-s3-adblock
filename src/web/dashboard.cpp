@@ -481,6 +481,7 @@ void Dashboard::handleHealth() {
   in.updateAttempted = bl.lastAttempt > 0;
   in.lastUpdateOk = bl.lastOk;
   in.listUploaded = bl.uploaded;
+  in.leftUploadUnix = bl.leftUploadAt;
   in.lastSuccessUnix =
       diag::blocklistSuccessUnix(bl.lastOk, bl.lastAttempt, bl.lastSuccessDate, bl.buildTime, utcOffset);
   in.timeSynced = bl.timeSynced;
@@ -789,11 +790,18 @@ void Dashboard::handleBlocklistSettings() {
       return;
     }
   }
-  if (s.hasArg("u") && !ctx_.blocklist->setUrl(s.arg("u"))) {
-    const char* why = "invalid URL";
-    config::validBlocklistUrl(s.arg("u").c_str(), s.arg("u").length(), &why);
-    sendText(400, why);
-    return;
+  if (s.hasArg("u")) {
+    const auto result = ctx_.blocklist->setUrl(s.arg("u"));
+    if (result == app::BlocklistManager::SetUrl::kInvalid) {
+      const char* why = "invalid URL";
+      config::validBlocklistUrl(s.arg("u").c_str(), s.arg("u").length(), &why);
+      sendText(400, why);
+      return;
+    }
+    if (result == app::BlocklistManager::SetUrl::kNotSaved) {
+      sendText(500, "could not save the list URL; nothing changed");
+      return;
+    }
   }
   if (s.hasArg("t")) ctx_.blocklist->setTime(h, m);
   sendText(200, "saved");
@@ -1032,12 +1040,13 @@ void Dashboard::handleImportDone() {
   }
   String done;
   auto part = [&](const String& what) { done += (done.length() ? ", " : "") + what; };
-  bool writeFailed = false;
+  bool writeFailed = false, urlFailed = false;
   if (b.hasSettings) part("settings");
   if (b.hasBlocklist) {
-    ctx_.blocklist->setUrl(String(b.blocklistUrl.c_str()));  // validated: "" or https://
+    urlFailed = ctx_.blocklist->setUrl(String(b.blocklistUrl.c_str())) !=  // validated: "" or https://
+                app::BlocklistManager::SetUrl::kSaved;
     ctx_.blocklist->setTime(b.blocklistHour, b.blocklistMinute);
-    part("blocklist URL and time");
+    part(urlFailed ? "blocklist time" : "blocklist URL and time");
   }
   if (b.hasBlockRules) {
     writeFailed |= !ctx_.blocklist->replaceRules(false, b.blockRules);
@@ -1053,6 +1062,7 @@ void Dashboard::handleImportDone() {
   }
   String msg = done.length() ? "imported " + done : String("the file has nothing to import");
   if (b.ignoredKeys) msg += " (" + String(b.ignoredKeys) + " unknown entries skipped)";
+  if (urlFailed) msg += "; warning: the blocklist URL could not be saved, the old one is kept";
   if (writeFailed) msg += "; warning: a rule file could not be saved to flash";
   ctx_.log->log(LogLevel::kInfo, kTag, "settings import: %s", msg.c_str());
   if (!b.hasSettings) {

@@ -39,7 +39,7 @@ class DailyScheduler {
   bool due();
   void markSuccess();
   void markFailure();
-  void requestNow() { manual_ = owed_ = true; }  // dashboard "Update now", new list URL
+  void requestNow();  // dashboard "Update now", new list URL: with a fresh set of retries
   void setTime(uint8_t hour, uint8_t minute);
 
   uint32_t lastSuccessDate() const { return lastSuccess_; }  // yyyymmdd, 0 = never

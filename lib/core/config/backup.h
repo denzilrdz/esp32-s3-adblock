@@ -89,7 +89,7 @@ bool loadBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, con
 
 // Saves a validated URL ("" = the default) and returns the one now in effect: `url` or
 // `defaultUrl`. The default is not stored (key erased); the ETag is erased when the
-// URL in effect differs from `current`.
+// URL in effect differs from `current`. nullptr if NVS couldn't be written: nothing changed.
 const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
                              const char* url, size_t len, const char* current);
 

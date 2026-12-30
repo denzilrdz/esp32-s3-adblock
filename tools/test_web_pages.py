@@ -868,6 +868,16 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await step(() => post('/api/blocklist/update'));
   await step(() => post('/api/blocklist/settings', {u: 'https://example.org/a.bin', t: '04:00'}));
   await step(() => imports('https://example.org/b.bin'));
+  const list = async () => { const b = (await get('/api/stats')).blocklist; return [b.url, b.time, b.source] };
+  await upload();
+  out.badTime = (await post('/api/blocklist/settings', {u: 'https://example.org/c.bin', t: '25:00'}))[0];
+  out.afterBadTime = await list();
+  await post('/api/blocklist/settings', {u: '', t: '02:30'});
+  out.defaultList = await list();
+  await upload();
+  await imports('');
+  out.sameDefault = (await list())[2];
+  out.defaultUrl = url;
   out.firmware = (await post('/api/firmware'))[0];
   await post('/api/reboot');
   out.rebootReset = (await get('/api/stats')).dns.queries < s0.dns.queries;
@@ -946,6 +956,13 @@ class DemoSiteTest(unittest.TestCase):
         self.assertGreater(res["rewrite"]["s"], 14 * 60)
         self.assertEqual(res["ban"], "banned")
         self.assertEqual(res["source"], ["uploaded"] * 3 + ["url"] * 3)
+        # As on the board: the time is checked before the URL is saved, "" = the default.
+        self.assertEqual(res["badTime"], 400)
+        self.assertEqual(
+            res["afterBadTime"], ["https://example.org/b.bin", "03:00", "uploaded"]
+        )
+        self.assertEqual(res["defaultList"], [res["defaultUrl"], "02:30", "url"])
+        self.assertEqual(res["sameDefault"], "uploaded")
         self.assertEqual(res["firmware"], 400)  # never pretends to flash
         self.assertTrue(res["rebootReset"])
         self.assertEqual(res["loggedOut"], 401)
