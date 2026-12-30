@@ -4,12 +4,16 @@
 #include <unity.h>
 
 #include <cstring>
+#include <initializer_list>
+#include <memory>
 #include <string>
 
 #include "config/backup.h"
 #include "config/config.h"
+#include "fakes/heap_memory.h"
 #include "fakes/mem_kv_store.h"
 #include "rules/rule_domain.h"
+#include "rules/rule_list.h"
 
 using config::AppConfig;
 using config::Backup;
@@ -30,7 +34,28 @@ static bool parse(const std::string& text, Backup& out, char* why = nullptr, siz
                   const AppConfig& current = AppConfig{}) {
   static char sink[160];
   if (!why) why = sink, cap = sizeof(sink);
-  return config::parseBackup(text.data(), text.size(), current, out, why, cap);
+  return config::parseBackup(text.data(), text.size(), current, out, why, cap, HeapMemory::get());
+}
+
+static std::string write(const Backup& b, const config::BackupMeta& meta = config::BackupMeta{}) {
+  util::TextBlock out(HeapMemory::get());
+  config::writeBackup(b, meta, out);
+  TEST_ASSERT_TRUE(out.ok());
+  return str(out);
+}
+
+static rules::RuleListPtr ruleList(std::initializer_list<const char*> names) {
+  auto list = std::make_shared<rules::RuleList>(HeapMemory::get());
+  for (const char* n : names) list->add({n, strlen(n)});
+  return list;
+}
+
+static std::string textOf(const rules::RuleListPtr& l) {
+  return l && l->bytes() ? std::string(l->text(), l->bytes()) : "";
+}
+
+static size_t countOf(const rules::RuleListPtr& l) {
+  return l ? l->count() : 0;
 }
 
 static std::string wrap(const std::string& body) {
@@ -116,8 +141,7 @@ static void test_hostname_is_not_restored_from_backup() {
   exported.settings = source;
   config::BackupMeta meta;
   meta.hostname = source.hostname;
-  std::string json;
-  config::writeBackup(exported, meta, json);
+  const std::string json = write(exported, meta);
   TEST_ASSERT_TRUE(json.find("blocker-one") != std::string::npos);
   Backup imported;
   TEST_ASSERT_TRUE(parse(json, imported, nullptr, 0, target));
@@ -189,9 +213,8 @@ static Backup sample() {
   b.blocklistUrl = "https://example.com/list.bin";
   b.blocklistHour = 3;
   b.blocklistMinute = 15;
-  config::addRule(b.blockRules, b.blockCount, "ads.example.com");
-  config::addRule(b.blockRules, b.blockCount, "tracker.net");
-  config::addRule(b.allowRules, b.allowCount, "cdn.example.com");
+  b.blockRules = ruleList({"ads.example.com", "tracker.net"});
+  b.allowRules = ruleList({"cdn.example.com"});
   b.bans.add(ip(192, 168, 1, 50));
   b.bans.add(ip(10, 0, 0, 7));
   return b;
@@ -203,8 +226,7 @@ static void test_export_import_round_trip() {
   meta.firmware = "0.4.0";
   meta.hostname = "s3adblock";
   meta.exported = "2026-11-07 14:02";
-  std::string text;
-  config::writeBackup(in, meta, text);
+  const std::string text = write(in, meta);
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"format\": \"esp32-s3-adblock-settings\""));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"pad\": false"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"blk_ttl\": 300"));
@@ -228,28 +250,26 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_EQUAL_STRING(in.blocklistUrl.c_str(), out.blocklistUrl.c_str());
   TEST_ASSERT_EQUAL(3, out.blocklistHour);
   TEST_ASSERT_EQUAL(15, out.blocklistMinute);
-  TEST_ASSERT_EQUAL_STRING(in.blockRules.c_str(), out.blockRules.c_str());
-  TEST_ASSERT_EQUAL(2u, out.blockCount);
-  TEST_ASSERT_EQUAL_STRING(in.allowRules.c_str(), out.allowRules.c_str());
+  TEST_ASSERT_EQUAL_STRING(textOf(in.blockRules).c_str(), textOf(out.blockRules).c_str());
+  TEST_ASSERT_EQUAL(2u, countOf(out.blockRules));
+  TEST_ASSERT_EQUAL_STRING(textOf(in.allowRules).c_str(), textOf(out.allowRules).c_str());
   TEST_ASSERT_EQUAL(2, out.bans.size());
   TEST_ASSERT_TRUE(out.bans.contains(ip(192, 168, 1, 50)));
   TEST_ASSERT_TRUE(out.bans.contains(ip(10, 0, 0, 7)));
 
   // Exporting the import gives the same file.
-  std::string again;
-  config::writeBackup(out, meta, again);
+  const std::string again = write(out, meta);
   TEST_ASSERT_EQUAL_STRING(text.c_str(), again.c_str());
 }
 
 static void test_export_of_defaults_and_empty_lists_round_trips() {
   Backup empty;
-  std::string text;
-  config::writeBackup(empty, config::BackupMeta{}, text);
+  const std::string text = write(empty);
   Backup out;
   char why[160] = "";
   TEST_ASSERT_TRUE_MESSAGE(parse(text, out, why, sizeof(why)), why);
   TEST_ASSERT_TRUE(out.hasBlockRules);
-  TEST_ASSERT_EQUAL(0u, out.blockCount);
+  TEST_ASSERT_EQUAL(0u, countOf(out.blockRules));
   TEST_ASSERT_EQUAL(0, out.bans.size());
   TEST_ASSERT_EQUAL_STRING("", out.blocklistUrl.c_str());  // "" = built-in default list
 }
@@ -400,8 +420,8 @@ static void test_rules_are_normalised_and_deduplicated() {
       parse(wrap("\"rules\":{\"block\":[\"Ads.Example.com\",\"*.ads.example.com\",\"x.io.\",\"x.io\"]}"), b,
             why, sizeof(why)),
       why);
-  TEST_ASSERT_EQUAL_STRING("ads.example.com\nx.io\n", b.blockRules.c_str());
-  TEST_ASSERT_EQUAL(2u, b.blockCount);
+  TEST_ASSERT_EQUAL_STRING("ads.example.com\nx.io\n", textOf(b.blockRules).c_str());
+  TEST_ASSERT_EQUAL(2u, countOf(b.blockRules));
 }
 
 static void test_rule_and_ban_limits() {
@@ -413,7 +433,7 @@ static void test_rule_and_ban_limits() {
   Backup b;
   char why[160] = "";
   TEST_ASSERT_TRUE_MESSAGE(parse(wrap("\"rules\":{\"block\":[" + list + "]}"), b, why, sizeof(why)), why);
-  TEST_ASSERT_EQUAL(config::kMaxBackupRules, b.blockCount);
+  TEST_ASSERT_EQUAL(config::kMaxBackupRules, countOf(b.blockRules));
   expectError(wrap("\"rules\":{\"block\":[" + list + ",\"one-more.com\"]}"), "more than 1000");
 
   std::string bans;
@@ -478,7 +498,7 @@ static void test_failed_parse_leaves_an_empty_result() {
   b.hasSettings = true;
   TEST_ASSERT_FALSE(parse(wrap("\"rules\":{\"block\":[\"ok.com\"]},\"bans\":[\"bad\"]"), b));
   TEST_ASSERT_FALSE(b.hasSettings || b.hasBlockRules || b.hasBans);
-  TEST_ASSERT_EQUAL(0u, b.blockCount);
+  TEST_ASSERT_EQUAL(0u, countOf(b.blockRules));
 }
 
 static void test_unknown_keys_are_skipped_and_counted() {
@@ -493,11 +513,75 @@ static void test_unknown_keys_are_skipped_and_counted() {
   TEST_ASSERT_EQUAL(1, b.settings.logLevel);
 }
 
+// The largest file: both lists full of the longest names, duplicates at the end.
+static std::string longName(size_t i) {
+  std::string n = std::to_string(i) + ".example.com";
+  n.insert(0, 253 - n.size(), 'a');
+  for (size_t at = 60; at < 230; at += 60) n[at] = '.';
+  return n;
+}
+
+static Backup fullBackup() {
+  Backup b;
+  for (rules::RuleListPtr* to : {&b.blockRules, &b.allowRules}) {
+    auto list = std::make_shared<rules::RuleList>(HeapMemory::get());
+    for (size_t i = 0; i < config::kMaxBackupRules; i++) {
+      const std::string n = longName(i);
+      list->add({n.data(), n.size()});
+    }
+    *to = list;
+  }
+  return b;
+}
+
+static void test_the_largest_lists_round_trip() {
+  const Backup in = fullBackup();
+  const std::string text = write(in);
+  TEST_ASSERT_LESS_THAN(config::kMaxBackupBytes, text.size());
+  HeapMemory::reset();
+  Backup out;
+  TEST_ASSERT_TRUE(parse(text, out));
+  TEST_ASSERT_TRUE(textOf(in.blockRules) == textOf(out.blockRules));
+  TEST_ASSERT_TRUE(textOf(in.allowRules) == textOf(out.allowRules));
+  TEST_ASSERT_LESS_THAN(40, HeapMemory::allocs);  // blocks, not one per rule
+}
+
+static void test_import_without_memory_is_refused() {
+  const std::string text = write(fullBackup());
+  // No room for the duplicate search, for the first list, for the second one.
+  for (const size_t room : {size_t{0}, size_t{100000}, size_t{450000}}) {
+    HeapMemory::reset();
+    HeapMemory::limit = HeapMemory::used + room;
+    Backup out;
+    char why[160] = "";
+    TEST_ASSERT_FALSE(parse(text, out, why, sizeof(why)));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(why, "not enough free memory"), why);
+    TEST_ASSERT_TRUE(out.noMemory);
+    TEST_ASSERT_FALSE(out.hasBlockRules || out.hasSettings);
+  }
+  HeapMemory::reset();
+  Backup out;
+  TEST_ASSERT_FALSE(parse("{", out));
+  TEST_ASSERT_FALSE(out.noMemory);
+}
+
+static void test_export_without_memory_says_so() {
+  const Backup b = fullBackup();
+  HeapMemory::limit = HeapMemory::used + 200000;
+  {
+    util::TextBlock out(HeapMemory::get());
+    config::writeBackup(b, config::BackupMeta{}, out);
+    TEST_ASSERT_FALSE(out.ok());
+  }
+  HeapMemory::reset();
+}
+
 static void test_size_limit_and_null_reason_buffer() {
   std::string big = wrap("\"pad\":\"" + std::string(config::kMaxBackupBytes, ' ') + "\"");
   Backup b;
   expectError(big, "too large");
-  TEST_ASSERT_FALSE(config::parseBackup(big.data(), big.size(), AppConfig{}, b, nullptr, 0));
+  TEST_ASSERT_FALSE(
+      config::parseBackup(big.data(), big.size(), AppConfig{}, b, nullptr, 0, HeapMemory::get()));
 }
 
 // Escapes in strings decode before validation: "\u0061ds.com" is "ads.com", and a
@@ -505,7 +589,7 @@ static void test_size_limit_and_null_reason_buffer() {
 static void test_escaped_strings_are_validated_after_decoding() {
   Backup b;
   TEST_ASSERT_TRUE(parse(wrap("\"rules\":{\"block\":[\"\\u0061ds.com\"]}"), b));
-  TEST_ASSERT_EQUAL_STRING("ads.com\n", b.blockRules.c_str());
+  TEST_ASSERT_EQUAL_STRING("ads.com\n", textOf(b.blockRules).c_str());
   expectError(wrap("\"rules\":{\"block\":[\"ads.com\\nevil.com\"]}"), "invalid domain");
   expectError(wrap("\"blocklist\":{\"url\":\"https://x/\\r\\n\"}"), "special characters");
 }
@@ -534,8 +618,7 @@ static void test_blocklist_url_rules_are_shared_with_the_dashboard() {
 static void test_query_log_level_is_exported_and_imported() {
   Backup in, out;
   TEST_ASSERT_EQUAL(SetResult::kOk, config::setField(in.settings, "qlog", "anon"));
-  std::string text;
-  config::writeBackup(in, config::BackupMeta{}, text);
+  const std::string text = write(in);
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"qlog\": \"anon\""));
   TEST_ASSERT_TRUE(parse(text, out));
   TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kAnon), static_cast<int>(out.settings.queryLog));
@@ -551,6 +634,9 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_query_log_level_is_exported_and_imported);
   RUN_TEST(test_reboot_settings_keys);
+  RUN_TEST(test_the_largest_lists_round_trip);
+  RUN_TEST(test_import_without_memory_is_refused);
+  RUN_TEST(test_export_without_memory_says_so);
   RUN_TEST(test_blocklist_url_rules_are_shared_with_the_dashboard);
   RUN_TEST(test_reboot_settings_survive_nvs_round_trip);
   RUN_TEST(test_every_key_is_settable);

@@ -7,11 +7,16 @@
 #include <cstddef>
 #include <memory>
 
+#include "util/block.h"
+
 namespace platform {
 
 inline void* allocLarge(size_t bytes) {
   return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
+
+// The same for lib/core's util::Block (rule lists, their hashes, the settings file).
+inline constexpr util::Memory kLargeMemory{allocLarge, heap_caps_free};
 
 struct LargeFree {
   void operator()(void* p) const { heap_caps_free(p); }

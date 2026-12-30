@@ -100,12 +100,17 @@ void writeBlocklistSettings(DashboardJson& j, const app::BlocklistStatus& bl) {
 }
 
 void writeRules(DashboardJson& j, app::BlocklistManager& blocklist) {
+  const auto write = [&j](const rules::RuleListPtr& list) {
+    const char* comma = "";
+    for (const rules::Rule r : *list) {
+      j << comma << util::JsonQuoted{r.text, r.len};
+      comma = ",";
+    }
+  };
   j << ",\"rules\":{\"block\":[";
-  const auto block = blocklist.rules(false);
-  for (size_t i = 0; i < block.size(); i++) j << (i ? "," : "") << q(block[i]);
+  write(blocklist.rules(false));
   j << "],\"allow\":[";
-  const auto allow = blocklist.rules(true);
-  for (size_t i = 0; i < allow.size(); i++) j << (i ? "," : "") << q(allow[i]);
+  write(blocklist.rules(true));
   j << "]}";
 }
 
@@ -738,6 +743,7 @@ void Dashboard::handleRule(bool add) {
       break;
     case rules::RuleStatus::kNotSaved: sendText(507, kNotSaved); break;
     case rules::RuleStatus::kNotLoaded: sendText(507, kNotLoaded); break;
+    case rules::RuleStatus::kNoMemory: sendText(507, "not saved: not enough free memory"); break;
   }
 }
 
@@ -1003,11 +1009,8 @@ String collectLists(const DashboardContext& ctx, config::Backup& b, bool& comple
     missing += (complete ? "" : ", ") + String(what);
     complete = false;
   };
-  std::vector<String> list;
-  need(ctx.blocklist->completeRules(false, list), "block rules");
-  for (const String& d : list) config::addRule(b.blockRules, b.blockCount, d.c_str());
-  need(ctx.blocklist->completeRules(true, list), "allow rules");
-  for (const String& d : list) config::addRule(b.allowRules, b.allowCount, d.c_str());
+  need((b.blockRules = ctx.blocklist->completeRules(false)) != nullptr, "block rules");
+  need((b.allowRules = ctx.blocklist->completeRules(true)) != nullptr, "allow rules");
   need(ctx.clients->completeBans(b.bans), "banned clients");
   return missing;
 }
@@ -1016,7 +1019,7 @@ String collectLists(const DashboardContext& ctx, config::Backup& b, bool& comple
 
 void Dashboard::handleExport() {
   if (!guard(Access::kRead)) return;
-  std::string text;
+  util::TextBlock text(platform::kLargeMemory);
   String missing;
   bool complete;
   char file[64];
@@ -1046,7 +1049,7 @@ void Dashboard::handleExport() {
     meta.hostname = ctx_.hostname;
     meta.exported = exported;
     if (complete) {
-      text.reserve(2048 + b.blockRules.size() + b.allowRules.size() + b.blockCount * 8 + b.allowCount * 8);
+      text.reserve(config::backupTextSize(b));
       config::writeBackup(b, meta, text);
     }
   }  // the lists are freed here
@@ -1055,6 +1058,10 @@ void Dashboard::handleExport() {
                   missing.c_str());
     sendText(507, "not exported: the " + missing +
                       " could not be loaded completely; restart the device and try again");
+    return;
+  }
+  if (!text.ok()) {
+    sendText(507, "not exported: not enough free memory");
     return;
   }
   ctx_.server->sendHeader("Content-Disposition", String("attachment; filename=\"") + file + "\"");
@@ -1072,6 +1079,7 @@ void Dashboard::handleImportUpload() {
       const Check c = check(Access::kAuth);
       uploadAuthorized_ = c.ok;
       importBuf_.reset();
+      importStartMs_ = millis();
       importCap_ = importLen_ = 0;
       importError_ = nullptr;
       importErrorCode_ = 400;
@@ -1127,15 +1135,17 @@ void Dashboard::handleImportDone() {
     sendText(400, "no settings file received (or it is empty)");
     return;
   }
+  const uint32_t started = millis();
   config::Backup b;
   char why[160];
-  if (!config::parseBackup(reinterpret_cast<const char*>(buf.get()), len, *ctx_.config, b, why,
-                           sizeof(why))) {
+  if (!config::parseBackup(reinterpret_cast<const char*>(buf.get()), len, *ctx_.config, b, why, sizeof(why),
+                           platform::kLargeMemory)) {
     ctx_.log->log(LogLevel::kWarn, kTag, "settings import refused: %s", why);
-    sendText(400, String("nothing changed: ") + why);
+    sendText(b.noMemory ? 507 : 400, String("nothing changed: ") + why);
     return;
   }
   buf.reset();
+  const uint32_t checked = millis();
 
   // Apply. Settings first: if they can't be saved, nothing else changes either.
   const config::AppConfig before = *ctx_.config;
@@ -1156,14 +1166,15 @@ void Dashboard::handleImportDone() {
     if (!urlSaved) part("blocklist URL", false);
     part(urlSaved ? "blocklist URL and time" : "blocklist time");
   }
-  if (b.hasBlockRules) {
-    const bool saved = ctx_.blocklist->replaceRules(false, b.blockRules);
-    part(String(b.blockCount) + " block rule" + (b.blockCount == 1 ? "" : "s"), saved);
-  }
-  if (b.hasAllowRules) {
-    const bool saved = ctx_.blocklist->replaceRules(true, b.allowRules);
-    part(String(b.allowCount) + " allow rule" + (b.allowCount == 1 ? "" : "s"), saved);
-  }
+  const auto ruleList = [&](bool allow, const rules::RuleListPtr& list) {
+    const size_t n = list->count();
+    const rules::RuleStatus st = ctx_.blocklist->replaceRules(allow, list);
+    part(String(n) + (allow ? " allow rule" : " block rule") + (n == 1 ? "" : "s") +
+             (st == rules::RuleStatus::kNoMemory ? ": not enough free memory" : ""),
+         st == rules::RuleStatus::kOk);
+  };
+  if (b.hasBlockRules) ruleList(false, b.blockRules);
+  if (b.hasAllowRules) ruleList(true, b.allowRules);
   if (b.hasBans) {
     const bool saved = ctx_.clients->replaceBans(b.bans);
     part(String(b.bans.size()) + " banned client" + (b.bans.size() == 1 ? "" : "s"), saved);
@@ -1175,8 +1186,10 @@ void Dashboard::handleImportDone() {
   else
     msg += failed.length() ? "; nothing changed" : "the file has nothing to import";
   if (b.ignoredKeys) msg += " (" + String(b.ignoredKeys) + " unknown entries skipped)";
-  ctx_.log->log(failed.length() ? LogLevel::kError : LogLevel::kInfo, kTag, "settings import: %s",
-                msg.c_str());
+  ctx_.log->log(failed.length() ? LogLevel::kError : LogLevel::kInfo, kTag,
+                "settings import: %s (received in %u ms, checked in %u, applied in %u)", msg.c_str(),
+                static_cast<unsigned>(started - importStartMs_), static_cast<unsigned>(checked - started),
+                static_cast<unsigned>(millis() - checked));
   if (!b.hasSettings) {
     // 200 when a part was imported: the page then reloads what changed.
     sendText(failed.length() && !done.length() ? 507 : 200, msg);

@@ -65,6 +65,9 @@ class SafeFile {
 
   // The last load() failed, and nothing replaced the file since.
   bool loadIncomplete() const { return loadIncomplete_; }
+  // Instead of load(), at boot: leaves a file that is there for later. Until a load()
+  // succeeds it counts as incomplete.
+  void skipLoad() { loadIncomplete_ = fs_.exists(path_) || fs_.exists(old_); }
   // For the owner: what load() passed on could not be kept (no memory).
   void markIncomplete() { loadIncomplete_ = true; }
 

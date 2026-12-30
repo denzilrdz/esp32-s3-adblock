@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "platform/boot_button.h"
+#include "platform/hung_start.h"
 #include "platform/restart_info.h"
 #include "secrets.h"
 #include "util/wifi_join.h"
@@ -162,6 +163,7 @@ bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
   for (int attempt = 1;; attempt++) {
     lastDisconnectReason = 0;
     WiFi.begin(ssid, pass);
+    if (WiFi.getMode() & WIFI_MODE_STA) platform::radioStarted();
     const uint32_t t0 = millis(), limit = util::JoinRetryPolicy::kAttemptMs;
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < limit) {
       waitOrReset(250, kv);
@@ -287,7 +289,7 @@ String passwordPage(const char* user, const String& token, const char* error) {
   // (found on hardware): stop the attempt first, and retry a failed scan.
   WiFi.setAutoReconnect(false);
   WiFi.disconnect();
-  WiFi.mode(WIFI_STA);
+  if (WiFi.mode(WIFI_STA)) platform::radioStarted();
   int n = WiFi.scanNetworks();
   for (int attempt = 1; n < 0 && attempt < 3; attempt++) {
     delay(500);
@@ -322,7 +324,7 @@ String passwordPage(const char* user, const String& token, const char* error) {
   WiFi.macAddress(mac);
   char ap[32];
   snprintf(ap, sizeof(ap), "%s-%02X%02X", apPrefix, mac[4], mac[5]);
-  WiFi.mode(WIFI_AP);
+  if (WiFi.mode(WIFI_AP)) platform::radioStarted();
   WiFi.softAP(ap);
   const IPAddress apIP = WiFi.softAPIP();
   dnsPortal.start(53, "*", apIP);  // catch-all -> phones pop the captive portal

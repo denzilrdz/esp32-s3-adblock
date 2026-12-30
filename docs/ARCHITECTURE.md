@@ -101,7 +101,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
   rules/      rewrites.{h,cpp}    timed DNS rewrites: input validation, exact/wildcard
                                   matching, alias chains, loop checks, /rewrites.txt
               rule_domain.{h,cpp} normal form of custom block/allow rule domains
-              rule_list.h         rule list edits, written out before they apply
+              rule_list.{h,cpp}   a rule list as one block of text (§11), edits, file reader
   cache/      response_cache.{h,cpp}  fixed-pool LRU + TTL, slab payloads
   upstream/   transport.h         ITransport (strategy interface)
               framing.{h,cpp}     DoT 2-byte length framing, DoH HTTP/1.1 codec
@@ -115,7 +115,8 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               backup.{h,cpp}      settings file export/import and validation (§8.1)
   auth/       auth.{h,cpp}        password hashing, setup code, lockout, Host/Origin,
                                   login sessions
-  diag/       restart.{h,cpp}     restart cause names, crash-record summary and
+  diag/       hung_start.h        one restart without the custom rules (§4.3)
+              restart.{h,cpp}     restart cause names, crash-record summary and
                                   backtrace text (filled by platform/restart_info)
               query_log.{h,cpp}   the query log's ring and privacy levels (§4.4)
               query_log_api.{h,cpp}  GET /api/log: parameters, filters, JSON
@@ -125,6 +126,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               lock.h, logger.h    hardware-abstraction interfaces
   util/       crc32, sha256 (+HMAC, PBKDF2), civil_time (+weekday, HH:MM), bytes,
               json (settings-file reader/writer), write_pacer (rests between flash writes),
+              block.h (one growing block in memory the owner chooses; never aborts),
               safe_file (rules, bans, rewrites on flash, §8)
 
 src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
@@ -132,6 +134,7 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
                               dependencies, starts tasks
   platform/   esp_clock.h, esp_random.h, serial_logger.h, rtos.h (Mutex),
               psram.h, littlefs_fs.h, nvs_kv_store.h, esp_http.* (HTTPS client),
+              hung_start.* (a start that hangs before Wi-Fi, §4.3),
               tls_stream.* (mbedTLS + lwIP), transports.* (DoT, DoH, UDP)
   tasks/      dns_service.*       dns_io, dns_tcp and dns_up tasks
   app/        blocklist_manager.* list install/update, rules, status
@@ -308,6 +311,18 @@ Exceptions, both found on hardware (2026-10-23):
 - **TLS handshakes** feed it from the BIO callbacks (each socket call ≤ 1 s), since one
   `mbedtls_ssl_handshake()` call runs the whole handshake; the handshake deadline is
   enforced there too.
+
+**A start that hangs before Wi-Fi runs** (`diag/hung_start.h`, `platform/hung_start.*`): the
+software watchdog doesn't run yet, `setup()` isn't watched, and the BOOT button is only
+polled once the join loop runs. Before `setup()` loads the user's lists it sets a mark in RTC
+memory and starts a 2 min timer; both are cleared when the radio runs. If the timer fires, or
+the board crashes in between, the next start finds the mark and leaves the custom rules on
+flash (logged, and the reason is under _Device → Health_); the first edit or export loads
+them again, and so does a power cycle. The board restarts itself only once: a second start
+that hangs has another cause, and restarting would not help. A power cycle or the reset
+button always starts normally. While an update is unconfirmed the timer stays off, since the
+rollback guard (§9) decides then. The restart skips ESP-IDF's shutdown handlers:
+`esp_wifi_stop()` is one and could wait for the call that hangs.
 
 **Software watchdog** (`diag::LivenessMonitor`, wired in `src/main.cpp`): everything
 the hardware watchdog can't see has a backstop, so a real hang always ends in a
@@ -574,8 +589,9 @@ Code: `lib/core/rules/rewrites.*` (table), `lib/core/dns/rewrite_reply.*` (repli
   `b.ads.example.com`, `ads.example.com` and `example.com` (never the bare TLD).
   Unlike upstream, **no `www.` stripping**: parent matching already covers
   `www.` subdomains, and stripping over-blocked listed `www.` hosts.
-- **Custom rules:** a block set and an allow set (≤ 1000 entries each, sorted
-  hashes in RAM plus the strings in LittleFS). The allow set is checked first.
+- **Custom rules:** a block set and an allow set (≤ 1000 entries each: sorted
+  hashes for lookups and the list's text, both in PSRAM; the file holds the same text).
+  The allow set is checked first.
   Allowing `x.example.com` exempts that name and its subdomains even if a parent
   is listed. This fixes upstream's limitation that `@@` cannot carve out a
   subdomain.
@@ -942,7 +958,9 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   `.old`. A load uses `<file>`, else `.old`, never `.new`, so a power cut at any step
   leaves the old or the new content, never a truncated file. (Older firmware only knows
   `<file>`, which is missing just between the two renames.) A rule or ban change is saved
-  first and applied second, so a failed save has nothing to undo. A load that can't read
+  first and applied second, so a failed save has nothing to undo. For rules, the new list and
+  its hashes are built before the save, so a lack of memory also leaves everything as it was
+  (507 "not saved: not enough free memory"). A load that can't read
   the file to its end (bytes read against the file size, or no memory) is logged; the whole
   lines that were read apply, and the file is left alone: each edit reads it again first and
   is refused (507 "not saved: … can't be read") while that fails. Only a settings import,
@@ -988,7 +1006,10 @@ metadata only and never imported):
   before anything is applied. Settings go through the same `setField()`/`validate()` as
   the form (starting from the current values, so a file with a few keys changes only
   those); rule domains use the same normal form as the dashboard
-  (`rules/rule_domain`), duplicates collapse; bans must be IPv4. The first problem is
+  (`rules/rule_domain`), duplicates collapse (found with a hash table: comparing each rule
+  with all before it read ~127 MB per full list); bans must be IPv4. If the lists don't fit
+  in PSRAM next to the file, nothing changes (507). The log says how long receiving, checking
+  and applying took. The first problem is
   reported with its path (`rules.block: invalid domain "…"`).
 - **Semantics:** a section present replaces that part (rules and bans as whole lists);
   a missing section leaves it unchanged. `format` and `version` are required; a higher
@@ -1270,6 +1291,8 @@ other settings are kept.
 | **Blocklist download corrupt / truncated / wrong format**        | Validation fails, temp file deleted, old list stays live, result shown on the dashboard, retry hourly (max 6), then next day.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **Power loss during swap**                                       | Boot-time recovery: valid live file → use it; else valid `.old` → restore it; else start with an empty list (fail open) and schedule an immediate download.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | **Flash full or failing** (rules, bans)                          | The change is refused (507 "not saved: storage is full or failing"); the previous list stays in memory and on flash (§8). A rewrite still applies, says it is not saved yet, and is retried every minute.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **Start hangs before Wi-Fi runs**                                | After 2 min one restart without the custom rules (§4.3), which stay on flash.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| **No memory for a rule edit, import or export**                  | Refused (507 "… not enough free memory"); the lists stay as they were.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **Rule, ban or rewrite file unreadable at boot**                 | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it (§8).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | **PSRAM missing / wrong memory_type**                            | The boot log prints an error (check `qio_opi`); the DNS service can't allocate its cache and does not start. The firmware requires the N16R8's PSRAM.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **Clock not synced**                                             | DoT still works (validity dates are only checked once synced; see §7.1); the scheduler does nothing until sync; the dashboard shows "time not synced". NTP uses `pool.ntp.org` plus hard-coded `time.cloudflare.com` IPs (162.159.200.1, 162.159.200.123), so it works even if the device's own DNS is not ready.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -1280,6 +1303,15 @@ other settings are kept.
 ---
 
 ## 11. Memory budget
+
+**Small allocations fill internal RAM first.** `malloc()`, `new`, `String` and `std::vector`
+take blocks up to 4 KB from internal RAM and only larger ones from PSRAM
+(`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` 4096), and nothing is kept back for drivers
+(`CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL` 0). 2 × 1000 long rules as `String`s took 277 KB of
+it; the next boot hung in `WiFi.mode()` (2026-12). So data that grows with user input is one
+block from `platform::kLargeMemory` (`util::Block`, `rules::RuleList`), never one object per
+entry, and it is passed on as a `RuleListPtr` or streamed, not copied. The threshold itself
+stays: lowering it would move small driver and hot-path objects to slow memory.
 
 ### Internal SRAM (512 KB; ≈ 300 KB heap free after Wi-Fi start — _measure on hardware_)
 
@@ -1306,7 +1338,8 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                            |
 | Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                    |
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                      |
-| Stats, client table (96 clients), custom sets                               | < 0.2 MB                                                                                                                                                                                                   |
+| Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, the stats answer and an export ~0.55 MB (all refused or cut short, not fatal, if they don't fit)                          |
+| Stats, client table (96 clients)                                            | < 0.2 MB                                                                                                                                                                                                   |
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                     |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                 |
 | **Free**                                                                    | about 0.55 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + log + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |

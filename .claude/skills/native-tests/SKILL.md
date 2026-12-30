@@ -36,14 +36,16 @@ test/
   test_config/test_main.cpp      settings validation, NVS round trip, upstream chain
   test_auth/test_main.cpp        password hashing, setup code, lockout, Host/Origin, sessions
   test_diag/test_main.cpp        restart cause names, crash summary, backtrace text,
-                                 software watchdog (LivenessMonitor), OTA rollback verdict
+                                 software watchdog (LivenessMonitor), OTA rollback verdict,
+                                 a start that hangs before Wi-Fi
   test_query_log/test_main.cpp   query log: ring vs a model, wrap, privacy levels, paging,
                                  filters, writers and a reader in threads
   test_clients/test_main.cpp     ban list, pause timer, client directory (stalest
                                  replaced, wrap-safe), per-client in-flight limiter
   test_safe_file/test_main.cpp   rules/bans/rewrites on flash: failed writes, a power cut at
-                                 every step, failed loads never saved over; rule edits
-                                 saved before they apply
+                                 every step, failed loads never saved over
+  test_rule_list/test_main.cpp   util::Block and rule lists: edits, full lists of the longest
+                                 names, duplicates, no memory at every step (HeapMemory fake)
   test_soak/test_main.cpp        DNS pipeline soak under ASan (-DSOAK_SCALE=10 for long)
   test_netsim/test_main.cpp      90 days of bad internet: scheduler + updater + watchdog
   test_local_zones/test_main.cpp localhost, canaries, private zones, resolver.arpa

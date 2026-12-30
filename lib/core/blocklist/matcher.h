@@ -6,23 +6,26 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
-#include <vector>
 
 #include "blocklist/index.h"
+#include "util/block.h"
 
 namespace blocklist {
 
 // Small sorted set of 48-bit domain hashes (custom rules, at most a few thousand).
 class DomainSet {
  public:
-  DomainSet() = default;
+  DomainSet() = default;  // stays empty
+  explicit DomainSet(util::Memory memory) : hashes_(memory) {}
+  bool reserve(size_t names) { return hashes_.reserve(names); }
   void add(const char* name, size_t len);
-  void finalize();  // sort + dedupe; call after adding
+  bool ok() const { return hashes_.ok(); }  // false: out of memory, names are missing
+  void finalize();                          // sort + dedupe; call after adding
   bool contains(uint64_t hash48) const;
   size_t size() const { return hashes_.size(); }
 
  private:
-  std::vector<uint64_t> hashes_;
+  util::Block<uint64_t> hashes_;
 };
 
 enum class MatchResult { kNone, kBlocked, kAllowed };

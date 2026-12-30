@@ -4,6 +4,7 @@
 #include <freertos/task.h>
 
 #include <memory>
+#include <utility>
 
 #include "config/backup.h"
 #include "platform/psram.h"
@@ -61,7 +62,9 @@ BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http,
       matcher_(holder_),
       scheduler_(sched::ScheduleConfig{}, clock, kv, random),
       updater_(limits_, fs, http, kv, *this, log),
-      source_(kv, clock) {
+      source_(kv, clock),
+      block_(std::make_shared<rules::RuleList>(platform::kLargeMemory)),
+      allow_(block_) {
   setProgress(tick);
   updater_.setWritePacing(clock, sleepMs);
 }
@@ -71,7 +74,7 @@ void BlocklistManager::setProgress(blocklist::ProgressFn tick) {
   updater_.setProgress(tick);
 }
 
-void BlocklistManager::begin() {
+void BlocklistManager::begin(bool withRules) {
   if (!updateLock_.valid())
     log_.log(LogLevel::kError, kTag, "no memory for the update lock: no updates or uploads until a restart");
   char buf[200];
@@ -100,6 +103,12 @@ void BlocklistManager::begin() {
   // Without a list: from the URL (also after an upload), as soon as the network is up.
   warnUnlessSaved(source_.begin(rec.haveList && install(kLivePath, rec.header)));
   platform::LongLockGuard r(rulesLock_);
+  if (!withRules) {
+    blockFile_.skipLoad();
+    allowFile_.skipLoad();
+    log_.log(LogLevel::kError, kTag, "the last start hung or crashed: custom rules not loaded");
+    return;
+  }
   loadRules(false, true);
   loadRules(true, true);
 }
@@ -337,63 +346,68 @@ bool BlocklistManager::normalise(const String& in, String& out) {
 
 bool BlocklistManager::loadRules(bool allow, bool keepPartial) {
   const char* name = allow ? "allow" : "block";
-  std::vector<String> next;
-  rules::RuleReader<String> reader(next, kMaxRules);
+  auto next = std::make_shared<rules::RuleList>(platform::kLargeMemory);
+  rules::RuleReader reader(*next, kMaxRules);
+  bool noMemory = false;
   bool ok = ruleFile(allow).load([&](const char* p, size_t n) {
-    reader.add(p, n);
-    return true;
+    noMemory = !reader.add(p, n);
+    return !noMemory;
   }) != util::LoadResult::kFailed;
-  if (!ok) {
-    log_.log(LogLevel::kError, kTag, "cannot read all %s rules (got %u)", name,
-             static_cast<unsigned>(next.size()));
-  } else if (!reader.finish()) {
+  if (ok) noMemory = !reader.finish();
+  next->trim();
+  RuleSets sets;
+  if (!buildSets(allow, *next, sets)) {
+    noMemory = true;
+    next = std::make_shared<rules::RuleList>(platform::kLargeMemory);
+  }
+  if (noMemory) {
     ok = false;
     ruleFile(allow).markIncomplete();
-    log_.log(LogLevel::kError, kTag, "out of memory reading the %s rules", name);
   }
-  if (!ok && !keepPartial) return false;
-  platform::LockGuard g(stateMutex_);
-  (allow ? allow_ : block_).swap(next);
-  rebuildSets();
+  if (!ok)
+    log_.log(LogLevel::kError, kTag, "%s all %s rules (got %u)",
+             noMemory ? "out of memory reading" : "cannot read", name, static_cast<unsigned>(next->count()));
+  if (!ok && (!keepPartial || !next->count())) return false;
+  applyRules(allow, std::move(next), std::move(sets));
   return ok;
 }
 
 bool BlocklistManager::rulesLoaded(bool allow) {
-  // A rule whose text got lost (no memory) must not get lost on flash too.
-  if (rules::lostText(allow ? allow_ : block_)) ruleFile(allow).markIncomplete();
   return !ruleFile(allow).loadIncomplete() || loadRules(allow, false);
 }
 
-bool BlocklistManager::saveRules(bool allow, const std::vector<String>& list,
-                                 const rules::RuleEdit<String>& edit, util::SaveMode mode) {
-  const char* name = allow ? "allow" : "block";
-  if (rules::lostText(list) || (edit.add && !edit.add->length())) {
-    log_.log(LogLevel::kError, kTag, "out of memory changing the %s rules", name);
-    return false;
-  }
-  const size_t size = rules::ruleTextSize(list, edit);
-  platform::LargeBuffer text;
-  if (size) {
-    text = platform::makeLargeBuffer(size);
-    if (!text) {
-      log_.log(LogLevel::kError, kTag, "out of memory saving the %s rules (%u bytes)", name,
-               static_cast<unsigned>(size));
-      return false;
-    }
-    rules::writeRuleText(list, edit, reinterpret_cast<char*>(text.get()));
-  }
-  if (ruleFile(allow).save(text.get(), size, mode)) return true;
-  log_.log(LogLevel::kError, kTag, "cannot write the %s rules to flash", name);
-  return false;
+bool BlocklistManager::buildSets(bool allow, const rules::RuleList& next, RuleSets& out) const {
+  const auto build = [](const rules::RuleList& list, blocklist::DomainSet& set) {
+    set = blocklist::DomainSet(platform::kLargeMemory);
+    if (!set.reserve(list.count())) return false;
+    for (const rules::Rule r : list) set.add(r.text, r.len);
+    set.finalize();
+    return set.ok();
+  };
+  return build(allow ? *block_ : next, out.block) && build(allow ? next : *allow_, out.allow);
 }
 
-void BlocklistManager::rebuildSets() {
-  blocklist::DomainSet block, allow;
-  for (const String& d : block_) block.add(d.c_str(), d.length());
-  for (const String& d : allow_) allow.add(d.c_str(), d.length());
-  block.finalize();
-  allow.finalize();
-  matcher_.setCustom(std::move(block), std::move(allow));
+void BlocklistManager::applyRules(bool allow, rules::RuleListPtr next, RuleSets sets) {
+  {
+    platform::LockGuard g(stateMutex_);
+    (allow ? allow_ : block_).swap(next);
+  }
+  matcher_.setCustom(std::move(sets.block), std::move(sets.allow));
+}
+
+rules::RuleStatus BlocklistManager::commitRules(bool allow, rules::RuleListPtr next, util::SaveMode mode) {
+  const char* name = allow ? "allow" : "block";
+  RuleSets sets;
+  if (!buildSets(allow, *next, sets)) {
+    log_.log(LogLevel::kError, kTag, "out of memory changing the %s rules", name);
+    return rules::RuleStatus::kNoMemory;
+  }
+  if (!ruleFile(allow).save(next->text(), next->bytes(), mode)) {
+    log_.log(LogLevel::kError, kTag, "cannot write the %s rules to flash", name);
+    return rules::RuleStatus::kNotSaved;
+  }
+  applyRules(allow, std::move(next), std::move(sets));
+  return rules::RuleStatus::kOk;
 }
 
 rules::RuleStatus BlocklistManager::addRule(bool allow, const String& domain) {
@@ -401,14 +415,10 @@ rules::RuleStatus BlocklistManager::addRule(bool allow, const String& domain) {
   if (!normalise(domain, d)) return rules::RuleStatus::kInvalidDomain;
   platform::LongLockGuard r(rulesLock_);
   if (!rulesLoaded(allow)) return rules::RuleStatus::kNotLoaded;
-  std::vector<String>& list = allow ? allow_ : block_;
-  const rules::RuleEdit<String> edit = rules::planAdd(list, d, kMaxRules);
-  if (!edit.changes()) return edit.status;
-  if (!saveRules(allow, list, edit, util::SaveMode::kEdit)) return rules::RuleStatus::kNotSaved;
-  platform::LockGuard g(stateMutex_);
-  rules::applyEdit(list, edit);
-  rebuildSets();
-  return edit.status;
+  rules::RuleListPtr next;
+  const rules::RuleStatus st =
+      rules::withRule(allow ? *allow_ : *block_, {d.c_str(), d.length()}, kMaxRules, next);
+  return next ? commitRules(allow, std::move(next), util::SaveMode::kEdit) : st;
 }
 
 rules::RuleStatus BlocklistManager::removeRule(bool allow, const String& domain) {
@@ -416,39 +426,25 @@ rules::RuleStatus BlocklistManager::removeRule(bool allow, const String& domain)
   if (!normalise(domain, d)) return rules::RuleStatus::kNotFound;
   platform::LongLockGuard r(rulesLock_);
   if (!rulesLoaded(allow)) return rules::RuleStatus::kNotLoaded;
-  std::vector<String>& list = allow ? allow_ : block_;
-  const rules::RuleEdit<String> edit = rules::planRemove(list, d);
-  if (!edit.changes()) return edit.status;
-  if (!saveRules(allow, list, edit, util::SaveMode::kEdit)) return rules::RuleStatus::kNotSaved;
-  platform::LockGuard g(stateMutex_);
-  rules::applyEdit(list, edit);
-  rebuildSets();
-  return edit.status;
+  rules::RuleListPtr next;
+  const rules::RuleStatus st = rules::withoutRule(allow ? *allow_ : *block_, {d.c_str(), d.length()}, next);
+  return next ? commitRules(allow, std::move(next), util::SaveMode::kEdit) : st;
 }
 
-bool BlocklistManager::replaceRules(bool allow, const std::string& lines) {
-  std::vector<String> next;
-  rules::RuleReader<String> reader(next, kMaxRules);
-  reader.add(lines.data(), lines.size());
-  reader.finish();  // saveRules() refuses a list with lost text
+rules::RuleStatus BlocklistManager::replaceRules(bool allow, rules::RuleListPtr next) {
   platform::LongLockGuard r(rulesLock_);
-  if (!saveRules(allow, next, {}, util::SaveMode::kReplace)) return false;
-  platform::LockGuard g(stateMutex_);
-  (allow ? allow_ : block_).swap(next);
-  rebuildSets();
-  return true;
+  return commitRules(allow, std::move(next), util::SaveMode::kReplace);
 }
 
-std::vector<String> BlocklistManager::rules(bool allow) {
+rules::RuleListPtr BlocklistManager::rules(bool allow) {
   platform::LockGuard g(stateMutex_);
   return allow ? allow_ : block_;
 }
 
-bool BlocklistManager::completeRules(bool allow, std::vector<String>& out) {
+rules::RuleListPtr BlocklistManager::completeRules(bool allow) {
   platform::LongLockGuard r(rulesLock_);
-  if (!rulesLoaded(allow)) return false;
-  out = allow ? allow_ : block_;
-  return !rules::lostText(out);
+  if (!rulesLoaded(allow)) return nullptr;
+  return allow ? allow_ : block_;
 }
 
 BlocklistHealth BlocklistManager::health() {
@@ -483,8 +479,8 @@ BlocklistStatus BlocklistManager::status(bool includeSettings) {
   s.minute = minute_;
   s.source = source_.source();
   if (includeSettings) s.url = url_;
-  s.customBlock = block_.size();
-  s.customAllow = allow_.size();
+  s.customBlock = block_->count();
+  s.customAllow = allow_->count();
   return s;
 }
 

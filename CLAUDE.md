@@ -144,6 +144,11 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   LittleFS partition stays labelled and typed `spiffs` (`LittleFS.begin()` looks for
   that label; changing it wipes the list). Changing offsets wipes data and needs a
   USB flash.
+- **Small mallocs fill internal RAM first:** `malloc`/`new`/`String`/`std::vector` blocks up
+  to 4 KB never go to PSRAM while internal RAM is left, and nothing is reserved for drivers.
+  2 × 1000 long rules as Strings hung the next boot in `WiFi.mode()`. Data that grows with
+  user input is one block from `platform::kLargeMemory` (`util::Block`, `rules::RuleList`),
+  never one object per entry; hand out a `RuleListPtr` instead of a copy.
 - **mbedTLS buffers are internal RAM only** (prebuilt libs): about 45 KB per TLS
   session. The forwarder keeps at most 2 (`maxTlsConnections`); the 02:00 blocklist
   download briefly adds a third: watch `heapBlock` in `/api/stats` before adding any.

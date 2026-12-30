@@ -802,8 +802,8 @@ class DashboardServerTest(unittest.TestCase):
         helper = self.src[self.src.index("String collectLists(") :]
         helper = helper[: helper.index("\n}\n")]
         for call in (
-            "completeRules(false, ",
-            "completeRules(true, ",
+            "completeRules(false)",
+            "completeRules(true)",
             "completeBans(b.bans)",
         ):
             self.assertIn(call, helper)
@@ -843,24 +843,77 @@ class DashboardServerTest(unittest.TestCase):
 
     def test_rules_are_written_first_and_applied_after(self):
         src = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
-        for fn, apply in (
-            ("addRule", "applyEdit("),
-            ("removeRule", "applyEdit("),
-            ("replaceRules", ".swap(next)"),
-        ):
-            body = src[src.index(f"BlocklistManager::{fn}(") :]
-            body = body[: body.index("\n}\n")]
-            steps = [
+        for fn, edit in (("addRule", "withRule("), ("removeRule", "withoutRule(")):
+            self.assert_steps(
+                src,
+                fn,
                 "LongLockGuard r(rulesLock_)",
-                "if (!saveRules(",
-                "LockGuard g(stateMutex_)",
-                apply,
-                "rebuildSets()",
-            ]
-            if fn != "replaceRules":  # a whole new list doesn't need the old one
-                steps.insert(1, "if (!rulesLoaded(allow))")
-            at = [body.index(s) for s in steps]
-            self.assertEqual(at, sorted(at), fn)
+                "if (!rulesLoaded(allow))",
+                edit,
+                "commitRules(",
+            )
+        # A whole new list doesn't need the old one.
+        self.assert_steps(
+            src, "replaceRules", "LongLockGuard r(rulesLock_)", "commitRules("
+        )
+        # What can run out of memory comes first, then the file, then the lists in use.
+        self.assert_steps(
+            src, "commitRules", "if (!buildSets(", ".save(", "applyRules("
+        )
+        self.assert_steps(src, "applyRules", ".swap(next)", "matcher_.setCustom(")
+
+    def assert_steps(self, src, fn, *steps):
+        body = src[src.index(f"BlocklistManager::{fn}(") :]
+        body = body[: body.index("\n}\n")]
+        at = [body.index(s) for s in steps]
+        self.assertEqual(at, sorted(at), fn)
+
+    def test_rule_lists_stay_out_of_internal_ram(self):
+        # 2 x 1000 long rules as Strings left 6 KB of internal RAM, and the next boot hung
+        # in WiFi.mode() (2026-12). malloc() puts up to 4 KB there first, so no path may
+        # hold a list as one object per rule.
+        core = ("rules/rule_list", "config/backup", "blocklist/matcher")
+        files = [ROOT / f"lib/core/{n}.{e}" for n in core for e in ("h", "cpp")]
+        files += [ROOT / f"src/app/blocklist_manager.{e}" for e in ("h", "cpp")]
+        files += [ROOT / f"src/web/dashboard.{e}" for e in ("h", "cpp")]
+        for path in files:
+            code = re.sub(r"//.*", "", path.read_text(encoding="utf-8"))
+            self.assertNotRegex(
+                code,
+                r"(vector|list|deque|set|map)<\s*(std::string|String)\b",
+                path.name,
+            )
+        # Every block of rules on the device comes from PSRAM: never the heap's own choice.
+        for path in files[-4:]:
+            code = re.sub(r"//.*", "", path.read_text(encoding="utf-8"))
+            for made in re.findall(
+                r"(?:make_shared<rules::RuleList>|DomainSet|TextBlock \w+)\(([^)]*)\)",
+                code,
+            ):
+                self.assertEqual(made, "platform::kLargeMemory", path.name)
+            self.assertNotRegex(code, r"std::string\s*\(?.*(->|\.)text\(\)")
+        manager = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
+        self.assertEqual(manager.count("kLargeMemory"), 4)
+        psram = (ROOT / "src/platform/psram.h").read_text(encoding="utf-8")
+        self.assertIn("kLargeMemory{allocLarge, heap_caps_free}", psram)
+
+    def test_a_start_that_hangs_before_wifi_restarts_without_the_rules(self):
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertIn(
+            "gBlocklist->begin(!platform::guardStart(pendingVerify()));", main
+        )
+        portal = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
+        self.assertEqual(portal.count("platform::radioStarted();"), 3)
+        for line in portal.splitlines():
+            if "radioStarted();" in line:  # only if the driver really runs
+                self.assertRegex(line, r"^\s*if \(WiFi\.(getMode\(\) &|mode\()")
+        guard = (ROOT / "src/platform/hung_start.cpp").read_text(encoding="utf-8")
+        fired = guard[guard.index("void onHungStart(") :]
+        fired = fired[: fired.index("\n}\n")]
+        self.assertIn("esp_restart_noos();", fired)
+        self.assertNotRegex(
+            re.sub(r"//.*", "", fired), r"esp_restart\(|platform::restart"
+        )
 
     def test_page_csp(self):
         for d in (
@@ -957,7 +1010,7 @@ class SchedulingTest(unittest.TestCase):
             self.assertIn("platform::feedWatchdog();", body)
             self.assertIn("vTaskDelay(", body)
         boot = self.main.index("gLog, bootListProgress);")
-        begin = self.main.index("gBlocklist->begin();")
+        begin = self.main.index("gBlocklist->begin(")
         self.assertLess(boot, begin)
         self.assertLess(
             begin, self.main.index("gBlocklist->setProgress(listProgress);")
@@ -1006,7 +1059,9 @@ class SchedulingTest(unittest.TestCase):
         self.assertEqual(before.count("{"), before.count("}") + 1)  # no open scope
         self.assertNotRegex(before, r"(?m)^  platform::LockGuard")
         rules = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
-        self.assertNotIn("Guard", self.body(rules, "bool BlocklistManager::saveRules("))
+        self.assertNotIn(
+            "Guard", self.body(rules, "RuleStatus BlocklistManager::commitRules(")
+        )
 
     def test_arduino_ota_rests_after_each_write(self):
         body = self.main[self.main.index("ArduinoOTA.onProgress(") :]

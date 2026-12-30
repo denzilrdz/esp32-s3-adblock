@@ -37,6 +37,7 @@
 #include "platform/esp_clock.h"
 #include "platform/esp_http.h"
 #include "platform/esp_random.h"
+#include "platform/hung_start.h"
 #include "platform/listen_backlog.h"
 #include "platform/littlefs_fs.h"
 #include "platform/nvs_kv_store.h"
@@ -712,7 +713,7 @@ void setup() {
         gPasswords->setupCode(), gPasswords->user());
 
   gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, bootListProgress);
-  gBlocklist->begin();
+  gBlocklist->begin(!platform::guardStart(pendingVerify()));
   gBlocklist->setProgress(listProgress);
   if (!gClients.loadBans())
     gLog.log(hal::LogLevel::kError, "clients", "cannot read all of /banned.txt: some bans may be missing");

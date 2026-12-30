@@ -1,133 +1,109 @@
 #pragma once
-// Edits of one custom rule list (/custom.txt, /allow.txt: one domain per line). An edit is
-// planned and written out before the list in memory changes: a failed save leaves nothing
-// to undo. Templates, so that the device's String and std::string (tests) both work.
+// One custom rule list (/custom.txt, /allow.txt) in memory: a single block of text, exactly
+// what the file holds, one domain per line. A thousand rules as a thousand strings used up
+// the internal RAM, and the next boot hung before Wi-Fi started (2026-12).
+//
+// A list that is in use never changes. An edit makes a new one, which is saved and then
+// takes the old one's place, so a failed save leaves nothing to undo, and readers keep a
+// RuleListPtr instead of a copy.
 
 #include <cstddef>
-#include <cstring>
-#include <vector>
+#include <cstdint>
+#include <memory>
 
 #include "rules/rule_domain.h"
+#include "util/block.h"
 
 namespace rules {
 
 // kNotLoaded: the file can't be read, so an edit would lose what else is in it.
-enum class RuleStatus { kOk, kInvalidDomain, kListFull, kNotFound, kNotSaved, kNotLoaded };
+enum class RuleStatus { kOk, kInvalidDomain, kListFull, kNotFound, kNotSaved, kNotLoaded, kNoMemory };
 
-constexpr size_t kNoRule = static_cast<size_t>(-1);
-
-// What an edit does to the list: leave out entry `skip`, append `add`. Neither: nothing
-// to save.
-template <typename Str>
-struct RuleEdit {
-  RuleStatus status = RuleStatus::kOk;
-  size_t skip = kNoRule;
-  const Str* add = nullptr;
-  bool changes() const { return skip != kNoRule || add != nullptr; }
+// A domain in normal form (rule_domain.h). Not NUL-terminated.
+struct Rule {
+  const char* text;
+  size_t len;
 };
 
-template <typename Str>
-size_t findRule(const std::vector<Str>& list, const Str& domain) {
-  for (size_t i = 0; i < list.size(); i++)
-    if (list[i] == domain) return i;
-  return kNoRule;
-}
-
-// `domain` is in normal form (rule_domain.h) and must outlive the edit.
-template <typename Str>
-RuleEdit<Str> planAdd(const std::vector<Str>& list, const Str& domain, size_t maxRules) {
-  RuleEdit<Str> e;
-  if (findRule(list, domain) != kNoRule) return e;  // already there
-  if (list.size() >= maxRules)
-    e.status = RuleStatus::kListFull;
-  else
-    e.add = &domain;
-  return e;
-}
-
-template <typename Str>
-RuleEdit<Str> planRemove(const std::vector<Str>& list, const Str& domain) {
-  RuleEdit<Str> e;
-  e.skip = findRule(list, domain);
-  if (e.skip == kNoRule) e.status = RuleStatus::kNotFound;
-  return e;
-}
-
-// Arduino's String becomes empty when it runs out of memory; a rule never is.
-template <typename Str>
-bool lostText(const std::vector<Str>& list) {
-  for (const Str& d : list)
-    if (d.length() == 0) return true;
-  return false;
-}
-
-// Reads the file's text, in pieces of any size, into `list`. Lines that are no valid
-// domain are dropped.
-template <typename Str>
-class RuleReader {
+class RuleList {
  public:
-  RuleReader(std::vector<Str>& list, size_t maxRules) : list_(list), max_(maxRules) {}
+  explicit RuleList(util::Memory memory) : text_(memory) {}
 
-  void add(const char* p, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-      if (p[i] == '\n')
-        endLine();
-      else if (len_ < sizeof(line_))
-        line_[len_++] = p[i];
-      else
-        tooLong_ = true;
-    }
-  }
+  const char* text() const { return text_.data(); }  // each rule followed by '\n'
+  size_t bytes() const { return text_.size(); }
+  size_t count() const { return count_; }
+  util::Memory memory() const { return text_.memory(); }
 
-  // The text is complete: takes a last line without a newline. False: out of memory, the
-  // list lacks rules. Leave it out after a failed load, that line may be cut short.
-  bool finish() {
-    endLine();
-    return !lostText(list_);
-  }
+  // For building a list. False: no memory, nothing added.
+  bool reserve(size_t bytes) { return text_.reserve(bytes); }
+  bool add(Rule r);
+  bool addLines(const char* lines, size_t bytes, size_t count);  // whole lines, as in text()
+  void trim() { text_.trim(); }
+
+  class Iterator {
+   public:
+    Iterator(const char* at, const char* end);
+    Rule operator*() const { return {at_, len_}; }
+    Iterator& operator++();
+    bool operator!=(const Iterator& o) const { return at_ != o.at_; }
+
+   private:
+    void measure();
+    const char* at_;
+    const char* end_;
+    size_t len_ = 0;
+  };
+  Iterator begin() const { return {text(), text() + bytes()}; }
+  Iterator end() const { return {text() + bytes(), text() + bytes()}; }
 
  private:
-  void endLine() {
-    char d[kMaxRuleDomain + 1];
-    if (!tooLong_ && list_.size() < max_ && normaliseRuleDomain(line_, len_, d, sizeof(d)))
-      list_.push_back(Str(d));
-    len_ = 0;
-    tooLong_ = false;
-  }
+  util::TextBlock text_;
+  size_t count_ = 0;
+};
 
-  std::vector<Str>& list_;
+using RuleListPtr = std::shared_ptr<const RuleList>;
+
+// The list after an edit, in the same kind of memory. `next` stays null if nothing changes
+// (kOk: the rule is already there) or on an error.
+RuleStatus withRule(const RuleList& list, Rule r, size_t maxRules, RuleListPtr& next);
+RuleStatus withoutRule(const RuleList& list, Rule r, RuleListPtr& next);
+
+// Fills an empty list without duplicates (settings import). A hash table finds them: going
+// through the text for each new rule read ~127 MB for a full list of long names.
+class UniqueRules {
+ public:
+  enum class Added { kAdded, kDuplicate, kFull, kNoMemory };
+
+  UniqueRules(RuleList& list, size_t maxRules);
+  Added add(Rule r);
+
+ private:
+  RuleList& list_;
+  size_t max_;
+  util::Block<uint32_t> slots_;  // where a rule starts in the text, plus 1; 0 = free
+  size_t mask_ = 0;
+};
+
+// Reads the file's text, in pieces of any size, into a list. Lines that are no valid
+// domain are dropped, and so is what exceeds `maxRules`.
+class RuleReader {
+ public:
+  RuleReader(RuleList& list, size_t maxRules) : list_(list), max_(maxRules) {}
+
+  // False: out of memory, the list lacks rules.
+  bool add(const char* p, size_t n);
+  // The text is complete: takes a last line without a newline. Leave it out after a failed
+  // load, that line may be cut short.
+  bool finish() { return endLine(); }
+
+ private:
+  bool endLine();
+
+  RuleList& list_;
   size_t max_;
   char line_[kMaxRuleDomain + 67];  // some room for spaces, "*." and a CR
   size_t len_ = 0;
   bool tooLong_ = false;
 };
-
-// Size of the file for the edited list.
-template <typename Str>
-size_t ruleTextSize(const std::vector<Str>& list, const RuleEdit<Str>& e) {
-  size_t n = e.add ? e.add->length() + 1 : 0;
-  for (size_t i = 0; i < list.size(); i++)
-    if (i != e.skip) n += list[i].length() + 1;
-  return n;
-}
-
-// Writes the file's text; `out` holds ruleTextSize() bytes.
-template <typename Str>
-void writeRuleText(const std::vector<Str>& list, const RuleEdit<Str>& e, char* out) {
-  const auto line = [&out](const Str& d) {
-    memcpy(out, d.c_str(), d.length());
-    out += d.length();
-    *out++ = '\n';
-  };
-  for (size_t i = 0; i < list.size(); i++)
-    if (i != e.skip) line(list[i]);
-  if (e.add) line(*e.add);
-}
-
-template <typename Str>
-void applyEdit(std::vector<Str>& list, const RuleEdit<Str>& e) {
-  if (e.skip != kNoRule) list.erase(list.begin() + static_cast<std::ptrdiff_t>(e.skip));
-  if (e.add) list.push_back(*e.add);
-}
 
 }  // namespace rules

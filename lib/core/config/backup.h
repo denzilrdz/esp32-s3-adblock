@@ -18,6 +18,8 @@
 #include "clients/ban_list.h"
 #include "config/config.h"
 #include "hal/kv_store.h"
+#include "rules/rule_list.h"
+#include "util/block.h"
 
 namespace config {
 
@@ -36,18 +38,17 @@ struct Backup {
   uint8_t blocklistHour = 2;
   uint8_t blocklistMinute = 0;
 
-  // Normalised domains (rules/rule_domain.h), each followed by '\n', no duplicates.
+  // Normal form, no duplicates. Null counts as empty; never null after an import that has it.
   bool hasBlockRules = false;
-  std::string blockRules;
-  size_t blockCount = 0;
+  rules::RuleListPtr blockRules;
   bool hasAllowRules = false;
-  std::string allowRules;
-  size_t allowCount = 0;
+  rules::RuleListPtr allowRules;
 
   bool hasBans = false;
   clients::BanList bans;
 
   uint32_t ignoredKeys = 0;  // unknown keys skipped (a file from newer firmware)
+  bool noMemory = false;     // set by a failed parseBackup(): the file may be fine
 };
 
 struct BackupMeta {
@@ -55,9 +56,6 @@ struct BackupMeta {
   const char* hostname = "";
   const char* exported = "";  // local time, e.g. "2026-11-07 14:02"
 };
-
-// Appends one rule (normalised by the caller) to a Backup list.
-void addRule(std::string& list, size_t& count, const char* domain);
 
 // A blocklist URL as the dashboard and a settings file may set it: "" (the built-in
 // default) or https:// with no spaces, control or non-ASCII characters, at most
@@ -93,12 +91,15 @@ bool loadBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, con
 const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
                              const char* url, size_t len, const char* current);
 
-// Writes every section of `b` (has* flags are ignored: export is always complete).
-void writeBackup(const Backup& b, const BackupMeta& meta, std::string& out);
+// Writes every section of `b` (has* flags are ignored: export is always complete). Out of
+// memory: out.ok() is false. backupTextSize() is enough room to reserve.
+void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out);
+size_t backupTextSize(const Backup& b);
 
 // Parses and validates `text`. Settings start from `current`, so a file with only a
-// few keys changes only those. On failure `why` explains (first problem only).
+// few keys changes only those. The rule lists go into `memory`. On failure `why` explains
+// (first problem only).
 bool parseBackup(const char* text, size_t len, const AppConfig& current, Backup& out, char* why,
-                 size_t whyCap);
+                 size_t whyCap, util::Memory memory);
 
 }  // namespace config

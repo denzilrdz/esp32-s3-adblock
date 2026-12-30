@@ -1,5 +1,5 @@
 // Tests for lib/core/util/safe_file (rules, bans and rewrites on flash: failed writes and
-// power cuts) and lib/core/rules/rule_list (edits that are saved before they are applied).
+// power cuts).
 
 #include <unity.h>
 
@@ -11,11 +11,9 @@
 
 #include "fakes/fake_clock.h"
 #include "fakes/mem_file_system.h"
-#include "rules/rule_list.h"
 #include "util/safe_file.h"
 #include "util/write_pacer.h"
 
-using rules::RuleStatus;
 using util::LoadResult;
 using util::SafeFile;
 using util::SaveMode;
@@ -524,94 +522,35 @@ static void test_whole_lines_drops_a_cut_off_last_line() {
   TEST_ASSERT_EQUAL(0, util::wholeLines(t.data(), 0));
 }
 
-// ---- rule edits ----
+// Boot after a start that hung: the lists stay on flash until somebody needs them.
+static void test_a_skipped_load_is_made_up_for_before_an_edit() {
+  TEST_ASSERT_TRUE(save(kBefore));
+  SafeFile f(*fs, kPath);
+  f.skipLoad();
+  TEST_ASSERT_TRUE(f.loadIncomplete());
+  TEST_ASSERT_FALSE(f.save(kAfter.data(), kAfter.size()));
+  std::string got;
+  expectLoad(LoadResult::kLoaded, loadInto(f, got));
+  expectText(kBefore, got);
+  TEST_ASSERT_TRUE(f.save(kAfter.data(), kAfter.size()));
 
-using List = std::vector<std::string>;
+  MemFileSystem empty;
+  SafeFile none(empty, kPath);
+  none.skipLoad();  // nothing was ever saved: nothing to make up for
+  TEST_ASSERT_FALSE(none.loadIncomplete());
+  TEST_ASSERT_TRUE(none.save(kAfter.data(), kAfter.size()));
 
-static std::string textOf(const List& list, const rules::RuleEdit<std::string>& e) {
-  std::string s(rules::ruleTextSize(list, e), '?');
-  rules::writeRuleText(list, e, &s[0]);
-  return s;
-}
-
-static void expectStatus(RuleStatus want, RuleStatus got) {
-  TEST_ASSERT_EQUAL(static_cast<int>(want), static_cast<int>(got));
-}
-
-static void test_rule_edits_are_written_before_they_are_applied() {
-  List list = {"a.com", "b.com"};
-  const std::string c = "c.com", a = "a.com";
-  auto e = rules::planAdd(list, c, 3);
-  expectStatus(RuleStatus::kOk, e.status);
-  TEST_ASSERT_TRUE(e.changes());
-  expectText("a.com\nb.com\nc.com\n", textOf(list, e));
-  TEST_ASSERT_EQUAL(2, list.size());  // a failed save has nothing to undo
-  rules::applyEdit(list, e);
-  TEST_ASSERT_TRUE((list == List{"a.com", "b.com", "c.com"}));
-
-  e = rules::planRemove(list, a);
-  expectStatus(RuleStatus::kOk, e.status);
-  expectText("b.com\nc.com\n", textOf(list, e));
-  rules::applyEdit(list, e);
-  TEST_ASSERT_TRUE((list == List{"b.com", "c.com"}));
-  expectText("b.com\nc.com\n", textOf(list, {}));  // as it is (settings import)
-}
-
-static void test_rule_edits_that_change_nothing() {
-  const List list = {"a.com", "b.com"};
-  const std::string a = "a.com", c = "c.com";
-  auto e = rules::planAdd(list, a, 2);  // already there, even with the list full
-  expectStatus(RuleStatus::kOk, e.status);
-  TEST_ASSERT_FALSE(e.changes());
-  e = rules::planAdd(list, c, 2);
-  expectStatus(RuleStatus::kListFull, e.status);
-  TEST_ASSERT_FALSE(e.changes());
-  e = rules::planRemove(list, c);
-  expectStatus(RuleStatus::kNotFound, e.status);
-  TEST_ASSERT_FALSE(e.changes());
-}
-
-static void test_rule_reader_splits_lines_across_pieces() {
-  List list;
-  rules::RuleReader<std::string> r(list, 3);
-  const std::string text =
-      "ADS.example.com\r\n\nnot a domain\n" + std::string(400, 'x') + ".com\n*.b.com\nc.com";
-  for (const char c : text) r.add(&c, 1);
-  TEST_ASSERT_TRUE((list == List{"ads.example.com", "b.com"}));  // "c.com" may still go on
-  TEST_ASSERT_TRUE(r.finish());
-  TEST_ASSERT_TRUE((list == List{"ads.example.com", "b.com", "c.com"}));
-
-  List few;
-  rules::RuleReader<std::string> limited(few, 1);
-  limited.add("a.com\nb.com\n", 12);
-  TEST_ASSERT_TRUE(limited.finish());
-  TEST_ASSERT_EQUAL(1, few.size());
-}
-
-// Like Arduino's String: a failed allocation leaves it empty.
-struct FlakyString {
-  static int failAt;  // the n-th one from now fails, 0 = none
-  std::string s;
-  FlakyString(const char* p) : s(failAt && --failAt == 0 ? "" : p) {}
-  size_t length() const { return s.size(); }
-};
-int FlakyString::failAt = 0;
-
-static void test_rule_reader_notices_lost_text() {
-  const std::string text = "a.com\nb.com\nc.com";  // the last line is added by finish()
-  for (int failAt = 0; failAt <= 3; failAt++) {
-    FlakyString::failAt = failAt;
-    std::vector<FlakyString> list;
-    rules::RuleReader<FlakyString> r(list, 10);
-    r.add(text.data(), text.size());
-    TEST_ASSERT_EQUAL(failAt == 0, r.finish());
-    TEST_ASSERT_EQUAL(failAt != 0, rules::lostText(list));
-  }
+  MemFileSystem onlyOld;
+  onlyOld.put(kOld, bytes(kBefore));
+  SafeFile old(onlyOld, kPath);
+  old.skipLoad();
+  TEST_ASSERT_TRUE(old.loadIncomplete());
 }
 
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_save_then_load);
+  RUN_TEST(test_a_skipped_load_is_made_up_for_before_an_edit);
   RUN_TEST(test_a_long_save_rests_between_its_writes);
   RUN_TEST(test_reading_a_long_file_back_gives_way_too);
   RUN_TEST(test_a_slow_write_is_split_into_short_sleeps);
@@ -633,11 +572,7 @@ int main(int, char**) {
   RUN_TEST(test_a_power_cut_while_replacing_keeps_a_readable_copy);
   RUN_TEST(test_without_a_file_system_nothing_loads_or_saves);
   RUN_TEST(test_the_owner_can_reject_what_it_loaded);
-  RUN_TEST(test_rule_reader_splits_lines_across_pieces);
-  RUN_TEST(test_rule_reader_notices_lost_text);
   RUN_TEST(test_missing_and_empty_files_are_complete);
   RUN_TEST(test_whole_lines_drops_a_cut_off_last_line);
-  RUN_TEST(test_rule_edits_are_written_before_they_are_applied);
-  RUN_TEST(test_rule_edits_that_change_nothing);
   return UNITY_END();
 }

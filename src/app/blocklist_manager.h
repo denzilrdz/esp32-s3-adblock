@@ -6,8 +6,6 @@
 #include <Arduino.h>
 
 #include <atomic>
-#include <string>
-#include <vector>
 
 #include "blocklist/index.h"
 #include "blocklist/matcher.h"
@@ -72,8 +70,10 @@ class BlocklistManager final : public update::IListInstaller {
   // The callback for long checks and loads: must feed the watchdog and block briefly.
   void setProgress(blocklist::ProgressFn tick);
 
-  void begin();  // boot: recover files, load the list and custom rules
-  void loop();   // maintenance task: run the daily update when due
+  // Boot: recover files, load the list and the custom rules. Without `withRules` those stay
+  // on flash, unused, until the first edit or export (platform/hung_start.h).
+  void begin(bool withRules);
+  void loop();  // maintenance task: run the daily update when due
 
   const blocklist::Matcher& matcher() const { return matcher_; }
 
@@ -102,15 +102,15 @@ class BlocklistManager final : public update::IListInstaller {
 
   // Custom rules (`allow` selects the allowlist). Domains are normalised/validated. A
   // change applies only once it is on flash: kNotSaved leaves both lists as they were, and
-  // so does kNotLoaded (the file could not be read at boot, nor now).
+  // so do kNotLoaded (the file could not be read at boot, nor now) and kNoMemory.
   rules::RuleStatus addRule(bool allow, const String& domain);
   rules::RuleStatus removeRule(bool allow, const String& domain);
-  std::vector<String> rules(bool allow);
-  // The complete list (settings export). False if it can't be read or copied.
-  bool completeRules(bool allow, std::vector<String>& out);
-  // Replaces a whole list (settings import): `lines` holds one domain per line. False
-  // if it could not be saved (the previous list stays, in memory and on flash).
-  bool replaceRules(bool allow, const std::string& lines);
+  rules::RuleListPtr rules(bool allow);  // never null; a later edit doesn't change it
+  // The complete list (settings export). Null if it can't be read.
+  rules::RuleListPtr completeRules(bool allow);
+  // Replaces a whole list (settings import; `next` in PSRAM, without duplicates). kOk,
+  // kNotSaved or kNoMemory: then the previous list stays, in memory and on flash.
+  rules::RuleStatus replaceRules(bool allow, rules::RuleListPtr next);
 
   BlocklistStatus status(bool includeSettings = true);
   BlocklistHealth health();
@@ -118,15 +118,20 @@ class BlocklistManager final : public update::IListInstaller {
  private:
   uint32_t runDueUpdate();  // UpdateReport::checkMs, 0 if there was nothing to check
   void logCheckTime(uint32_t ms);
-  // These three: caller holds rulesLock_, not stateMutex_ (a full list takes seconds to
+  struct RuleSets {
+    blocklist::DomainSet block, allow;
+  };
+  // These five: caller holds rulesLock_, not stateMutex_ (a full list takes seconds to
   // write). loadRules() is false if the file could not be read to its end; `keepPartial`
   // then still uses the part that was read (boot).
   bool loadRules(bool allow, bool keepPartial);
   bool rulesLoaded(bool allow);  // tries again if not
-  bool saveRules(bool allow, const std::vector<String>& list, const rules::RuleEdit<String>& edit,
-                 util::SaveMode mode);
+  // Saves `next`, then makes it the list. Everything that needs memory comes before.
+  rules::RuleStatus commitRules(bool allow, rules::RuleListPtr next, util::SaveMode mode);
+  // What lookups use once `next` is the list. False: no memory.
+  bool buildSets(bool allow, const rules::RuleList& next, RuleSets& out) const;
+  void applyRules(bool allow, rules::RuleListPtr next, RuleSets sets);
   util::SafeFile& ruleFile(bool allow) { return allow ? allowFile_ : blockFile_; }
-  void rebuildSets();
   void record(const update::UpdateReport& r);  // caller holds stateMutex_
   void publish(std::unique_ptr<blocklist::IIndex> index, bool inMemory, int64_t buildTime, uint32_t crc);
   void warnUnlessSaved(bool saved);  // not under stateMutex_: logging is slow
@@ -159,7 +164,7 @@ class BlocklistManager final : public update::IListInstaller {
   platform::LongLock rulesLock_;
   util::SafeFile blockFile_{fs_, "/custom.txt", platform::flashPacing(clock_)};  // rulesLock_
   util::SafeFile allowFile_{fs_, "/allow.txt", platform::flashPacing(clock_)};   // rulesLock_
-  std::vector<String> block_, allow_;
+  rules::RuleListPtr block_, allow_;                                             // never null
   String url_;
   uint8_t hour_ = 2, minute_ = 0;
   int64_t lastAttempt_ = 0;

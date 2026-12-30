@@ -1,8 +1,6 @@
 #include "app/rewrites.h"
 
 #include <cstring>
-#include <memory>
-#include <new>
 
 #include "platform/psram.h"
 
@@ -33,11 +31,11 @@ bool RewriteManager::begin() {
 
 bool RewriteManager::load(bool boot) {
   constexpr size_t kCap = rules::RewriteTable::kMaxTextBytes;
-  std::unique_ptr<char[]> buf;
+  platform::LargeBuffer buf;
   size_t len = 0;
   bool noMemory = false;
   const util::SafeFile::Sink sink = [&](const char* p, size_t n) {
-    if (!buf) buf.reset(new (std::nothrow) char[kCap]);
+    if (!buf) buf = platform::makeLargeBuffer(kCap);
     noMemory = !buf;
     if (noMemory) return false;
     if (len + n <= kCap) memcpy(buf.get() + len, p, n);
@@ -63,11 +61,12 @@ bool RewriteManager::load(bool boot) {
              static_cast<unsigned>(len));
     return ok;
   }
-  if (!ok) len = buf ? util::wholeLines(buf.get(), len) : 0;
+  const char* text = buf ? reinterpret_cast<const char*>(buf.get()) : "";
+  if (!ok) len = util::wholeLines(text, buf ? len : 0);
   size_t n;
   {
     platform::LockGuard g(mutex_);
-    n = table_->parse(buf ? buf.get() : "", len);
+    n = table_->parse(text, len);
     // After boot the clock is usually known: don't leave a gap until the next tick().
     if (!boot && clock_.wallClockSynced() && table_->activate(clock_.monotonicMs(), clock_.unixTime()))
       changes_++;
@@ -166,7 +165,7 @@ RewriteManager::SaveResult RewriteManager::save() {
 }
 
 RewriteManager::SaveResult RewriteManager::saveLocked() {
-  std::unique_ptr<char[]> buf;
+  platform::LargeBuffer buf;
   size_t n = 0;
   uint32_t gen;
   if (file_.loadIncomplete()) return SaveResult::kWaiting;
@@ -175,7 +174,7 @@ RewriteManager::SaveResult RewriteManager::saveLocked() {
     if (changes_ == saved_) return SaveResult::kSaved;
     if (retryAtMs_ && clock_.monotonicMs() < retryAtMs_) return SaveResult::kFailed;
   }
-  buf.reset(new (std::nothrow) char[rules::RewriteTable::kMaxTextBytes]);  // not under mutex_
+  buf = platform::makeLargeBuffer(rules::RewriteTable::kMaxTextBytes);  // not under mutex_
   if (!buf) {
     {
       platform::LockGuard g(mutex_);
@@ -188,8 +187,8 @@ RewriteManager::SaveResult RewriteManager::saveLocked() {
     platform::LockGuard g(mutex_);
     const uint64_t now = clock_.monotonicMs();
     const bool synced = clock_.wallClockSynced();
-    if (!table_->serialize(buf.get(), rules::RewriteTable::kMaxTextBytes, n, now, synced,
-                           synced ? clock_.unixTime() : 0))
+    if (!table_->serialize(reinterpret_cast<char*>(buf.get()), rules::RewriteTable::kMaxTextBytes, n, now,
+                           synced, synced ? clock_.unixTime() : 0))
       return SaveResult::kWaiting;  // expiry times unknown until the clock syncs: tick() retries
     gen = changes_;
   }

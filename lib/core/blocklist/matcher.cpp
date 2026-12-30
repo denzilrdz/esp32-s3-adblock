@@ -1,28 +1,31 @@
 #include "blocklist/matcher.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "dns/name.h"
 
 namespace blocklist {
 
 void DomainSet::add(const char* name, size_t len) {
-  hashes_.push_back(hashDomain(name, len));
+  hashes_.push(hashDomain(name, len));
 }
 
 void DomainSet::finalize() {
-  std::sort(hashes_.begin(), hashes_.end());
-  hashes_.erase(std::unique(hashes_.begin(), hashes_.end()), hashes_.end());
+  uint64_t* first = hashes_.data();
+  std::sort(first, first + hashes_.size());
+  hashes_.truncate(static_cast<size_t>(std::unique(first, first + hashes_.size()) - first));
 }
 
 bool DomainSet::contains(uint64_t hash48) const {
-  return std::binary_search(hashes_.begin(), hashes_.end(), hash48);
+  return std::binary_search(hashes_.data(), hashes_.data() + hashes_.size(), hash48);
 }
 
 void Matcher::setCustom(DomainSet block, DomainSet allow) {
   std::lock_guard<std::mutex> lock(customMutex_);
-  customBlock_ = std::move(block);
-  customAllow_ = std::move(allow);
+  // Swapped: the old sets are freed after the lock, which DNS lookups wait for.
+  std::swap(customBlock_, block);
+  std::swap(customAllow_, allow);
 }
 
 MatchResult Matcher::match(const char* name, size_t len) const {

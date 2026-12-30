@@ -8,6 +8,7 @@
 #include <cstring>
 #include <thread>
 
+#include "diag/hung_start.h"
 #include "diag/liveness.h"
 #include "diag/ota_health.h"
 #include "diag/restart.h"
@@ -301,8 +302,42 @@ static void test_ota_verdict_rolls_back_without_wifi_or_dns() {
   TEST_ASSERT_TRUE(diag::kOtaBootGuardMs > diag::kOtaGiveUpMs);
 }
 
+// ---- a start that hangs before Wi-Fi is up ----
+
+static void test_lean_start_only_after_a_start_that_ended_before_wifi() {
+  using diag::ResetCause;
+  // The mark is still set: the last start never got as far as Wi-Fi.
+  for (const ResetCause c : {ResetCause::kSoftware, ResetCause::kPanic, ResetCause::kTaskWatchdog,
+                             ResetCause::kInterruptWatchdog, ResetCause::kOtherWatchdog})
+    TEST_ASSERT_TRUE(diag::leanStart(c, true));
+  // Power or the reset button: a new try with everything. RTC memory holds garbage then.
+  for (const ResetCause c : {ResetCause::kPowerOn, ResetCause::kExternal, ResetCause::kBrownout,
+                             ResetCause::kUnknown, ResetCause::kUsb})
+    TEST_ASSERT_FALSE(diag::leanStart(c, true));
+  TEST_ASSERT_FALSE(diag::leanStart(ResetCause::kSoftware, false));
+  TEST_ASSERT_FALSE(diag::leanStart(ResetCause::kPanic, false));
+}
+
+static void test_a_hung_start_restarts_once_at_most() {
+  int restarts = 0;
+  bool mark = false;
+  diag::ResetCause cause = diag::ResetCause::kPowerOn;
+  for (int boot = 0; boot < 10; boot++) {  // every start hangs, whatever is left out
+    const bool lean = diag::leanStart(cause, mark);
+    mark = true;
+    if (!diag::restartHungStart(lean, false)) break;
+    restarts++;
+    cause = diag::ResetCause::kSoftware;
+  }
+  TEST_ASSERT_EQUAL(1, restarts);
+  // An unconfirmed update: a restart would be the rollback, which has its own guard.
+  TEST_ASSERT_FALSE(diag::restartHungStart(false, true));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_lean_start_only_after_a_start_that_ended_before_wifi);
+  RUN_TEST(test_a_hung_start_restarts_once_at_most);
   RUN_TEST(test_ota_verdict_keeps_a_healthy_image_after_a_minute);
   RUN_TEST(test_ota_verdict_needs_the_dashboard_too);
   RUN_TEST(test_ota_verdict_rolls_back_without_wifi_or_dns);

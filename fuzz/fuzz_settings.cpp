@@ -4,12 +4,19 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 #include "config/backup.h"
 #include "util/json.h"
 
 namespace {
+
+constexpr util::Memory kHeap{malloc, free};
+
+std::string textOf(const rules::RuleListPtr& l) {
+  return l && l->bytes() ? std::string(l->text(), l->bytes()) : std::string();
+}
 
 // Walks any JSON value with the generic reader calls.
 void walk(util::JsonReader& r, int depth) {
@@ -59,16 +66,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   const config::AppConfig current;
   config::Backup b;
   char why[160];
-  if (!config::parseBackup(text, size, current, b, why, sizeof(why))) return 0;
+  if (!config::parseBackup(text, size, current, b, why, sizeof(why), kHeap)) return 0;
 
-  std::string exported;
+  util::TextBlock exported(kHeap);
   config::BackupMeta meta;
   config::writeBackup(b, meta, exported);
   config::Backup again;
-  if (!config::parseBackup(exported.data(), exported.size(), current, again, why, sizeof(why))) {
+  if (!config::parseBackup(exported.data(), exported.size(), current, again, why, sizeof(why), kHeap)) {
     __builtin_trap();  // our own export must always import
   }
-  if (again.blockRules != b.blockRules || again.allowRules != b.allowRules ||
+  if (textOf(again.blockRules) != textOf(b.blockRules) || textOf(again.allowRules) != textOf(b.allowRules) ||
       again.bans.size() != b.bans.size() || again.blocklistUrl != b.blocklistUrl) {
     __builtin_trap();
   }

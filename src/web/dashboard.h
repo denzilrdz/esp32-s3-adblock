@@ -148,6 +148,7 @@ class Dashboard {
   util::WritePacer pacer_;
   platform::LargeBuffer importBuf_;  // settings file being uploaded (PSRAM)
   size_t importCap_ = 0, importLen_ = 0;
+  uint32_t importStartMs_ = 0;
   const char* importError_ = nullptr;  // set when the upload can't be kept...
   int importErrorCode_ = 400;          // ...with this HTTP status
 };

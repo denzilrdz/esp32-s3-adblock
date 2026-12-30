@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <utility>
 
 #include "rules/rewrites.h"
 #include "rules/rule_domain.h"
@@ -67,21 +69,19 @@ void hhmm(char (&out)[6], uint8_t h, uint8_t m) {
   snprintf(out, sizeof(out), "%02u:%02u", h % 24u, m % 60u);
 }
 
-void writeRules(util::JsonWriter& w, const std::string& list) {
+void writeRules(util::JsonWriter& w, const rules::RuleListPtr& list) {
   w.beginArray();
-  size_t start = 0;
-  while (start < list.size()) {
-    size_t nl = list.find('\n', start);
-    if (nl == std::string::npos) nl = list.size();
-    if (nl > start) w.value(list.data() + start, nl - start);
-    start = nl + 1;
-  }
+  if (list)
+    for (const rules::Rule r : *list) w.value(r.text, r.len);
   w.endArray();
 }
 
 class Parser {
  public:
-  Parser(const char* text, size_t len, char* why, size_t cap) : r_(text, len), why_(why), cap_(cap) {}
+  Parser(const char* text, size_t len, char* why, size_t cap, util::Memory memory)
+      : r_(text, len), why_(why), cap_(cap), memory_(memory) {}
+
+  bool noMemory() const { return noMemory_; }
 
   bool run(const AppConfig& current, Backup& b) {
     b = Backup{};
@@ -211,29 +211,28 @@ class Parser {
     return r_.ok();
   }
 
-  bool ruleList(const char* name, std::string& list, size_t& count) {
+  bool ruleList(const char* name, rules::RuleListPtr& out) {
     if (!r_.beginArray()) return false;
-    list.clear();
-    count = 0;
+    auto list = std::make_shared<rules::RuleList>(memory_);
+    rules::UniqueRules unique(*list, kMaxBackupRules);  // the dashboard never stores one twice
     char raw[300], norm[rules::kMaxRuleDomain + 1];
     while (r_.nextElement()) {
       size_t n = 0;
       if (!r_.readString(raw, sizeof(raw), &n)) return false;
       if (!rules::normaliseRuleDomain(raw, n, norm, sizeof(norm)))
         return say("rules.%s: invalid domain \"%.60s\"", name, raw);
-      // Duplicates collapse (the dashboard never stores one twice).
-      const size_t len = strlen(norm);
-      bool dup = false;
-      for (size_t pos = 0; pos < list.size() && !dup;) {
-        const size_t nl = list.find('\n', pos);
-        dup = nl - pos == len && list.compare(pos, len, norm) == 0;
-        pos = nl + 1;
+      switch (unique.add({norm, strlen(norm)})) {
+        case rules::UniqueRules::Added::kAdded:
+        case rules::UniqueRules::Added::kDuplicate: break;
+        case rules::UniqueRules::Added::kFull:
+          return say("rules.%s: more than %u domains", name, static_cast<unsigned>(kMaxBackupRules));
+        case rules::UniqueRules::Added::kNoMemory:
+          noMemory_ = true;
+          return say("not enough free memory for the rules");
       }
-      if (dup) continue;
-      if (count >= kMaxBackupRules)
-        return say("rules.%s: more than %u domains", name, static_cast<unsigned>(kMaxBackupRules));
-      addRule(list, count, norm);
     }
+    list->trim();
+    out = std::move(list);
     return r_.ok();
   }
 
@@ -244,11 +243,11 @@ class Parser {
       if (!strcmp(key, "block")) {
         ctx_ = "rules.block";
         b.hasBlockRules = true;
-        if (!ruleList("block", b.blockRules, b.blockCount)) return false;
+        if (!ruleList("block", b.blockRules)) return false;
       } else if (!strcmp(key, "allow")) {
         ctx_ = "rules.allow";
         b.hasAllowRules = true;
-        if (!ruleList("allow", b.allowRules, b.allowCount)) return false;
+        if (!ruleList("allow", b.allowRules)) return false;
       } else {
         b.ignoredKeys++;
         if (!r_.skipValue()) return false;
@@ -278,19 +277,22 @@ class Parser {
   util::JsonReader r_;
   char* why_;
   size_t cap_;
+  util::Memory memory_;
+  bool noMemory_ = false;
   bool message_ = false;
   const char* ctx_ = nullptr;  // top-level key being read (points into run()'s buffer)
 };
 
 }  // namespace
 
-void addRule(std::string& list, size_t& count, const char* domain) {
-  list += domain;
-  list += '\n';
-  count++;
+size_t backupTextSize(const Backup& b) {
+  size_t n = 4096;  // everything but the rules
+  for (const rules::RuleListPtr* l : {&b.blockRules, &b.allowRules})
+    if (*l) n += (*l)->bytes() + (*l)->count() * 10;  // each rule on its own line, in quotes
+  return n;
 }
 
-void writeBackup(const Backup& b, const BackupMeta& meta, std::string& out) {
+void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) {
   util::JsonWriter w(out);
   w.beginObject();
   w.key("format");
@@ -349,7 +351,7 @@ void writeBackup(const Backup& b, const BackupMeta& meta, std::string& out) {
   }
   w.endArray();
   w.endObject();
-  out += '\n';
+  out.push('\n');
 }
 
 bool validBlocklistUrl(const char* url, size_t len, const char** why) {
@@ -401,7 +403,7 @@ const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& ke
 }
 
 bool parseBackup(const char* text, size_t len, const AppConfig& current, Backup& out, char* why,
-                 size_t whyCap) {
+                 size_t whyCap, util::Memory memory) {
   char dummy[4];
   if (!why || !whyCap) why = dummy, whyCap = sizeof(dummy);
   why[0] = 0;
@@ -411,9 +413,10 @@ bool parseBackup(const char* text, size_t len, const AppConfig& current, Backup&
   }
   // A UTF-8 byte order mark (some editors add one) is not JSON.
   if (len >= 3 && memcmp(text, "\xEF\xBB\xBF", 3) == 0) text += 3, len -= 3;
-  Parser p(text, len, why, whyCap);
+  Parser p(text, len, why, whyCap, memory);
   if (p.run(current, out)) return true;
   out = Backup{};
+  out.noMemory = p.noMemory();
   return false;
 }
 

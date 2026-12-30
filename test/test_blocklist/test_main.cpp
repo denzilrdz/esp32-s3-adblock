@@ -16,6 +16,7 @@
 #include "blocklist/index.h"
 #include "blocklist/matcher.h"
 #include "fakes/blocklist_builder.h"
+#include "fakes/heap_memory.h"
 #include "fakes/mem_file_system.h"
 
 using namespace blocklist;
@@ -299,7 +300,7 @@ static void test_bare_tld_is_never_matched_and_www_is_not_stripped() {
 
 static void test_custom_allow_overrides_blocklist_and_custom_block_adds() {
   MatchFixture f({"example.com"});
-  DomainSet allow, block;
+  DomainSet allow(HeapMemory::get()), block(HeapMemory::get());
   allow.add("safe.example.com", 16);
   allow.finalize();
   block.add("extra.org", 9);
@@ -313,7 +314,7 @@ static void test_custom_allow_overrides_blocklist_and_custom_block_adds() {
 
 static void test_parent_allow_beats_exact_block_and_main_list() {
   MatchFixture f({"x.safe.example", "tracker.example"});
-  DomainSet allow, block;
+  DomainSet allow(HeapMemory::get()), block(HeapMemory::get());
   allow.add("safe.example", 12);
   block.add("x.safe.example", 14);
   block.add("extra.example", 13);
@@ -328,7 +329,7 @@ static void test_parent_allow_beats_exact_block_and_main_list() {
 
 static void test_maximum_label_count_matches_last_parent() {
   MatchFixture f({"a.b"});
-  DomainSet allow, block;
+  DomainSet allow(HeapMemory::get()), block(HeapMemory::get());
   allow.add("other.example", 13);
   allow.finalize();
   block.add("extra.example", 13);
@@ -342,6 +343,31 @@ static void test_maximum_label_count_matches_last_parent() {
   TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kNone), static_cast<int>(f.m(name.c_str())));
 }
 
+// A set that ran out of memory must not be used: it would miss rules.
+static void test_domain_set_runs_out_of_memory() {
+  HeapMemory::reset();
+  HeapMemory::limit = HeapMemory::used + 100;
+  DomainSet set(HeapMemory::get());
+  TEST_ASSERT_TRUE(set.ok());
+  for (int i = 0; i < 100; i++) set.add(std::to_string(i).c_str(), std::to_string(i).size());
+  TEST_ASSERT_FALSE(set.ok());
+  HeapMemory::reset();
+}
+
+static void test_domain_set_sorts_and_drops_duplicates() {
+  DomainSet set(HeapMemory::get());
+  TEST_ASSERT_TRUE(set.reserve(3000));
+  for (int i = 0; i < 3000; i++) {
+    const std::string name = std::to_string(i % 1000) + ".com";
+    set.add(name.c_str(), name.size());
+  }
+  set.finalize();
+  TEST_ASSERT_TRUE(set.ok());
+  TEST_ASSERT_EQUAL(1000, set.size());
+  for (int i = 0; i < 1000; i++) TEST_ASSERT_TRUE(set.contains(h((std::to_string(i) + ".com").c_str())));
+  TEST_ASSERT_FALSE(set.contains(h("1000.com")));
+}
+
 static void test_collision_overblocks_and_allowlist_fixes_it() {
   // A hash collision makes an innocent name look listed. Simulate it by listing the
   // innocent name's hash under a "different" entry; the allowlist must rescue it.
@@ -351,7 +377,7 @@ static void test_collision_overblocks_and_allowlist_fixes_it() {
   Matcher matcher(holder);
   TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kBlocked),
                     static_cast<int>(matcher.match("innocent.example", 16)));
-  DomainSet allow;
+  DomainSet allow(HeapMemory::get());
   allow.add("innocent.example", 16);
   allow.finalize();
   matcher.setCustom(DomainSet(), std::move(allow));
@@ -422,6 +448,8 @@ int main(int, char**) {
   RUN_TEST(test_bare_tld_is_never_matched_and_www_is_not_stripped);
   RUN_TEST(test_custom_allow_overrides_blocklist_and_custom_block_adds);
   RUN_TEST(test_collision_overblocks_and_allowlist_fixes_it);
+  RUN_TEST(test_domain_set_runs_out_of_memory);
+  RUN_TEST(test_domain_set_sorts_and_drops_duplicates);
   RUN_TEST(test_empty_holder_blocks_nothing);
   RUN_TEST(test_publish_while_readers_run_never_uses_freed_index);
   return UNITY_END();
