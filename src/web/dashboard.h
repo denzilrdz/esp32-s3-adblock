@@ -31,8 +31,9 @@
 #include "hal/kv_store.h"
 #include "hal/logger.h"
 #include "platform/psram.h"
+#include "platform/rtos.h"
 #include "tasks/dns_service.h"
-#include "util/deadline.h"
+#include "util/upload_limit.h"
 #include "util/write_pacer.h"
 
 namespace web {
@@ -94,6 +95,8 @@ class Dashboard {
  public:
   explicit Dashboard(const DashboardContext& ctx) : ctx_(ctx) {}
   void begin();
+  // Another task, every few seconds: ends an upload that takes too long (util::UploadLimit).
+  void endSlowUpload();
 
  private:
   // kRead: logged in, any method, also during setup (GET /api/stats, /api/config).
@@ -115,7 +118,9 @@ class Dashboard {
   // but only runs for requests that carry a file part, so a stale flag from an earlier
   // upload must never stand in for this request's own check. Consumes the flag.
   bool uploadDoneAllowed();
-  void rejectUpload(const Check& c);  // answers 401/403/429 and closes the connection
+  void rejectUpload(const Check& c);  // answers 401/403/408/429 and closes the connection
+  // In an upload callback, once nothing of the upload is left. True: too late, 408 was sent.
+  bool uploadTimedOut();
   // Registers a route that refuses oversized bodies (web/bounded_route.h).
   void route(const char* uri, HTTPMethod method, std::function<void()> fn,
              std::function<void()> upload = nullptr);
@@ -170,8 +175,10 @@ class Dashboard {
   bool uploadAuthorized_ = false;
   String uploadResult_;
   bool uploadSaved_ = true;  // false: list installed, but NVS couldn't record the upload
-  // A blocklist upload holds the update lock; a slow 4 MB one takes a minute or two.
-  util::Deadline uploadDeadline_{5 * 60 * 1000};
+  platform::HalLock uploadLock_;
+  // For every upload. The largest, a list of 900k names, is 3.9 MB: 13 KB/s are enough for it, 6 KB/s
+  // for the firmware. The same list took under 2 minutes on the board.
+  util::UploadLimit uploadLimit_{*ctx_.clock, uploadLock_, 5 * 60 * 1000};
   util::WritePacer pacer_;
   platform::LargeBuffer importBuf_;  // settings file being uploaded (PSRAM)
   size_t importCap_ = 0, importLen_ = 0;

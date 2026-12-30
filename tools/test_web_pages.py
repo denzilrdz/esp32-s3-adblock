@@ -856,25 +856,49 @@ class DashboardServerTest(unittest.TestCase):
         manager = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
         self.assertIn("updater_.setWritePacing(", manager)
 
-    def test_blocklist_upload_has_a_total_time_limit(self):
-        # Review of #34: every chunk fed the watchdog and WebServer only limits the gap
-        # between bytes, so a trickling client could hold the update lock for good.
-        body = self.src[self.src.index("void Dashboard::handleListUpload()") :]
-        body = body[: body.index("\n}\n")]
-        self.assertLess(
-            body.index("uploadDeadline_.start("), body.index("beginUpload()")
+    def test_every_upload_has_a_total_time_limit(self):
+        # WebServer only limits the gap between bytes, and calls the upload function every
+        # 1.4 KB, so a trickling client could hold the web task (and the update lock) for hours.
+        for fn, clean in (
+            ("handleListUpload", "drop();"),
+            ("handleFirmwareUpload", "Update.abort();"),
+            ("handleImportUpload", "importBuf_.reset();"),
+        ):
+            body = self.src[self.src.index(f"void Dashboard::{fn}()") :]
+            body = body[: body.index("\n}\n")]
+            start = body.index("uploadLimit_.start(ctx_.server->client().fd())")
+            # Not before the login check, and before anything slow.
+            self.assertLess(body.index("rejectUpload(c);"), start, fn)
+            for slow in ("beginUpload()", "Update.begin(", "makeLargeBuffer("):
+                if slow in body:
+                    self.assertLess(start, body.index(slow), fn)
+            # Between two pieces, and after the other task has cut the connection.
+            write = body[body.index("UPLOAD_FILE_WRITE") :]
+            self.assertRegex(
+                write,
+                r"if \(uploadLimit_\.over\(\)\) \{\s+"
+                + re.escape(clean)
+                + r"\s+uploadTimedOut\(\);",
+                fn,
+            )
+            aborted = write[write.index("UPLOAD_FILE_ABORTED") :]
+            self.assertLess(aborted.index(clean), aborted.index("uploadTimedOut()"), fn)
+            self.assertLess(
+                aborted.index("uploadTimedOut()"), aborted.index("uploadLimit_.stop();")
+            )
+        # No descriptor is watched once its socket may be closed.
+        for fn, before in (
+            ("void Dashboard::rejectUpload(", "client.stop();"),
+            ("bool Dashboard::uploadDoneAllowed(", "guard("),
+        ):
+            body = self.src[self.src.index(fn) :]
+            body = body[: body.index("\n}\n")]
+            self.assertLess(body.index("uploadLimit_.stop();"), body.index(before), fn)
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        supervise = main[main.index("void superviseNetwork(") :]
+        self.assertIn(
+            "gDashboard->endSlowUpload();", supervise[: supervise.index("\n}\n")]
         )
-        write = body.split("case UPLOAD_FILE_WRITE:")[1]
-        expired = write[write.index("uploadDeadline_.expired(") :]
-        self.assertLess(
-            write.index("uploadDeadline_.expired("), write.index("uploadProgress()")
-        )
-        self.assertLess(expired.index("drop();"), expired.index("rejectUpload("))
-        self.assertLess(expired.index("rejectUpload("), expired.index("break;"))
-        aborted = body.split("case UPLOAD_FILE_ABORTED:")[1]
-        self.assertIn("uploadDeadline_.stop();", aborted)
-        done = self.src[self.src.index("void Dashboard::handleListUploadDone()") :]
-        self.assertIn("uploadDeadline_.stop();", done[: done.index("\n}\n")])
 
     def test_rule_and_ban_changes_that_are_not_saved_are_errors(self):
         # The page said "ok" for a rule that was gone after a restart.

@@ -35,7 +35,8 @@ constexpr const char* kUploadTmp = update::Paths{}.upload;
 constexpr const char* kSessionCookie = "ab_session";
 constexpr size_t kPageSendPiece = 1436;  // one TCP segment
 constexpr uint32_t kPageSendBudgetMs = 20000;
-constexpr const char* kNotSaved = "not saved: storage is full or failing";        // with 507
+constexpr const char* kNotSaved = "not saved: storage is full or failing";  // with 507
+constexpr const char* kUploadTooSlow = "the upload took longer than 5 minutes; nothing changed";
 constexpr const char* kNoStorage = "the storage can't be read; nothing changed";  // with 507
 constexpr const char* kNotLoaded =
     "not saved: the list on flash can't be read; restart the device, or import a settings file";  // with 507
@@ -1084,7 +1085,7 @@ void Dashboard::handleListUpload() {
         rejectUpload(c);
         break;
       }
-      uploadDeadline_.start(*ctx_.clock);  // for the whole request, however many files it has
+      uploadLimit_.start(ctx_.server->client().fd());
       uploadProgress();
       if (!storageOk()) {
         uploadResult_ = kNoStorage;
@@ -1106,12 +1107,9 @@ void Dashboard::handleListUpload() {
     }
     case UPLOAD_FILE_WRITE:
       if (!uploadAuthorized_) break;
-      if (uploadDeadline_.expired(*ctx_.clock)) {
+      if (uploadLimit_.over()) {
         drop();
-        uploadAuthorized_ = false;  // whatever still comes is ignored
-        uploadResult_ = "upload took too long (limit: 5 minutes)";
-        ctx_.log->log(LogLevel::kWarn, kTag, "blocklist %s", uploadResult_.c_str());
-        rejectUpload({false, 408, uploadResult_.c_str()});
+        uploadTimedOut();
         break;
       }
       uploadProgress();  // the whole upload runs inside one handleClient() call
@@ -1125,7 +1123,9 @@ void Dashboard::handleListUpload() {
       if (file) {
         file.close();
         uploadProgress();  // checking and loading a large list takes a while
+        uploadLimit_.pause();
         const update::UpdateReport r = ctx_.blocklist->installUpload(kUploadTmp, uploadSaved_);
+        uploadLimit_.resume();
         uploadResult_ = String(update::updateStatusName(r.status)) + ": " + r.detail;
         if (!uploadSaved_) uploadResult_ += "; not saved, a restart may replace it";
       }
@@ -1133,7 +1133,8 @@ void Dashboard::handleListUpload() {
       break;
     case UPLOAD_FILE_ABORTED:
       drop();
-      uploadDeadline_.stop();
+      uploadTimedOut();
+      uploadLimit_.stop();
       if (uploadAuthorized_) uploadResult_ = "upload aborted";  // else keep the refusal
       break;
   }
@@ -1144,6 +1145,7 @@ void Dashboard::handleListUpload() {
 // as long as they like, holding the single web task; before the 2026-11 review it also
 // fed both watchdogs on every chunk, so nothing ever ended it.
 void Dashboard::rejectUpload(const Check& c) {
+  uploadLimit_.stop();  // before the socket is closed
   NetworkClient& client = ctx_.server->client();
   client.printf(
       "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %u\r\nConnection: close\r\n\r\n%s",
@@ -1156,7 +1158,21 @@ void Dashboard::rejectUpload(const Check& c) {
   client.stop();  // the library's next read returns 0: the upload is aborted
 }
 
+bool Dashboard::uploadTimedOut() {
+  if (!uploadAuthorized_ || !uploadLimit_.over()) return false;
+  uploadAuthorized_ = false;  // whatever still comes is ignored
+  ctx_.log->log(LogLevel::kWarn, kTag, "%s", kUploadTooSlow);
+  rejectUpload({false, 408, kUploadTooSlow});
+  return true;
+}
+
+void Dashboard::endSlowUpload() {
+  // Only the reading: the web task still sends its answer, and closes the socket.
+  uploadLimit_.watch([](int fd) { lwip_shutdown(fd, SHUT_RD); });
+}
+
 bool Dashboard::uploadDoneAllowed() {
+  uploadLimit_.stop();
   const bool started = uploadAuthorized_;
   uploadAuthorized_ = false;
   if (!guard(Access::kAuth)) return false;  // sends the proper 401/403/429
@@ -1168,7 +1184,6 @@ bool Dashboard::uploadDoneAllowed() {
 }
 
 void Dashboard::handleListUploadDone() {
-  uploadDeadline_.stop();
   if (!uploadDoneAllowed()) return;
   const int ok = uploadSaved_ ? 200 : 500;  // the page shows anything but 2xx as a problem
   sendText(uploadResult_.startsWith("updated") ? ok : storageOk() ? 400 : 507, uploadResult_);
@@ -1200,11 +1215,17 @@ void Dashboard::handleFirmwareUpload() {
       rejectUpload(c);
       return;
     }
+    uploadLimit_.start(ctx_.server->client().fd());
     ctx_.log->log(LogLevel::kInfo, "ota", "firmware upload: %s", u.filename.c_str());
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
   } else if (!uploadAuthorized_) {
     return;
   } else if (u.status == UPLOAD_FILE_WRITE) {
+    if (uploadLimit_.over()) {
+      Update.abort();
+      uploadTimedOut();
+      return;
+    }
     // The whole upload (and each sector erase) runs inside one handleClient() call: a
     // 1.3 MB image over a weak link took longer than the 5 s task watchdog and panicked
     // the web task mid-upload (found on hardware, 2026-10-15).
@@ -1213,12 +1234,17 @@ void Dashboard::handleFirmwareUpload() {
       Update.printError(Serial);
   } else if (u.status == UPLOAD_FILE_END) {
     uploadProgress();  // end() hashes and verifies the image before activating it
-    if (Update.end(true))
+    uploadLimit_.pause();
+    const bool ok = Update.end(true);
+    uploadLimit_.resume();
+    if (ok)
       ctx_.log->log(LogLevel::kInfo, "ota", "firmware %u bytes OK", u.totalSize);
     else
       Update.printError(Serial);
   } else if (u.status == UPLOAD_FILE_ABORTED) {
     Update.abort();
+    uploadTimedOut();
+    uploadLimit_.stop();
   }
 }
 
@@ -1352,6 +1378,7 @@ void Dashboard::handleImportUpload() {
         rejectUpload(c);
         break;
       }
+      uploadLimit_.start(ctx_.server->client().fd());
       // The request size bounds the file (multipart adds a few hundred bytes).
       const int body = ctx_.server->clientContentLength();
       importCap_ = body > 0 && static_cast<size_t>(body) < config::kMaxBackupBytes ? static_cast<size_t>(body)
@@ -1364,8 +1391,14 @@ void Dashboard::handleImportUpload() {
       break;
     }
     case UPLOAD_FILE_WRITE:
-      if (!uploadAuthorized_ || importError_) break;
+      if (!uploadAuthorized_) break;
+      if (uploadLimit_.over()) {
+        importBuf_.reset();
+        uploadTimedOut();
+        break;
+      }
       uploadProgress();
+      if (importError_) break;
       if (u.currentSize > importCap_ - importLen_) {
         importError_ = "file too large for a settings file";
         importErrorCode_ = 413;
@@ -1379,6 +1412,8 @@ void Dashboard::handleImportUpload() {
     case UPLOAD_FILE_ABORTED:
       importError_ = "upload aborted";
       importBuf_.reset();
+      uploadTimedOut();
+      uploadLimit_.stop();
       break;
   }
 }

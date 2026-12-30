@@ -17,11 +17,11 @@
 #include "util/cert_time.h"
 #include "util/civil_time.h"
 #include "util/crc32.h"
-#include "util/deadline.h"
 #include "util/held_lock.h"
 #include "util/net.h"
 #include "util/send_deadline.h"
 #include "util/sha256.h"
+#include "util/upload_limit.h"
 #include "util/wifi_join.h"
 #include "util/wifi_scan.h"
 #include "util/write_pacer.h"
@@ -578,27 +578,6 @@ static void test_send_with_deadline_stops_when_the_connection_goes() {
   TEST_ASSERT_TRUE(util::sendWithDeadline(0, 100, 1000, clock, [](size_t, size_t) { return true; }).complete);
 }
 
-static void test_deadline_bounds_a_trickling_upload() {
-  FakeClock clock;
-  util::Deadline limit(300000);
-  TEST_ASSERT_FALSE(limit.expired(clock));  // not started
-  limit.start(clock);
-  int chunks = 0;
-  while (!limit.expired(clock) && chunks < 1000) {
-    clock.advanceMs(4000);  // each chunk arrives within the 5 s read timeout
-    limit.start(clock);     // another file part in the same request buys no time
-    chunks++;
-  }
-  TEST_ASSERT_EQUAL(76, chunks);  // 300 s are still fine, 304 s are not
-  limit.stop();
-  TEST_ASSERT_FALSE(limit.expired(clock));
-  limit.start(clock);  // the next upload has the full time again
-  clock.advanceMs(300000);
-  TEST_ASSERT_FALSE(limit.expired(clock));
-  clock.advanceMs(1);
-  TEST_ASSERT_TRUE(limit.expired(clock));
-}
-
 // Writes a file of `blocks` flash blocks, each arriving after gapMs of network time and
 // taking writeMs to write. Checks what WritePacer promises on the way.
 struct PacedRun {
@@ -711,19 +690,6 @@ static void test_write_pacer_survives_a_clock_wrap() {
   const PacedRun r = pacedRun(100, 0, 40, clock);
   TEST_ASSERT_TRUE(clock.monotonicMs() < 100000);  // it did wrap
   TEST_ASSERT_EQUAL(99 * 40, r.sleptMs);
-}
-
-static void test_deadline_survives_a_clock_wrap() {
-  FakeClock clock;
-  clock.advanceMs(UINT64_MAX - clock.monotonicMs() - 1000);  // wraps in one second
-  util::Deadline limit(300000);
-  limit.start(clock);
-  TEST_ASSERT_FALSE(limit.expired(clock));
-  clock.advanceMs(300000);
-  TEST_ASSERT_TRUE(clock.monotonicMs() < 300000);  // it did wrap
-  TEST_ASSERT_FALSE(limit.expired(clock));
-  clock.advanceMs(1);
-  TEST_ASSERT_TRUE(limit.expired(clock));
 }
 
 static void test_send_all_handles_partial_sends() {
@@ -1017,6 +983,92 @@ static void test_button_short_press() {
   TEST_ASSERT_FALSE(b.takeShortPress());
 }
 
+// ---- upload_limit.h
+
+struct CountingLock final : hal::ILock {
+  void lock() override { TEST_ASSERT_EQUAL(1, ++depth); }  // not recursive on the device
+  void unlock() override { depth--; }
+  int depth = 0;
+};
+
+struct Upload {
+  FakeClock clock;
+  CountingLock lock;
+  util::UploadLimit limit{clock, lock, 300000};
+  std::vector<int> cuts;
+  void watch() {
+    limit.watch([this](int fd) {
+      TEST_ASSERT_EQUAL(1, lock.depth);  // the socket can't be closed meanwhile
+      cuts.push_back(fd);
+    });
+  }
+};
+
+static void test_upload_limit_ends_a_trickle() {
+  Upload u;
+  u.watch();
+  u.limit.start(7);
+  u.clock.advanceMs(300000);
+  u.watch();
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.limit.start(7);  // a second file doesn't start it again
+  u.clock.advanceMs(1);
+  u.watch();  // while the owner still waits for the next byte
+  u.watch();
+  TEST_ASSERT_EQUAL(1, u.cuts.size());
+  TEST_ASSERT_EQUAL(7, u.cuts[0]);
+  TEST_ASSERT_TRUE(u.limit.over());
+  u.limit.stop();
+  TEST_ASSERT_FALSE(u.limit.over());
+}
+
+static void test_upload_limit_leaves_later_connections_alone() {
+  Upload u;
+  u.limit.start(7);
+  u.clock.advanceMs(299999);
+  u.limit.stop();  // arrived; the descriptor may soon belong to something else
+  u.clock.advanceMs(1000000);
+  u.watch();
+  TEST_ASSERT_EQUAL(0, u.cuts.size());
+  u.limit.start(8);  // with its own time
+  u.clock.advanceMs(299999);
+  u.watch();
+  TEST_ASSERT_EQUAL(0, u.cuts.size());
+}
+
+static void test_upload_limit_does_not_count_our_own_work() {
+  Upload u;
+  u.limit.start(7);
+  u.clock.advanceMs(299000);
+  u.limit.pause();
+  u.clock.advanceMs(60000);  // checking a large list
+  u.watch();
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.limit.resume();
+  u.clock.advanceMs(1000);
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.clock.advanceMs(1);
+  TEST_ASSERT_TRUE(u.limit.over());
+  // Without an upload nothing happens.
+  u.limit.stop();
+  u.limit.pause();
+  u.limit.resume();
+  u.clock.advanceMs(1000000);
+  u.watch();
+  TEST_ASSERT_EQUAL(0, u.cuts.size());
+}
+
+static void test_upload_limit_survives_a_clock_wrap() {
+  Upload u;
+  u.clock.advanceMs(UINT64_MAX - u.clock.monotonicMs() - 1000);  // wraps in one second
+  u.limit.start(7);
+  u.clock.advanceMs(300000);
+  TEST_ASSERT_TRUE(u.clock.monotonicMs() < 300000);  // it did wrap
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.clock.advanceMs(1);
+  TEST_ASSERT_TRUE(u.limit.over());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_ca_bundle_filter_removes_only_the_distrusted_root);
@@ -1028,8 +1080,7 @@ int main(int, char**) {
   RUN_TEST(test_send_with_deadline_sends_everything_in_pieces);
   RUN_TEST(test_send_with_deadline_gives_up_on_a_trickling_reader);
   RUN_TEST(test_send_with_deadline_stops_when_the_connection_goes);
-  RUN_TEST(test_deadline_bounds_a_trickling_upload);
-  RUN_TEST(test_deadline_survives_a_clock_wrap);
+  RUN_TEST(test_upload_limit_survives_a_clock_wrap);
   RUN_TEST(test_write_pacer_gives_the_cpus_half_the_time);
   RUN_TEST(test_write_pacer_ignores_fast_writes_but_adds_them_up);
   RUN_TEST(test_write_pacer_counts_time_waiting_for_the_network);
@@ -1077,5 +1128,8 @@ int main(int, char**) {
   RUN_TEST(test_button_hold_in_progress);
   RUN_TEST(test_button_hold_ignores_samples_far_apart);
   RUN_TEST(test_button_short_press);
+  RUN_TEST(test_upload_limit_ends_a_trickle);
+  RUN_TEST(test_upload_limit_leaves_later_connections_alone);
+  RUN_TEST(test_upload_limit_does_not_count_our_own_work);
   return UNITY_END();
 }

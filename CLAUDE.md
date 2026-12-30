@@ -111,7 +111,8 @@ docs/          ARCHITECTURE.md, ROUTER_SETUP.md
 - One task per socket (our ownership rule). The prebuilt lwIP has
   `LWIP_NETCONN_FULLDUPLEX 1` and ESP-IDF sockets are thread-safe, but one owner per
   socket keeps lifetimes simple: never `vTaskDelete()` a task blocked in
-  `select()`/`recv()`.
+  `select()`/`recv()` (one exception: `util::UploadLimit` shuts a slow upload's socket down
+  for reading, under a lock).
 - `-Wall -Wextra` must stay clean (src/ and lib/core); native tests use `-Werror`.
 
 ## Testing rule

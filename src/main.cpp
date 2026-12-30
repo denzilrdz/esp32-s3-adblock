@@ -581,6 +581,7 @@ void superviseWifi(bool ownTask) {
 void superviseNetwork(bool ownTask) {
   superviseWifi(ownTask);
   gBlocklist->tickTimedAllows();  // here, so that a download doesn't let one run on
+  if (gDashboard) gDashboard->endSlowUpload();
   static uint32_t lastResolverFix = 0;
   if (millis() - lastResolverFix > 60000) {
     lastResolverFix = millis();
