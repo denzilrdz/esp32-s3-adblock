@@ -29,6 +29,7 @@
 #include "platform/psram.h"
 #include "tasks/dns_service.h"
 #include "util/deadline.h"
+#include "util/write_pacer.h"
 
 namespace web {
 
@@ -108,6 +109,8 @@ class Dashboard {
              std::function<void()> upload = nullptr);
   void sendText(int code, const String& text);
   void uploadProgress();  // feeds both watchdogs while one upload runs in handleClient()
+  template <typename Write>
+  size_t pacedWrite(Write write);  // an upload's flash write, after a rest (util::WritePacer)
   // Sends a body in TCP-sized pieces under one deadline (slow clients can't hold the task).
   void sendBody(const char* data, size_t len, const char* type, bool progmem);
 
@@ -137,6 +140,7 @@ class Dashboard {
   String uploadResult_;
   // A blocklist upload holds the update lock; a slow 4 MB one takes a minute or two.
   util::Deadline uploadDeadline_{5 * 60 * 1000};
+  util::WritePacer pacer_;
   platform::LargeBuffer importBuf_;  // settings file being uploaded (PSRAM)
   size_t importCap_ = 0, importLen_ = 0;
   const char* importError_ = nullptr;  // set when the upload can't be kept...

@@ -674,6 +674,24 @@ class DashboardServerTest(unittest.TestCase):
         # Validating a large list starts with a fresh software-watchdog window.
         self.assertLess(end.index("uploadProgress();"), end.index("installUpload("))
 
+    def test_uploads_rest_between_flash_writes(self):
+        # Board crash, 2026-12: an upload erased flash back to back, which starved core 1
+        # until the task watchdog restarted the board (util::WritePacer).
+        for fn, write in (
+            ("handleListUpload", "file.write("),
+            ("handleFirmwareUpload", "Update.write("),
+        ):
+            body = self.src[self.src.index(f"void Dashboard::{fn}()") :]
+            body = body[: body.index("\n}\n")]
+            self.assertEqual(body.count(write), 1, fn)
+            self.assertIn("pacedWrite([&] { return " + write, body, fn)
+        rest = self.src[self.src.index("size_t Dashboard::pacedWrite(") :]
+        rest = rest[: rest.index("\n}\n")]
+        # Blocks (the web task runs at idle priority), then feeds both watchdogs.
+        self.assertLess(rest.index("vTaskDelay("), rest.index("uploadProgress();"))
+        manager = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
+        self.assertIn("updater_.setWritePacing(", manager)
+
     def test_blocklist_upload_has_a_total_time_limit(self):
         # Review of #34: every chunk fed the watchdog and WebServer only limits the gap
         # between bytes, so a trickling client could hold the update lock for good.

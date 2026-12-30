@@ -323,8 +323,9 @@ void rollBack(const char* why) {
 // The dashboard answers a local request: the web task runs, routes and the Host/auth
 // checks work, so a later update (or a fix) can still be installed from the browser.
 // /api/stats without a login is a cheap 401 (the page would be cut off at once
-// and logged as a slow client every 2 s). One short-lived socket; at most ~3 s of the
-// maintenance task's 5 s watchdog.
+// and logged as a slow client every 2 s). One short-lived socket. An upload keeps the web
+// task busy, so this can time out (1 s + 2 s): fed in between, at most 2 s of the 5 s
+// watchdog go by here.
 bool dashboardAnswers() {
   static uint32_t failures = 0;
   NetworkClient c;
@@ -333,7 +334,9 @@ bool dashboardAnswers() {
   // Over loopback: on the board a TCP connect to its own Wi-Fi address times out
   // (measured 2026-11-13), 127.0.0.1 works (the DNS wake sockets use it too). The Host
   // header still names the board's IP, so the request passes the Host check.
+  platform::feedWatchdog();
   const bool connected = c.connect(IPAddress(127, 0, 0, 1), 80, 1000);
+  platform::feedWatchdog();
   String status;
   if (connected) {
     c.setTimeout(2000);
@@ -528,9 +531,13 @@ void superviseNetwork() {
 void wifiSupervisorTask(void*) {
   esp_task_wdt_add(nullptr);
   while (true) {
-    platform::feedWatchdog();
     superviseNetwork();
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    // Every 2 s, but fed every 500 ms: busier tasks may then keep this one waiting for
+    // 4.5 s before the 5 s watchdog restarts the board, not just for 3 s.
+    for (int i = 0; i < 4; i++) {
+      platform::feedWatchdog();
+      vTaskDelay(pdMS_TO_TICKS(500));
+    }
   }
 }
 

@@ -82,8 +82,8 @@ pio device monitor -e esp32s3        # 115200 baud, filters: esp32_exception_dec
     NULL);
   - a busy loop on core 0 starving `IDLE0` (task `IDLE0` in the crash record): a
     task above idle priority spinning on `yield()`, as the web task did up to v0.2.7;
-  - a long flash erase in one go: chunk writes and reset the watchdog between
-    chunks.
+  - many flash writes in a row (each erase stops both cores): feeding between chunks
+    isn't enough, other tasks starve. Write through `util::WritePacer`.
 - A LAN host can't cause these any more by design (audit 2026-11): TCP/53 replies
   have a 1 s total budget, `dns_io` yields after 16 datagrams. A watchdog reset right
   after `dnsperf`/`dns_load.py` against the board is a regression.

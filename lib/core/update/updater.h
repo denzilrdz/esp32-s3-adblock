@@ -16,6 +16,7 @@
 #include <cstdint>
 
 #include "blocklist/format.h"
+#include "hal/clock.h"
 #include "hal/file_system.h"
 #include "hal/http_client.h"
 #include "hal/kv_store.h"
@@ -111,6 +112,15 @@ class BlocklistUpdater {
   // Optional callback during long validations (feeds the task watchdog on device).
   void setProgress(blocklist::ProgressFn tick) { tick_ = tick; }
 
+  // Optional: rest between a download's flash writes (util::WritePacer), so that DNS and
+  // the watchdogs get their share of the CPUs. sleep(ms) must block the calling task; the
+  // progress callback runs after each sleep.
+  using SleepFn = void (*)(uint32_t ms);
+  void setWritePacing(const hal::IClock& clock, SleepFn sleep) {
+    pacingClock_ = &clock;
+    sleep_ = sleep;
+  }
+
   // Boot: make sure /blocklist.bin is valid, restoring /blocklist.old after an
   // interrupted swap. Deletes stale temp files.
   static RecoveryResult recover(hal::IFileSystem& fs, const blocklist::Limits& limits, Paths paths = Paths{},
@@ -131,6 +141,8 @@ class BlocklistUpdater {
   hal::ILogger& log_;
   Paths paths_;
   blocklist::ProgressFn tick_ = nullptr;
+  const hal::IClock* pacingClock_ = nullptr;
+  SleepFn sleep_ = nullptr;
 };
 
 }  // namespace update

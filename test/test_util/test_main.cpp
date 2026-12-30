@@ -23,6 +23,7 @@
 #include "util/sha256.h"
 #include "util/wifi_join.h"
 #include "util/wifi_scan.h"
+#include "util/write_pacer.h"
 
 void setUp() {}
 void tearDown() {}
@@ -466,6 +467,120 @@ static void test_deadline_bounds_a_trickling_upload() {
   TEST_ASSERT_TRUE(limit.expired(clock));
 }
 
+// Writes a file of `blocks` flash blocks, each arriving after gapMs of network time and
+// taking writeMs to write. Checks what WritePacer promises on the way.
+struct PacedRun {
+  uint64_t elapsedMs = 0;
+  uint64_t sleptMs = 0;
+  uint32_t longestSleepMs = 0;
+  uint32_t sleeps = 0;
+};
+static PacedRun pacedRun(int blocks, uint32_t gapMs, uint32_t writeMs, FakeClock& clock) {
+  util::WritePacer pacer;
+  PacedRun r;
+  const uint64_t start = clock.monotonicMs();
+  for (int i = 0; i < blocks; i++) {
+    clock.advanceMs(gapMs);
+    const bool ok = pacer.run(
+        clock,
+        [&] {
+          clock.advanceMs(writeMs);
+          return true;
+        },
+        [&](uint32_t ms) {
+          clock.advanceMs(ms);
+          r.sleptMs += ms;
+          r.longestSleepMs = std::max(r.longestSleepMs, ms);
+          r.sleeps++;
+        });
+    TEST_ASSERT_TRUE(ok);  // passes on what write() returned
+  }
+  r.elapsedMs = clock.monotonicMs() - start;
+  return r;
+}
+
+static void test_write_pacer_gives_the_cpus_half_the_time() {
+  FakeClock clock;
+  // The largest list (900k names, 943 blocks of 4 KB) over a fast link, measured at
+  // about 40 ms per block on the board (2026-12).
+  PacedRun r = pacedRun(943, 0, 40, clock);
+  TEST_ASSERT_EQUAL(942 * 40, r.sleptMs);
+  TEST_ASSERT_EQUAL(942, r.sleeps);  // between all blocks: never two erases in a row
+  TEST_ASSERT_TRUE(r.elapsedMs < 80000);
+  // Flash three times slower still fits the 5-minute limits.
+  r = pacedRun(943, 0, 120, clock);
+  TEST_ASSERT_TRUE(r.elapsedMs < 240000);
+  TEST_ASSERT_EQUAL(util::WritePacer::kMaxSleepMs, r.longestSleepMs);  // in small steps
+}
+
+static void test_write_pacer_ignores_fast_writes_but_adds_them_up() {
+  FakeClock clock;
+  TEST_ASSERT_EQUAL(0, pacedRun(1000, 0, 0, clock).sleeps);  // only filled a buffer
+  TEST_ASSERT_EQUAL(0, pacedRun(2, 0, util::WritePacer::kMinSleepMs - 1, clock).sleeps);
+  TEST_ASSERT_EQUAL(1000, pacedRun(1001, 0, 1, clock).sleptMs);
+}
+
+static void test_write_pacer_counts_time_waiting_for_the_network() {
+  FakeClock clock;
+  TEST_ASSERT_EQUAL(0, pacedRun(500, 40, 40, clock).sleeps);          // slow link: no slower
+  TEST_ASSERT_EQUAL(499 * 10, pacedRun(500, 30, 40, clock).sleptMs);  // only the rest
+}
+
+static void test_write_pacer_does_not_save_up_waiting_time() {
+  FakeClock clock;
+  util::WritePacer pacer;
+  uint32_t slept = 0;
+  const auto write = [&] {
+    clock.advanceMs(40);
+    return true;
+  };
+  const auto sleep = [&](uint32_t ms) {
+    clock.advanceMs(ms);
+    slept += ms;
+  };
+  pacer.run(clock, write, sleep);
+  clock.advanceMs(60000);
+  pacer.run(clock, write, sleep);
+  TEST_ASSERT_EQUAL(0, slept);
+  pacer.run(clock, write, sleep);
+  TEST_ASSERT_EQUAL(40, slept);
+}
+
+static void test_write_pacer_caps_the_rest_after_one_very_slow_write() {
+  FakeClock clock;
+  const PacedRun r = pacedRun(2, 0, 30000, clock);
+  TEST_ASSERT_EQUAL(util::WritePacer::kMaxOwedMs, r.sleptMs);
+  TEST_ASSERT_EQUAL(util::WritePacer::kMaxSleepMs, r.longestSleepMs);
+}
+
+static void test_write_pacer_counts_oversleeping_and_always_returns() {
+  FakeClock clock;
+  util::WritePacer pacer;
+  int sleeps = 0;
+  const auto write = [&] {
+    clock.advanceMs(200);
+    return 7;
+  };
+  const auto oversleep = [&](uint32_t) {
+    clock.advanceMs(200);  // a busier task ran meanwhile
+    sleeps++;
+  };
+  TEST_ASSERT_EQUAL(7, pacer.run(clock, write, oversleep));
+  pacer.run(clock, write, oversleep);
+  TEST_ASSERT_EQUAL(1, sleeps);
+  sleeps = 0;
+  pacer.run(clock, write, [&](uint32_t) { sleeps++; });  // a sleep that takes no time
+  TEST_ASSERT_EQUAL(200 / util::WritePacer::kMaxSleepMs, sleeps);
+}
+
+static void test_write_pacer_survives_a_clock_wrap() {
+  FakeClock clock;
+  clock.advanceMs(UINT64_MAX - clock.monotonicMs() - 1000);  // wraps in one second
+  const PacedRun r = pacedRun(100, 0, 40, clock);
+  TEST_ASSERT_TRUE(clock.monotonicMs() < 100000);  // it did wrap
+  TEST_ASSERT_EQUAL(99 * 40, r.sleptMs);
+}
+
 static void test_deadline_survives_a_clock_wrap() {
   FakeClock clock;
   clock.advanceMs(UINT64_MAX - clock.monotonicMs() - 1000);  // wraps in one second
@@ -738,6 +853,13 @@ int main(int, char**) {
   RUN_TEST(test_send_with_deadline_stops_when_the_connection_goes);
   RUN_TEST(test_deadline_bounds_a_trickling_upload);
   RUN_TEST(test_deadline_survives_a_clock_wrap);
+  RUN_TEST(test_write_pacer_gives_the_cpus_half_the_time);
+  RUN_TEST(test_write_pacer_ignores_fast_writes_but_adds_them_up);
+  RUN_TEST(test_write_pacer_counts_time_waiting_for_the_network);
+  RUN_TEST(test_write_pacer_does_not_save_up_waiting_time);
+  RUN_TEST(test_write_pacer_caps_the_rest_after_one_very_slow_write);
+  RUN_TEST(test_write_pacer_counts_oversleeping_and_always_returns);
+  RUN_TEST(test_write_pacer_survives_a_clock_wrap);
   RUN_TEST(test_send_all_handles_partial_sends);
   RUN_TEST(test_send_all_gives_up_on_a_trickling_reader);
   RUN_TEST(test_send_all_stops_on_error_and_accepts_empty);

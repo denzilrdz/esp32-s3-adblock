@@ -121,7 +121,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
               logger.h            hardware-abstraction interfaces
   util/       crc32, sha256 (+HMAC, PBKDF2), civil_time (+weekday, HH:MM), bytes,
-              json (settings-file reader/writer)
+              json (settings-file reader/writer), write_pacer (rests between flash writes)
 
 src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
   main.cpp                    composition root: builds objects, injects
@@ -239,8 +239,18 @@ thread (`tcpip_callback`), never from the DNS task.
   lowest-priority task.
 - **Flash writes stall both cores** (the cache is disabled during SPI-flash erase
   and program), and PSRAM is reached through the same cache. DNS therefore pauses
-  for milliseconds during blocklist and NVS writes. Writes are chunked so no
-  single stall is long.
+  for tens of milliseconds per 4 KB block of a blocklist, less for an NVS write.
+- **Long writes rest in between** (`util::WritePacer`). Short stalls add up: a 3.8 MB
+  upload over a fast link used to be ~40 s of erases back to back, and once a TLS
+  handshake (`dns_up`) took what was left of core 1, so the Wi-Fi supervisor starved and
+  the task watchdog restarted the board (2026-12). Before each write the writing task now
+  sleeps for as long as the previous one took, minus the time that has passed since
+  (waiting for the network), so the CPUs get at least half of the time. The sleep comes in
+  steps of ≤ 50 ms with the watchdogs fed after each, and is at most 1 s per write. This
+  covers blocklist uploads and downloads and the dashboard's firmware upload (which erases
+  64 KB at a time), not ArduinoOTA. A flash-bound transfer takes up to twice as long, one
+  that waits for the network no longer than before. Deleting or renaming a file only
+  updates LittleFS metadata: its blocks are erased when they are next written.
 
 ### 4.3 Watchdog
 
@@ -250,6 +260,10 @@ our tasks calls `esp_task_wdt_add(NULL)` and `esp_task_wdt_reset()` once per loo
 iteration (`esp_task_wdt_add(NULL)` keeps the same signature in IDF 5). Every blocking call in a
 watched task has a timeout below 5 s; the updater resets the watchdog after each
 downloaded chunk, and long blocklist validations feed it through a progress callback.
+What counts is how long busier tasks may keep a task from running: `wifi_supervisor` works
+every 2 s but feeds every 500 ms, which leaves it 4.5 s. The maintenance loop feeds every
+50 ms or so; its longest step without feeding is the 2 s wait of the dashboard self-check
+after a firmware update.
 The 5 s timeout is kept as is. Shared code (TLS, HTTP, the blocklist load during
 `setup()`) feeds it through `platform::feedWatchdog()`, which skips tasks that are not
 subscribed: ESP-IDF 5 logs an error for those.
@@ -581,7 +595,8 @@ stateDiagram-v2
   release safe to repeat.
 - **An upload gets 5 minutes in total** (`util::Deadline`), counted from its first file
   part; then it is dropped, the lock released and the connection closed with a 408. The
-  limit is checked for each 1436-byte chunk WebServer delivers. A client so slow that one
+  largest list needs about 80 s on a fast link (calculated from ~40 ms per 4 KB block, with
+  the rests between writes, §4.2). The limit is checked for each 1436-byte chunk WebServer delivers. A client so slow that one
   chunk takes longer keeps the lock until that chunk is full, or until the software
   watchdog restarts the board 10 min after the last one: about 15 min at the very most.
 - **The swap (double buffering + atomic pointer):**

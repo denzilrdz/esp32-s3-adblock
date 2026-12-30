@@ -11,6 +11,7 @@
 
 #include "fakes/blocklist_builder.h"
 #include "fakes/capturing_logger.h"
+#include "fakes/fake_clock.h"
 #include "fakes/fake_http_client.h"
 #include "fakes/mem_file_system.h"
 #include "fakes/mem_kv_store.h"
@@ -102,6 +103,46 @@ static void test_successful_update_swaps_file_installs_and_stores_etag() {
   char etag[32];
   TEST_ASSERT_TRUE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));
   TEST_ASSERT_EQUAL_STRING("\"v2\"", etag);
+}
+
+// Board crash, 2026-12: flash erases back to back starved core 1 until the task watchdog
+// restarted the board. A download must rest between its writes.
+static FakeClock paceClock;
+static uint64_t paceSlept;
+static bool paceFed;   // the progress callback ran since the last sleep
+static int paceUnfed;  // sleeps that followed another one without it
+
+static UpdateStatus pacedDownload(uint32_t networkMs, bool pacing) {
+  paceClock = FakeClock{};
+  paceSlept = 0;
+  paceFed = true;
+  paceUnfed = 0;
+  fs->put("/blocklist.bin", oldList);
+  fs->onWrite = [] { paceClock.advanceMs(10); };
+  http.next.body = newList;
+  http.next.beforeChunk = [networkMs] { paceClock.advanceMs(networkMs); };
+  BlocklistUpdater u(limits(), *fs, http, kv, installer, logger);
+  u.setProgress([] { paceFed = true; });
+  if (pacing)
+    u.setWritePacing(paceClock, [](uint32_t ms) {
+      paceClock.advanceMs(ms);
+      paceSlept += ms;
+      if (!paceFed) paceUnfed++;
+      paceFed = false;
+    });
+  return u.update(kUrl).status;
+}
+
+static void test_download_rests_between_flash_writes() {
+  const size_t chunks = (newList.size() + 999) / 1000;
+  TEST_ASSERT_TRUE(pacedDownload(0, true) == UpdateStatus::kUpdated);
+  TEST_ASSERT_EQUAL((chunks - 1) * 10, paceSlept);
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_EQUAL(0, paceUnfed);  // the watchdog is fed after every sleep
+  TEST_ASSERT_TRUE(pacedDownload(10, true) == UpdateStatus::kUpdated);
+  TEST_ASSERT_EQUAL(0, paceSlept);  // waiting for the network was rest enough
+  TEST_ASSERT_TRUE(pacedDownload(0, false) == UpdateStatus::kUpdated);
+  TEST_ASSERT_EQUAL(0, paceSlept);
 }
 
 static void test_sends_if_none_match_and_handles_304() {
@@ -706,6 +747,7 @@ static void test_update_status_codes_and_stored_results() {
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_successful_update_swaps_file_installs_and_stores_etag);
+  RUN_TEST(test_download_rests_between_flash_writes);
   RUN_TEST(test_sends_if_none_match_and_handles_304);
   RUN_TEST(test_no_if_none_match_when_live_list_is_missing);
   RUN_TEST(test_corrupt_download_keeps_old_list);

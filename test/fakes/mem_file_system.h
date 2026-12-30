@@ -68,6 +68,7 @@ class MemFileSystem final : public hal::IFileSystem {
   std::string shortReadPath;   // opens, but reads stop at byte shortReadAt (a flash read error)
   size_t shortReadAt = 0;
   std::function<void()> onChange;  // after each create, remove and rename: a crash point
+  std::function<void()> onWrite;   // before each write: e.g. let flash time pass on a clock
   bool failOpenWrite = false;
   bool failRename = false;
 
@@ -85,6 +86,7 @@ class MemFileSystem final : public hal::IFileSystem {
     }
     size_t write(const uint8_t* buf, size_t len) override {
       if (!writable_) return 0;
+      if (fs_.onWrite) fs_.onWrite();
       size_t n = std::min(len, fs_.freeBytes());
       data_.insert(data_.end(), buf, buf + n);
       pos_ = data_.size();

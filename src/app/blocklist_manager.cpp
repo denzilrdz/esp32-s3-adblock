@@ -40,6 +40,10 @@ void yieldBriefly() {
   vTaskDelay(1);
 }
 
+void sleepMs(uint32_t ms) {
+  vTaskDelay(pdMS_TO_TICKS(ms));
+}
+
 }  // namespace
 
 BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http, hal::IKeyValueStore& kv,
@@ -61,6 +65,7 @@ BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http,
       updater_(limits_, fs, http, kv, *this, log),
       source_(kv, clock) {
   updater_.setProgress(tick);
+  updater_.setWritePacing(clock, sleepMs);
 }
 
 void BlocklistManager::begin() {

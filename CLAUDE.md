@@ -168,6 +168,9 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   request (`uploadDoneAllowed()`): the upload callback only runs for file parts.
 - **The board can't TCP-connect to its own Wi-Fi address** (times out; measured): talk
   to itself over `127.0.0.1` (the OTA dashboard self-check, the DNS wake sockets).
+- **Flash erases stall both cores:** a loop that writes more than a few 4 KB blocks must
+  go through `util::WritePacer` (sleeps as long as the writes took), or it starves core 1
+  until the task watchdog restarts the board (happened with a 3.8 MB upload).
 - **ARP/lwIP core calls** (e.g. `etharp_find_addr`) only via `tcpip_callback`.
 - **C hooks from Arduino** (`verifyRollbackLater`, …) need `extern "C"` to override.
 - **CA bundle:** `#include <esp_crt_bundle.h>` (ESP-IDF's; core 3 has no Arduino copy).

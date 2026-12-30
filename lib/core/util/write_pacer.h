@@ -1,0 +1,53 @@
+#pragma once
+// Rests between flash writes. An erase or program stops both cores (ARCHITECTURE.md §4.2),
+// so a file written without a pause leaves DNS and the watched tasks next to nothing: a TLS
+// handshake (dns_up) then used up what was left of core 1 and the task watchdog restarted
+// the board during a 3.8 MB upload (2026-12).
+//
+// Before the next write the task rests for as long as the last one took, so the CPUs get at
+// least half of the time. Time that passed in between (waiting for the network) counts as
+// rest: only what is missing is slept, and on a slow link nothing gets slower.
+
+#include <cstdint>
+
+#include "hal/clock.h"
+
+namespace util {
+
+class WritePacer {
+ public:
+  static constexpr uint32_t kMinSleepMs = 5;    // less is owed until it adds up (most writes fill a buffer)
+  static constexpr uint32_t kMaxSleepMs = 50;   // one sleep; the caller feeds its watchdog in between
+  static constexpr uint32_t kMaxOwedMs = 1000;  // so a very slow write can't use up an overall deadline
+
+  // Calls sleep(ms) as often as needed for the rest still due, then write(), and returns
+  // what that returned. sleep() must block the task, not busy-wait.
+  template <typename Write, typename Sleep>
+  auto run(const hal::IClock& clock, Write write, Sleep sleep) -> decltype(write()) {
+    rested(elapsed(clock));
+    while (owedMs_ >= kMinSleepMs) {
+      const uint32_t ms = owedMs_ < kMaxSleepMs ? owedMs_ : kMaxSleepMs;
+      sleep(ms);
+      const uint64_t slept = elapsed(clock);  // longer when busier tasks ran meanwhile
+      rested(slept > ms ? slept : ms);
+    }
+    const auto result = write();
+    const uint64_t owed = owedMs_ + elapsed(clock);
+    owedMs_ = owed < kMaxOwedMs ? static_cast<uint32_t>(owed) : kMaxOwedMs;
+    return result;
+  }
+
+ private:
+  // Since the last call. A difference of unsigned values: a wrapping clock is fine.
+  uint64_t elapsed(const hal::IClock& clock) {
+    const uint64_t now = clock.monotonicMs(), ms = now - lastMs_;
+    lastMs_ = now;
+    return ms;
+  }
+  void rested(uint64_t ms) { owedMs_ = ms < owedMs_ ? owedMs_ - static_cast<uint32_t>(ms) : 0; }
+
+  uint64_t lastMs_ = 0;
+  uint32_t owedMs_ = 0;  // rest still due for past writes
+};
+
+}  // namespace util

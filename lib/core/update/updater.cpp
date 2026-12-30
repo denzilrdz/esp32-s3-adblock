@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "util/bytes.h"
+#include "util/write_pacer.h"
 
 namespace update {
 
@@ -18,8 +19,10 @@ constexpr const char* kTag = "bl";
 // Writes the body to the temp file while validating it on the fly.
 class DownloadSink final : public hal::IHttpBodySink {
  public:
-  DownloadSink(hal::IFileSystem& fs, const char* path, const blocklist::Limits& limits)
-      : fs_(fs), path_(path), validator_(limits) {}
+  // clock and sleep (both or neither): rest between writes, see setWritePacing().
+  DownloadSink(hal::IFileSystem& fs, const char* path, const blocklist::Limits& limits,
+               const hal::IClock* clock, BlocklistUpdater::SleepFn sleep, blocklist::ProgressFn tick)
+      : fs_(fs), path_(path), validator_(limits), clock_(clock), sleep_(sleep), tick_(tick) {}
 
   bool onBodyChunk(const uint8_t* data, size_t len) override {
     if (!file_) {
@@ -40,7 +43,7 @@ class DownloadSink final : public hal::IHttpBodySink {
         return false;
       }
     }
-    if (file_->write(data, len) != len) {
+    if (write(data, len) != len) {
       noSpace = true;
       return false;
     }
@@ -60,9 +63,23 @@ class DownloadSink final : public hal::IHttpBodySink {
   bool fsError = false;
 
  private:
+  size_t write(const uint8_t* data, size_t len) {
+    if (!clock_ || !sleep_) return file_->write(data, len);
+    return pacer_.run(
+        *clock_, [&] { return file_->write(data, len); },
+        [this](uint32_t ms) {
+          sleep_(ms);
+          if (tick_) tick_();
+        });
+  }
+
   hal::IFileSystem& fs_;
   const char* path_;
   blocklist::StreamValidator validator_;
+  const hal::IClock* clock_;
+  BlocklistUpdater::SleepFn sleep_;
+  blocklist::ProgressFn tick_;
+  util::WritePacer pacer_;
   std::unique_ptr<hal::IFile> file_;
   size_t received_ = 0;
   bool sizeChecked_ = false;
@@ -166,7 +183,7 @@ UpdateReport BlocklistUpdater::update(const char* url) {
     kv_.getString(kEtagKey, etag, sizeof(etag));
   etagLen = strlen(etag);
 
-  DownloadSink sink(fs_, paths_.tmp, limits_);
+  DownloadSink sink(fs_, paths_.tmp, limits_, pacingClock_, sleep_, tick_);
   hal::HttpGetRequest req;
   req.url = url;
   req.ifNoneMatch = etagLen ? etag : nullptr;

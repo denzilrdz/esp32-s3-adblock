@@ -44,6 +44,7 @@ test/
   test_local_zones/test_main.cpp localhost, canaries, private zones, resolver.arpa
   test_util/test_main.cpp        CRC-32, civil time, SHA-256/HMAC/PBKDF2 vectors, paced
                                  send (pieces and partial sends under one deadline),
+                                 rests between flash writes,
                                  private-IPv4 ranges, certificate validity dates
   test_json/test_main.cpp        JSON reader/writer (malformed input, depth, escapes),
                                  weekday/addDays/HH:MM parsing
@@ -108,8 +109,8 @@ builder, including its limits against `format.h` and `partitions_16MB.csv`
 `src/` can't be compiled natively, so put the **decision** in `lib/core` as a small
 pure function or class and keep only the I/O in `src/`: e.g. `dns::decidePolicy()`
 (AppPolicy), `diag::otaVerdict()` (rollback), `clients::InFlightLimiter` and
-`util::sendAllWithDeadline()` (DnsService), `util::HeldLock` and `util::Deadline` (uploads),
-`util::certValidity()` (TlsStream). A
+`util::sendAllWithDeadline()` (DnsService), `util::HeldLock`, `util::Deadline` and
+`util::WritePacer` (uploads), `util::certValidity()` (TlsStream). A
 change in `src/` that has no such seam needs one before its fix.
 
 ## Adding a fake

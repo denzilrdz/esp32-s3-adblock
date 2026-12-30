@@ -172,6 +172,14 @@ void Dashboard::uploadProgress() {
   if (ctx_.alive) ctx_.alive();
 }
 
+template <typename Write>
+size_t Dashboard::pacedWrite(Write write) {
+  return pacer_.run(*ctx_.clock, write, [this](uint32_t ms) {
+    vTaskDelay(pdMS_TO_TICKS(ms));  // really blocks: this task otherwise busy-waits (main.cpp)
+    uploadProgress();
+  });
+}
+
 void Dashboard::sendText(int code, const String& text) {
   ctx_.server->send(code, "text/plain", text);
 }
@@ -853,7 +861,7 @@ void Dashboard::handleListUpload() {
         break;
       }
       uploadProgress();  // the whole upload runs inside one handleClient() call
-      if (file && file.write(u.buf, u.currentSize) != u.currentSize) {
+      if (file && pacedWrite([&] { return file.write(u.buf, u.currentSize); }) != u.currentSize) {
         drop();  // the rest of the file is only read and discarded: let updates run
         uploadResult_ = "not enough flash";
       }
@@ -928,7 +936,8 @@ void Dashboard::handleFirmwareUpload() {
     // 1.3 MB image over a weak link took longer than the 5 s task watchdog and panicked
     // the web task mid-upload (found on hardware, 2026-10-15).
     uploadProgress();
-    if (Update.write(u.buf, u.currentSize) != u.currentSize) Update.printError(Serial);
+    if (pacedWrite([&] { return Update.write(u.buf, u.currentSize); }) != u.currentSize)
+      Update.printError(Serial);
   } else if (u.status == UPLOAD_FILE_END) {
     uploadProgress();  // end() hashes and verifies the image before activating it
     if (Update.end(true))
