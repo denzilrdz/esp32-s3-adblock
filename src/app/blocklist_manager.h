@@ -66,6 +66,9 @@ class BlocklistManager final : public update::IListInstaller {
                    const hal::IClock& clock, hal::IRandom& random, hal::ILogger& log,
                    blocklist::ProgressFn tick = nullptr);
 
+  // The callback for long checks and loads: must feed the watchdog and block briefly.
+  void setProgress(blocklist::ProgressFn tick);
+
   void begin();  // boot: recover files, load the list and custom rules
   void loop();   // maintenance task: run the daily update when due
 
@@ -104,6 +107,8 @@ class BlocklistManager final : public update::IListInstaller {
   BlocklistHealth health();
 
  private:
+  uint32_t runDueUpdate();  // UpdateReport::checkMs, 0 if there was nothing to check
+  void logCheckTime(uint32_t ms);
   void loadRules();
   bool saveRules(bool allow);
   void rebuildSets();
@@ -124,15 +129,16 @@ class BlocklistManager final : public update::IListInstaller {
   update::BlocklistUpdater updater_;
   // Live index metadata and scheduler state are protected by stateMutex_.
   bool inMemory_ = false;
-  bool fileBacked_ = false;  // updateMutex_ (or boot before tasks start)
+  bool fileBacked_ = false;  // updateLock_ (or boot before tasks start)
   int64_t buildTime_ = 0;
   uint32_t activeCrc_ = 0;
   uint32_t urlRevision_ = 0;
   update::ListSourceState source_;
 
-  platform::Mutex updateMutex_;                               // one update/upload at a time
-  util::HeldLock<platform::Mutex> uploadLock_{updateMutex_};  // web task: a whole upload
-  platform::Mutex stateMutex_;                                // rules + status + scheduler
+  platform::LongLock updateLock_;                               // one update/upload at a time
+  util::HeldLock<platform::LongLock> uploadLock_{updateLock_};  // web task: a whole upload
+  uint32_t uploadCheckMs_ = 0;                                  // web task: logged by endUpload()
+  platform::Mutex stateMutex_;                                  // rules + status + scheduler
   std::vector<String> block_, allow_;
   String url_;
   uint8_t hour_ = 2, minute_ = 0;

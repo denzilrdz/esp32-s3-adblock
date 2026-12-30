@@ -131,13 +131,14 @@ FormatError validateFile(hal::IFileSystem& fs, const char* path, const Limits& l
   while ((n = f->read(chunk, sizeof(chunk))) > 0) {
     crc = util::crc32Update(crc, chunk, n);
     total += n;
-    if (tick && (sinceTick += n) >= 65536) {
+    if (tick && (sinceTick += n) >= kProgressBytes) {
       tick();
       sinceTick = 0;
     }
   }
   if (total != fileSizeFor(h.count)) return FormatError::kIoError;
   if (crc != h.crc) return FormatError::kBadCrc;
+  if (tick) tick();
 
   // Pass 2: walk the bucket table and the suffixes side by side.
   auto buckets = fs.open(path, hal::FileMode::kRead);
@@ -146,11 +147,17 @@ FormatError validateFile(hal::IFileSystem& fs, const char* path, const Limits& l
       !suffixes->seek(kHeaderSize + kBucketTableBytes))
     return FormatError::kIoError;
   U32Reader br(*buckets), sr(*suffixes);
+  uint32_t words = 0;  // read since the last tick; counted per suffix, one bucket may hold them all
+  const auto progress = [&] {
+    if (++words < kProgressBytes / 4) return;
+    words = 0;
+    if (tick) tick();
+  };
   uint32_t start = 0;
   if (!br.next(start)) return FormatError::kIoError;
   if (start != 0) return FormatError::kBadBuckets;
   for (uint32_t b = 0; b < kBucketCount; b++) {
-    if (tick && (b & 0x0FFF) == 0) tick();
+    progress();
     uint32_t end;
     if (!br.next(end)) return FormatError::kIoError;
     if (end < start || end > h.count) return FormatError::kBadBuckets;
@@ -158,6 +165,7 @@ FormatError validateFile(hal::IFileSystem& fs, const char* path, const Limits& l
     uint32_t prev = 0;
     for (uint32_t i = start; i < end; i++) {
       uint32_t s;
+      progress();
       if (!sr.next(s)) return FormatError::kIoError;
       if (!first && s <= prev) return FormatError::kUnsorted;
       first = false;
@@ -168,6 +176,21 @@ FormatError validateFile(hal::IFileSystem& fs, const char* path, const Limits& l
   if (start != h.count) return FormatError::kBadBuckets;
   if (out) *out = h;
   return FormatError::kNone;
+}
+
+size_t readInto(hal::IFile& f, uint8_t* out, size_t size, ProgressFn tick) {
+  size_t got = 0, sinceTick = 0;
+  while (got < size) {
+    const size_t want = size - got < 4096 ? size - got : 4096;
+    const size_t n = f.read(out + got, want);
+    if (n == 0) break;
+    got += n;
+    if (tick && (sinceTick += n) >= kProgressBytes) {
+      tick();
+      sinceTick = 0;
+    }
+  }
+  return got;
 }
 
 }  // namespace blocklist

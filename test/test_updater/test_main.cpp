@@ -145,6 +145,34 @@ static void test_download_rests_between_flash_writes() {
   TEST_ASSERT_EQUAL(0, paceSlept);
 }
 
+static void test_reports_how_long_checking_and_loading_took() {
+  static int ticks;
+  ticks = 0;
+  paceClock = FakeClock{};
+  http.next.body = newList;
+  http.next.beforeChunk = [] { paceClock.advanceMs(1000); };  // the download doesn't count
+  BlocklistUpdater u(limits(), *fs, http, kv, installer, logger);
+  u.setProgress([] {
+    ticks++;
+    paceClock.advanceMs(7);
+  });
+  u.setWritePacing(paceClock, [](uint32_t ms) { paceClock.advanceMs(ms); });
+  const auto downloaded = u.update(kUrl);
+  TEST_ASSERT_TRUE(downloaded.status == UpdateStatus::kUpdated);
+  TEST_ASSERT_TRUE(ticks > 0);
+  TEST_ASSERT_EQUAL(ticks * 7, downloaded.checkMs);
+
+  ticks = 0;
+  fs->put("/upload.tmp", oldList);
+  const auto uploaded = u.installFile("/upload.tmp");
+  TEST_ASSERT_TRUE(uploaded.status == UpdateStatus::kUpdated);
+  TEST_ASSERT_TRUE(ticks > 0);
+  TEST_ASSERT_EQUAL(ticks * 7, uploaded.checkMs);
+
+  http.next.status = 503;
+  TEST_ASSERT_EQUAL(0, u.update(kUrl).checkMs);  // no file to check
+}
+
 static void test_sends_if_none_match_and_handles_304() {
   kv.setString(BlocklistUpdater::kEtagKey, "\"v1\"");
   kv.setString(BlocklistUpdater::kEtagUrlKey, kUrl);
@@ -748,6 +776,7 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_successful_update_swaps_file_installs_and_stores_etag);
   RUN_TEST(test_download_rests_between_flash_writes);
+  RUN_TEST(test_reports_how_long_checking_and_loading_took);
   RUN_TEST(test_sends_if_none_match_and_handles_304);
   RUN_TEST(test_no_if_none_match_when_live_list_is_missing);
   RUN_TEST(test_corrupt_download_keeps_old_list);

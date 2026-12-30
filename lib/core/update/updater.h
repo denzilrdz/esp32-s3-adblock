@@ -57,6 +57,7 @@ struct UpdateReport {
   int httpStatus = 0;
   uint32_t entries = 0;
   int64_t buildTime = 0;
+  uint32_t checkMs = 0;  // checking and loading a complete file (needs setWritePacing()'s clock)
   char detail[128] = {0};
   bool success() const { return status == UpdateStatus::kUpdated || status == UpdateStatus::kUnchanged; }
 };
@@ -109,7 +110,8 @@ class BlocklistUpdater {
   // the next successful install puts a list back at the live path.
   void reclaimSpace();
 
-  // Optional callback during long validations (feeds the task watchdog on device).
+  // Optional callback during long validations (on the device: feeds the task watchdog and
+  // blocks briefly, so that other tasks run).
   void setProgress(blocklist::ProgressFn tick) { tick_ = tick; }
 
   // Optional: rest between a download's flash writes (util::WritePacer), so that DNS and
@@ -128,6 +130,11 @@ class BlocklistUpdater {
 
  private:
   UpdateReport fail(UpdateStatus s, const char* detail, int http = 0);
+  template <typename Work>
+  UpdateReport timed(Work work);  // fills in UpdateReport::checkMs
+  // A complete download; `activeCrc`: of the list that is live now, null if unknown.
+  UpdateReport installDownload(const char* url, const char* etag, const uint32_t* activeCrc);
+  UpdateReport checkAndInstall(const char* path);
   UpdateReport swapAndInstall(const char* from, const blocklist::Header& h, const char* etag);
   bool liveCrc(uint32_t& crc);
   void saveEtag(const char* url, const char* etag);

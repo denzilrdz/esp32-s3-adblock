@@ -92,6 +92,88 @@ static void test_validation_reports_progress_for_large_files() {
   TEST_ASSERT_TRUE(ticks >= 10);  // the watchdog gets fed during long validations
 }
 
+// Counts reads, and how many went by without a tick.
+class CountingFs final : public hal::IFileSystem {
+ public:
+  explicit CountingFs(MemFileSystem& fs) : fs_(fs) {}
+  std::unique_ptr<hal::IFile> open(const char* path, hal::FileMode mode) override {
+    return std::make_unique<File>(fs_.open(path, mode));
+  }
+  bool exists(const char* path) const override { return fs_.exists(path); }
+  bool remove(const char* path) override { return fs_.remove(path); }
+  bool rename(const char* from, const char* to) override { return fs_.rename(from, to); }
+  size_t freeBytes() const override { return fs_.freeBytes(); }
+
+  static size_t sinceTick, longest, ticks;
+  static void tick() {
+    sinceTick = 0;
+    ticks++;
+  }
+  static void reset() { sinceTick = longest = ticks = 0; }
+
+ private:
+  class File final : public hal::IFile {
+   public:
+    explicit File(std::unique_ptr<hal::IFile> f) : f_(std::move(f)) {}
+    size_t read(uint8_t* buf, size_t len) override {
+      const size_t n = f_->read(buf, len);
+      longest = std::max(longest, sinceTick += n);
+      return n;
+    }
+    size_t write(const uint8_t* buf, size_t len) override { return f_->write(buf, len); }
+    bool seek(size_t pos) override { return f_->seek(pos); }
+    size_t size() const override { return f_->size(); }
+    bool flush() override { return f_->flush(); }
+
+   private:
+    std::unique_ptr<hal::IFile> f_;
+  };
+  MemFileSystem& fs_;
+};
+size_t CountingFs::sinceTick = 0;
+size_t CountingFs::longest = 0;
+size_t CountingFs::ticks = 0;
+
+// On the device the callback also lets other tasks run (two watchdog restarts, 2026-12): it
+// must come regularly in both passes and while loading, also when all names share a bucket.
+// The limits are written out on purpose: a larger kProgressBytes must fail here.
+static void test_validation_never_reads_long_without_a_tick() {
+  std::vector<uint64_t> oneBucket;
+  for (uint64_t i = 0; i < 200000; i++) oneBucket.push_back((uint64_t{0x1234} << 32) | i);
+  for (const Bytes& file :
+       {testbl::build(testbl::syntheticNames(200000)), testbl::buildFromHashes(oneBucket)}) {
+    MemFileSystem mem;
+    mem.put("/bl.bin", file);
+    CountingFs fs(mem);
+    CountingFs::reset();
+    TEST_ASSERT_EQUAL_STRING(
+        formatErrorName(FormatError::kNone),
+        formatErrorName(validateFile(fs, "/bl.bin", small(), nullptr, CountingFs::tick)));
+    TEST_ASSERT_LESS_OR_EQUAL(18 * 1024, CountingFs::longest);  // 16 KB + read-ahead
+    // Both passes read the file once: no fewer calls, and not many more (each one sleeps).
+    TEST_ASSERT_GREATER_OR_EQUAL(2 * file.size() / (18 * 1024), CountingFs::ticks);
+    TEST_ASSERT_LESS_OR_EQUAL(2 * file.size() / (16 * 1024) + 2, CountingFs::ticks);
+
+    CountingFs::reset();
+    Bytes loaded(file.size());
+    auto f = fs.open("/bl.bin", hal::FileMode::kRead);
+    TEST_ASSERT_EQUAL(file.size(), readInto(*f, loaded.data(), loaded.size(), CountingFs::tick));
+    TEST_ASSERT_TRUE(loaded == file);
+    TEST_ASSERT_LESS_OR_EQUAL(16 * 1024, CountingFs::longest);
+    TEST_ASSERT_EQUAL(file.size() / (16 * 1024), CountingFs::ticks);
+  }
+}
+
+static void test_loading_stops_at_a_read_error() {
+  MemFileSystem fs;
+  fs.put("/bl.bin", Bytes(50000, 7));
+  fs.shortReadPath = "/bl.bin";
+  fs.shortReadAt = 30000;
+  Bytes out(50000);
+  auto f = fs.open("/bl.bin", hal::FileMode::kRead);
+  TEST_ASSERT_EQUAL(30000, readInto(*f, out.data(), out.size()));
+}
+
 static void test_corrupt_files_are_rejected() {
   const Bytes good = testbl::build(testbl::syntheticNames(2000));
   Bytes f = good;
@@ -327,6 +409,8 @@ int main(int, char**) {
   RUN_TEST(test_hash_matches_python_golden_values);
   RUN_TEST(test_valid_file_passes_full_validation);
   RUN_TEST(test_validation_reports_progress_for_large_files);
+  RUN_TEST(test_validation_never_reads_long_without_a_tick);
+  RUN_TEST(test_loading_stops_at_a_read_error);
   RUN_TEST(test_corrupt_files_are_rejected);
   RUN_TEST(test_a_read_error_is_not_reported_as_corruption);
   RUN_TEST(test_structural_corruption_with_valid_crc_is_rejected);

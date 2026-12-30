@@ -112,13 +112,21 @@ class StreamValidator {
   Header header_;
 };
 
-// Called periodically during long operations (e.g. to feed a task watchdog).
+// Called periodically during long operations: feeds the task watchdog and lets other
+// tasks run.
 using ProgressFn = void (*)();
+// ...at least once per this many bytes read. Reads of one 4 KB flash block take 1-4 ms on the
+// board (estimated, 2026-12), so other tasks wait well under 50 ms.
+constexpr size_t kProgressBytes = 16 * 1024;
 
 // Full validation of a stored file: header, size, CRC, bucket monotonicity and
 // suffix ordering. Streams the file with two sequential readers; constant memory.
-// `tick` (optional) is called about every 64 KB read.
+// `tick` (optional): see kProgressBytes.
 FormatError validateFile(hal::IFileSystem& fs, const char* path, const Limits& limits, Header* out,
                          ProgressFn tick = nullptr);
+
+// Reads `size` bytes from the start of a file into `out`. Returns how many arrived: fewer
+// only at the end of the file or after a read error.
+size_t readInto(hal::IFile& f, uint8_t* out, size_t size, ProgressFn tick = nullptr);
 
 }  // namespace blocklist

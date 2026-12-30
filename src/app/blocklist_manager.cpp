@@ -64,11 +64,18 @@ BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http,
       scheduler_(sched::ScheduleConfig{}, clock, kv, random),
       updater_(limits_, fs, http, kv, *this, log),
       source_(kv, clock) {
-  updater_.setProgress(tick);
+  setProgress(tick);
   updater_.setWritePacing(clock, sleepMs);
 }
 
+void BlocklistManager::setProgress(blocklist::ProgressFn tick) {
+  tick_ = tick;
+  updater_.setProgress(tick);
+}
+
 void BlocklistManager::begin() {
+  if (!updateLock_.valid())
+    log_.log(LogLevel::kError, kTag, "no memory for the update lock: no updates or uploads until a restart");
   char buf[200];
   if (config::loadBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, buf, sizeof(buf)))
     log_.log(LogLevel::kInfo, kTag, "blocklist URL moved to the new default");
@@ -126,11 +133,7 @@ bool BlocklistManager::install(const char* path, const blocklist::Header& h) {
   std::shared_ptr<void> owner(mem, platform::LargeFree());
   auto f = fs_.open(path, hal::FileMode::kRead);
   uint8_t* p = static_cast<uint8_t*>(mem);
-  size_t got = 0, n;
-  while (f && got < size && (n = f->read(p + got, size - got > 4096 ? 4096 : size - got)) > 0) {
-    got += n;
-    if (tick_ && (got & 0xFFFF) < 4096) tick_();  // ~every 64 KB
-  }
+  const size_t got = f ? blocklist::readInto(*f, p, size, tick_) : 0;
   if (got != size) {
     log_.log(LogLevel::kError, kTag, "short read loading the list (%u of %u bytes)",
              static_cast<unsigned>(got), static_cast<unsigned>(size));
@@ -179,18 +182,26 @@ void BlocklistManager::record(const update::UpdateReport& r) {
 }
 
 void BlocklistManager::loop() {
+  logCheckTime(runDueUpdate());  // after the update lock is released
+}
+
+void BlocklistManager::logCheckTime(uint32_t ms) {
+  if (ms) log_.log(LogLevel::kInfo, kTag, "checking and loading took %u ms", static_cast<unsigned>(ms));
+}
+
+uint32_t BlocklistManager::runDueUpdate() {
   // Never wait behind a potentially slow dashboard upload on the watched task.
-  platform::TryLockGuard updateLock(updateMutex_);
-  if (!updateLock) return;
+  platform::TryLockGuard updating(updateLock_);
+  if (!updating) return 0;
   String url;
   uint32_t revision, ticket;
   {
     platform::LockGuard g(stateMutex_);
-    if (source_.uploaded()) return;
+    if (source_.uploaded()) return 0;
     if (source_.requested()) scheduler_.requestNow();
     const bool due = scheduler_.due();
     nextRunInMin_.store(scheduler_.minutesUntilNext());
-    if (!due) return;
+    if (!due) return 0;
     url = url_;
     revision = urlRevision_;
     ticket = source_.ticket();
@@ -215,6 +226,7 @@ void BlocklistManager::loop() {
     nextRunInMin_.store(scheduler_.minutesUntilNext());
   }
   warnUnlessSaved(saved);
+  return r.checkMs;
 }
 
 bool BlocklistManager::beginUpload() {
@@ -235,6 +247,8 @@ void BlocklistManager::endUpload() {
   if (!uploadLock_.held()) return;
   if (holder_.count() == 0) requestUpdate();  // blocking must not stay off
   uploadLock_.release();
+  logCheckTime(uploadCheckMs_);
+  uploadCheckMs_ = 0;
 }
 
 update::UpdateReport BlocklistManager::installUpload(const char* path, bool& sourceSaved) {
@@ -245,6 +259,7 @@ update::UpdateReport BlocklistManager::installUpload(const char* path, bool& sou
     ticket = source_.ticket();  // the file has arrived; updates are locked out since beginUpload()
   }
   const update::UpdateReport r = updater_.installFile(path);
+  uploadCheckMs_ = r.checkMs;
   if (!r.success()) return r;  // only the uploader is told: schedule and last result stay
   {
     platform::LockGuard g(stateMutex_);

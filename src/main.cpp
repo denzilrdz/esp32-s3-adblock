@@ -150,8 +150,18 @@ void selftest(const String& what) {
 }
 #endif
 
-void feedWatchdog() {
-  platform::feedWatchdog();  // also called from setup(), before loop() subscribes
+// Called every 16 KB (blocklist::kProgressBytes) while a blocklist is checked or loaded, ~11 MB
+// of flash reads for the largest one. It must really block: without it these reads starved
+// dns_tcp and lwIP until the task watchdog restarted the board (2026-12).
+void listProgress() {
+  platform::feedWatchdog();
+  vTaskDelay(pdMS_TO_TICKS(3));  // about 2 s in all for the largest list
+}
+
+// In setup() nothing answers yet and everything waits for the list: one tick is enough.
+void bootListProgress() {
+  platform::feedWatchdog();  // does nothing before loop() subscribes
+  vTaskDelay(1);
 }
 
 void applyLiveConfig(const config::AppConfig& c) {
@@ -318,7 +328,12 @@ void startOta() {
   ArduinoOTA.setHostname(gHostname);  // pio run -t upload --upload-port <hostname>.local
   ArduinoOTA.setPassword(OTA_PASS);
   ArduinoOTA.onEnd([]() { platform::noteRestart("firmware update (ArduinoOTA)"); });  // it reboots itself
-  ArduinoOTA.onProgress([](unsigned, unsigned) { gLiveness.beat(gWebAlive); });       // runs in the web task
+  // Runs in the web task after each write of ~1.4 KB. The library hides how long the writes
+  // take, so this rests for a fixed time instead of using util::WritePacer.
+  ArduinoOTA.onProgress([](unsigned, unsigned) {
+    gLiveness.beat(gWebAlive);
+    vTaskDelay(pdMS_TO_TICKS(5));
+  });
   ArduinoOTA.begin();
 }
 
@@ -696,8 +711,9 @@ void setup() {
         "code: %s  (user: %s)\n",
         gPasswords->setupCode(), gPasswords->user());
 
-  gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, feedWatchdog);
+  gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, bootListProgress);
   gBlocklist->begin();
+  gBlocklist->setProgress(listProgress);
   gClients.loadBans();
   gRewrites = new app::RewriteManager(gFs, gClock, gLog);
   gRewrites->begin();

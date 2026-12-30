@@ -248,12 +248,25 @@ thread (`tcpip_callback`), never from the DNS task.
   handshake (`dns_up`) took what was left of core 1, so the Wi-Fi supervisor starved and
   the task watchdog restarted the board (2026-12). Before each write the writing task now
   sleeps for as long as the previous one took, minus the time that has passed since
-  (waiting for the network), so the CPUs get at least half of the time. The sleep comes in
-  steps of ≤ 50 ms with the watchdogs fed after each, and is at most 1 s per write. This
-  covers blocklist uploads and downloads and the dashboard's firmware upload (which erases
-  64 KB at a time), not ArduinoOTA. A flash-bound transfer takes up to twice as long, one
+  (waiting for the network), so while a file is written the CPUs get at least half of the
+  time. The sleep comes in steps of ≤ 50 ms with the watchdogs fed after each, and is at
+  most 1 s per write. This covers blocklist uploads and downloads and the dashboard's
+  firmware upload (which erases 64 KB at a time). ArduinoOTA hides its writes: it sleeps a
+  fixed 5 ms after each ~1.4 KB. A flash-bound transfer takes up to twice as long, one
   that waits for the network no longer than before. Deleting or renaming a file only
   updates LittleFS metadata: its blocks are erased when they are next written.
+- **Checking and loading a list** comes after the last write: `validateFile()` reads it
+  twice and `install()` once, ~11 MB for the largest. Reads don't erase, but each one stops
+  both cores briefly too; without a pause they starved `dns_tcp` and lwIP on core 0 until the
+  task watchdog restarted the board. There is no fixed share here: the progress callback
+  sleeps 3 ms every 16 KB (`blocklist::kProgressBytes`; one tick at boot, where `setup()`
+  waits), about 2 s in all for the largest list. The log says how long it
+  took (`checking and loading took … ms`, sleeps included).
+- **Locks held for long work are not mutexes.** FreeRTOS gives a task its own priority back
+  only when it holds no mutex at all. The update lock is held for a whole upload or update,
+  so as a mutex it kept a priority inherited for a moment (the Wi-Fi task waiting for the
+  flash) until the end: the web task ran at priority 23. It is a `platform::LongLock`, a
+  binary semaphore without inheritance; `platform::Mutex` is for short locks.
 
 ### 4.3 Watchdog
 
@@ -638,9 +651,10 @@ stateDiagram-v2
 - **An upload gets 5 minutes in total** (`util::Deadline`), counted from its first file
   part; then it is dropped, the lock released and the connection closed with a 408. The
   largest list needs about 80 s on a fast link (calculated from ~40 ms per 4 KB block, with
-  the rests between writes, §4.2). The limit is checked for each 1436-byte chunk WebServer delivers. A client so slow that one
-  chunk takes longer keeps the lock until that chunk is full, or until the software
-  watchdog restarts the board 10 min after the last one: about 15 min at the very most.
+  the rests between writes, §4.2). The limit is checked for each 1436-byte chunk WebServer
+  delivers. A client so slow that one chunk takes longer keeps the lock until that chunk is
+  full, or until the software watchdog restarts the board 10 min after the last one: about
+  15 min at the very most.
 - **The swap (double buffering + atomic pointer):**
   1. Validate `/blocklist.tmp`.
   2. Rename the live file to `/blocklist.old`, then `/blocklist.tmp` → live.

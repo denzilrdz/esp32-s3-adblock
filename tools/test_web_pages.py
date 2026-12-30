@@ -768,15 +768,64 @@ class BlocklistSourceTest(unittest.TestCase):
             self.body("setUrl"), "config::saveBlocklistUrl(", "source_.requestUpdate()"
         )
         self.assert_order(
-            self.body("loop"),
-            "updateLock(updateMutex_)",
-            "if (source_.uploaded()) return;",
+            self.body("runDueUpdate"),
+            "updating(updateLock_)",
+            "if (source_.uploaded()) return 0;",
             "scheduler_.due()",
             "ticket = source_.ticket()",
             "updater_.update(",
             "scheduler_.markSuccess()",
             "source_.downloadFinished(ticket",
         )
+
+
+class SchedulingTest(unittest.TestCase):
+    """Board crash, 2026-12: tasks starved until the task watchdog restarted the board."""
+
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+
+    def body(self, src, start):
+        body = src[src.index(start) :]
+        return body[: body.index("\n}\n")]
+
+    def test_supervisor_feeds_every_500_ms(self):
+        body = self.body(self.main, "void wifiSupervisorTask(void*)")
+        self.assertRegex(
+            body,
+            r"superviseNetwork\(\);[^{}]*for \(int i = 0; i < 4; i\+\+\) \{\s*"
+            r"platform::feedWatchdog\(\);\s*vTaskDelay\(pdMS_TO_TICKS\(500\)\);\s*\}",
+        )
+        self.assertEqual(body.count("vTaskDelay("), 1)
+
+    def test_self_check_feeds_between_its_waits(self):
+        body = self.body(self.main, "bool dashboardAnswers()")
+        connect, read = body.index("c.connect("), body.index("c.readStringUntil(")
+        feeds = [m.start() for m in re.finditer(r"platform::feedWatchdog\(\);", body)]
+        self.assertTrue(any(f < connect for f in feeds))
+        self.assertTrue(any(connect < f < read for f in feeds))
+
+    def test_list_checks_really_block(self):
+        for fn in ("listProgress", "bootListProgress"):
+            body = self.body(self.main, f"void {fn}()")
+            self.assertIn("platform::feedWatchdog();", body)
+            self.assertIn("vTaskDelay(", body)
+        boot = self.main.index("gLog, bootListProgress);")
+        begin = self.main.index("gBlocklist->begin();")
+        self.assertLess(boot, begin)
+        self.assertLess(
+            begin, self.main.index("gBlocklist->setProgress(listProgress);")
+        )
+
+    def test_update_lock_never_raises_the_priority(self):
+        # A mutex held for a whole upload keeps an inherited priority until its end.
+        rtos = (ROOT / "src/platform/rtos.h").read_text(encoding="utf-8")
+        lock = rtos[rtos.index("class LongLock {") :]
+        lock = lock[: lock.index("\n};")]
+        self.assertIn("handle_(xSemaphoreCreateBinary()) { unlock(); }", lock)
+        self.assertNotIn("Mutex", lock)
+        manager = (ROOT / "src/app/blocklist_manager.h").read_text(encoding="utf-8")
+        self.assertIn("platform::LongLock updateLock_;", manager)
+        self.assertIn("util::HeldLock<platform::LongLock> uploadLock_", manager)
 
 
 class QueryLogTest(unittest.TestCase):

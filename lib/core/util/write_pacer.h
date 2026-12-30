@@ -16,9 +16,13 @@ namespace util {
 
 class WritePacer {
  public:
-  static constexpr uint32_t kMinSleepMs = 5;    // less is owed until it adds up (most writes fill a buffer)
-  static constexpr uint32_t kMaxSleepMs = 50;   // one sleep; the caller feeds its watchdog in between
-  static constexpr uint32_t kMaxOwedMs = 1000;  // so a very slow write can't use up an overall deadline
+  static constexpr uint32_t kMinSleepMs = 5;   // less is owed until it adds up (most writes fill a buffer)
+  static constexpr uint32_t kMaxSleepMs = 50;  // one sleep; the caller feeds its watchdog in between
+  // Rest after one very slow write. Nothing bounds the total: if all writes are slow, the
+  // rests take as long as they do, and an overall deadline (5 min for a list) is reached at
+  // about 160 ms per 4 KB block (~40 ms measured). Skipping rests near the deadline would
+  // starve the other tasks just when the flash is slowest; failing the transfer is better.
+  static constexpr uint32_t kMaxOwedMs = 1000;
 
   // Calls sleep(ms) as often as needed for the rest still due, then write(), and returns
   // what that returned. sleep() must block the task, not busy-wait.

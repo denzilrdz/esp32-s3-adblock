@@ -219,13 +219,25 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   if (fe != FormatError::kNone) return fail(UpdateStatus::kInvalid, blocklist::formatErrorName(fe), 200);
   if (res.error != hal::HttpError::kNone) return fail(UpdateStatus::kInvalid, "download aborted", 200);
 
+  return timed([&] { return installDownload(url, res.etag, active ? &current : nullptr); });
+}
+
+template <typename Work>
+UpdateReport BlocklistUpdater::timed(Work work) {
+  const uint64_t start = pacingClock_ ? pacingClock_->monotonicMs() : 0;
+  UpdateReport r = work();
+  if (pacingClock_) r.checkMs = static_cast<uint32_t>(pacingClock_->monotonicMs() - start);
+  return r;
+}
+
+UpdateReport BlocklistUpdater::installDownload(const char* url, const char* etag, const uint32_t* activeCrc) {
   blocklist::Header h;
   const FormatError full = blocklist::validateFile(fs_, paths_.tmp, limits_, &h, tick_);
   if (full != FormatError::kNone) return fail(UpdateStatus::kInvalid, blocklist::formatErrorName(full), 200);
 
-  if (active && current == h.crc) {
+  if (activeCrc && *activeCrc == h.crc) {
     fs_.remove(paths_.tmp);
-    saveEtag(url, res.etag);
+    saveEtag(url, etag);
     UpdateReport r;
     r.status = UpdateStatus::kUnchanged;
     r.httpStatus = 200;
@@ -235,8 +247,8 @@ UpdateReport BlocklistUpdater::update(const char* url) {
     log_.log(LogLevel::kInfo, kTag, "list unchanged (same CRC)");
     return r;
   }
-  const UpdateReport r = swapAndInstall(paths_.tmp, h, res.etag);
-  if (r.success()) saveEtag(url, res.etag);
+  const UpdateReport r = swapAndInstall(paths_.tmp, h, etag);
+  if (r.success()) saveEtag(url, etag);
   return r;
 }
 
@@ -264,6 +276,10 @@ void BlocklistUpdater::reclaimSpace() {
 }
 
 UpdateReport BlocklistUpdater::installFile(const char* path) {
+  return timed([&] { return checkAndInstall(path); });
+}
+
+UpdateReport BlocklistUpdater::checkAndInstall(const char* path) {
   blocklist::Header h;
   const FormatError e = blocklist::validateFile(fs_, path, limits_, &h, tick_);
   if (e != FormatError::kNone) {
