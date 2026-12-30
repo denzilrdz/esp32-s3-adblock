@@ -466,10 +466,13 @@ class DashboardScriptTest(unittest.TestCase):
           assert.deepEqual(shown, [['Not exported: the allow rules could not be loaded completely.', true]]);
           answer(200, '{}'); await backup();
           assert.deepEqual(files, [['x-1.json', '{}']]); assert.equal(shown.at(-1)[1], false);
-          globalThis.fetch = async () => ({status: 200, ok: true, text: async () => '{}',
-            headers: new Map([['X-Not-Exported', 'rewrites']])});
-          await backup();
-          assert.match(shown.at(-1)[0], /without your redirects/); assert.equal(shown.at(-1)[1], true);
+          for (const [header, words] of [['rewrites', 'your redirects'], ['device names', 'the device names'],
+            ['rewrites, device names', 'your redirects and the device names'], ['profiles', 'profiles'],
+            ['rewrites, device names, profiles', 'your redirects, the device names, and profiles']]) {
+            globalThis.fetch = async () => ({status: 200, ok: true, text: async () => '{}', headers: new Map([['X-Not-Exported', header]])});
+            await backup();
+            assert.equal(shown.at(-1)[0], `Backup saved, but without ${words}: not everything could be read.`); assert.equal(shown.at(-1)[1], true);
+          }
         })().catch(e => { console.error(e); process.exit(1) });
         """,
         )

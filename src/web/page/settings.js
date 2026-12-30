@@ -601,8 +601,18 @@ const backup = work("Saving", async () => {
     if (!r.ok) return toast(plain(t), null, 1);
     const n = /filename="([\w.-]+)"/.exec(r.headers.get("Content-Disposition") || "");
     save(n ? n[1] : "s3adblock-settings.json", t);
-    if (r.headers.get("X-Not-Exported"))
-      toast("Backup saved, but without your redirects: not all of them could be read.", null, 1);
+    // "rewrites, device names": what the blocker couldn't read completely and left out.
+    const less = r.headers.get("X-Not-Exported");
+    if (less)
+      toast(
+        `Backup saved, but without ${new Intl.ListFormat("en").format(
+          less
+            .split(/, */)
+            .map((x) => ({ rewrites: "your redirects", "device names": "the device names" })[x] || x),
+        )}: not everything could be read.`,
+        null,
+        1,
+      );
     else toast("Backup saved to your downloads");
   } catch {
     toast(plain(""), null, 1);
