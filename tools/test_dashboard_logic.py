@@ -32,7 +32,7 @@ async function post(path, data, progress) {
 const GOT = [];
 globalThis.fetch = async path => {
   GOT.push(path);
-  const p = path.split('?')[0], r = GET[p] ? GET[p](path) : p === '/api/stats' ? aStats() : p === '/api/config' ? aConfig()
+  const p = path.split('?')[0], own = GET[path] || GET[p], r = own ? own(path) : p === '/api/stats' ? aStats() : p === '/api/config' ? aConfig()
     : p === '/api/history' ? aHist([]) : p === '/api/health' ? {issues: [], version: '1.2.0', uptimeS: 90000}
     : p === '/api/log' ? {records: [], reset: 1, newest: 0} : {};
   if (r instanceof Error) throw r;
@@ -547,7 +547,7 @@ class DashboardLogicTest(unittest.TestCase):
         self.run_page(self.CHECK + r"""
         const ip = '192.168.1.20', A = 'aa:bb:cc:dd:ee:0a', c = {ip, mac: A, blocked: 0, allowed: 9, banned: true, seen: true, key: 'ip', name: 'Anna', type: ''};
         // Runs a check and does `act` after its second question. What was asked for by then is given up.
-        const during = async act => { let done = 0, got; const x = await run({answer: t => { if (t >= 2000 && !done) { done = 1; const e = TR.end; got = act(); assert.ok(e.signal.aborted); assert.equal(TR, null); assert.equal(hold, 0) } return {seen: 0} }}); await got; await flush(); assert.ok(done); assert.ok(x.opts.every(o => o[1].signal.aborted)); assert.ok(x.polls.length <= 2, x.polls + ''); assert.equal(TR, null); assert.equal(hold, 0) };
+        const during = async act => { let done = 0, got, then; const x = await run({answer: t => { if (t >= 2000 && !done) { done = 1; const e = TR.end; got = act(); then = [e.signal.aborted, TR, hold] } return {seen: 0} }}); await got; await flush(); assert.deepEqual(then, [true, null, 0]); assert.ok(x.opts.every(o => o[1].signal.aborted)); assert.ok(x.polls.length <= 2, x.polls + ''); assert.equal(TR, null); assert.equal(hold, 0) };
         // A pause ends it, and is decided by what the blocker says now: the address is somebody else's.
         at('activity'); S.clients = [c]; const w = WY = {id: 'a', r: {n: 'x.example', ip, o: 'b', t: NOW}, data: {outcome: 'banned', by: 'ban'}}, p = whyActs(w);
         GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [{...c, mac: 'aa:bb:cc:dd:ee:0b', name: 'Ben'}]}); GET['/api/why'] = () => ({name: 'x.example', outcome: 'banned', by: 'ban'});
@@ -913,7 +913,10 @@ class DashboardLogicTest(unittest.TestCase):
         await pick({}); dialog().close(); GET['/api/stats'] = () => aStats({blocklist: list({source: 'uploaded', from: ''})}); pickList('pk'); draw(); await flush(); assert.match(text(dialog()), /This replaces your own file/);
         const up = await pick({}); await press(dialog(), 'Strong'); up({source: 'uploaded', from: ''}); await press(dialog(), 'Use Strong'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /This replaces your own file/); await press(dialog(), 'Replace my file'); assert.deepEqual(SENT, [['/api/blocklist/settings', {u: X}]]);
         // Somebody's own address: nothing is in use, the mildest is proposed.
-        await pick({url: 'https://l.example/', from: 'https://l.example/'}); assert.equal(text(main()), 'Use Light');
+        await pick({url: 'https://l.example/', from: 'https://l.example/'}); assert.equal(text(main()), 'Use Light'); assert.match(text(dialog()), /This replaces the list from https:\/\/l\.example\/\. To go back to it, enter that address/);
+        await pick({}); assert.doesNotMatch(text(dialog()), /This replaces/);
+        // There is always a way out, also while the lists are being asked for.
+        dialog().close(); pickList('pk'); assert.match(text(dialog()), /Looking at the lists/); press(dialog(), 'Cancel'); assert.ok(!dialog()); await flush();
         // Refused: it stays open.
         await pick({}); await press(dialog(), 'Strong'); reply = () => [500, 'could not save the settings']; await press(dialog(), 'Use Strong'); assert.ok(dialog()); assert.equal(LW, 0); assert.match(said(), /Could not save/);
         """)
@@ -944,14 +947,23 @@ class DashboardLogicTest(unittest.TestCase):
           [{url: M, from: M}, /^The blocker now uses Balanced\.$/], [{url: X, from: ''}, /^The blocker uses a list with 181,442 names\.$/], [{url: 'https://l.example/', from: 'https://l.example/'}, /^The blocker uses a list with/],
         ]) {
           const now = await pick({}); await press(dialog(), 'Strong'); now({url: X, downloading: true}); await press(dialog(), 'Use Strong');
-          assert.equal(said(), ''); assert.match(row(), /Loading Strong\. This can take a minute or two\. Blocking goes on with the old list\./); assert.equal(wants('blocking').live, 10);
-          now(after); await ASK.live(); assert.match(said(), words); assert.equal(document.querySelectorAll('.tst').some(e => e.at.role === 'alert'), !!bad, words + ''); assert.equal(LW, 0); quiet(); await ASK.live(); assert.equal(said(), ''); assert.equal(wants('blocking').live, 30);
+          assert.equal(said(), ''); assert.match(row(), /Loading Strong\. This can take a minute or two\. Blocking goes on with Light\./); assert.equal(wants('blocking').live, 10);
+          now(after); await ASK.live(); assert.equal(said(), ''); assert.equal(LAST.full, 0); await ASK.full(); assert.match(said(), words); assert.equal(document.querySelectorAll('.tst').some(e => e.at.role === 'alert'), !!bad, words + ''); assert.equal(LW, 0); quiet(); await ASK.live(); await ASK.full(); assert.equal(said(), ''); assert.equal(wants('blocking').live, 30);
         }
+        // Another browser chose Balanced meanwhile and that failed: the short answer has no address, so the page waits for the full one.
+        const both = await pick({}); await press(dialog(), 'Strong'); both({url: X, downloading: true}); await press(dialog(), 'Use Strong');
+        GET['/api/stats?view=live'] = () => { const s = aStats({blocklist: list({from: L, lastOk: false, lastResult: 'network error'})}); delete s.blocklist.url; delete s.rules; return s }; both({url: M, from: L, lastOk: false, lastResult: 'network error'});
+        await ASK.live(); assert.equal(said(), ''); await ASK.full(); assert.match(said(), /^Balanced couldn’t be loaded.*Light is still active/); quiet();
+        // Its download shows up here: which list it is has to be read as well.
+        LAST.full = NOW; GET['/api/stats?view=live'] = () => aStats({blocklist: list({downloading: true})}); DL = 0; await ASK.live(); assert.equal(LAST.full, 0); LAST.full = NOW; await ASK.live(); assert.equal(LAST.full, NOW); DL = 0;
+        // Set but not loaded, whatever the reason: the page says which one is active.
+        for (const o of [{}, {lastOk: false, lastResult: 'http error'}, {downloading: true}]) { await pick({url: X, from: M, ...o}); dialog().close(); DL = o.downloading ? NOW : 0; assert.match(row(), /Balanced is still active|goes on with Balanced/) }
+        await pick({url: X, from: X}); dialog().close(); assert.doesNotMatch(row(), /still active|goes on/);
         // An answer that was asked for before the choice says nothing about it.
-        const now = await pick({}); LW = {at: NOW, u: X, n: 'Strong'}; quiet(); watchList(NOW - 1); assert.ok(LW); assert.equal(said(), '');
+        const now = await pick({}); LW = {at: NOW, u: X, n: 'Strong'}; quiet(); watchList(NOW - 1, true); assert.ok(LW); assert.equal(said(), '');
         // It takes long: no promise any more, and no hurry, but the result still counts.
         now({url: X, downloading: true}); await ASK.full(); NOW += 121000; assert.match(row(), /Still loading\. You can leave this page/); NOW += 24e4; assert.match(row(), /hasn’t been able to start or finish/); assert.equal(wants('blocking').live, 30);
-        now({url: X, from: X}); await ASK.live(); assert.match(said(), /Strong is active/);
+        now({url: X, from: X}); await ASK.live(); await ASK.full(); assert.match(said(), /Strong is active/);
         """)
 
     def test_a_list_that_did_not_arrive(self):

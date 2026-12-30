@@ -408,14 +408,19 @@ const LISTS = [
 const urlOf = (l) => S.updateUrl + l[2],
   listName = (u) => (LISTS.find((l) => urlOf(l) === u) || [])[1];
 let LW = 0; // {at, u: address, n: name if it was chosen}: a download asked for here, until its result is known
+// The list that is active, if it isn't the one that is set. "" also if it isn't known.
+const active = (b) => (b.entries && b.from && b.from !== b.url ? listName(b.from) || "the old list" : ""),
+  goesOn = (b) => (b.entries ? ` Blocking goes on with ${active(b) || "the old list"}.` : "");
 function loadWords() {
   const t = DL && Date.now() - DL,
     b = S.blocklist;
-  return t > 36e4
-    ? "The blocker hasn’t been able to start or finish the download. It will do so when it can."
-    : t > 12e4
-      ? "Still loading. You can leave this page."
-      : `Loading ${listName(b.url) || "the list"}. This can take a minute or two.${b.entries ? " Blocking goes on with the old list." : ""}`;
+  return (
+    (t > 36e4
+      ? "The blocker hasn’t been able to start or finish the download. It will do so when it can."
+      : t > 12e4
+        ? "Still loading. You can leave this page."
+        : `Loading ${listName(b.url) || "the list"}. This can take a minute or two.`) + goesOn(b)
+  );
 }
 // The address is saved before the download, so what blocks is the list in `from` ("" = not known).
 function failWords(b) {
@@ -431,14 +436,19 @@ function failWords(b) {
     (b.entries ? ` ${(other && listName(b.from)) || "The old list"} is still active.` : "")
   );
 }
-// `asked`: when the request for these statistics went out.
-function watchList(asked) {
+// `asked`: when the request for these statistics went out. Only the `full` ones have the address that is set,
+// and it may be another browser's choice by now, so no list is named without them.
+function watchList(asked, full) {
   const b = S.blocklist,
     w = LW;
+  const news = !DL !== !b.downloading;
   DL = b.downloading ? DL || Date.now() : 0;
+  if (!full) {
+    if (news || (w && !DL && asked >= w.at)) LAST.full = 0;
+    return;
+  }
   if (!w || DL || asked < w.at) return;
   LW = 0;
-  LAST.full = 0;
   if (b.source === "uploaded") return toast("An uploaded list is in use now.");
   if (!b.lastOk) return toast(failWords(b) + " The blocker keeps trying.", null, 1);
   const n = listName(b.from),
@@ -517,13 +527,13 @@ function pickList(k) {
     "Choose a blocklist",
     "The big messaging, shopping and payment sites stay off all of them.",
     (x) => {
-      if (!LJ) return sub("Looking at the lists…");
+      if (!LJ) return [sub("Looking at the lists…"), btn("Cancel", x, { cls: "wd" })];
       const b = S.blocklist,
         own = ownFile(),
         offer = LISTS.filter((l) => l[0] in LJ),
         l = offer.find((l) => (id ? l[0] === id : urlOf(l) === b.url)) || offer[0],
         u = urlOf(l),
-        used = !own && b.url === u && b.from === u;
+        used = b.url === u && b.from === u;
       return [
         seg(
           "Blocklist",
@@ -539,7 +549,13 @@ function pickList(k) {
         LJ[l[0]] ? sub(f(LJ[l[0]]) + " names") : null,
         own
           ? h("p", { class: "gap" }, "This replaces your own file. To go back to it, upload it again.")
-          : null,
+          : b.url && !listName(b.url)
+            ? h(
+                "p",
+                { class: "gap brk" },
+                `This replaces the list from ${b.url}. To go back to it, enter that address under “Change”.`,
+              )
+            : null,
         two(
           "Cancel",
           h(
@@ -627,7 +643,8 @@ function updatesCard() {
     tried = when(b.lastAttempt),
     none1 = !tried,
     // The chosen list didn't arrive, and this one goes on.
-    old = err && b.from && b.from !== b.url && (listName(b.from) || "the old list");
+    act = active(b),
+    old = err && act;
   return card(
     "x7",
     head("List updates"),
@@ -651,7 +668,8 @@ function updatesCard() {
                   ? "Nothing new "
                   : "Updated ") +
               tried +
-              ".",
+              "." +
+              (act && !err ? ` ${sentence(act + " is still active")}` : ""),
         b.downloading
           ? null
           : sm(

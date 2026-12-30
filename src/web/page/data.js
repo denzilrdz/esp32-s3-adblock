@@ -168,7 +168,7 @@ async function stats(path) {
   for (const u of S.upstreams || [])
     if (u.ok || u.failed)
       (LAT[u.name] = [...(LAT[u.name] || []), u.latencyMs]).splice(0, LAT[u.name].length - 40);
-  watchList(asked);
+  watchList(asked, path === "/api/stats");
   // Someone changed the rules, or it restarted: the parts that the short answer leaves out are old.
   if (path !== "/api/stats" && changed(was, now)) LAST.full = LAST.conf = LAST.hist = 0;
 }
