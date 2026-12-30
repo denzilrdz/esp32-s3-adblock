@@ -21,6 +21,7 @@
 #include "auth/auth.h"
 #include "config/backup.h"
 #include "config/config.h"
+#include "diag/history.h"
 #include "diag/liveness.h"
 #include "diag/query_log.h"
 #include "diag/restart.h"
@@ -60,6 +61,7 @@ struct DashboardContext {
   app::RewriteManager* rewrites = nullptr;
   app::DnsService* dns = nullptr;
   diag::QueryLog* queryLog = nullptr;  // never null once set up; may be unavailable
+  diag::History* history = nullptr;    // the same
   auth::PasswordStore* passwords = nullptr;
   auth::LoginGuard* logins = nullptr;
   auth::SessionStore* sessions = nullptr;
@@ -73,6 +75,7 @@ struct DashboardContext {
   const char* version = "";
   HealthSources* health = nullptr;                          // GET /api/health extras (null: left at defaults)
   std::function<void(const config::AppConfig&)> applyLive;  // timezone, log level, query log
+  std::function<void()> beforeRestart;                      // saves what would be lost; may take a second
   std::function<void()> alive;  // web task progress during long uploads (software watchdog)
   std::function<bool(util::CivilTime&)> nextReboot;  // scheduled reboot, local time
 #ifdef ADBLOCK_SELFTEST
@@ -110,7 +113,8 @@ class Dashboard {
   void route(const char* uri, HTTPMethod method, std::function<void()> fn,
              std::function<void()> upload = nullptr);
   void sendText(int code, const String& text);
-  void uploadProgress();  // feeds both watchdogs while one upload runs in handleClient()
+  void saveAndRestart(const char* why);  // after the answer was sent
+  void uploadProgress();                 // feeds both watchdogs while one upload runs in handleClient()
   template <typename Write>
   size_t pacedWrite(Write write);  // an upload's flash write, after a rest (util::WritePacer)
   // Sends a body in TCP-sized pieces under one deadline (slow clients can't hold the task).
@@ -137,6 +141,7 @@ class Dashboard {
   String allowedText(const String& domain, uint32_t client);  // dashboard_why.cpp
   void handleLog();                                           // dashboard_log.cpp
   void handleLogClear();                                      // dashboard_log.cpp
+  void handleHistory();                                       // dashboard_history.cpp
   void handleBlocklistSettings();
   void handleListUpload();
   void handleListUploadDone();

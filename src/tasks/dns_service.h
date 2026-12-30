@@ -23,6 +23,7 @@
 
 #include "cache/response_cache.h"
 #include "clients/inflight_limiter.h"
+#include "diag/history.h"
 #include "diag/latency_ring.h"
 #include "diag/liveness.h"
 #include "diag/query_log.h"
@@ -57,6 +58,7 @@ struct DnsServiceConfig {
   uint32_t tcpIdleMs = 10000;
   size_t replyCap = upstream::Forwarder::kMaxAnswer;  // per slot; >= 1232
   diag::QueryLog* queryLog = nullptr;                 // one record per client query. Optional.
+  diag::History* history = nullptr;                   // the same queries, counted. Optional.
   // Software watchdog for the upstream task (its TLS I/O feeds the hardware one per
   // socket call): beaten once per loop. Optional.
   diag::LivenessMonitor* liveness = nullptr;

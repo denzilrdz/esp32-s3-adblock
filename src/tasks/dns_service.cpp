@@ -256,12 +256,13 @@ void DnsService::upstreamTaskEntry(void* self) {
 
 size_t DnsService::logged(const dns::Query& q, const ClientRef& client, diag::QueryOutcome planned,
                           const uint8_t* reply, size_t len, dns::Rcode sent) {
-  if (!cfg_.queryLog) return len;
   uint8_t rcode = 0;
   const diag::QueryOutcome outcome = diag::finalOutcome(planned, reply, len, rcode);
   if (sent != dns::Rcode::kNoError) rcode = static_cast<uint8_t>(sent);
-  cfg_.queryLog->record(client.addr.sin_addr.s_addr, q.qname, q.qnameLen, q.qtype, outcome, rcode,
-                        (nowUs() - client.arrivalUs) / 1000);
+  const uint32_t us = nowUs() - client.arrivalUs;
+  const uint32_t ip = client.addr.sin_addr.s_addr;
+  if (cfg_.queryLog) cfg_.queryLog->record(ip, q.qname, q.qnameLen, q.qtype, outcome, rcode, us / 1000);
+  if (cfg_.history) cfg_.history->record(ip, q.qname, q.qnameLen, outcome, us);
   return len;
 }
 

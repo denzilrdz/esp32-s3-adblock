@@ -55,6 +55,7 @@ class ClientTable {
   void tick();                // auto-resume a timed pause
   void resolvePendingMacs();  // ARP lookups inside the lwIP thread
   std::vector<ClientInfo> snapshot();
+  bool macOf(uint32_t ip, uint8_t* mac);  // 6 bytes; false if not known (yet)
   uint32_t totalBlocked();
   uint32_t totalAllowed();
 

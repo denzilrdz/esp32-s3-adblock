@@ -23,6 +23,7 @@
 #include "app/app_policy.h"
 #include "app/blocklist_manager.h"
 #include "app/clients.h"
+#include "app/history.h"
 #include "app/rewrites.h"
 #include "auth/auth.h"
 #include "config/config.h"
@@ -82,7 +83,8 @@ app::BlocklistManager* gBlocklist = nullptr;
 app::RewriteManager* gRewrites = nullptr;
 app::AppPolicy* gPolicy = nullptr;
 app::DnsService* gDns = nullptr;
-diag::QueryLog* gQueryLog = nullptr;  // never null once setup() has made it
+diag::QueryLog* gQueryLog = nullptr;      // never null once setup() has made it
+app::HistoryManager* gHistory = nullptr;  // the same
 auth::PasswordStore* gPasswords = nullptr;
 auth::LoginGuard gLogins(gClock);
 auth::SessionStore gSessions(gClock, gRandom);
@@ -169,7 +171,8 @@ void applyLiveConfig(const config::AppConfig& c) {
   setenv("TZ", c.timezone, 1);
   tzset();
   gLog.setLevel(static_cast<hal::LogLevel>(c.logLevel));
-  if (gQueryLog) gQueryLog->setLevel(c.queryLog);  // a stricter level erases the log
+  if (gQueryLog) gQueryLog->setLevel(c.queryLog);           // a stricter level erases the log
+  if (gHistory) gHistory->counters().setLevel(c.queryLog);  // and today's names and devices
   platform::LockGuard g(gRebootMutex);
   if (gReboots) gReboots->setPlan(c.reboot);
 }
@@ -177,6 +180,13 @@ void applyLiveConfig(const config::AppConfig& c) {
 bool nextReboot(util::CivilTime& out) {
   platform::LockGuard g(gRebootMutex);
   return gReboots && gReboots->next(out);
+}
+
+// Planned restarts in the maintenance task: the hourly totals are saved first.
+void saveAndRestart(const char* why) {
+  if (gHistory) gHistory->saveNow();
+  delay(200);
+  platform::restart(why);
 }
 
 // Restarts at the scheduled time (Settings → Scheduled reboot). Waits while a firmware
@@ -197,8 +207,7 @@ void maybeScheduledReboot() {
     gReboots->markRebooting();  // before restarting: never twice for the same day
   }
   gLog.log(hal::LogLevel::kInfo, "boot", "%s: restarting", why);
-  delay(200);
-  platform::restart(why);
+  saveAndRestart(why);
 }
 
 // Wall clock: SNTP via hard-coded Cloudflare time IPs (no DNS needed) plus the pool.
@@ -255,6 +264,15 @@ void createQueryLog() {
   if (!gQueryLog->available()) gLog.log(hal::LogLevel::kWarn, "boot", "no memory for the query log");
 }
 
+// The Wi-Fi supervisor restarts the board after 10 min without Wi-Fi, but its stack is too small
+// for a file: the maintenance task saves for it. That one may be busy for minutes, so the
+// supervisor waits 2 s at most. Up to an hour of counts is lost then.
+std::atomic<bool> gSaveAsked{false};
+void saveInMaintenance() {
+  gSaveAsked.store(true);
+  for (int i = 0; i < 10 && gSaveAsked.load(); i++) platform::sleepFed(200);
+}
+
 // Upstream chain from the settings (ARCHITECTURE.md §7.1): DoT, then DoH, then plain.
 void startDnsService() {
   static config::Endpoint endpoints[upstream::Forwarder::kMaxUpstreams];
@@ -291,6 +309,7 @@ void startDnsService() {
   cfg.forwarder.query.padding = gConfig.padding;
   cfg.forwarder.query.requestAd = gConfig.passAd;
   cfg.queryLog = gQueryLog;
+  cfg.history = &gHistory->counters();
   cfg.liveness = &gLiveness;
   cfg.livenessId = gUpstreamAlive;
 #ifdef ADBLOCK_SELFTEST
@@ -328,7 +347,10 @@ void startOta() {
   }
   ArduinoOTA.setHostname(gHostname);  // pio run -t upload --upload-port <hostname>.local
   ArduinoOTA.setPassword(OTA_PASS);
-  ArduinoOTA.onEnd([]() { platform::noteRestart("firmware update (ArduinoOTA)"); });  // it reboots itself
+  ArduinoOTA.onEnd([]() {  // it reboots itself
+    gHistory->saveNow();
+    platform::noteRestart("firmware update (ArduinoOTA)");
+  });
   // Runs in the web task after each write of ~1.4 KB. The library hides how long the writes
   // take, so this rests for a fixed time instead of using util::WritePacer.
   ArduinoOTA.onProgress([](unsigned, unsigned) {
@@ -536,6 +558,7 @@ void superviseWifi() {
   } else if (st.action == util::WifiAction::kReboot) {
     gLog.log(hal::LogLevel::kError, "wifi", "down for 10 min (last reason %u %s): rebooting", reason,
              wifiReasonName(reason));
+    saveInMaintenance();
     delay(200);
     platform::restart("Wi-Fi down for 10 min");
   }
@@ -706,6 +729,7 @@ void setup() {
   bootloader_random_enable();
   gPasswords = new auth::PasswordStore(gKv, gRandom, WEB_USER, WEB_PASS);
   createQueryLog();  // its reset marker must differ from the last boot's
+  gHistory = new app::HistoryManager(gFs, gClock, gLog, gConfig.queryLog, gRandom.next32());
   bootloader_random_disable();
   if (gPasswords->mustChange())
     Serial.printf(
@@ -713,6 +737,7 @@ void setup() {
         "code: %s  (user: %s)\n",
         gPasswords->setupCode(), gPasswords->user());
 
+  gHistory->load();
   gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, bootListProgress);
   gBlocklist->begin(!platform::guardStart(pendingVerify()));
   gBlocklist->setProgress(listProgress);
@@ -743,6 +768,8 @@ void setup() {
   ctx.rewrites = gRewrites;
   ctx.dns = gDns;
   ctx.queryLog = gQueryLog;
+  ctx.history = &gHistory->counters();
+  ctx.beforeRestart = []() { gHistory->saveNow(); };
   ctx.passwords = gPasswords;
   ctx.logins = &gLogins;
   ctx.sessions = &gSessions;
@@ -788,23 +815,27 @@ void loop() {
   }
   esp_task_wdt_reset();
   gClients.tick();
+  if (gSaveAsked.load()) {
+    gHistory->saveNow();
+    gSaveAsked.store(false);
+  }
   if (platform::bootButtonHeld()) {
     gLog.log(hal::LogLevel::kWarn, "wifi", "BOOT held: clearing Wi-Fi and static IP");
     web::resetNetwork(gKv);
-    platform::restart("BOOT held: network settings cleared");
+    saveAndRestart("BOOT held: network settings cleared");
   }
   static uint32_t lastSlow = 0;
   if (millis() - lastSlow > 2000) {
     lastSlow = millis();
     gClients.resolvePendingMacs();
+    gHistory->tick();
     if (!gWifiSupervisorStarted) {
       superviseNetwork();  // no concurrent owner until task creation succeeds
       startWifiSupervisor();
     }
     if (gIpTrial.expired(millis())) {
       gLog.log(hal::LogLevel::kWarn, "wifi", "nobody logged in at the new static IP: back to DHCP");
-      delay(200);
-      platform::restart("static IP not confirmed: back to DHCP");
+      saveAndRestart("static IP not confirmed: back to DHCP");
     }
     maintainOtaHealth();
     gRewrites->tick();  // restores saved rewrites once the clock syncs

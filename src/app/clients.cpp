@@ -222,6 +222,15 @@ std::vector<ClientInfo> ClientTable::snapshot() {
   return v;
 }
 
+bool ClientTable::macOf(uint32_t ip, uint8_t* mac) {
+  static const uint8_t kUnknown[6] = {0};
+  platform::LockGuard g(mutex_);
+  const clients::ClientEntry* e = dir_.find(ip);
+  if (!e || memcmp(e->info.mac, kUnknown, 6) == 0) return false;
+  memcpy(mac, e->info.mac, 6);
+  return true;
+}
+
 uint32_t ClientTable::totalBlocked() {
   platform::LockGuard g(mutex_);
   return totalBlocked_;

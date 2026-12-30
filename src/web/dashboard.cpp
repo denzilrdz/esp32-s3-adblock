@@ -208,6 +208,12 @@ void Dashboard::sendWithRules(const String& json) {
   });
 }
 
+void Dashboard::saveAndRestart(const char* why) {
+  if (ctx_.beforeRestart) ctx_.beforeRestart();
+  delay(500);
+  platform::restart(why);
+}
+
 void Dashboard::uploadProgress() {
   platform::feedWatchdog();  // skipped while the web task is off the hardware watchdog
   if (ctx_.alive) ctx_.alive();
@@ -330,6 +336,7 @@ void Dashboard::begin() {
   route("/api/rewrites/remove", HTTP_POST, [this]() { handleRewrite(false); });
   route("/api/log", HTTP_GET, [this]() { handleLog(); });
   route("/api/log/clear", HTTP_POST, [this]() { handleLogClear(); });
+  route("/api/history", HTTP_GET, [this]() { handleHistory(); });
   route("/api/clients/ban", HTTP_POST, [this]() { handleBan(); });
   route("/api/blocking/pause", HTTP_POST, [this]() { handlePause(); });
   route("/api/blocking/resume", HTTP_POST, [this]() {
@@ -359,8 +366,7 @@ void Dashboard::begin() {
     if (!guard(Access::kAuth)) return;
     sendText(200, "Wi-Fi forgotten; rebooting into the setup portal");
     resetNetwork(*ctx_.kv);
-    delay(500);
-    platform::restart("Wi-Fi forgotten (dashboard)");
+    saveAndRestart("Wi-Fi forgotten (dashboard)");
   });
 #ifdef ADBLOCK_SELFTEST
   route("/api/selftest", HTTP_POST, [this]() {
@@ -374,8 +380,7 @@ void Dashboard::begin() {
   route("/api/reboot", HTTP_POST, [this]() {
     if (!guard(Access::kAuth)) return;
     sendText(200, "rebooting");
-    delay(500);
-    platform::restart("Reboot button (dashboard)");
+    saveAndRestart("Reboot button (dashboard)");
   });
   route("/api/settings/export", HTTP_GET, [this]() { handleExport(); });
   route(
@@ -697,10 +702,9 @@ void Dashboard::handleSetConfig() {
       sendText(200, String("saved; restarting. Open http://") + next.hostname + ".local or the device IP");
     else
       sendText(200, "saved; restarting to apply DNS settings");
-    delay(500);
-    platform::restart(newIp     ? "IP address changed (dashboard)"
-                      : renamed ? "hostname changed (dashboard)"
-                                : "DNS settings changed");
+    saveAndRestart(newIp     ? "IP address changed (dashboard)"
+                   : renamed ? "hostname changed (dashboard)"
+                             : "DNS settings changed");
   }
   sendText(200, "saved");
 }
@@ -1081,8 +1085,7 @@ void Dashboard::handleFirmwareUploadDone() {
   sendText(ok ? 200 : 500,
            ok ? "firmware accepted; rebooting (rolls back if unhealthy)" : "firmware update failed");
   if (ok) {
-    delay(500);
-    platform::restart("firmware update (dashboard)");
+    saveAndRestart("firmware update (dashboard)");
   }
 }
 
@@ -1324,8 +1327,7 @@ void Dashboard::handleImportDone() {
   if (ctx_.applyLive) ctx_.applyLive(b.settings);  // also before a restart, as above
   if (config::requiresRestart(before, b.settings)) {
     sendText(200, msg + "; restarting to apply DNS settings");
-    delay(500);
-    platform::restart("settings imported (dashboard)");
+    saveAndRestart("settings imported (dashboard)");
   }
   sendText(200, msg);
 }

@@ -899,7 +899,7 @@ class DashboardServerTest(unittest.TestCase):
         self.assertIn('part("blocklist time", timeSaved);', body)
         # Both lists in one step: the old ones may not fit in memory.
         self.assertIn("replaceRules(b.blockRules, b.allowRules, block, allow)", body)
-        self.assertLess(body.index("applyLive("), body.index("platform::restart("))
+        self.assertLess(body.index("applyLive("), body.index("saveAndRestart("))
 
     def test_rules_are_written_first_and_applied_after(self):
         # The order inside is tested natively (test_rule_store); here: always under the lock.
@@ -1326,7 +1326,7 @@ class QueryLogTest(unittest.TestCase):
             applied = body.index("ctx_.applyLive(")
             self.assertLess(body.index("config::save("), applied, fn)
             self.assertRegex(body[:applied], r"\*ctx_\.config = [\w.]+;\n.*\Z", fn)
-            self.assertLess(applied, body.index("platform::restart("), fn)
+            self.assertLess(applied, body.index("saveAndRestart("), fn)
 
     def test_queries_refused_before_the_policy_are_recorded(self):
         src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
@@ -1461,6 +1461,51 @@ class InstallerSiteTest(unittest.TestCase):
         self.assertTrue((ROOT / "installer" / name).is_file())
         script = (ROOT / "tools/build_site.sh").read_text(encoding="utf-8")
         self.assertIn(f'installer/{name}" "$site/"', script)
+
+
+class HistoryTest(unittest.TestCase):
+    """The counters behind the charts: names and devices are guarded like the query log."""
+
+    def read(self, path: str) -> str:
+        return (ROOT / path).read_text(encoding="utf-8")
+
+    def test_route_and_guard(self):
+        self.assertIn(
+            'route("/api/history", HTTP_GET, [this]() { handleHistory(); });',
+            self.read("src/web/dashboard.cpp"),
+        )
+        src = self.read("src/web/dashboard_history.cpp")
+        body = src[src.index("void Dashboard::handleHistory()") :].splitlines()
+        self.assertEqual(body[1].strip(), "if (!guard(Access::kRead)) return;")
+        self.assertIn('sendHeader("Cache-Control", "no-store")', src)
+        self.assertNotIn("->log(", src)
+
+    def test_lists_follow_the_log_setting_and_clear(self):
+        main = self.read("src/main.cpp")
+        apply = main[main.index("void applyLiveConfig(") :]
+        self.assertIn(
+            "gHistory->counters().setLevel(c.queryLog)", apply[: apply.index("\n}\n")]
+        )
+        log = self.read("src/web/dashboard_log.cpp")
+        clear = log[log.index("void Dashboard::handleLogClear()") :]
+        # Before the answer for a log without memory, which returns early.
+        self.assertLess(
+            clear.index("history->clearLists()"), clear.index("queryLog->available()")
+        )
+
+    def test_planned_restarts_save_the_totals(self):
+        dash = self.read("src/web/dashboard.cpp")
+        self.assertEqual(dash.count("platform::restart("), 1)  # in saveAndRestart()
+        helper = dash[dash.index("void Dashboard::saveAndRestart(") :]
+        self.assertLess(
+            helper.index("ctx_.beforeRestart()"), helper.index("platform::restart(")
+        )
+
+    def test_the_core_never_logs(self):
+        for name in ("history", "history_file", "top_names"):
+            self.assertNotIn(
+                "hal/logger.h", self.read(f"lib/core/diag/{name}.cpp"), name
+            )
 
 
 DEMO_HARNESS = r"""
