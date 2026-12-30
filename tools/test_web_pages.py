@@ -832,6 +832,25 @@ class DashboardServerTest(unittest.TestCase):
         self.assertRegex(part, r"esp_partition_read\([^;]*\) != ESP_OK\) return false;")
         self.assertRegex(part, r"if \(!p\) return false;")
 
+    def test_without_storage_a_different_list_url_is_refused(self):
+        # It asks for a download, which replaces an uploaded list once the storage is back.
+        path = ROOT / "src/app/blocklist_manager.cpp"
+        manager = re.sub(r"//.*", "", path.read_text(encoding="utf-8"))
+        body = manager[manager.index("BlocklistManager::setUrl(") :]
+        body = body[: body.index("\n}\n")]
+        self.assertRegex(
+            body[: body.index("config::saveBlocklistUrl(")],
+            r"if \(!storage_ && url_ != config::blocklistUrlInEffect\([^;]*\)\)"
+            r"\s*return SetUrl::kNoStorage;",
+        )
+        form = self.src[self.src.index("void Dashboard::handleBlocklistSettings()") :]
+        form = form[: form.index("\n}\n")]
+        # Before the time is saved: all of the form or nothing.
+        self.assertRegex(
+            form[: form.index("setTime(")],
+            r"SetUrl::kNoStorage\) \{\s+sendText\(507, kNoStorage\);\s+return;",
+        )
+
     def test_without_storage_refused_changes_say_so(self):
         def body(sig):
             b = self.src[self.src.index(sig) :]

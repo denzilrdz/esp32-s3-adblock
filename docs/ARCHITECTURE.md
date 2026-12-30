@@ -1238,6 +1238,7 @@ stateDiagram-v2
   | Upload failed, the backup (another list) is live  | URL          | normal schedule                       |
   | "Update now", or a different URL (form or import) | URL, at once | requested                             |
   | Same URL, or only the time                        | unchanged    | unchanged                             |
+  | Any of these while the storage can't be read      | unchanged    | none (§8.5)                           |
   | Boot, uploaded, but no list can be loaded         | URL          | requested                             |
   | Boot, uploaded, but another list (CRC) is live    | URL          | normal schedule                       |
   | Download finished                                 | URL          | requests made since it started remain |
@@ -1704,6 +1705,9 @@ Profiles (§5.11) count as incomplete, not as empty: no limits are in effect, `p
 listed too, and every change, `POST /api/profiles/reset` included, is refused (507).
 `BlocklistManager::begin()` doesn't read `bl_src` and `bl_from` then: without a list it would
 note "back to the URL" and lose an uploaded list for good, even if the next start can mount.
+For the same reason `ListSourceState` changes and saves nothing before its `begin()`, and a different
+blocklist URL is refused (507) together with the time sent along with it: it would request a download.
+The same URL and the time alone can be saved.
 
 Firmware up to v0.10.0 still formats, also after a rollback to it.
 

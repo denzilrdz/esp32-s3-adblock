@@ -58,6 +58,39 @@ static void download(ListSourceState& s, bool ok = true) {
   s.downloadFinished(t, ok);
 }
 
+// The start couldn't read the storage: begin() isn't called, no list is live.
+static void test_without_storage_an_uploaded_list_is_not_forgotten() {
+  ListSourceState before = rebooted();
+  TEST_ASSERT_TRUE(upload(before));
+  int64_t stored = 0, now = 0;
+  TEST_ASSERT_TRUE(kv.getI64(ListSourceState::kKey, stored));
+
+  ListSourceState s(kv, fakeClock);
+  s.setLiveCrc(0);
+  TEST_ASSERT_FALSE(s.requestUpdate());  // "Update now", a different URL
+  TEST_ASSERT_FALSE(s.requested());      // nothing starts later either
+  TEST_ASSERT_FALSE(s.downloading());
+  TEST_ASSERT_FALSE(s.downloadFinished(s.downloadStarted(), true));
+  TEST_ASSERT_FALSE(s.downloading());
+  TEST_ASSERT_FALSE(s.uploadInstalled(s.ticket()));
+  TEST_ASSERT_FALSE(s.uploaded());
+  TEST_ASSERT_TRUE(s.liveListChecked());  // nothing to check
+  TEST_ASSERT_TRUE(kv.getI64(ListSourceState::kKey, now));
+  TEST_ASSERT_EQUAL_INT64(stored, now);
+
+  ListSourceState after = rebooted();  // the storage is back
+  TEST_ASSERT_TRUE(after.uploaded());
+  TEST_ASSERT_FALSE(after.requested());
+}
+
+static void test_without_storage_a_requested_download_stays_requested() {
+  ListSourceState before = rebooted();
+  TEST_ASSERT_TRUE(before.requestUpdate());
+  ListSourceState s(kv, fakeClock);
+  TEST_ASSERT_FALSE(s.downloadFinished(s.downloadStarted(), true));
+  TEST_ASSERT_TRUE(rebooted().requested());
+}
+
 static void test_missing_or_unknown_key_means_url() {
   ListSourceState s = rebooted();
   TEST_ASSERT_FALSE(s.uploaded());
@@ -536,6 +569,8 @@ static void test_origin_with_odd_values() {
 
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_without_storage_an_uploaded_list_is_not_forgotten);
+  RUN_TEST(test_without_storage_a_requested_download_stays_requested);
   RUN_TEST(test_missing_or_unknown_key_means_url);
   RUN_TEST(test_source_names);
   RUN_TEST(test_upload_is_kept_across_restarts);

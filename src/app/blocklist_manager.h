@@ -97,7 +97,9 @@ class BlocklistManager final : public update::IListInstaller {
   void endUpload();
   void requestUpdate();  // back to the URL's list, downloaded by the maintenance task
   // "" = the built-in default list. A different URL requests an update.
-  enum class SetUrl { kSaved, kInvalid, kNotSaved };  // kNotSaved: NVS write failed, old URL kept
+  // kNotSaved: NVS write failed, old URL kept. kNoStorage: a different URL while the storage can't
+  // be read, old URL kept: the download would replace an uploaded list once the storage is back.
+  enum class SetUrl { kSaved, kInvalid, kNotSaved, kNoStorage };
   SetUrl setUrl(const String& url);
   static const char* defaultUrl();
   bool setTime(uint8_t hour, uint8_t minute);  // false: not saved, the old time stays

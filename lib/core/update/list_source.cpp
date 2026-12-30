@@ -15,6 +15,7 @@ const char* listSourceName(ListSource s) {
 }
 
 bool ListSourceState::begin(bool listLoaded) {
+  begun_ = true;
   int64_t v = 0;
   if (kv_.getI64(kKey, v)) stored_ = v;
   const uint32_t state = static_cast<uint32_t>(static_cast<uint64_t>(stored_) >> 32);
@@ -34,6 +35,7 @@ bool ListSourceState::liveListChecked() {
 }
 
 bool ListSourceState::requestUpdate() {
+  if (!begun_) return false;
   if (uploaded_) leftUploadAt_ = clock_.wallClockSynced() ? static_cast<uint32_t>(clock_.unixTime()) : 0;
   uploaded_ = false;
   requests_++;
@@ -42,6 +44,7 @@ bool ListSourceState::requestUpdate() {
 
 bool ListSourceState::downloadFinished(uint32_t ticket, bool ok) {
   running_ = false;
+  if (!begun_) return false;
   served_ = ticket;
   // After a failure a stored request stays, so that a restart downloads again.
   if (!ok || requested()) return true;
@@ -50,6 +53,7 @@ bool ListSourceState::downloadFinished(uint32_t ticket, bool ok) {
 }
 
 bool ListSourceState::uploadInstalled(uint32_t ticket) {
+  if (!begun_) return false;
   served_ = ticket;
   if (requested()) return store(kStoredUrlRequested, leftUploadAt_);  // newer than the file
   uploaded_ = true;

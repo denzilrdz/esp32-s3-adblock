@@ -320,6 +320,8 @@ BlocklistManager::SetUrl BlocklistManager::setUrl(const String& url) {
   bool saved = true;
   {
     platform::LockGuard g(stateMutex_);
+    if (!storage_ && url_ != config::blocklistUrlInEffect(url.c_str(), url.length(), DEFAULT_BLOCKLIST_URL))
+      return SetUrl::kNoStorage;
     const char* next = config::saveBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, url.c_str(),
                                                 url.length(), url_.c_str());
     if (!next) return SetUrl::kNotSaved;

@@ -36,7 +36,9 @@ class ListSourceState {
 
   // CRC of the list serving lookups (0 = none), whenever it changes. At boot before begin().
   void setLiveCrc(uint32_t crc) { liveCrc_ = crc; }
-  // Boot. Without a loaded list an upload can't be kept: back to the URL and download.
+  // Boot, only if the storage can be read: until then nothing below changes anything or is saved,
+  // so that an uploaded list is still known once the storage is back.
+  // Without a loaded list an upload can't be kept: back to the URL and download.
   bool begin(bool listLoaded);
 
   ListSource source() const { return uploaded_ ? ListSource::kUploaded : ListSource::kUrl; }
@@ -79,6 +81,7 @@ class ListSourceState {
   uint32_t uploadedCrc_ = 0;  // while uploaded_
   uint32_t requests_ = 0;     // number of the latest request
   uint32_t served_ = 0;       // requests up to this one are done
+  bool begun_ = false;
   bool uploaded_ = false;
   bool running_ = false;
 };

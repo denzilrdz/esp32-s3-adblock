@@ -1081,6 +1081,10 @@ void Dashboard::handleBlocklistSettings() {
       sendText(400, why);
       return;
     }
+    if (result == app::BlocklistManager::SetUrl::kNoStorage) {
+      sendText(507, kNoStorage);
+      return;
+    }
     if (result == app::BlocklistManager::SetUrl::kNotSaved) {
       sendText(500, "could not save the list URL; nothing changed");
       return;

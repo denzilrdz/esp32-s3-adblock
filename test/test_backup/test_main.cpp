@@ -282,6 +282,17 @@ static void test_export_of_defaults_and_empty_lists_round_trips() {
   TEST_ASSERT_EQUAL_STRING("", out.blocklistUrl.c_str());  // "" = built-in default list
 }
 
+static void test_blocklist_url_in_effect() {
+  // Decides whether a form sends a different address, before anything is saved.
+  const char* def = "https://example.github.io/repo/blocklist.bin";
+  const char* own = "https://example.com/list.bin";
+  const auto inEffect = [&](const char* u) { return config::blocklistUrlInEffect(u, strlen(u), def); };
+  TEST_ASSERT_EQUAL_STRING(def, inEffect(""));
+  TEST_ASSERT_EQUAL_STRING(def, inEffect(def));
+  TEST_ASSERT_EQUAL_STRING(def, inEffect(config::kLegacyBlocklistUrl));
+  TEST_ASSERT_EQUAL_STRING(own, inEffect(own));
+}
+
 static void test_default_blocklist_urls() {
   const char* def = "https://example.github.io/repo/blocklist.bin";
   const auto isDefault = [&](const char* u) { return config::isDefaultBlocklistUrl(u, strlen(u), def); };
@@ -953,6 +964,7 @@ int main(int, char**) {
   RUN_TEST(test_rule_domain_normalisation);
   RUN_TEST(test_export_import_round_trip);
   RUN_TEST(test_export_of_defaults_and_empty_lists_round_trips);
+  RUN_TEST(test_blocklist_url_in_effect);
   RUN_TEST(test_default_blocklist_urls);
   RUN_TEST(test_blocklist_url_on_boot);
   RUN_TEST(test_blocklist_url_save);

@@ -610,10 +610,14 @@ bool loadBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, con
   return moved;
 }
 
+const char* blocklistUrlInEffect(const char* url, size_t len, const char* defaultUrl) {
+  return isDefaultBlocklistUrl(url, len, defaultUrl) ? defaultUrl : url;
+}
+
 const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
                              const char* url, size_t len, const char* current) {
   const bool isDefault = isDefaultBlocklistUrl(url, len, defaultUrl);
-  const char* next = isDefault ? defaultUrl : url;
+  const char* next = blocklistUrlInEffect(url, len, defaultUrl);
   if (isDefault) {
     // Nothing stored = the default, wherever a later firmware moves it. Overwritten first: only a
     // write proves that the flash follows (auth::PasswordStore::eraseStored()). If the erase then

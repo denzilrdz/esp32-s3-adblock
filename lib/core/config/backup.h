@@ -98,6 +98,10 @@ struct BlocklistUrlKeys {
 bool loadBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
                       char* out, size_t cap);
 
+// The URL that saving `url` would put into effect: `url` or `defaultUrl`. Compare this one to tell
+// whether a URL is a different one.
+const char* blocklistUrlInEffect(const char* url, size_t len, const char* defaultUrl);
+
 // Saves a validated URL ("" = the default) and returns the one now in effect: `url` or
 // `defaultUrl`. The default is not stored (key erased); the ETag is erased when the
 // URL in effect differs from `current`. nullptr if NVS couldn't be written: nothing changed.
