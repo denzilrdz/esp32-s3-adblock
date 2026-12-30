@@ -1,6 +1,6 @@
 # Router setup, IPv6 and DNS bypasses
 
-The blocker only sees queries that are sent to it. This page covers how to make
+The blocker only sees lookups that are sent to it. This page covers how to make
 every device on your network use it, why **IPv6 can silently bypass it**, and how to
 check the result. The same ideas apply to any router.
 
@@ -8,37 +8,55 @@ check the result. The same ideas apply to any router.
 > from several makers). The names below are the usual ones; look for the closest
 > match on your router's admin page (often `http://192.168.1.1`).
 
+> **No internet at home?** Unplug the blocker, wait 10 seconds and plug it in again. Still
+> nothing after 2 minutes? Set the router's DNS back to automatic, then turn Wi-Fi off and on
+> on your devices.
+
+**Before you start:** write down your router's current DNS setting, or take a photo. You need
+it if you ever [stop using the blocker](#7-stop-using-the-blocker).
+
 ## 1. Give the blocker a fixed address
 
-The device's IP must not change, or clients will lose DNS.
+The blocker's address must not change, or your devices will lose DNS.
 
-- In the router: **LAN → DHCP → Static lease / Address reservation**, reserve an IP
-  for the device's MAC (shown on the serial log and the dashboard).
+- **In the router (best):** open **LAN → DHCP → Static lease / Address reservation** and
+  reserve an address for the blocker. In the router's list of connected devices it should appear as
+  `s3adblock`, unless you renamed it. Many routers let you pick it from that list.
+- **The router asks for a MAC address?** Copy it from the same list. The dashboard
+  doesn't show the blocker's own MAC address. To be sure you have the right entry, compare the
+  end: the four characters after `S3-AdBlock-` in the name of the setup Wi-Fi are the last
+  four of the MAC address.
+- **The router can't do this?** In the dashboard, open _Settings → IP address_ and set _Mode_
+  to _Static_. Pick an address outside the router's DHCP range. Then log in at the new address
+  within 10 minutes, or the blocker goes back to an automatic one.
 
 ## 2. Hand the blocker out as DNS (IPv4)
 
-Best: tell the router's DHCP server to give clients the blocker as their DNS server.
+Best: tell the router's DHCP server to give your devices the blocker as their DNS server.
 
-- **LAN → DHCP server → Primary DNS** = the blocker's IP. Leave secondary DNS
-  **empty** (a public secondary such as 8.8.8.8 lets clients skip the blocker
-  whenever they like).
-- Some ISP routers lock these fields. On some fibre (GPON) gateways the customer
-  login shows LAN DNS, the DHCP on/off switch, static DHCP leases, IPv6 LAN DNS and
-  the WAN settings all greyed out, so §1–§3 can't be done there. Options if yours
-  does:
-  - **Put your own router behind it** (works even on a fully locked box): see
-    [§2a](#2a-your-own-router-behind-a-locked-isp-router).
-  1. Set DNS per device (Wi-Fi settings → IP/DNS → manual) on the devices you care
-     about.
-  2. Turn off the router's DHCP server and run DHCP elsewhere (another router in
-     access-point mode, or a small server). _(The device does not run a DHCP server
-     yet; see the roadmap.)_
-  3. Point only the router's **WAN/Internet DNS** at the blocker. Clients then still
-     ask the router, which forwards to the blocker. This works, but every query
-     appears to come from the router, so per-client stats and bans show one client,
-     and the whole network shares one client's share of lookups waiting for an
-     answer (16 at a time; plenty for a household, but a burst during an internet
-     hiccup can see a few more errors than with options 1 or 2).
+1. Set **LAN → DHCP server → Primary DNS** to the blocker's address.
+2. Leave the secondary DNS **empty**. With a public one such as 8.8.8.8, devices skip the
+   blocker whenever they like.
+3. **Turn Wi-Fi off and on** on each phone and computer, or restart the router. Devices keep
+   their old DNS setting until they reconnect, sometimes for a day.
+
+**The fields are locked?** Some ISP routers do that. On some fibre (GPON) gateways the
+customer login shows LAN DNS, the DHCP on/off switch, static DHCP leases, IPv6 LAN DNS and
+the WAN settings all greyed out. You can still give the blocker a static address (§1), but
+§2 and §3 can't be done there. Your options:
+
+1. **Put your own router behind it.** This works even on a fully locked box: see
+   [§2a](#2a-your-own-router-behind-a-locked-isp-router).
+2. **Set DNS on each device** you care about (Wi-Fi settings → IP/DNS → manual).
+3. **Turn off the router's DHCP server** and run DHCP elsewhere (another router in
+   access-point mode, or a small server). The blocker does not run a DHCP server yet; see the
+   [roadmap](../README.md#roadmap).
+4. **Point only the router's WAN/Internet DNS** at the blocker. Your devices then still ask
+   the router, which asks the blocker. This works, but every lookup appears to come from the
+   router, so the dashboard's statistics and bans show one device. The whole network also
+   shares one device's share of lookups waiting for an answer (16 at a time; plenty for a
+   household, but a burst during an internet hiccup can see a few more errors than with
+   options 1 to 3).
 
 ### 2a. Your own router behind a locked ISP router
 
@@ -48,7 +66,7 @@ one of its LAN ports. The second router runs its own network, which you fully co
 1. Second router: **Router** mode (not access point), internet type **Dynamic IP**.
 2. Join the blocker to the second router's Wi-Fi (dashboard _Device → Maintenance → Forget Wi-Fi_, or hold
    BOOT for 10 seconds while it runs and let go, then pick the new network on its setup page).
-3. Reserve the blocker's IP (by its MAC) in the second router's DHCP settings.
+3. Reserve the blocker's address in the second router's DHCP settings ([§1](#1-give-the-blocker-a-fixed-address)).
 4. Make that router hand out the blocker as DNS, with no secondary DNS.
 5. Turn off IPv6 on the second router.
 6. Move your devices to the second router's Wi-Fi; plug wired devices into it too.
@@ -111,7 +129,14 @@ support such rules.
 
 ## 6. Check that it works
 
-From a client on the network:
+**Without any tools:** open the dashboard's _Clients_ tab. Then, on your phone, open a website
+you haven't visited today. The phone's address should appear in the table within about 10 seconds.
+(You find that address in the phone's Wi-Fi settings.) A device that never appears there, or
+shows almost no lookups, uses some other DNS server: turn its Wi-Fi off and on first, then
+check [§3](#3-ipv6-the-most-common-bypass), [§4](#4-browser-and-os-secure-dns) and
+[§5](#5-devices-with-hard-coded-dns).
+
+**From a terminal** on a computer in your network:
 
 ```bash
 # Which DNS servers is this machine using?
@@ -128,5 +153,15 @@ dig @<blocker-ip> example.com +short    # a real answer
 dig -6 doubleclick.net                  # if this returns a real ad-server address, IPv6 DNS bypasses the blocker
 ```
 
-The dashboard's client table also helps: a device that never appears there (or
-shows almost no queries) is using some other DNS server.
+## 7. Stop using the blocker
+
+While the router points at the blocker, your home has no working internet without it. So
+change the router first:
+
+1. In your router, set DNS back to automatic, or to what you wrote down before. If you turned
+   off IPv6 or its DNS (§3), turn that on again.
+2. Turn Wi-Fi off and on on your devices. If you typed the blocker's address into a device by
+   hand, set its DNS back to automatic too.
+3. Now unplug the board.
+
+Giving it away? [Erase it first](../README.md#stop-using-the-blocker).
