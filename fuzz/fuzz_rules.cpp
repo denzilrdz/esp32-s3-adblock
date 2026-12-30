@@ -75,7 +75,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         return all;
       };
       const size_t m = write(again, twice);
-      if (again.size() != list.size() || lines(out, n) != lines(twice, m)) abort();
+      if (again.bans() != list.bans() || again.named() != list.named() || lines(out, n) != lines(twice, m))
+        abort();
       // Devices seen with any of these keys.
       for (size_t i = 0; i + 11 <= text.size() && i < 11 * 16; i += 11) {
         clients::DeviceKey k;
@@ -83,7 +84,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         memcpy(k.mac, text.data() + i + 4, 6);
         k.hasMac = true;
         k.shared = text[i + 10] & 1;
+        const size_t had = list.bans() + list.named();
         (void)list.learn(k, text[i + 10] & 2);
+        if (text[i + 10] & 4) (void)list.endSharing(k.mac);
+        if (list.bans() + list.named() != had) abort();  // only the owner removes entries
         if (list.bans() > clients::DeviceList::kMaxBans || list.named() > clients::DeviceList::kMaxNamed)
           abort();
       }

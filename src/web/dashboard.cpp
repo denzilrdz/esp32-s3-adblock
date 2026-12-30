@@ -909,9 +909,7 @@ bool Dashboard::readDevice(clients::DeviceKey& who) {
     return who.hasMac;
   }
   const String ip = s.arg("ip");
-  // 0.x.y.z is no device's address.
-  if (clients::parseIp(ip.c_str(), ip.length(), who.ip) && !clients::ClientEntry::isStandIn(who.ip))
-    return true;
+  if (clients::parseIp(ip.c_str(), ip.length(), who.ip) && clients::deviceAddress(who.ip)) return true;
   sendText(400, "invalid IP");
   return false;
 }

@@ -136,6 +136,18 @@ struct Net {
   DeviceStatus name(const DeviceKey& k, const char* n, DeviceType t = DeviceType::kNone) {
     return store->setName(k, n, strlen(n), &t);
   }
+  bool isShared(uint8_t mac) {
+    bool banned;
+    if (store->toggleBan(at(0, mac), banned) == DeviceStatus::kShared) return true;
+    TEST_ASSERT_TRUE(store->toggleBan(at(0, mac), banned) == DeviceStatus::kOk);  // back
+    return false;
+  }
+  void takeTurns(uint8_t a, uint8_t b, uint8_t mac) {
+    for (int i = 0; i < 4; i++) {
+      wait(DeviceStore::kRecheckMs);
+      ask(ip(i % 2 ? b : a), mac);
+    }
+  }
   // "20=phone!:3 -=tv": all devices, ! banned, :lookups, "-" no address, ? not seen.
   std::string all() {
     std::string out;
@@ -303,7 +315,7 @@ static void test_behind_a_router_the_address_counts() {
   TEST_ASSERT_TRUE(n.name(at(far), "far") == DeviceStatus::kOk);
   TEST_ASSERT_TRUE(n.ask(far, 0));
   TEST_ASSERT_EQUAL_STRING("192.168.9.20\n", n.file(kBans).c_str());
-  TEST_ASSERT_EQUAL_STRING("- 192.168.9.20 - - far\n", n.file(kNames).c_str());
+  TEST_ASSERT_EQUAL_STRING("- 192.168.9.20 192.168.9.20 - - far\n", n.file(kNames).c_str());
   for (int i = 0; i < 100; i++) {
     n.wait(100);
     n.ask(far, 0);
@@ -318,15 +330,14 @@ static void test_the_arp_table_is_not_read_for_every_lookup() {
 }
 
 static void test_a_ban_and_a_name_by_address_move_to_the_mac_without_a_duplicate() {
-  Net n("192.168.1.20\n", "- 192.168.1.20 - tv Old\n02:00:00:00:00:01 192.168.1.9 - phone Dana\n");
-  TEST_ASSERT_EQUAL_STRING("20=Old!? 9=Dana?m", n.all().c_str());
+  Net n("192.168.1.20\n", "- 192.168.1.20 192.168.1.20 - tv Old\n");
+  TEST_ASSERT_EQUAL_STRING("20=Old!?", n.all().c_str());
   TEST_ASSERT_TRUE(n.ask(ip(20), 1));
-  TEST_ASSERT_EQUAL_STRING("20=Dana!:1m", n.all().c_str());  // the name of the MAC wins
-  n.wait(kHour);
-  n.ask(ip(20), 1);
+  TEST_ASSERT_EQUAL_STRING("20=Old!:1m", n.all().c_str());
   n.store->saveLearned();
-  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n#02:00:00:00:00:01 192.168.1.20\n", n.file(kBans).c_str());
-  TEST_ASSERT_EQUAL_STRING("02:00:00:00:00:01 192.168.1.20 - phone Dana\n", n.file(kNames).c_str());
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n#02:00:00:00:00:01 192.168.1.20 192.168.1.20 -\n",
+                           n.file(kBans).c_str());
+  TEST_ASSERT_EQUAL_STRING("02:00:00:00:00:01 192.168.1.20 192.168.1.20 - tv Old\n", n.file(kNames).c_str());
   n.boot();
   TEST_ASSERT_TRUE(n.ask(ip(44), 1));
 }
@@ -341,9 +352,11 @@ static void test_a_repeater_keeps_the_ban_on_the_address_it_was_made_for() {
   n.wait(3000);
   TEST_ASSERT_TRUE(n.ask(ip(21), 9));  // looks like the same device with a new address ...
   n.wait(3000);
-  TEST_ASSERT_TRUE(n.ask(ip(20), 9));  // ... until the first one asks again
-  TEST_ASSERT_TRUE(n.toggle(at(0, 9), false) == DeviceStatus::kShared);
-  TEST_ASSERT_FALSE(n.ask(ip(21), 9));
+  TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+  TEST_ASSERT_FALSE(n.isShared(9));
+  n.wait(3000);
+  TEST_ASSERT_FALSE(n.ask(ip(21), 9));  // ... until both have come back
+  TEST_ASSERT_TRUE(n.isShared(9));
   for (int i = 0; i < 3; i++) {
     n.wait(3000);
     TEST_ASSERT_TRUE(n.ask(ip(20), 9));
@@ -354,8 +367,10 @@ static void test_a_repeater_keeps_the_ban_on_the_address_it_was_made_for() {
   TEST_ASSERT_TRUE(n.all().find('m') == std::string::npos);
   // It is remembered, so nothing starts again after a restart, whoever asks first.
   n.store->saveLearned();
-  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n#02:00:00:00:00:09 192.168.1.20 shared\n", n.file(kBans).c_str());
-  TEST_ASSERT_EQUAL_STRING("02:00:00:00:00:09 192.168.1.20 shared - kid\n", n.file(kNames).c_str());
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n#02:00:00:00:00:09 192.168.1.20 192.168.1.20 shared\n",
+                           n.file(kBans).c_str());
+  TEST_ASSERT_EQUAL_STRING("02:00:00:00:00:09 192.168.1.20 192.168.1.20 shared - kid\n",
+                           n.file(kNames).c_str());
   n.boot();
   TEST_ASSERT_FALSE(n.ask(ip(21), 9));
   TEST_ASSERT_TRUE(n.ask(ip(20), 9));
@@ -372,25 +387,235 @@ static void test_a_repeater_keeps_the_ban_on_the_address_it_was_made_for() {
   TEST_ASSERT_TRUE(n.ask(ip(21), 9));
 }
 
-static void test_a_repeater_after_a_restart_with_the_wrong_one_first() {
-  Net n("192.168.1.20\n#02:00:00:00:00:09 192.168.1.20\n");
-  TEST_ASSERT_TRUE(n.ask(ip(21), 9));
-  n.wait(3000);
-  TEST_ASSERT_TRUE(n.ask(ip(20), 9));
-  TEST_ASSERT_TRUE(n.toggle(at(0, 9), false) == DeviceStatus::kShared);
-  TEST_ASSERT_FALSE(n.ask(ip(21), 9));  // the ban didn't move
+static void test_a_ban_comes_back_from_the_device_that_had_it_for_hours() {
+  // Review I1: the banned tablet .20 is off, the TV .21 behind the same repeater asks.
+  for (const bool restart : {false, true}) {
+    Net n;
+    n.ask(ip(20), 9);
+    n.ban(ip(20));
+    n.name(at(ip(20)), "tablet");
+    for (int i = 0; i < 5; i++) {
+      n.wait(kHour);
+      n.ask(ip(21), 9);
+      n.store->saveLearned();
+    }
+    TEST_ASSERT_EQUAL_STRING("192.168.1.21\n#02:00:00:00:00:09 192.168.1.21 192.168.1.20 -\n",
+                             n.file(kBans).c_str());
+    if (restart) n.boot();
+    n.ask(ip(21), 9);
+    for (int i = 0; i < 2; i++) {
+      n.wait(5000);
+      n.ask(ip(20), 9);
+      n.wait(5000);
+      n.ask(ip(21), 9);
+    }
+    n.wait(5000);
+    TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+    TEST_ASSERT_FALSE(n.ask(ip(21), 9));
+    DeviceView v;
+    n.store->describe(ip(21), v);
+    TEST_ASSERT_EQUAL_STRING("", v.name);
+    n.store->describe(ip(20), v);
+    TEST_ASSERT_EQUAL_STRING("tablet", v.name);
+  }
 }
 
-static void test_three_devices_that_take_turns() {
+static void test_many_devices_that_take_turns() {
+  for (uint8_t count = 2; count <= 8; count++) {
+    Net n;
+    n.ask(ip(20), 9);
+    n.ban(ip(20));
+    for (int i = 0; i < 4; i++)
+      for (uint8_t d = 20; d < 20 + count; d++) {
+        n.wait(1000);
+        const bool banned = n.ask(ip(d), 9);
+        if (i > 1) TEST_ASSERT_EQUAL_MESSAGE(d == 20, banned, n.all().c_str());
+      }
+  }
+}
+
+static void test_sharing_ends_after_a_day_with_one_address() {
   Net n;
   n.ask(ip(20), 9);
   n.ban(ip(20));
-  for (int i = 0; i < 3; i++)
-    for (uint8_t d = 20; d < 23; d++) {
-      n.wait(1000);
-      const bool banned = n.ask(ip(d), 9);
-      if (i) TEST_ASSERT_EQUAL_MESSAGE(d == 20, banned, n.all().c_str());
+  n.takeTurns(20, 21, 9);
+  TEST_ASSERT_TRUE(n.isShared(9));
+  for (int h = 0; h < 23; h++) {
+    n.wait(kHour);
+    TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+  }
+  TEST_ASSERT_TRUE(n.isShared(9));
+  n.wait(2 * kHour);
+  TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+  TEST_ASSERT_FALSE(n.isShared(9));
+  n.store->saveLearned();
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n#02:00:00:00:00:09 192.168.1.20 192.168.1.20 -\n",
+                           n.file(kBans).c_str());
+  TEST_ASSERT_TRUE(n.ask(ip(77), 9));  // follows it again
+  // Both in use: it goes on for days.
+  Net both;
+  both.ask(ip(20), 9);
+  both.ban(ip(20));
+  both.takeTurns(20, 21, 9);
+  for (int h = 0; h < 100; h++) {
+    both.wait(kHour);
+    TEST_ASSERT_TRUE(both.ask(ip(20), 9));
+    if (h % 10 == 0) TEST_ASSERT_FALSE(both.ask(ip(21), 9));
+  }
+  TEST_ASSERT_TRUE(both.isShared(9));
+}
+
+static void test_sharing_goes_on_while_the_banned_device_is_off() {
+  // The TV .21 is the only one that asks for three days: it must not inherit the tablet's ban.
+  Net n;
+  n.ask(ip(20), 9);
+  n.ban(ip(20));
+  n.name(at(ip(20)), "tablet");
+  n.takeTurns(20, 21, 9);
+  for (int h = 0; h < 72; h++) {
+    n.wait(kHour);
+    TEST_ASSERT_FALSE(n.ask(ip(21), 9));
+  }
+  TEST_ASSERT_TRUE(n.isShared(9));
+  n.store->saveLearned();
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n#02:00:00:00:00:09 192.168.1.20 192.168.1.20 shared\n",
+                           n.file(kBans).c_str());
+  DeviceView v;
+  n.store->describe(ip(21), v);
+  TEST_ASSERT_EQUAL_STRING("", v.name);
+  TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+  // The same for a name alone, and for two devices the owner told apart.
+  Net named;
+  named.ask(ip(20), 9);
+  named.name(at(ip(20)), "tablet");
+  named.takeTurns(20, 21, 9);
+  for (int h = 0; h < 30; h++) {
+    named.wait(kHour);
+    named.ask(ip(21), 9);
+  }
+  named.store->describe(ip(21), v);
+  TEST_ASSERT_EQUAL_STRING("", v.name);
+  // The cost: one device taken for two is free elsewhere, until it is back or banned there.
+  Net one;
+  one.ask(ip(20), 1);
+  one.ban(ip(20));
+  one.takeTurns(20, 30, 1);
+  one.wait(30 * kHour);
+  TEST_ASSERT_FALSE(one.ask(ip(30), 1));
+  one.wait(5000);
+  TEST_ASSERT_TRUE(one.ask(ip(20), 1));
+  one.ban(ip(30));
+  TEST_ASSERT_TRUE(one.ask(ip(30), 1));
+}
+
+static void test_address_changes_are_not_a_repeater() {
+  // Review I2.
+  for (const std::vector<uint8_t>& way :
+       std::vector<std::vector<uint8_t>>{{20, 30, 20, 40},
+                                         {20, 30, 40, 50},
+                                         {20, 30, 20, 40, 20, 50},
+                                         {20, 30, 40, 50, 60, 70, 80, 90, 95}}) {
+    Net n;
+    n.ask(ip(20), 1);
+    n.ban(ip(20));
+    for (uint8_t d : way) {
+      n.wait(3 * 60 * 1000);
+      TEST_ASSERT_TRUE_MESSAGE(n.ask(ip(d), 1), n.all().c_str());
     }
+    TEST_ASSERT_FALSE(n.isShared(1));
+    n.store->saveLearned();
+    n.boot();
+    TEST_ASSERT_TRUE(n.ask(ip(way.back()), 1));
+    TEST_ASSERT_TRUE(n.ask(ip(99), 1));
+  }
+  // Back to an address of an hour ago is no turn.
+  Net late;
+  late.ask(ip(20), 1);
+  late.ban(ip(20));
+  late.wait(5000);
+  late.ask(ip(30), 1);
+  late.wait(kHour);
+  for (uint8_t d : {40, 30, 20}) {
+    late.ask(ip(d), 1);
+    late.wait(5000);
+  }
+  TEST_ASSERT_FALSE(late.isShared(1));
+  // Two DHCP servers, a new address every 20 minutes.
+  Net n;
+  n.ask(ip(20), 1);
+  n.ban(ip(20));
+  for (int i = 0; i < 50; i++) {
+    n.wait(20 * 60 * 1000);
+    TEST_ASSERT_TRUE(n.ask(ip(i % 2 ? 20 : 30), 1));
+  }
+}
+
+static void test_a_shared_ban_holds_at_its_address_whatever_mac_is_there() {
+  // Review I4: the banned device moves from the repeater to the main access point and back.
+  Net n;
+  n.ask(ip(20), 9);
+  n.ban(ip(20));
+  n.takeTurns(20, 21, 9);
+  for (int i = 0; i < 3; i++) {
+    n.wait(5000);
+    TEST_ASSERT_TRUE(n.ask(ip(20), 1));
+    TEST_ASSERT_FALSE(n.ask(ip(21), 9));
+    n.wait(5000);
+    TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+  }
+  n.store->saveLearned();
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n#02:00:00:00:00:09 192.168.1.20 192.168.1.20 shared\n",
+                           n.file(kBans).c_str());
+  TEST_ASSERT_EQUAL_STRING("-:9m 21:4 20!:1", n.all().c_str());
+  // An entry that isn't shared: a take-over.
+  Net own;
+  own.ask(ip(20), 1);
+  own.ban(ip(20));
+  own.wait(5000);
+  TEST_ASSERT_FALSE(own.ask(ip(20), 9));
+  own.wait(5000);
+  TEST_ASSERT_TRUE(own.ask(ip(20), 1));
+}
+
+static void test_a_shared_entry_that_has_no_address_gets_the_first() {
+  Net n("#02:00:00:00:00:09 - - shared\n");
+  TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+  n.takeTurns(20, 21, 9);
+  TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+  TEST_ASSERT_FALSE(n.ask(ip(21), 9));
+  // Found out to be shared before it has one.
+  auto l = clients::makeDeviceList(HeapMemory::get());
+  l->addBan(at(0, 9));
+  DeviceKey k = at(ip(30), 9);
+  k.shared = true;
+  TEST_ASSERT_TRUE(l->learn(k, false).bans);
+  TEST_ASSERT_TRUE(l->ban(0).shared);
+  TEST_ASSERT_EQUAL_UINT32(ip(30), l->ban(0).madeFor);
+}
+
+static void test_two_bans_of_v0_10_0_behind_one_repeater_both_stay() {
+  Net n("192.168.1.20\n192.168.1.21\n");
+  for (int i = 0; i < 3; i++) {
+    n.wait(5000);
+    TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+    TEST_ASSERT_TRUE(n.ask(ip(21), 9));
+  }
+  n.store->saveLearned();
+  n.boot();
+  TEST_ASSERT_TRUE(n.ask(ip(20), 9));
+  TEST_ASSERT_TRUE(n.ask(ip(21), 9));
+  TEST_ASSERT_FALSE(n.ask(ip(22), 9));
+  // Before that is found out: a ban by address at the last address of a ban by MAC is kept, too.
+  Net early("192.168.1.20\n192.168.1.21\n");
+  early.ask(ip(20), 9);
+  early.wait(kHour);
+  early.ask(ip(21), 9);
+  early.wait(kHour);
+  early.ask(ip(21), 9);
+  early.store->saveLearned();
+  early.boot();
+  DeviceStatus why;
+  TEST_ASSERT_EQUAL(2, early.store->completeBans(why)->bans());
 }
 
 static void test_a_device_that_changes_its_address_now_and_then_is_not_shared() {
@@ -402,6 +627,123 @@ static void test_a_device_that_changes_its_address_now_and_then_is_not_shared() 
     TEST_ASSERT_TRUE(n.ask(ip(day % 2 ? 20 : 30), 1));
   }
   TEST_ASSERT_EQUAL_STRING("20!:7m", n.all().c_str());
+}
+
+static void test_a_name_does_not_go_to_a_stranger_after_a_rollback() {
+  // Review I3: v0.10.0 left only the address of the ban.
+  Net n("192.168.1.20\n", "02:00:00:00:00:01 192.168.1.20 192.168.1.20 - phone Dana\n");
+  TEST_ASSERT_TRUE(n.ask(ip(20), 2));
+  DeviceView v;
+  n.store->describe(ip(20), v);
+  TEST_ASSERT_EQUAL_STRING("", v.name);
+  n.ask(ip(77), 1);
+  n.store->describe(ip(77), v);
+  TEST_ASSERT_EQUAL_STRING("Dana", v.name);
+  // The full lists fit side by side.
+  auto all = clients::makeDeviceList(HeapMemory::get());
+  for (uint8_t i = 1; i <= DeviceList::kMaxBans; i++) TEST_ASSERT_TRUE(all->addBan(at(ip(i))));
+  for (uint8_t i = 1; i <= DeviceList::kMaxNamed; i++)
+    TEST_ASSERT_TRUE(all->setName(at(ip(i), i), "x", 1, DeviceType::kNone));
+}
+
+static void test_a_device_without_a_mac_is_not_taken_for_an_absent_one() {
+  // Review M1: .20 was Dana's last address; now somebody whose MAC isn't known has it.
+  Net n("", "02:00:00:00:00:01 192.168.1.20 192.168.1.20 - phone Dana\n");
+  TEST_ASSERT_FALSE(n.ask(ip(20), 0));
+  n.ban(ip(20));
+  TEST_ASSERT_TRUE(n.name(at(ip(20)), "guest") == DeviceStatus::kOk);
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20\n", n.file(kBans).c_str());
+  TEST_ASSERT_TRUE(n.ask(ip(20), 0));
+  TEST_ASSERT_FALSE(n.ask(ip(77), 1));
+  TEST_ASSERT_EQUAL_STRING("20=guest!:2 77=Dana:1m", n.all().c_str());
+}
+
+static void test_the_last_address_of_a_device_that_is_elsewhere_says_nothing() {
+  Net n;
+  n.ask(ip(20), 1);
+  n.ban(ip(20));
+  n.wait(5000);
+  n.ask(ip(77), 1);
+  TEST_ASSERT_FALSE(n.ask(ip(20), 0));
+  TEST_ASSERT_FALSE(n.store->isBanned(ip(20)));
+  // Not seen since the start: by address, until the MAC says otherwise.
+  Net early("192.168.1.20\n#02:00:00:00:00:01 192.168.1.20 192.168.1.20 -\n");
+  TEST_ASSERT_TRUE(early.ask(ip(20), 0));
+  early.wait(DeviceStore::kRetryMs);
+  TEST_ASSERT_TRUE(early.ask(ip(77), 1));
+  TEST_ASSERT_FALSE(early.ask(ip(20), 0));
+}
+
+static void test_which_entry_an_edit_changes() {
+  const auto list = [] { return clients::makeDeviceList(HeapMemory::get()); };
+  // A known MAC at somebody else's last address is somebody else; an unknown one may be them.
+  auto l = list();
+  l->addBan(at(ip(20), 1));
+  TEST_ASSERT_FALSE(l->banned(at(ip(20), 2)));
+  TEST_ASSERT_TRUE(l->banned(at(ip(20))));
+  l->addBan(at(ip(20)));  // for whoever is there now, not for the absent one
+  TEST_ASSERT_EQUAL(2, l->bans());
+  // Both hit the device: one click frees it.
+  l->unban(at(ip(20), 1));
+  TEST_ASSERT_EQUAL(0, l->bans());
+  // Without a MAC: the one by address only, the absent device keeps its ban.
+  l->addBan(at(ip(20), 1));
+  l->addBan(at(ip(20)));
+  l->unban(at(ip(20)));
+  TEST_ASSERT_EQUAL(1, l->bans());
+  TEST_ASSERT_TRUE(l->ban(0).hasMac);
+  l->unban(at(ip(20)));  // the owner sees it as banned: it goes
+  TEST_ASSERT_EQUAL(0, l->bans());
+  // A shared entry's name stays with that MAC.
+  l = list();
+  DeviceKey shared = at(ip(20), 9);
+  shared.shared = true;
+  l->setName(shared, "TV", 2, DeviceType::kNone);
+  l->setName(at(ip(20), 1), "Dana", 4, DeviceType::kNone);
+  TEST_ASSERT_EQUAL(2, l->named());
+  TEST_ASSERT_EQUAL_STRING("TV", l->name(static_cast<size_t>(l->matchName(shared))).name);
+  TEST_ASSERT_EQUAL_STRING("Dana", l->name(static_cast<size_t>(l->matchName(at(ip(20), 1)))).name);
+}
+
+static void test_a_new_address_is_noted_after_an_hour() {
+  Net n;
+  n.ask(ip(20), 1);
+  n.ban(ip(20));
+  n.wait(2 * kHour);
+  n.ask(ip(20), 1);
+  n.wait(5000);
+  TEST_ASSERT_TRUE(n.ask(ip(30), 1));
+  n.wait(30 * 60 * 1000);
+  n.ask(ip(30), 1);
+  n.store->saveLearned();
+  TEST_ASSERT_EQUAL_STRING("192.168.1.20", n.file(kBans).substr(0, 12).c_str());
+  n.wait(kHour);
+  n.ask(ip(30), 1);
+  n.store->saveLearned();
+  TEST_ASSERT_EQUAL_STRING("192.168.1.30", n.file(kBans).substr(0, 12).c_str());
+}
+
+static void test_a_ban_for_a_device_whose_address_was_taken() {
+  Net n;
+  n.ask(ip(20), 1);
+  n.wait(5000);
+  n.ask(ip(20), 2);
+  TEST_ASSERT_TRUE(n.toggle(at(0, 1), true) == DeviceStatus::kOk);
+  n.ask(ip(20), 2);
+  n.store->saveLearned();
+  TEST_ASSERT_EQUAL_STRING("#02:00:00:00:00:01 - - -\n", n.file(kBans).c_str());
+  TEST_ASSERT_TRUE(n.ask(ip(30), 1));
+  n.store->saveLearned();
+  TEST_ASSERT_EQUAL_STRING("192.168.1.30\n#02:00:00:00:00:01 192.168.1.30 192.168.1.30 -\n",
+                           n.file(kBans).c_str());
+}
+
+static void test_no_ban_for_the_board_itself() {
+  uint32_t self;
+  TEST_ASSERT_TRUE(clients::parseIp("127.0.0.1", 9, self));
+  TEST_ASSERT_FALSE(clients::deviceAddress(self));
+  Net n("127.0.0.1\n192.168.1.20\n0.1.2.3\n");  // v0.10.0 took it
+  TEST_ASSERT_EQUAL_STRING("20!?", n.all().c_str());
 }
 
 // ---- names ---------------------------------------------------------------------------------
@@ -433,7 +775,7 @@ static void test_names_follow_and_can_be_removed() {
 }
 
 static void test_a_list_entry_shows_no_address_that_somebody_else_has() {
-  Net n("", "02:00:00:00:00:01 192.168.1.20 - - Dana\n");
+  Net n("", "02:00:00:00:00:01 192.168.1.20 192.168.1.20 - - Dana\n");
   n.ask(ip(20), 2);
   TEST_ASSERT_EQUAL_STRING("20:1m -=Dana?m", n.all().c_str());
 }
@@ -453,6 +795,15 @@ static void test_the_log_filter_knows_former_addresses() {
   TEST_ASSERT_EQUAL_UINT32(ip(20), t[1].ip);
   TEST_ASSERT_EQUAL_UINT64(moved, t[1].untilMs);
   TEST_ASSERT_EQUAL(0, n.store->addresses(ip(99), t));
+  // Review M3: also the first lookups, before its MAC was known.
+  const uint64_t first = n.clock.monotonicMs();
+  n.ask(ip(98), 0);
+  n.wait(1000);
+  n.ask(ip(98), 1);
+  TEST_ASSERT_TRUE(n.store->addresses(ip(98), t) >= 3);
+  TEST_ASSERT_EQUAL_UINT64(first, t[0].fromMs);
+  TEST_ASSERT_EQUAL_UINT32(ip(30), t[n.store->addresses(ip(98), t) - 1].ip);
+  TEST_ASSERT_EQUAL_UINT64(first, t[n.store->addresses(ip(98), t) - 1].untilMs);
   // Only the last few are kept.
   for (uint8_t d = 40; d < 60; d++) {
     n.wait(2 * kHour);
@@ -493,19 +844,19 @@ static void test_the_longest_lists_fit_their_files() {
   for (size_t i = 0; i < DeviceList::kMaxNamed; i++) {
     DeviceKey k = at(ip(static_cast<uint8_t>(100 + i), 255), static_cast<uint8_t>(i + 1));
     k.shared = true;
-    TEST_ASSERT_TRUE(l->name(k, wide.data(), wide.size(), DeviceType::kSpeaker));
-    if (i < DeviceList::kMaxBans) TEST_ASSERT_TRUE(l->ban(k));
+    TEST_ASSERT_TRUE(l->setName(k, wide.data(), wide.size(), DeviceType::kSpeaker));
+    if (i < DeviceList::kMaxBans) TEST_ASSERT_TRUE(l->addBan(k));
   }
   std::vector<char> names(DeviceList::kMaxNamesText), bans(DeviceList::kMaxBansText);
   back->parseNames(names.data(), l->serializeNames(names.data(), names.size()));
   TEST_ASSERT_EQUAL(DeviceList::kMaxNamed, back->named());
-  TEST_ASSERT_EQUAL_STRING(wide.c_str(), back->at(95).name);
+  TEST_ASSERT_EQUAL_STRING(wide.c_str(), back->name(95).name);
   back->parseBans(bans.data(), l->serializeBans(bans.data(), bans.size()));
   TEST_ASSERT_EQUAL(DeviceList::kMaxBans, back->bans());
 }
 
 static void test_no_name_can_break_the_file() {
-  for (const char* name : {"02:00:00:00:00:07 1.2.3.4 - tv x", "- - - -", "#", "a  b", "shared", "-"}) {
+  for (const char* name : {"02:00:00:00:00:07 1.2.3.4 - - tv", "- - - -", "#", "a  b", "shared", "-"}) {
     Net n;
     n.ask(ip(20), 1);
     n.name(at(ip(20)), name, DeviceType::kTv);
@@ -520,9 +871,9 @@ static void test_no_name_can_break_the_file() {
 static void test_damaged_lines_are_skipped() {
   Net n(
       "192.168.0.5\r\n  192.168.0.6  \n\nnot an ip\n300.1.1.1\n0.0.0.0\n192.168.0.5\n#\n#x y\n"
-      "#02:00:00:00:00:01\n#02:00:00:00:00:02 -\n192.168.0.7",
-      "\n- - - - nobody\nzz 192.168.1.1 - - x\n- 192.168.1.2 - - a\x01\n- 192.168.1.3 - toaster New\n"
-      "- 192.168.1.3 - - again\n- 192.168.1.4\n");
+      "#02:00:00:00:00:01\n#02:00:00:00:00:02 - - -\n#- - - -\n192.168.0.7",
+      "\n- - - - - nobody\nzz 192.168.1.1 - - - x\n- 192.168.1.2 - - - a\x01\n"
+      "- 192.168.1.3 - - toaster New\n- 192.168.1.3 - - - again\n- 192.168.1.4 -\n");
   TEST_ASSERT_EQUAL_STRING("5!? 6!? -!?m 7!? 3=New?", n.all().c_str());
 }
 
@@ -572,7 +923,7 @@ static void test_a_ban_leaves_an_address_that_went_to_somebody_else() {
   n.wait(5000);
   n.ask(ip(20), 2);
   n.store->saveLearned();
-  TEST_ASSERT_EQUAL_STRING("#02:00:00:00:00:01 -\n", n.file(kBans).c_str());
+  TEST_ASSERT_EQUAL_STRING("#02:00:00:00:00:01 - 192.168.1.20 -\n", n.file(kBans).c_str());
   n.boot();
   TEST_ASSERT_FALSE(n.ask(ip(20), 2));
   TEST_ASSERT_TRUE(n.ask(ip(50), 1));
@@ -587,16 +938,18 @@ static void test_a_swap_is_in_the_file_before_it_is_settled() {
   n.ask(ip(20), 2);
   n.ask(ip(30), 1);
   n.store->saveLearned();
-  TEST_ASSERT_EQUAL_STRING("192.168.1.30\n#02:00:00:00:00:01 192.168.1.30\n", n.file(kBans).c_str());
+  TEST_ASSERT_EQUAL_STRING("192.168.1.30\n#02:00:00:00:00:01 192.168.1.30 192.168.1.20 -\n",
+                           n.file(kBans).c_str());
 }
 
 static void test_unreadable_files_are_not_saved_over() {
   for (const bool bans : {true, false}) {
-    Net n("192.168.1.20\n192.168.1.21\n", "- 192.168.1.20 - - a\n- 192.168.1.21 - - b\n");
+    Net n("192.168.1.20\n192.168.1.21\n",
+          "- 192.168.1.20 192.168.1.20 - - a\n- 192.168.1.21 192.168.1.21 - - b\n");
     const char* path = bans ? kBans : kNames;
     const std::string before = n.file(path);
     n.fs.shortReadPath = path;
-    n.fs.shortReadAt = bans ? 15 : 25;
+    n.fs.shortReadAt = bans ? 15 : 40;
     n.boot();
     TEST_ASSERT_EQUAL(!bans, n.store->namesIncomplete());
     TEST_ASSERT_EQUAL_STRING(bans ? "20=a!? 21=b?" : "20=a!? 21!?", n.all().c_str());
@@ -616,18 +969,18 @@ static void test_unreadable_files_are_not_saved_over() {
 }
 
 static void test_starting_again_without_the_names_that_cannot_be_read() {
-  Net n("", "- 192.168.1.20 - - a\n- 192.168.1.21 - - b\n");
+  Net n("", "- 192.168.1.20 192.168.1.20 - - a\n- 192.168.1.21 192.168.1.21 - - b\n");
   bool readable;
   TEST_ASSERT_TRUE(n.store->startAgain(readable) == DeviceStatus::kNotNeeded);
   n.fs.shortReadPath = kNames;
-  n.fs.shortReadAt = 25;
+  n.fs.shortReadAt = 40;
   n.boot();
   n.fs.onChange = [&n] {
     if (!n.fs.files().count(kNames)) n.fs.shortReadPath.clear();
   };
   TEST_ASSERT_TRUE(n.store->startAgain(readable) == DeviceStatus::kOk);
   TEST_ASSERT_FALSE(readable || n.store->namesIncomplete());
-  TEST_ASSERT_EQUAL_STRING("- 192.168.1.20 - - a\n", n.file(kNames).c_str());
+  TEST_ASSERT_EQUAL_STRING("- 192.168.1.20 192.168.1.20 - - a\n", n.file(kNames).c_str());
 }
 
 static void test_failed_saves_change_nothing() {
@@ -673,11 +1026,11 @@ static void test_what_is_found_out_is_saved_seldom() {
 }
 
 static void test_import_replaces_one_part() {
-  Net n("192.168.1.20\n", "- 192.168.1.20 - - a\n");
+  Net n("192.168.1.20\n", "- 192.168.1.20 192.168.1.20 - - a\n");
   n.ask(ip(20), 1);
   auto next = clients::makeDeviceList(HeapMemory::get());
-  next->ban(at(ip(50)));
-  next->name(at(0, 7), "imported", 8, DeviceType::kNone);
+  next->addBan(at(ip(50)));
+  next->setName(at(0, 7), "imported", 8, DeviceType::kNone);
   TEST_ASSERT_TRUE(n.store->replaceBans(*next) == DeviceStatus::kOk);
   TEST_ASSERT_FALSE(n.again(ip(20)));
   TEST_ASSERT_EQUAL_STRING("20=a:2m 50!?", n.all().c_str());
@@ -697,54 +1050,104 @@ static void test_the_directory_forgets_the_one_not_seen_for_longest() {
   TEST_ASSERT_NULL(dir->find(ip(2)));
   // A take-over in a full table.
   uint8_t mac[6] = {2, 0, 0, 0, 0, 1};
-  dir->identify(ip(1), mac, false, 7000);
+  dir->identify(ip(1), mac, 7000);
   mac[5] = 2;
-  const auto r = dir->identify(ip(1), mac, false, 8000);
+  const auto r = dir->identify(ip(1), mac, 8000);
   TEST_ASSERT_EQUAL_UINT32(ip(1), r.entry->key.ip);
   TEST_ASSERT_EQUAL(ClientDirectory::kMax, dir->count());
 }
 
-// Devices that come, go, swap and share, against a simple model: outside of shared MACs a
-// banned device is always blocked and nobody else ever is, but for the 2 s after a change.
+// Devices that come, go, swap and share, against a simple model: what the owner said (which
+// address or MAC, made for which address) never changes on its own; a banned device is blocked
+// wherever it is, and nobody else is; behind a repeater that holds once two of them have asked in turn.
 static void test_random_networks() {
   uint32_t seed = 12345;
   const auto chance = [&seed](uint32_t n) {
     seed = seed * 1103515245 + 12345;
     return (seed >> 16) % n;
   };
-  for (int round = 0; round < 40; round++) {
+  constexpr uint8_t kOwn = 5, kDevices = 8, kRepeater = 9;  // the last three are behind it
+  for (int round = 0; round < 60; round++) {
     Net n;
-    constexpr uint8_t kDevices = 6;
-    uint32_t where[kDevices];
-    bool banned[kDevices] = {};
-    for (uint8_t d = 0; d < kDevices; d++)
-      n.ask(where[d] = ip(static_cast<uint8_t>(20 + d)), static_cast<uint8_t>(d + 1));
-    for (int step = 0; step < 300; step++) {
-      const uint8_t d = static_cast<uint8_t>(chance(kDevices));
-      const uint32_t what = chance(10);
-      n.wait(DeviceStore::kRecheckMs + chance(100000));
-      if (what == 0) {
-        bool now;
-        TEST_ASSERT_TRUE(n.store->toggleBan(at(0, static_cast<uint8_t>(d + 1)), now) == DeviceStatus::kOk);
-        banned[d] = !banned[d];
-      } else if (what == 1) {  // a new address, or a swap
-        n.wait(2 * kHour);
-        const uint8_t e = static_cast<uint8_t>(chance(kDevices));
-        if (chance(2) && e != d) {
-          std::swap(where[d], where[e]);
-          TEST_ASSERT_EQUAL(banned[e], n.ask(where[e], static_cast<uint8_t>(e + 1)));
-        } else {
-          uint32_t free = ip(static_cast<uint8_t>(40 + chance(60)));
-          for (uint32_t w : where)
-            if (w == free) free = where[d];
-          where[d] = free;
+    uint32_t where[kDevices], before[kDevices];
+    uint64_t movedMs[kDevices] = {};
+    std::map<uint8_t, uint32_t> bans, names;  // device -> made for
+    const auto macOf = [](uint8_t d) { return d < kOwn ? static_cast<uint8_t>(d + 1) : kRepeater; };
+    const auto ask = [&](uint8_t d) { return n.ask(where[d], macOf(d)); };
+    const auto behindInTurns = [&] {
+      for (int i = 0; i < 2; i++)
+        for (uint8_t d = kOwn; d < kDevices; d++) {
+          n.wait(DeviceStore::kRecheckMs);
+          ask(d);
         }
-      } else if (what == 2) {
+      for (uint8_t d = kOwn; d < kDevices; d++)
+        TEST_ASSERT_EQUAL_MESSAGE(bans.count(d) != 0, ask(d), n.all().c_str());
+    };
+    const auto ownersList = [&] {
+      std::map<uint32_t, int> want, have;
+      for (const auto& b : bans) want[b.second]++;
+      for (const auto& b : names) want[~b.second]++;
+      DeviceStatus why;
+      const auto b = n.store->completeBans(why), m = n.store->completeNames(why);
+      for (size_t i = 0; i < b->bans(); i++) have[b->ban(i).madeFor]++;
+      for (size_t i = 0; i < m->named(); i++) have[~m->name(i).madeFor]++;
+      TEST_ASSERT_TRUE_MESSAGE(want == have, n.all().c_str());
+    };
+    for (uint8_t d = 0; d < kDevices; d++) {
+      where[d] = before[d] = ip(static_cast<uint8_t>(20 + d));
+      ask(d);
+    }
+    for (int step = 0; step < 250; step++) {
+      const uint8_t d = static_cast<uint8_t>(chance(kDevices));
+      const uint32_t what = chance(12);
+      n.wait(DeviceStore::kRecheckMs + chance(4) * chance(20 * 60 * 1000));
+      if (what < 2) {
+        if (d >= kOwn) behindInTurns();
+        ask(d);
+        if (what == 0) {
+          bool now;
+          TEST_ASSERT_TRUE(n.store->toggleBan(at(where[d]), now) == DeviceStatus::kOk);
+          TEST_ASSERT_EQUAL(!bans.count(d), now);
+          if (now)
+            bans[d] = where[d];
+          else
+            bans.erase(d);
+        } else {
+          TEST_ASSERT_TRUE(n.name(at(where[d]), "n") == DeviceStatus::kOk);
+          names[d] = where[d];
+        }
+      } else if (what < 5 && d < kOwn) {
+        const uint8_t e = static_cast<uint8_t>(chance(kOwn));
+        // Back again, but not back and forth: that is what a repeater looks like.
+        const bool back =
+            chance(3) == 0 && n.clock.monotonicMs() - movedMs[d] > ClientDirectory::kSharedWindowMs;
+        if (chance(3) == 0 && e != d &&
+            n.clock.monotonicMs() - movedMs[d] > ClientDirectory::kSharedWindowMs &&
+            n.clock.monotonicMs() - movedMs[e] > ClientDirectory::kSharedWindowMs) {
+          std::swap(where[d], where[e]);
+          TEST_ASSERT_EQUAL_MESSAGE(bans.count(e) != 0, ask(e), n.all().c_str());
+          movedMs[e] = movedMs[d] = n.clock.monotonicMs();
+        } else {
+          uint32_t next = back ? before[d] : ip(static_cast<uint8_t>(40 + chance(200)));
+          if (!back && next == before[d]) next = where[d];
+          for (uint32_t w : where)
+            if (w == next) next = where[d];
+          if (next != where[d]) before[d] = where[d];
+          where[d] = next;
+          if (back) movedMs[d] = n.clock.monotonicMs();
+        }
+      } else if (what == 5) {
         n.store->saveLearned();
-      } else if (what == 3 && chance(5) == 0) {
+      } else if (what == 6 && chance(5) == 0) {
         n.boot();
+      } else if (what == 7 && chance(5) == 0) {
+        n.wait(30 * kHour);
+      } else if (what == 8) {
+        behindInTurns();
       }
-      TEST_ASSERT_EQUAL_MESSAGE(banned[d], n.ask(where[d], static_cast<uint8_t>(d + 1)), n.all().c_str());
+      const bool banned = ask(d);
+      if (d < kOwn) TEST_ASSERT_EQUAL_MESSAGE(bans.count(d) != 0, banned, n.all().c_str());
+      ownersList();
     }
   }
 }
@@ -761,8 +1164,21 @@ int main() {
   RUN_TEST(test_the_arp_table_is_not_read_for_every_lookup);
   RUN_TEST(test_a_ban_and_a_name_by_address_move_to_the_mac_without_a_duplicate);
   RUN_TEST(test_a_repeater_keeps_the_ban_on_the_address_it_was_made_for);
-  RUN_TEST(test_a_repeater_after_a_restart_with_the_wrong_one_first);
-  RUN_TEST(test_three_devices_that_take_turns);
+  RUN_TEST(test_a_ban_comes_back_from_the_device_that_had_it_for_hours);
+  RUN_TEST(test_many_devices_that_take_turns);
+  RUN_TEST(test_sharing_ends_after_a_day_with_one_address);
+  RUN_TEST(test_sharing_goes_on_while_the_banned_device_is_off);
+  RUN_TEST(test_address_changes_are_not_a_repeater);
+  RUN_TEST(test_a_shared_ban_holds_at_its_address_whatever_mac_is_there);
+  RUN_TEST(test_a_shared_entry_that_has_no_address_gets_the_first);
+  RUN_TEST(test_two_bans_of_v0_10_0_behind_one_repeater_both_stay);
+  RUN_TEST(test_a_name_does_not_go_to_a_stranger_after_a_rollback);
+  RUN_TEST(test_a_device_without_a_mac_is_not_taken_for_an_absent_one);
+  RUN_TEST(test_the_last_address_of_a_device_that_is_elsewhere_says_nothing);
+  RUN_TEST(test_which_entry_an_edit_changes);
+  RUN_TEST(test_a_new_address_is_noted_after_an_hour);
+  RUN_TEST(test_a_ban_for_a_device_whose_address_was_taken);
+  RUN_TEST(test_no_ban_for_the_board_itself);
   RUN_TEST(test_a_device_that_changes_its_address_now_and_then_is_not_shared);
   RUN_TEST(test_names_follow_and_can_be_removed);
   RUN_TEST(test_a_list_entry_shows_no_address_that_somebody_else_has);

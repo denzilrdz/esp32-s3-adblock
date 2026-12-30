@@ -43,6 +43,7 @@ All notable changes to this project are documented here. The format follows
 - Counts per device, and the query log's filter by device, stay with a device that gets another IP
   address. `/api/stats` also lists devices with a name or ban that haven't asked since the last
   start (`seen` is `false`, `ip` can be empty).
+- The board's own address (127.x) can't be banned any more. That ban never did anything.
 - Adding an allow rule through the API answers with what now applies to the name, instead of `ok`.
 - `/api/stats` says whether the blocklist was uploaded (`blocklist.source`) and whether custom
   rules are not in use (`rulesState`); `/api/health` has the new issues `rules_off` and

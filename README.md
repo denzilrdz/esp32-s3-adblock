@@ -486,17 +486,27 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
   `tablet`, `laptop`, `tv`, `speaker`, `console`, `camera`, `printer`, `watch` or `other`. Up to
   96 devices.
 - Names and bans belong to the device's hardware (MAC) address, so they stay when your router
-  gives it another IP address. A banned device is normally blocked there from its first lookup, at
-  the latest a moment after it (0.2 s and its next lookup). A device that gets the old address
-  is free within 2 seconds.
+  gives it another IP address. A banned device is normally blocked there from its first lookup.
+  If the board doesn't know its hardware address yet, the first lookups pass: usually for 0.2 s, in
+  bad cases for 2 s or more. A device that gets the old address is free within 2 seconds.
 - **Repeaters and second routers** can show all devices behind them with one hardware address. The
-  board notices this once two of them ask in turn, and then treats each by its IP address. Until
-  then a ban can hit the wrong one of them for a while.
+  board notices this once two of them have both come back in turn within about 10 minutes. From
+  then on a ban or name counts for the IP address you made it for. Until then the wrong one of them
+  can be blocked: for as long as the banned one is switched off, that can be days.
+- **A single device that switches between two addresses** and back twice within 10 minutes looks the
+  same, also when somebody does it on purpose. Its ban then counts only for the address you made it
+  for: at another one the device is free until it uses the old one again, or until you ban it
+  there. After a day in which only the old address was used, the ban follows the device again.
+- **A banned device that moves** from your main Wi-Fi to a repeater that puts in its own hardware
+  address is free there: it looks like another device. Ban it there too. Once the board knows that
+  the repeater stands for several devices, a ban made there also holds for that IP address when the
+  device comes back to the main Wi-Fi.
 - Behind a router with its own network, devices go by IP address too.
 - **Phones** use a private hardware address per Wi-Fi network and normally keep it. If yours is
   set to change it regularly ("rotating" or "non-persistent"), it appears as a new device, without
   its name or ban. Turn that off for your home network.
-- A ban isn't a lock: who changes the hardware address of a device escapes it.
+- A ban isn't a lock: who changes the hardware address of a device escapes it. Phones can do that
+  in their Wi-Fi settings (_private address_).
 - If you go back to v0.10.0, names are ignored and bans apply to the last known IP address. A
   banned device whose address has gone to another one is not banned there. Check your bans.
 - If the saved names can't be read (`devicesIncomplete` in `/api/stats`), restart the board first.

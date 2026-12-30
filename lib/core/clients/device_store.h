@@ -15,8 +15,8 @@
 // None of this depends on the maintenance task, which can be busy for minutes.
 //
 // Two devices behind one MAC: the second one inherits a ban at first, as if the banned one had a
-// new address. When the first one asks again they are `shared`, and the ban goes back to the
-// address it was made for (its key keeps that until a new one is settled).
+// new address. When both have come back in turn they are `shared`, and the ban goes back to the
+// address it was made for, which the list never forgets.
 //
 // checkBanned(), record() and the views take `lock` only, for short times, and never allocate.
 // For the rest the callers take turns (one more lock, held while flash is written). A change by
@@ -145,8 +145,12 @@ class DeviceStore {
   bool checkDue(const ClientEntry& e, uint64_t nowMs) const;
   void refresh(ClientEntry& e, uint64_t nowMs);
   bool count(ClientEntry& e);
-  int matchUnseen(const DeviceKey& who) const;
-  void fill(const DeviceRecord* r, DeviceView& out) const;
+  bool elsewhere(const DeviceTie& t, const DeviceKey& k) const;
+  const BanEntry* banOf(const DeviceKey& k) const;
+  const NameEntry* nameOf(const DeviceKey& k) const;
+  bool learned(DeviceList::Changed c);
+  void fill(const DeviceKey& k, DeviceView& out) const;
+  bool unseen(size_t i, DeviceView& out) const;
 
   util::Memory memory_;
   hal::ILock& lock_;

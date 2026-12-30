@@ -18,12 +18,15 @@ namespace app {
 class ClientTable {
  public:
   ClientTable(hal::IFileSystem& fs, const hal::IClock& clock, hal::ILogger& log)
-      : store_(fs, platform::flashPacing(clock), platform::kLargeMemory, tableLock_, arp_, log, clock) {}
+      : store_(fs, platform::flashPacing(clock), platform::kLargeMemory, tableLock_, arp_, log, clock),
+        log_(log) {}
 
   // Boot, after the counters that follow address changes were loaded.
   bool begin(clients::IAddressChanges* changes) {
     platform::LongLockGuard file(fileLock_);
-    arp_.begin();
+    if (!arp_.begin())
+      log_.log(hal::LogLevel::kError, "clients",
+               "no memory to look up MAC addresses: bans may go by address");
     return store_.begin(changes);
   }
 
@@ -101,6 +104,7 @@ class ClientTable {
   platform::ArpTable arp_;
   clients::DeviceStore store_;
   clients::PauseTimer pause_;
+  hal::ILogger& log_;
 };
 
 }  // namespace app

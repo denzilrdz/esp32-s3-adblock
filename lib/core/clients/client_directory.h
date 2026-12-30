@@ -7,8 +7,10 @@
 // stays, with a stand-in address (0.x.y.z, which no client has) until its device asks again.
 //
 // Several devices behind one MAC (a repeater, a second router) look like one that changes its
-// address all the time: back to the address before within an hour, or 3 changes in that time.
-// From then on they are `shared`: one entry per address.
+// address all the time. They are `shared`, with one entry per address, once two addresses are in
+// use at the same time: both were left and came back within kSharedWindowMs (A, B, A, B). A
+// device that only changes its address, even a few times and back again, doesn't do that. It can
+// end when only one of the addresses was used for kSharedEndsMs (the owner decides).
 //
 // Fixed memory; when full the device not seen for longest is forgotten. Not thread-safe
 // (DeviceStore locks).
@@ -34,19 +36,21 @@ struct ClientEntry {
   bool checked = false;
   uint8_t misses = 0;  // in a row
 
-  // Address changes since `movedMs` minus the window.
-  uint8_t moves = 0;
-  uint32_t previousIp = 0;
-  uint64_t movedMs = 0;
-  bool compared = false;  // for the owner: with the address in the device list
+  uint64_t heldMs = 0;   // the first lookup from the address it has now
+  bool settled = false;  // for the owner: it had it for kSettledMs, and the device list knows
+
+  // The address it came back to last, and when it had left that one.
+  uint32_t returnedTo = 0;
+  uint64_t leftMs = 0;
+  uint64_t sharedMs = 0;  // `key.shared` since
 
   // When it had which address, for the query log.
   struct Past {
     uint32_t ip;
     uint64_t fromMs, untilMs;
   };
-  static constexpr size_t kPast = 4;
-  uint64_t sinceMs = 0;  // has its address since; 0 = as long as known
+  static constexpr size_t kPast = 7;  // enough to see several devices take turns
+  uint64_t sinceMs = 0;               // has its address since; 0 = as long as known
   Past past[kPast] = {};
   size_t pastCount = 0;
 
@@ -57,8 +61,9 @@ struct ClientEntry {
 class ClientDirectory {
  public:
   static constexpr size_t kMax = 96;
-  static constexpr uint64_t kMoveWindowMs = 60 * 60 * 1000;
-  static constexpr uint8_t kMaxMoves = 3;  // this many in the window: shared
+  static constexpr uint64_t kSharedWindowMs = 10 * 60 * 1000;
+  static constexpr uint64_t kSharedEndsMs = 24 * 60 * 60 * 1000;
+  static constexpr uint64_t kSettledMs = 60 * 60 * 1000;
 
   // Counters elsewhere that go by address follow: first `from`, then `to`.
   struct Move {
@@ -72,13 +77,11 @@ class ClientDirectory {
   ClientEntry* find(uint32_t ip);
   // Adds it if needed, seen now.
   ClientEntry& obtain(uint32_t ip, uint64_t nowMs);
-  // `ip` (obtained before) belongs to `mac` now. `shared`: known from elsewhere.
-  Identified identify(uint32_t ip, const uint8_t (&mac)[6], bool shared, uint64_t nowMs);
-
-  // Did the device keep its address long enough to call it its own?
-  static bool settled(const ClientEntry& e, uint64_t nowMs) {
-    return !e.moves || nowMs - e.movedMs >= kMoveWindowMs;
-  }
+  // `ip` (obtained before) belongs to `mac` now.
+  Identified identify(uint32_t ip, const uint8_t (&mac)[6], uint64_t nowMs);
+  static void share(ClientEntry& e, uint64_t nowMs);
+  // Is `e`, shared, the only one left with its MAC? Then it is one device again.
+  bool endSharing(ClientEntry& e, uint64_t nowMs);
 
   size_t count() const { return count_; }
   ClientEntry& at(size_t i) { return entries_[i]; }
@@ -87,6 +90,7 @@ class ClientDirectory {
 
  private:
   static void leave(ClientEntry& e, uint64_t nowMs);  // notes the address it had
+  static bool inTurns(ClientEntry& d, uint32_t ip, uint64_t nowMs);
   void erase(size_t i);
   void setIp(ClientEntry& e, uint32_t ip) { e.key.ip = ips_[&e - entries_] = ip; }
 

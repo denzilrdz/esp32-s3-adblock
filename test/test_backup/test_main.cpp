@@ -223,8 +223,8 @@ static Backup sample() {
   b.blockRules = ruleList({"ads.example.com", "tracker.net"});
   b.allowRules = ruleList({"cdn.example.com"});
   b.bans = clients::makeDeviceList(HeapMemory::get());
-  b.bans->ban(at(ip(192, 168, 1, 50)));
-  b.bans->ban(at(ip(10, 0, 0, 7)));
+  b.bans->addBan(at(ip(192, 168, 1, 50)));
+  b.bans->addBan(at(ip(10, 0, 0, 7)));
   return b;
 }
 
@@ -598,14 +598,14 @@ static void test_bans_and_names_by_mac_round_trip() {
   in.names = clients::makeDeviceList(HeapMemory::get());
   clients::DeviceKey shared = at(ip(10, 0, 0, 3), 3), noAddress = at(0, 4);
   shared.shared = true;
-  in.bans->ban(at(ip(10, 0, 0, 1)));
-  in.bans->ban(at(ip(10, 0, 0, 2), 2));
-  in.bans->ban(shared);
-  in.bans->ban(noAddress);
+  in.bans->addBan(at(ip(10, 0, 0, 1)));
+  in.bans->addBan(at(ip(10, 0, 0, 2), 2));
+  in.bans->addBan(shared);
+  in.bans->addBan(noAddress);
   const std::string name = "Dana's \"phone\" \xF0\x9F\x93\xB1";
-  in.names->name(at(ip(10, 0, 0, 2), 2), name.data(), name.size(), clients::DeviceType::kPhone);
-  in.names->name(shared, "TV", 2, clients::DeviceType::kNone);
-  in.names->name(at(ip(10, 0, 0, 9)), "", 0, clients::DeviceType::kPrinter);
+  in.names->setName(at(ip(10, 0, 0, 2), 2), name.data(), name.size(), clients::DeviceType::kPhone);
+  in.names->setName(shared, "TV", 2, clients::DeviceType::kNone);
+  in.names->setName(at(ip(10, 0, 0, 9)), "", 0, clients::DeviceType::kPrinter);
   const std::string text = write(in);
   char why[config::kMaxWhy] = "";
   TEST_ASSERT_TRUE_MESSAGE(parse(text, out, why, sizeof(why)), why);
@@ -616,8 +616,8 @@ static void test_bans_and_names_by_mac_round_trip() {
   TEST_ASSERT_TRUE(out.bans->banned(at(ip(10, 0, 0, 3), 3)));
   TEST_ASSERT_TRUE(out.bans->banned(at(ip(10, 0, 0, 8), 4)));
   TEST_ASSERT_EQUAL(3, out.names->named());
-  const int i = out.names->match(at(ip(10, 0, 0, 77), 2));
-  TEST_ASSERT_EQUAL_STRING(name.c_str(), out.names->at(static_cast<size_t>(i)).name);
+  const int i = out.names->matchName(at(ip(10, 0, 0, 77), 2));
+  TEST_ASSERT_EQUAL_STRING(name.c_str(), out.names->name(static_cast<size_t>(i)).name);
   TEST_ASSERT_EQUAL_STRING(text.c_str(), write(out).c_str());
   // v0.10.0 takes nothing but IPv4 addresses in "bans", and skips keys it doesn't know.
   const size_t from = text.find("\"bans\""), to = text.find("\"bansByMac\"");
@@ -632,7 +632,7 @@ static void test_devices_in_a_file_are_checked() {
   TEST_ASSERT_TRUE(parse(devices("{" + mac + ",\"name\":\" TV \",\"type\":\"tv\",\"new\":[1]}"), b));
   TEST_ASSERT_TRUE(b.hasNames && !b.hasBans);
   TEST_ASSERT_EQUAL(1, b.ignoredKeys);
-  TEST_ASSERT_EQUAL_STRING("TV", b.names->at(0).name);
+  TEST_ASSERT_EQUAL_STRING("TV", b.names->name(0).name);
   expectError(devices("{\"name\":\"x\"}"), "devices: a device without");
   expectError(devices("{\"mac\":\"aa:bb\"}"), "devices: invalid MAC");
   expectError(devices("{\"ip\":\"0.0.0.0\"}"), "devices: invalid IPv4");
@@ -651,6 +651,19 @@ static void test_devices_in_a_file_are_checked() {
                               "\"aa:bb:cc:dd:ee:02\"]"),
                          b));
   TEST_ASSERT_EQUAL(2, b.bans->bans());
+  // v0.10.0 took and exported the board itself: the rest of such a file counts.
+  TEST_ASSERT_TRUE(
+      parse(wrap("\"bans\":[\"127.0.0.1\",\"10.0.0.1\"],\"bansByMac\":[{\"ip\":\"127.0.0.2\"}]"), b));
+  TEST_ASSERT_EQUAL(1, b.bans->bans());
+  TEST_ASSERT_EQUAL(2, b.ignoredKeys);
+  // What a ban was made for and where the device was last.
+  TEST_ASSERT_TRUE(parse(wrap("\"bans\":[\"10.0.0.7\"],\"bansByMac\":[{" + mac +
+                              ",\"ip\":\"10.0.0.7\",\"madeFor\":\"10.0.0.1\"}]"),
+                         b));
+  TEST_ASSERT_EQUAL(1, b.bans->bans());
+  TEST_ASSERT_EQUAL_UINT32(ip(10, 0, 0, 1), b.bans->ban(0).madeFor);
+  TEST_ASSERT_EQUAL_UINT32(ip(10, 0, 0, 7), b.bans->ban(0).lastIp);
+  TEST_ASSERT_TRUE(write(b).find("\"madeFor\"") != std::string::npos);
   HeapMemory::limit = HeapMemory::used + 1000;
   Backup none;
   char why[config::kMaxWhy] = "";
@@ -728,12 +741,12 @@ static Backup fullBackup() {
   }
   b.bans = clients::makeDeviceList(HeapMemory::get());
   for (size_t i = 0; i < clients::DeviceList::kMaxBans; i++)
-    b.bans->ban(at(ip(255, 255, 255, static_cast<uint8_t>(200 + i)), static_cast<uint8_t>(i + 1)));
+    b.bans->addBan(at(ip(255, 255, 255, static_cast<uint8_t>(200 + i)), static_cast<uint8_t>(i + 1)));
   b.names = clients::makeDeviceList(HeapMemory::get());
   const std::string quotes(clients::kMaxNameChars, '"');
   for (size_t i = 0; i < clients::DeviceList::kMaxNamed; i++)
-    b.names->name(at(ip(255, 255, 255, static_cast<uint8_t>(i + 1))), quotes.data(), quotes.size(),
-                  clients::DeviceType::kSpeaker);
+    b.names->setName(at(ip(255, 255, 255, static_cast<uint8_t>(i + 1))), quotes.data(), quotes.size(),
+                     clients::DeviceType::kSpeaker);
   b.rewrites = rules::makeRewriteTable(HeapMemory::get());
   for (size_t i = 0; i < rules::RewriteTable::kMax; i++)
     b.rewrites->add(("*." + longName(i)).c_str(), longName(i + 100).c_str(), 0, 0);

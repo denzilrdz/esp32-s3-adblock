@@ -87,30 +87,40 @@ bool DeviceStore::checkDue(const ClientEntry& e, uint64_t nowMs) const {
   return nowMs - e.checkedMs >= (quick ? kRetryMs : kRecheckMs);
 }
 
+// The last known address of a device that is somewhere else now says nothing about who is there.
+bool DeviceStore::elsewhere(const DeviceTie& t, const DeviceKey& k) const {
+  if (t.byAddress() || k.hasMac) return false;
+  for (size_t i = 0; i < t_->clients.count(); i++)
+    if (t.sameMac(t_->clients.at(i).key.mac) && t_->clients.at(i).key.hasMac) return true;
+  return false;
+}
+
+const BanEntry* DeviceStore::banOf(const DeviceKey& k) const {
+  const int i = t_->list.matchBan(k);
+  return i < 0 || elsewhere(t_->list.ban(static_cast<size_t>(i)), k) ? nullptr
+                                                                     : &t_->list.ban(static_cast<size_t>(i));
+}
+
+const NameEntry* DeviceStore::nameOf(const DeviceKey& k) const {
+  const int i = t_->list.matchName(k);
+  return i < 0 || elsewhere(t_->list.name(static_cast<size_t>(i)), k)
+             ? nullptr
+             : &t_->list.name(static_cast<size_t>(i));
+}
+
+bool DeviceStore::learned(DeviceList::Changed c) {
+  if (!c.any()) return false;
+  learned_[0] += c.names;
+  learned_[1] += c.bans;
+  listRevision_++;
+  return true;
+}
+
 // Brings an entry up to date with the list, and the list with what is known about the device.
 void DeviceStore::refresh(ClientEntry& e, uint64_t nowMs) {
-  DeviceKey key = e.key;
-  if (!e.hasAddress()) key.ip = 0;
-  if (key.hasMac && !key.shared && t_->list.shared(key.mac)) e.key.shared = key.shared = true;
-  if (key.hasMac && !e.compared) {
-    // A new address since the last start is a change like any other: if the one in the list asks
-    // soon, there are two devices behind this MAC.
-    e.compared = true;
-    const int i = t_->list.match(key);
-    const DeviceKey* known = i >= 0 ? &t_->list.at(static_cast<size_t>(i)).key : nullptr;
-    if (known && known->hasMac && !known->shared && known->ip && key.ip && known->ip != key.ip && !e.moves) {
-      e.moves = 1;
-      e.previousIp = known->ip;
-      e.movedMs = nowMs;
-    }
-  }
-  const DeviceList::Changed c = t_->list.learn(key, ClientDirectory::settled(e, nowMs));
-  if (c.any()) {
-    learned_[0] += c.names;
-    learned_[1] += c.bans;
-    listRevision_++;
-  }
-  e.banned = t_->list.banned(key);
+  if (e.key.hasMac && t_->list.shared(e.key.mac)) ClientDirectory::share(e, nowMs);
+  learned(t_->list.learn(e.key, e.settled));
+  e.banned = banOf(e.key) != nullptr;
   e.listRevision = listRevision_;
 }
 
@@ -141,7 +151,7 @@ bool DeviceStore::checkBanned(uint32_t ip) {
     Guard g(lock_);
     ClientEntry* e = &t_->clients.obtain(ip, now);
     if (found) {
-      id = t_->clients.identify(ip, mac, false, now);
+      id = t_->clients.identify(ip, mac, now);
       e = id.entry;
       e->misses = 0;
     } else if (e->misses < kQuickTries) {
@@ -150,10 +160,14 @@ bool DeviceStore::checkBanned(uint32_t ip) {
     e->checked = true;
     e->checkedMs = now;
     e->lastSeenMs = now;
-    if (e->moves && ClientDirectory::settled(*e, now)) {  // the new address is its own now
-      e->moves = 0;
+    // Only for the device that the owner meant: another one would inherit its ban until it is back.
+    if (e->key.shared && t_->list.onlyFor(e->key.mac, ip) && t_->clients.endSharing(*e, now))
+      learned(t_->list.endSharing(e->key.mac));
+    if (!e->settled && now - e->heldMs >= ClientDirectory::kSettledMs) {
+      e->settled = true;
       e->listRevision = 0;
     }
+    if (!e->key.hasMac) e->listRevision = 0;  // depends on where the others are
     if (e->listRevision != listRevision_) refresh(*e, now);
     banned = count(*e);
   }
@@ -180,47 +194,58 @@ bool DeviceStore::isBanned(uint32_t ip) {
     key = e->key;
   else
     key.ip = ip;
-  return t_->list.banned(key);
+  return banOf(key) != nullptr;
 }
 
-void DeviceStore::fill(const DeviceRecord* r, DeviceView& out) const {
-  if (!r) return;
-  out.banned = r->banned;
-  out.type = r->type;
-  memcpy(out.name, r->name, sizeof(out.name));
-}
-
-// The list entry for a device that no client entry stands for. The last known address of one that
-// is elsewhere now doesn't count.
-int DeviceStore::matchUnseen(const DeviceKey& who) const {
-  const int i = t_->list.match(who);
-  if (i < 0) return i;
-  const DeviceKey& k = t_->list.at(static_cast<size_t>(i)).key;
-  for (size_t c = 0; c < t_->clients.count() && !k.shared; c++)
-    if (k.sameMac(t_->clients.at(c).key)) return -1;
-  return i;
+void DeviceStore::fill(const DeviceKey& k, DeviceView& out) const {
+  out.key = k;
+  out.banned = banOf(k) != nullptr;
+  if (const NameEntry* n = nameOf(k)) {
+    out.type = n->type;
+    memcpy(out.name, n->name, sizeof(out.name));
+  }
 }
 
 bool DeviceStore::describe(uint32_t ip, DeviceView& out) {
   out = DeviceView{};
   if (!t_ || !ip) return false;
   Guard g(lock_);
-  const ClientEntry* e = t_->clients.find(ip);
-  if (e) {
-    out.key = e->key;
+  DeviceKey key;
+  key.ip = ip;
+  if (const ClientEntry* e = t_->clients.find(ip)) {
     out.seen = true;
     out.blocked = e->blocked;
     out.allowed = e->allowed;
-    if (!e->hasAddress()) out.key.ip = 0;
-  } else {
-    out.key.ip = ip;
+    key = e->key;
+    if (!e->hasAddress()) key.ip = 0;
+    fill(key, out);
+    return true;
   }
-  const int i = e ? t_->list.match(out.key) : matchUnseen(out.key);
-  if (i >= 0) {
-    fill(&t_->list.at(static_cast<size_t>(i)), out);
-    if (!e) out.key = t_->list.at(static_cast<size_t>(i)).key;
+  const BanEntry* b = banOf(key);
+  const NameEntry* n = nameOf(key);
+  if (!b && !n) return false;
+  fill(b ? b->key() : n->key(), out);
+  out.key.ip = ip;
+  return true;
+}
+
+// The device of a list entry, bans first, unless a client or an earlier entry stands for it.
+bool DeviceStore::unseen(size_t i, DeviceView& out) const {
+  const DeviceList& l = t_->list;
+  const bool ban = i < l.bans();
+  const DeviceTie& t = ban ? static_cast<const DeviceTie&>(l.ban(i)) : l.name(i - l.bans());
+  for (size_t k = 0; k < i && k < l.bans(); k++)
+    if (l.ban(k).sameDevice(t)) return false;
+  DeviceKey key = t.key();
+  for (size_t k = 0; k < t_->clients.count(); k++) {
+    const DeviceKey& c = t_->clients.at(k).key;
+    if (t.sees(c)) return false;
+    if (c.ip == key.ip) key.ip = 0;  // another device has it now
   }
-  return e || i >= 0;
+  out = DeviceView{};
+  fill(t.key(), out);
+  out.key.ip = key.ip;
+  return true;
 }
 
 bool DeviceStore::next(size_t& cursor, DeviceView& out) {
@@ -235,24 +260,11 @@ bool DeviceStore::next(size_t& cursor, DeviceView& out) {
     return describe(ip, out);
   }
   if (cursor < ClientDirectory::kMax) cursor = ClientDirectory::kMax;
-  for (;; cursor++) {
+  for (;;) {
     Guard g(lock_);  // per entry: the DNS tasks wait for it
-    const size_t i = cursor - ClientDirectory::kMax;
-    if (i >= t_->list.size()) return false;
-    const DeviceRecord& r = t_->list.at(i);
-    bool seen = false;
-    out = DeviceView{};
-    out.key = r.key;
-    for (size_t k = 0; k < t_->clients.count() && !seen; k++) {
-      const DeviceKey& c = t_->clients.at(k).key;
-      const bool sameIp = r.key.ip && c.ip == r.key.ip;
-      if (sameIp) out.key.ip = 0;  // another device has it now
-      seen = r.key.sameMac(c) ? sameIp || !r.key.shared : sameIp && !(r.key.hasMac && c.hasMac);
-    }
-    if (seen) continue;
-    fill(&r, out);
-    cursor++;
-    return true;
+    const size_t i = cursor++ - ClientDirectory::kMax;
+    if (i >= t_->list.bans() + t_->list.named()) return false;
+    if (unseen(i, out)) return true;
   }
 }
 
@@ -304,31 +316,25 @@ DeviceStatus DeviceStore::save(const DeviceList& next, bool bans, util::SaveMode
 DeviceStatus DeviceStore::resolve(const DeviceKey& who, DeviceKey& out, bool& known) {
   Guard g(lock_);
   out = who;
-  known = false;
-  if (!who.hasMac) {
-    if (const ClientEntry* e = t_->clients.find(who.ip)) {
-      out = e->key;
-      known = true;
-    } else {
-      const int i = matchUnseen(who);
-      known = i >= 0;
-      if (known) out = t_->list.at(static_cast<size_t>(i)).key;
+  known = true;
+  if (who.hasMac) {
+    for (size_t i = 0; i < t_->clients.count(); i++) {
+      const ClientEntry& e = t_->clients.at(i);
+      if (!e.key.sameMac(who)) continue;
+      if (e.key.shared) return DeviceStatus::kShared;
+      out = e.key;
+      if (!e.hasAddress()) out.ip = 0;
+      return DeviceStatus::kOk;
     }
+    if (t_->list.shared(who.mac)) return DeviceStatus::kShared;
+  } else if (const ClientEntry* e = t_->clients.find(who.ip)) {
+    out = e->key;  // without a MAC it is not taken for one that was there before
     return DeviceStatus::kOk;
   }
-  for (size_t i = 0; i < t_->clients.count(); i++) {
-    const ClientEntry& e = t_->clients.at(i);
-    if (!e.key.sameMac(who)) continue;
-    if (e.key.shared) return DeviceStatus::kShared;
-    out = e.key;
-    if (!e.hasAddress()) out.ip = 0;
-    known = true;
-    return DeviceStatus::kOk;
-  }
-  if (t_->list.shared(who.mac)) return DeviceStatus::kShared;
-  const int i = t_->list.match(who);
-  known = i >= 0;
-  if (known) out = t_->list.at(static_cast<size_t>(i)).key;
+  const BanEntry* b = banOf(who);
+  const NameEntry* n = nameOf(who);
+  known = b || n;
+  if (known) out = b ? b->key() : n->key();
   return DeviceStatus::kOk;
 }
 
@@ -340,7 +346,10 @@ DeviceStatus DeviceStore::toggleBan(const DeviceKey& who, bool& banned) {
   if (st != DeviceStatus::kOk) return st;
   DeviceListPtr next = copy();
   if (!next) return DeviceStatus::kNoMemory;
-  banned = !next->banned(key);  // what the owner saw and asked for
+  {
+    Guard g(lock_);
+    banned = !banOf(key);  // what the owner saw and asked for
+  }
   if (banFile_.loadIncomplete()) {
     st = load(true, false);
     if (st != DeviceStatus::kOk) return st;
@@ -350,7 +359,7 @@ DeviceStatus DeviceStore::toggleBan(const DeviceKey& who, bool& banned) {
   }
   if (!banned)
     next->unban(key);
-  else if (!next->ban(key))
+  else if (!next->addBan(key))
     return DeviceStatus::kFull;
   st = save(*next, true, util::SaveMode::kEdit);
   if (st == DeviceStatus::kOk) apply(*next);
@@ -369,9 +378,9 @@ DeviceStatus DeviceStore::setName(const DeviceKey& who, const char* name, size_t
   if (!known) return DeviceStatus::kUnknown;
   const DeviceListPtr next = copy();
   if (!next) return DeviceStatus::kNoMemory;
-  const int i = next->match(key);
-  const DeviceType keep = len && i >= 0 ? next->at(static_cast<size_t>(i)).type : DeviceType::kNone;
-  if (!next->name(key, name, len, type ? *type : keep)) return DeviceStatus::kFull;
+  const int i = next->matchName(key);
+  const DeviceType keep = len && i >= 0 ? next->name(static_cast<size_t>(i)).type : DeviceType::kNone;
+  if (!next->setName(key, name, len, type ? *type : keep)) return DeviceStatus::kFull;
   st = save(*next, false, util::SaveMode::kEdit);
   if (st == DeviceStatus::kOk) apply(*next);
   return st;

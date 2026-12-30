@@ -33,12 +33,33 @@ bool nextLine(const char* text, size_t len, size_t& at, Field& line) {
   return true;
 }
 
-// "-" = unknown.
-bool parseKey(const Field& mac, const Field& ip, DeviceKey& k) {
-  k = DeviceKey{};
-  if (!mac.is("-") && !(k.hasMac = parseMac(mac.text, mac.len, k.mac))) return false;
-  if (!ip.is("-") && (!parseIp(ip.text, ip.len, k.ip) || !k.ip)) return false;
-  return k.hasMac || k.ip;
+bool addressField(Field& line, uint32_t& ip) {
+  Field f;
+  if (!nextField(line, f)) return false;
+  return f.is("-") || (parseIp(f.text, f.len, ip) && ip);
+}
+
+// What an entry must be for the rest to hold. False: it is tied to nothing.
+bool normalise(DeviceTie& t) {
+  if (!t.madeFor) t.madeFor = t.lastIp;
+  if (!t.hasMac) {
+    t.lastIp = t.madeFor;
+    t.shared = false;
+  }
+  if (!t.madeFor) t.shared = false;  // found out again
+  return t.hasMac || t.madeFor;
+}
+
+// MAC, last address, address it was made for, "shared"; "-" for each that isn't.
+bool parseTie(Field& line, DeviceTie& t) {
+  Field mac, shared;
+  t = DeviceTie{};
+  if (!nextField(line, mac)) return false;
+  if (!mac.is("-") && !(t.hasMac = parseMac(mac.text, mac.len, t.mac))) return false;
+  if (!addressField(line, t.lastIp) || !addressField(line, t.madeFor) || !nextField(line, shared))
+    return false;
+  t.shared = shared.is("shared");
+  return normalise(t);
 }
 
 // Appends whole lines only.
@@ -53,252 +74,349 @@ struct Lines {
   }
 };
 
-void keyText(const DeviceKey& k, char (&mac)[18], char (&ip)[16]) {
-  memcpy(mac, "-", 2);
-  memcpy(ip, "-", 2);
-  if (k.hasMac) formatMac(k.mac, mac);
-  if (k.ip) formatIp(k.ip, ip);
+int tieText(const DeviceTie& t, char (&out)[DeviceList::kBanLine]) {
+  char mac[kMacText] = "-", last[kIpText] = "-", made[kIpText] = "-";
+  if (t.hasMac) formatMac(t.mac, mac);
+  if (t.lastIp) formatIp(t.lastIp, last);
+  if (t.madeFor) formatIp(t.madeFor, made);
+  return snprintf(out, sizeof(out), "%s %s %s %s", mac, last, made, t.shared ? "shared" : "-");
+}
+
+// The best entry of a list for a device.
+struct Match {
+  int own = -1;      // by its MAC
+  int address = -1;  // goes by this address
+  int last = -1;     // of another MAC, which was here last
+  int best() const { return own >= 0 ? own : address >= 0 ? address : last; }
+};
+
+template <typename Entry>
+Match find(const Entry* list, size_t count, const DeviceKey& k) {
+  Match m;
+  for (size_t i = 0; i < count; i++) {
+    const DeviceTie& t = list[i];
+    const bool here = t.madeFor && t.madeFor == k.ip;
+    if (k.hasMac && t.sameMac(k.mac)) {
+      if (here || (m.own < 0 && !t.shared && !k.shared)) m.own = static_cast<int>(i);
+    } else if (t.byAddress()) {
+      if (here) m.address = static_cast<int>(i);
+    } else if (!k.hasMac && k.ip && t.lastIp == k.ip) {
+      m.last = static_cast<int>(i);
+    }
+  }
+  return m;
+}
+
+template <typename Entry>
+void erase(Entry* list, size_t& count, int i) {
+  if (static_cast<size_t>(i) != --count) list[i] = list[count];
+}
+
+void tieTo(DeviceTie& t, const DeviceKey& k) {
+  t = DeviceTie{};
+  memcpy(t.mac, k.mac, 6);
+  t.hasMac = k.hasMac;
+  t.shared = k.shared;
+  t.madeFor = t.lastIp = k.ip;
+  normalise(t);
+}
+
+template <typename Entry>
+bool learnIn(Entry* list, size_t& count, const DeviceKey& k, bool settled) {
+  bool changed = false;
+  for (size_t i = 0; i < count; i++) {
+    DeviceTie& t = list[i];
+    if (!t.hasMac || t.shared) continue;
+    if (!t.sameMac(k.mac)) {
+      if (!k.ip || t.lastIp != k.ip) continue;
+      t.lastIp = 0;  // another device has that address now
+      changed = true;
+    } else if (k.shared) {
+      if (!t.madeFor) t.madeFor = k.ip;
+      t.shared = t.madeFor != 0;
+      changed |= t.shared;
+    }
+  }
+  if (k.shared || !k.ip) return changed;
+  const Match m = find(list, count, k);
+  if (m.own >= 0) {
+    DeviceTie& own = list[m.own];
+    if (!own.madeFor) {
+      own.madeFor = k.ip;
+      changed = true;
+    }
+    if (own.lastIp != k.ip && (settled || !own.lastIp)) {
+      own.lastIp = k.ip;
+      changed = true;
+    }
+  } else if (m.address >= 0 && !list[m.address].hasMac) {
+    DeviceTie& t = list[m.address];
+    memcpy(t.mac, k.mac, 6);
+    t.hasMac = changed = true;
+  }
+  return changed;
+}
+
+template <typename Entry>
+bool endSharingIn(Entry* list, size_t count, const uint8_t* mac) {
+  bool changed = false;
+  for (size_t i = 0; i < count; i++) {
+    if (!list[i].shared || !list[i].sameMac(mac)) continue;
+    list[i].shared = false;
+    changed = true;
+  }
+  return changed;
 }
 
 }  // namespace
+
+bool deviceAddress(uint32_t ip) {
+  const uint8_t first = *reinterpret_cast<const uint8_t*>(&ip);
+  return first != 0 && first != 127;
+}
 
 bool DeviceKey::sameMac(const DeviceKey& o) const {
   return hasMac && o.hasMac && memcmp(mac, o.mac, 6) == 0;
 }
 
-size_t DeviceList::bans() const {
-  size_t n = 0;
-  for (size_t i = 0; i < count_; i++) n += records_[i].banned;
-  return n;
+bool DeviceTie::sameMac(const uint8_t* m) const {
+  return hasMac && memcmp(mac, m, 6) == 0;
 }
 
-size_t DeviceList::named() const {
-  size_t n = 0;
-  for (size_t i = 0; i < count_; i++) n += records_[i].named();
-  return n;
+DeviceKey DeviceTie::key() const {
+  DeviceKey k;
+  k.ip = address();
+  memcpy(k.mac, mac, 6);
+  k.hasMac = hasMac;
+  k.shared = shared;
+  return k;
 }
 
-int DeviceList::match(const DeviceKey& k) const {
-  int byAddress = -1, lastKnown = -1;
-  for (size_t i = 0; i < count_; i++) {
-    const DeviceKey& r = records_[i].key;
-    const bool sameIp = r.ip && r.ip == k.ip;
-    if (r.sameMac(k)) {
-      if (sameIp || !(r.shared || k.shared)) return static_cast<int>(i);
-    } else if (sameIp && !r.hasMac) {
-      byAddress = static_cast<int>(i);
-    } else if (sameIp && !k.hasMac) {
-      lastKnown = static_cast<int>(i);
-    }
-  }
-  return byAddress >= 0 ? byAddress : lastKnown;
+bool DeviceTie::sameDevice(const DeviceTie& o) const {
+  if (byAddress() || o.byAddress()) return byAddress() == o.byAddress() && madeFor == o.madeFor;
+  return sameMac(o.mac);
+}
+
+bool DeviceTie::sees(const DeviceKey& k) const {
+  if (byAddress()) return k.ip == madeFor;
+  return k.hasMac ? sameMac(k.mac) : k.ip && k.ip == lastIp;
+}
+
+int DeviceList::matchBan(const DeviceKey& k) const {
+  return find(bans_, banCount_, k).best();
+}
+
+int DeviceList::matchName(const DeviceKey& k) const {
+  return find(names_, nameCount_, k).best();
 }
 
 bool DeviceList::shared(const uint8_t* mac) const {
-  for (size_t i = 0; i < count_; i++) {
-    const DeviceKey& r = records_[i].key;
-    if (r.shared && memcmp(r.mac, mac, 6) == 0) return true;
-  }
+  for (size_t i = 0; i < banCount_; i++)
+    if (bans_[i].shared && bans_[i].sameMac(mac)) return true;
+  for (size_t i = 0; i < nameCount_; i++)
+    if (names_[i].shared && names_[i].sameMac(mac)) return true;
   return false;
 }
 
-DeviceRecord* DeviceList::obtain(const DeviceKey& k) {
-  const int i = match(k);
-  if (i >= 0) return &records_[i];
-  if (count_ == kMax) return nullptr;
-  DeviceRecord& r = records_[count_++];
-  r = DeviceRecord{};
-  r.key = k;
-  return &r;
-}
-
-void DeviceList::eraseIfEmpty(size_t i) {
-  if (records_[i].banned || records_[i].named()) return;
-  if (i != --count_) records_[i] = records_[count_];
-}
-
-bool DeviceList::ban(const DeviceKey& k) {
-  if (banned(k)) return true;
-  DeviceRecord* r = bans() < kMaxBans ? obtain(k) : nullptr;
-  if (!r) return false;
-  r->banned = true;
+bool DeviceList::onlyFor(const uint8_t* mac, uint32_t ip) const {
+  for (size_t i = 0; i < banCount_; i++)
+    if (bans_[i].sameMac(mac) && bans_[i].madeFor != ip) return false;
+  for (size_t i = 0; i < nameCount_; i++)
+    if (names_[i].sameMac(mac) && names_[i].madeFor != ip) return false;
   return true;
 }
 
-bool DeviceList::tieBan(const DeviceKey& k) {
-  const int i = match(k);
-  if (i < 0 || !records_[i].banned || records_[i].key.hasMac) return ban(k);
-  records_[i].key = k;
+// ---- edits --------------------------------------------------------------------------------
+
+bool DeviceList::addBan(const DeviceKey& k) {
+  const Match m = find(bans_, banCount_, k);
+  if (m.own >= 0 || m.address >= 0) return true;
+  if (banCount_ >= kMaxBans) return false;
+  BanEntry& b = bans_[banCount_++];
+  b = BanEntry{};
+  tieTo(b, k);
   return true;
 }
 
 void DeviceList::unban(const DeviceKey& k) {
-  int i;
-  while ((i = match(k)) >= 0 && records_[i].banned) {
-    records_[i].banned = false;
-    eraseIfEmpty(static_cast<size_t>(i));
+  for (bool first = true;; first = false) {
+    const Match m = find(bans_, banCount_, k);
+    const int i = m.own >= 0 ? m.own : m.address >= 0 ? m.address : first ? m.last : -1;
+    if (i < 0) return;
+    erase(bans_, banCount_, i);
   }
 }
 
-bool DeviceList::name(const DeviceKey& k, const char* name, size_t len, DeviceType type) {
-  const int i = match(k);
-  const bool remove = !len && type == DeviceType::kNone;
-  if (i < 0 && remove) return true;
-  if (!remove && (i < 0 || !records_[i].named()) && named() >= kMaxNamed) return false;
-  DeviceRecord* r = obtain(k);
-  if (!r) return false;
+bool DeviceList::setName(const DeviceKey& k, const char* name, size_t len, DeviceType type) {
   if (len > kMaxNameBytes) len = 0;  // callers pass what parseDeviceName() made
-  memcpy(r->name, name, len);
-  r->name[len] = 0;
-  r->nameLen = static_cast<uint8_t>(len);
-  r->type = type;
-  eraseIfEmpty(static_cast<size_t>(r - records_));
+  const bool remove = !len && type == DeviceType::kNone;
+  Match m = find(names_, nameCount_, k);
+  while (remove && (m.own >= 0 || m.address >= 0)) {
+    erase(names_, nameCount_, m.own >= 0 ? m.own : m.address);
+    m = find(names_, nameCount_, k);
+  }
+  if (remove) return true;
+  // One that goes by address and has another MAC stays for that device.
+  int i = m.own;
+  if (i < 0 && m.address >= 0 && !(k.hasMac && names_[m.address].hasMac)) i = m.address;
+  if (i < 0) {
+    if (nameCount_ >= kMaxNamed) return false;
+    i = static_cast<int>(nameCount_++);
+    names_[i] = NameEntry{};
+    tieTo(names_[i], k);
+  } else if (k.ip && !(names_[i].hasMac && !k.hasMac)) {
+    tieTo(names_[i], k);  // it is for the device as it is now
+  }
+  NameEntry& e = names_[i];
+  memcpy(e.name, name, len);
+  e.name[len] = 0;
+  e.nameLen = static_cast<uint8_t>(len);
+  e.type = type;
+  return true;
+}
+
+// ---- reading ------------------------------------------------------------------------------
+
+bool DeviceList::readBan(const DeviceTie& t, bool plain, bool* skipped) {
+  BanEntry b;
+  static_cast<DeviceTie&>(b) = t;
+  b.plain = plain;
+  if (skipped) *skipped = false;
+  for (uint32_t* ip : {&b.madeFor, &b.lastIp})
+    if (!deviceAddress(*ip)) *ip = 0;
+  if (!normalise(b)) {
+    if (skipped) *skipped = true;
+    return true;
+  }
+  for (size_t i = 0; i < banCount_; i++) {
+    const BanEntry& o = bans_[i];
+    if (o.plain == plain && o.hasMac == b.hasMac && o.sameDevice(b) && o.madeFor == b.madeFor) return true;
+  }
+  if (banCount_ == 2 * kMaxBans) return false;
+  bans_[banCount_++] = b;
+  return true;
+}
+
+bool DeviceList::finishBans() {
+  size_t kept = 0;
+  for (size_t i = 0; i < banCount_; i++) {
+    bool drop = false;
+    for (size_t j = 0; bans_[i].plain && j < banCount_ && !drop; j++)
+      drop = !bans_[j].plain && bans_[j].address() == bans_[i].madeFor;
+    if (!drop) bans_[kept++] = bans_[i];  // before i or at it: a plain one is never compared with
+  }
+  banCount_ = kept;
+  for (size_t i = 0; i < banCount_; i++) bans_[i].plain = false;
+  if (banCount_ <= kMaxBans) return true;
+  banCount_ = kMaxBans;
+  return false;
+}
+
+bool DeviceList::readName(const NameEntry& e) {
+  NameEntry n = e;
+  if (!normalise(n) || (!n.nameLen && n.type == DeviceType::kNone)) return true;
+  for (size_t i = 0; i < nameCount_; i++)
+    if (names_[i].hasMac == n.hasMac && names_[i].sameDevice(n) && names_[i].madeFor == n.madeFor)
+      return true;
+  if (nameCount_ == kMaxNamed) return false;
+  names_[nameCount_++] = n;
   return true;
 }
 
 void DeviceList::takeBans(const DeviceList& from) {
-  for (size_t i = count_; i-- > 0;) {
-    records_[i].banned = false;
-    eraseIfEmpty(i);
-  }
-  for (size_t i = 0; i < from.count_; i++)
-    if (from.records_[i].banned) ban(from.records_[i].key);
+  banCount_ = from.banCount_;
+  for (size_t i = 0; i < banCount_; i++) bans_[i] = from.bans_[i];
 }
 
 void DeviceList::takeNames(const DeviceList& from) {
-  for (size_t i = count_; i-- > 0;) {
-    records_[i].nameLen = 0;
-    records_[i].name[0] = 0;
-    records_[i].type = DeviceType::kNone;
-    eraseIfEmpty(i);
-  }
-  for (size_t i = 0; i < from.count_; i++) {
-    const DeviceRecord& r = from.records_[i];
-    if (r.named()) name(r.key, r.name, r.nameLen, r.type);
-  }
-}
-
-void DeviceList::mergeInto(size_t from, size_t to) {
-  DeviceRecord& f = records_[from];
-  DeviceRecord& t = records_[to];
-  t.banned |= f.banned;
-  if (!t.named()) {
-    memcpy(t.name, f.name, sizeof(t.name));
-    t.nameLen = f.nameLen;
-    t.type = f.type;
-  }
-  f = DeviceRecord{};
-  eraseIfEmpty(from);
+  nameCount_ = from.nameCount_;
+  for (size_t i = 0; i < nameCount_; i++) names_[i] = from.names_[i];
 }
 
 DeviceList::Changed DeviceList::learn(const DeviceKey& seen, bool settled) {
   Changed c;
-  const auto note = [&c](const DeviceRecord& r) {
-    c.bans |= r.banned;
-    c.names |= r.named();
-  };
   if (!seen.hasMac) return c;
-  int own = -1, byAddress = -1;
-  for (size_t i = 0; i < count_; i++) {
-    DeviceRecord& r = records_[i];
-    const bool sameIp = seen.ip && r.key.ip == seen.ip;
-    if (!r.key.hasMac) {
-      if (sameIp) byAddress = static_cast<int>(i);
-    } else if (!r.key.sameMac(seen)) {
-      if (sameIp && !r.key.shared) {  // another device has that address now
-        r.key.ip = 0;
-        note(r);
-      }
-    } else {
-      if (seen.shared && !r.key.shared) {
-        r.key.shared = true;
-        if (!r.key.ip) r.key.ip = seen.ip;
-        note(r);
-      } else if (!r.key.shared && settled && seen.ip && !sameIp) {
-        r.key.ip = seen.ip;
-        note(r);
-      }
-      if (!r.key.shared || r.key.ip == seen.ip) own = static_cast<int>(i);
-    }
-  }
-  if (byAddress >= 0) {
-    note(records_[byAddress]);
-    if (own >= 0)
-      mergeInto(static_cast<size_t>(byAddress), static_cast<size_t>(own));
-    else
-      records_[byAddress].key = seen;
-  }
+  c.bans = learnIn(bans_, banCount_, seen, settled);
+  c.names = learnIn(names_, nameCount_, seen, settled);
   return c;
 }
 
+DeviceList::Changed DeviceList::endSharing(const uint8_t* mac) {
+  Changed c;
+  c.bans = endSharingIn(bans_, banCount_, mac);
+  c.names = endSharingIn(names_, nameCount_, mac);
+  return c;
+}
+
+// ---- files --------------------------------------------------------------------------------
+
 void DeviceList::parseBans(const char* text, size_t len) {
-  count_ = 0;
+  banCount_ = 0;
   size_t at = 0;
-  Field line, mac, ip, flag;
+  Field line;
   while (nextLine(text, len, at, line)) {
     const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
     while (line.len && space(line.text[0])) line = {line.text + 1, line.len - 1};
     while (line.len && space(line.text[line.len - 1])) line.len--;
-    DeviceKey k;
     if (!line.len) continue;
+    DeviceTie t;
     if (line.text[0] != '#') {
-      if (parseIp(line.text, line.len, k.ip) && k.ip) ban(k);
+      if (parseIp(line.text, line.len, t.madeFor)) readBan(t, true);
       continue;
     }
     line = {line.text + 1, line.len - 1};
-    if (!nextField(line, mac) || !nextField(line, ip) || !parseKey(mac, ip, k) || !k.hasMac) continue;
-    k.shared = nextField(line, flag) && flag.is("shared") && k.ip;
-    tieBan(k);  // the line above with its address was for older firmware
+    if (parseTie(line, t)) readBan(t, false);
   }
+  finishBans();
+}
+
+bool DeviceList::needsOwnLine(const BanEntry& b) const {
+  if (b.hasMac) return true;
+  for (size_t i = 0; i < banCount_; i++)
+    if (bans_[i].hasMac && bans_[i].address() == b.madeFor) return true;
+  return false;
 }
 
 size_t DeviceList::serializeBans(char* out, size_t cap) const {
   Lines lines{out, cap};
-  char mac[18], ip[16], line[64];
-  for (size_t i = 0; i < count_; i++) {
-    if (!records_[i].banned || !records_[i].key.ip) continue;
-    formatIp(records_[i].key.ip, ip);
+  char ip[kIpText], tie[kBanLine], line[kBanLine + 2];
+  for (size_t i = 0; i < banCount_; i++) {
+    if (!bans_[i].address()) continue;
+    formatIp(bans_[i].address(), ip);
     lines.add(line, snprintf(line, sizeof(line), "%s\n", ip));
   }
-  for (size_t i = 0; i < count_; i++) {
-    const DeviceRecord& r = records_[i];
-    if (!r.banned || !r.key.hasMac) continue;
-    keyText(r.key, mac, ip);
-    lines.add(line, snprintf(line, sizeof(line), "#%s %s%s\n", mac, ip, r.key.shared ? " shared" : ""));
+  for (size_t i = 0; i < banCount_; i++) {
+    if (!needsOwnLine(bans_[i])) continue;
+    tieText(bans_[i], tie);
+    lines.add(line, snprintf(line, sizeof(line), "#%s\n", tie));
   }
   return lines.used;
 }
 
 void DeviceList::parseNames(const char* text, size_t len) {
-  count_ = 0;
+  nameCount_ = 0;
   size_t at = 0;
-  Field line, mac, ip, flag, type;
+  Field line, type;
   while (nextLine(text, len, at, line)) {
-    DeviceKey k;
-    if (!nextField(line, mac) || !nextField(line, ip) || !nextField(line, flag) || !nextField(line, type))
-      continue;
-    if (!parseKey(mac, ip, k)) continue;
-    k.shared = flag.is("shared") && k.hasMac && k.ip;
-    DeviceType t = DeviceType::kNone;
+    NameEntry e;
+    size_t n = 0;
+    if (!parseTie(line, e) || !nextField(line, type)) continue;
     // A type of newer firmware: the name counts.
-    if (!type.is("-") && !parseDeviceType(type.text, type.len, t)) t = DeviceType::kOther;
-    char name[kMaxNameBytes + 1];
-    size_t n;
-    if (!parseDeviceName(line.text, line.len, name, n) || match(k) >= 0) continue;
-    this->name(k, name, n, t);
+    if (!type.is("-") && !parseDeviceType(type.text, type.len, e.type)) e.type = DeviceType::kOther;
+    if (!parseDeviceName(line.text, line.len, e.name, n)) continue;
+    e.nameLen = static_cast<uint8_t>(n);
+    readName(e);
   }
 }
 
 size_t DeviceList::serializeNames(char* out, size_t cap) const {
   Lines lines{out, cap};
-  char mac[18], ip[16], line[kMaxNameBytes + 64];
-  for (size_t i = 0; i < count_; i++) {
-    const DeviceRecord& r = records_[i];
-    if (!r.named()) continue;
-    keyText(r.key, mac, ip);
-    const char* type = deviceTypeName(r.type);
-    lines.add(line, snprintf(line, sizeof(line), "%s %s %s %s %s\n", mac, ip, r.key.shared ? "shared" : "-",
-                             *type ? type : "-", r.name));
+  char tie[kBanLine], line[kBanLine + kMaxNameBytes + 16];
+  for (size_t i = 0; i < nameCount_; i++) {
+    const NameEntry& e = names_[i];
+    const char* type = deviceTypeName(e.type);
+    tieText(e, tie);
+    lines.add(line, snprintf(line, sizeof(line), "%s %s %s\n", tie, *type ? type : "-", e.name));
   }
   return lines.used;
 }

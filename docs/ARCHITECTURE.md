@@ -755,7 +755,9 @@ that the DNS service wouldn't answer.
 ### 5.9 Devices: names and bans that follow them
 
 `lib/core/clients/device_store.*`; `app::ClientTable` adds the locks. A name, a type and a ban
-belong to the hardware address (MAC) once it is known, until then to the IPv4 address.
+belong to the hardware address (MAC) once it is known, until then to the IPv4 address. Each keeps
+two addresses: the one it was **made for**, which only the owner changes, and the **last known**
+one. Nothing a device does removes an entry.
 
 - **Finding the MAC.** A device asks the network for our MAC before its first query, and lwIP
   notes the sender in its ARP table. So `checkBanned()` reads that table before it decides: on the
@@ -764,33 +766,43 @@ belong to the hardware address (MAC) once it is known, until then to the IPv4 ad
   one lookup in the client table.
 - **A banned device with a new address** is blocked from its first lookup if lwIP knows its MAC
   then. If not (the table has 10 entries; the 200 µs were over), its lookups pass until our first
-  answer made lwIP ask for the MAC and the next check found it: 200 ms, plus the time until it
-  asks again.
+  answer made lwIP ask for the MAC and the next check found it: normally 200 ms, after 10 misses 2 s
+  per try, plus the time until it asks again.
 - **An address taken over by another device** is free of the ban at once if nobody used it for
-  2 s, else within 2 s.
+  2 s, else within 2 s. A device whose MAC isn't known (yet) counts as the one that was last at
+  its address, unless that one has been seen elsewhere. The owner's changes there never touch the
+  absent device's entry.
 - **Behind another router** the MAC is never seen: everything goes by address there, as in v0.10.0.
 - **Several devices behind one MAC** (a repeater, a second router). They look like one device that
-  changes its address: the second one inherits the ban at first. When the first asks again, or at
-  the third change within an hour, the MAC counts as `shared`: names and bans are for an address on
-  that MAC only, and the ban is back on the address it was made for. This is stored for the devices
-  with a name or ban. `mac=` is refused for them (400). A device that goes back to
-  its old address within an hour looks the same and is then treated by address too. To start
-  again, remove its name and ban and restart.
+  changes its address: the second one inherits the ban at first. The MAC counts as `shared` once two
+  addresses are in use at the same time: both were left and came back within 10 minutes (A, B, A, B).
+  Then a name or ban is for the address it was made for, as in v0.10.0, whatever MAC is there. A
+  device that only changes its address, also a few times and back, stays one device. `mac=` is
+  refused for a shared MAC (400), and `key` is `ip` in `/api/stats`.
+- **`shared` ends** after 24 h in which only one address was used, if every name and ban on that MAC
+  was made for that address. Else the device still there would inherit the ban of one that is
+  switched off. The cost: a single device taken for a repeater that stays at another address is
+  free there until it uses the old one again or the owner bans it there. That includes somebody
+  who switches addresses back and forth on purpose.
+- **From the main access point to a repeater with its own MAC** and back: a ban made at the main one
+  belongs to the device's MAC, so the device is **free behind the repeater**, where v0.10.0 blocked the
+  address. The repeater's MAC at that address can't be told from another device that got it. A
+  shared entry holds in both places.
 - **Limits of the idea.** Phones use a private MAC per network and keep it at home. One that
   changes it (some do daily or every two weeks, if set so) appears as a new device without name and
   ban. Whoever changes the MAC on purpose escapes a ban, as changing the IP address did before.
 - **Counters.** The client entry, the chart counters (`clients::IAddressChanges`) and the query log
   filter follow a device. Log records keep the address they came from; the filter knows the
-  current and the last 4 addresses with their times.
-- **Files.** `/devices.txt` has one line per device: MAC, last address, `shared`, type, name (`-` for
-  unknown), the name last up to the line end, which it can't contain. `/banned.txt` starts
-  with plain addresses, all that v0.10.0 reads; `#<mac> <address> [shared]` lines follow.
+  current and the last 7 addresses with their times.
+- **Files.** `/devices.txt` has one line per device: MAC, last address, address made for, `shared`, type,
+  name (`-` for unknown), the name last up to the line end, which it can't contain. `/banned.txt` starts
+  with plain addresses, all that v0.10.0 reads; `#<mac> <last> <made for> shared|-` lines follow.
   The owner's changes are saved first and applied second. MACs and addresses found out are
   saved at most every 10 min. If `/devices.txt` can't be read, `devicesIncomplete` is true in
   `/api/stats` and names can't be changed until a restart, an import with `devices` or
   `POST /api/devices/reset` (as for rewrites, §8.1).
-- **Going back to v0.10.0:** it bans by the last known address of each device (up to 10 min old; a
-  new one counts after an hour if the MAC might be shared). A device without a known address, because
+- **Going back to v0.10.0:** it bans by the last known address of each device (a new
+  one counts after an hour and is saved within 10 min). A device without a known address, because
   another one has it now, is **not banned there**. Names are ignored. When it changes a ban it
   writes addresses only; those apply here again and move to the MACs.
 - **Limits:** 32 bans, 96 names of up to 32 characters (UTF-8, no control characters or line
@@ -1324,8 +1336,8 @@ metadata only and never imported):
   "blocklist": { "url": "", "time": "02:00" },
   "rules": { "block": ["ads.example.com"], "allow": [] },
   "bans": ["192.168.1.50"],
-  "bansByMac": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50" }],
-  "devices": [{ "mac": "aa:bb:cc:dd:ee:ff", "name": "Dana's phone", "type": "phone" }],
+  "bansByMac": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "madeFor": "192.168.1.23" }],
+  "devices": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "name": "Dana's phone", "type": "phone" }],
   "rewrites": [{ "name": "nas.home", "answer": "192.168.1.20" }]
 }
 ```
@@ -1336,7 +1348,9 @@ metadata only and never imported):
   names that can't be read don't stop it: the file has no such section then, so an import leaves
   them alone, and the reply says so (`X-Not-Exported: rewrites, device names`, shown by the page).
   `bans` has the last known addresses, all that v0.10.0 imports, and `bansByMac` the rest (in any order;
-  a MAC in `bans` works too). An entry with `"shared": true` is for that address on that MAC (§5.9). `url` is empty
+  a MAC in `bans` works too). In both lists `ip` is the last known
+  address and `madeFor` the one the entry was made for, if another; `"shared": true` as in §5.9. Bans for
+  0.x and 127.x, which v0.10.0 took, are left out and counted as ignored. `url` is empty
   for the built-in list, so a later default change still applies. An uploaded list isn't
   in it, nor that there is one. Never includes passwords, Wi-Fi credentials, rewrites
   and allow rules with an end, statistics or the query log. Permanent aliases that loop

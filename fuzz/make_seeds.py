@@ -66,7 +66,13 @@ def seeds():
         "blocklist": {"url": "https://example.com/list.bin", "time": "02:00"},
         "rules": {"block": ["ads.example.com"], "allow": ["good.example.com"]},
         "bans": ["192.168.1.50"],
-        "bansByMac": [{"mac": "02:00:00:00:00:01", "ip": "192.168.1.50"}],
+        "bansByMac": [
+            {
+                "mac": "02:00:00:00:00:01",
+                "ip": "192.168.1.50",
+                "madeFor": "192.168.1.20",
+            }
+        ],
         "devices": [{"mac": "02:00:00:00:00:01", "name": "Küche", "type": "tv"}],
     }
     return {
@@ -93,10 +99,10 @@ def seeds():
         "rules": {
             "rewrites": b"\0nas.home 192.168.1.10 1767229200\n*.lab.home fd00::1 0\n"
             b"www.home nas.home 1767229200\n",
-            "names": b"\x0102:00:00:00:00:01 192.168.1.50 - phone Dana's phone\n"
-            b"02:00:00:00:00:02 10.0.0.7 shared - TV\n- 10.0.0.8 - tv \n",
-            "bans": b"\x05192.168.1.50\n10.0.0.7\n#02:00:00:00:00:01 192.168.1.50\n"
-            b"#02:00:00:00:00:02 - shared\n",
+            "names": b"\x0102:00:00:00:00:01 192.168.1.50 192.168.1.20 - phone Dana's phone\n"
+            b"02:00:00:00:00:02 10.0.0.7 10.0.0.7 shared - TV\n- 10.0.0.8 - - tv \n",
+            "bans": b"\x05192.168.1.50\n10.0.0.7\n#02:00:00:00:00:01 192.168.1.50 192.168.1.20 -\n"
+            b"#02:00:00:00:00:02 - 10.0.0.7 shared\n",
             "domains": b"\x02*.Ads.Example.com.\n  tracker.example.net \n",
             "add": b"\x03nas.home 192.168.1.10",
         },

@@ -24,7 +24,7 @@ ClientEntry& ClientDirectory::obtain(uint32_t ip, uint64_t nowMs) {
   ClientEntry& e = entries_[slot];
   e = ClientEntry{};
   setIp(e, ip);
-  e.lastSeenMs = nowMs;
+  e.lastSeenMs = e.heldMs = nowMs;
   return e;
 }
 
@@ -43,21 +43,54 @@ void ClientDirectory::erase(size_t i) {
   ips_[i] = ips_[count_];
 }
 
-ClientDirectory::Identified ClientDirectory::identify(uint32_t ip, const uint8_t (&mac)[6], bool shared,
-                                                      uint64_t nowMs) {
+void ClientDirectory::share(ClientEntry& e, uint64_t nowMs) {
+  if (e.key.shared) return;
+  e.key.shared = true;
+  e.sharedMs = nowMs;
+  e.listRevision = 0;
+}
+
+bool ClientDirectory::endSharing(ClientEntry& e, uint64_t nowMs) {
+  if (!e.key.shared || nowMs - e.sharedMs < kSharedEndsMs) return false;
+  for (size_t i = 0; i < count_; i++) {
+    const ClientEntry& o = entries_[i];
+    if (&o != &e && o.key.sameMac(e.key) && nowMs - o.lastSeenMs < kSharedEndsMs) return false;
+  }
+  for (size_t i = 0; i < count_; i++) {
+    ClientEntry& o = entries_[i];
+    if (!o.key.sameMac(e.key)) continue;
+    o.key.shared = false;
+    if (&o != &e) o.key.hasMac = false;  // found out again when it asks
+    o.listRevision = 0;
+  }
+  e.returnedTo = 0;
+  return true;
+}
+
+// `d` turns up at `ip`: does it take turns between two addresses?
+bool ClientDirectory::inTurns(ClientEntry& d, uint32_t ip, uint64_t nowMs) {
+  for (size_t i = d.pastCount; i-- > 0;) {
+    const ClientEntry::Past& p = d.past[i];
+    if (p.ip != ip) continue;
+    if (nowMs - p.untilMs > kSharedWindowMs) return false;
+    if (d.returnedTo && d.returnedTo != ip && nowMs - d.leftMs <= kSharedWindowMs) return true;
+    d.returnedTo = ip;
+    d.leftMs = p.untilMs;
+    return false;
+  }
+  return false;
+}
+
+ClientDirectory::Identified ClientDirectory::identify(uint32_t ip, const uint8_t (&mac)[6], uint64_t nowMs) {
   Identified r;
   ClientEntry* e = &obtain(ip, nowMs);
   DeviceKey key;
   key.ip = ip;
   memcpy(key.mac, mac, 6);
   key.hasMac = true;
-  if (e->key.sameMac(key)) {
-    if (shared) e->key.shared = true;
-    r.entry = e;
-    return r;
-  }
-  const bool takenOver = e->key.hasMac;
-  if (takenOver) {
+  r.entry = e;
+  if (e->key.sameMac(key)) return r;
+  if (e->key.hasMac && !e->key.shared) {  // a shared entry goes by address, whoever is there
     leave(*e, nowMs);
     const uint16_t n = ++standIns_ ? standIns_ : ++standIns_;
     const uint8_t standIn[4] = {0, 1, static_cast<uint8_t>(n >> 8), static_cast<uint8_t>(n)};
@@ -66,50 +99,37 @@ ClientDirectory::Identified ClientDirectory::identify(uint32_t ip, const uint8_t
     setIp(*e, none);
     e->sinceMs = nowMs;
     r.moves[0].from = ip;
-    r.moves[0].to = e->key.ip;
+    r.moves[0].to = none;
     e = &obtain(ip, nowMs);
     e->sinceMs = nowMs;
+    r.entry = e;
   }
 
-  size_t other = kMax;
-  for (size_t i = 0; i < count_; i++) {
-    if (!entries_[i].key.sameMac(key)) continue;
-    shared |= entries_[i].key.shared;
-    other = i;
-  }
-  key.shared = shared;
+  ClientEntry* other = nullptr;
+  for (size_t i = 0; i < count_; i++)
+    if (entries_[i].key.sameMac(key)) other = &entries_[i];
   e->listRevision = 0;
-  if (other == kMax || shared) {
+  if (!other) {
     e->key = key;
-    r.entry = e;
     return r;
   }
 
   // The same device with a new address, or a second one behind the same MAC.
-  ClientEntry& d = entries_[other];
-  if (settled(d, nowMs)) d.moves = 0;
-  if (d.hasAddress() && d.moves && (d.previousIp == ip || d.moves + 1 >= kMaxMoves)) {
-    d.key.shared = key.shared = true;
-    d.listRevision = 0;
+  ClientEntry& d = *other;
+  if (d.key.shared || inTurns(d, ip, nowMs)) {
+    share(d, nowMs);
     e->key = key;
-    r.entry = e;
+    share(*e, nowMs);
     return r;
   }
   r.moves[1].from = d.key.ip;
   r.moves[1].to = ip;
-  if (d.hasAddress()) {
-    d.moves++;
-    d.previousIp = d.key.ip;
-    d.movedMs = nowMs;
-  }
-  leave(d, nowMs);
-  d.sinceMs = nowMs;
+  leave(d, e->heldMs);
+  d.sinceMs = d.heldMs = e->heldMs;
+  d.settled = false;
   d.blocked += e->blocked;
   d.allowed += e->allowed;
   d.lastSeenMs = nowMs;
-  d.checkedMs = nowMs;
-  d.checked = true;
-  d.misses = 0;
   d.listRevision = 0;
   setIp(*e, 0);
   setIp(d, ip);

@@ -22,10 +22,14 @@ class ArpTable final : public hal::IArpTable {
  public:
   static constexpr int64_t kMaxWaitUs = 200;
 
-  // Boot, before the DNS tasks start.
-  void begin() {
-    for (Slot& s : slots_)
+  // Boot, before the DNS tasks start. False: no memory for a message, MACs may stay unknown.
+  bool begin() {
+    bool ok = true;
+    for (Slot& s : slots_) {
       if (!s.message) s.message = tcpip_callbackmsg_new(&lookUp, &s);
+      ok = ok && s.message;
+    }
+    return ok;
   }
 
   bool macOf(uint32_t ip, uint8_t (&mac)[6]) override {

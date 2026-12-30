@@ -24,7 +24,7 @@ struct LogQuery {
     uint32_t ip;
     uint64_t fromMs, untilMs;  // [from, until), as QueryRecord::atMs
   };
-  static constexpr size_t kMaxTimes = 5;
+  static constexpr size_t kMaxTimes = 8;
   Time times[kMaxTimes] = {};
   size_t timeCount = 0;
   QueryOutcome outcome = QueryOutcome::kBlocked;
