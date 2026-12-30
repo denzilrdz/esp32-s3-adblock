@@ -371,6 +371,37 @@ static void test_the_profile_of_a_device() {
   TEST_ASSERT_EQUAL_STRING("Instagram, Facebook and Messenger", b.why("x.fbcdn.net", kPhone).now.service);
 }
 
+static void test_safe_search_of_a_name_that_is_blocked_for_everyone() {
+  Board b;
+  b.setList({"youtube.com"});
+  b.block = {"duckduckgo.com"};
+  b.publish();
+  b.addProfile();
+  b.profile.safeSearch = true;
+  b.profile.youtube = family::YoutubeMode::kStrict;
+  auto r = b.why("duckduckgo.com", kPhone);
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kBlockRule, "duckduckgo.com");
+  TEST_ASSERT_EQUAL(0, r.now.profileId);
+  expect(r.next, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");
+  TEST_ASSERT_EQUAL(3, r.next.profileId);
+  expect(b.why("www.youtube.com", kPhone).now, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "youtube.com");
+  TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kBlocked),
+                    static_cast<int>(b.query("www.youtube.com", kPhone)));
+  // Allowed for everyone, or blocking is paused: safe search says what happens, nothing else.
+  b.allow = {"youtube.com"};
+  b.publish();
+  r = b.why("www.youtube.com", kPhone);
+  expect(r.now, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");
+  TEST_ASSERT_EQUAL(3, r.now.profileId);
+  expect(r.next, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "youtube.com");
+  b.pause.pause(b.now, 0);
+  expect(b.why("duckduckgo.com", kPhone).now, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");
+  b.pause.resume();
+  // The profile allows it itself: open, with safe search.
+  b.familyRule(true, "duckduckgo.com");
+  expect(b.why("duckduckgo.com", kPhone).now, QueryOutcome::kRewritten, WhyLayer::kSafeSearch, "");
+}
+
 static void test_names_the_device_answers_itself() {
   Board b;
   b.setList({"use-application-dns.net", "printer.local", "nas.lan"});
@@ -612,6 +643,7 @@ int main(int, char**) {
   RUN_TEST(test_rewrite);
   RUN_TEST(test_paused);
   RUN_TEST(test_the_profile_of_a_device);
+  RUN_TEST(test_safe_search_of_a_name_that_is_blocked_for_everyone);
   RUN_TEST(test_names_the_device_answers_itself);
   RUN_TEST(test_the_devices_own_lookups);
   RUN_TEST(test_input);

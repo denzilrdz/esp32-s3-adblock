@@ -118,8 +118,10 @@ static void test_the_profile_comes_after_a_ban_and_before_the_rest() {
   src.paused = true;  // the pause of ad blocking doesn't open a bedtime
   expect(dns::FamilyStep::kPaused, PolicyAction::kPause, true);
   expect(dns::FamilyStep::kBlocked, PolicyAction::kBlock, true);
-  expect(dns::FamilyStep::kRewrite, PolicyAction::kRewrite, false);
-  TEST_ASSERT_EQUAL(2, src.calls.size());  // not the rewrites for everyone
+  for (const auto step : {dns::FamilyStep::kRewrite, dns::FamilyStep::kRewriteAllowed}) {
+    expect(step, PolicyAction::kRewrite, false);
+    for (const std::string& c : src.calls) TEST_ASSERT_TRUE(c != "rewrite");  // not those for everyone
+  }
   expect(dns::FamilyStep::kAllowed, PolicyAction::kRewrite, false);
   src.hasRewrite = src.paused = false;
   src.isListed = true;
@@ -128,6 +130,22 @@ static void test_the_profile_comes_after_a_ban_and_before_the_rest() {
   src.isBanned = true;
   src.step = dns::FamilyStep::kAllowed;
   TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kBan), static_cast<int>(decide(kLan)));
+}
+
+// A limit never opens anything: what everybody is refused stays blocked with safe search too.
+static void test_safe_search_does_not_open_what_is_blocked_for_everyone() {
+  src.profile = 1;
+  src.isListed = true;
+  src.step = dns::FamilyStep::kRewrite;
+  TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kBlock), static_cast<int>(decide(kLan)));
+  TEST_ASSERT_TRUE(src.recorded[0]);
+  TEST_ASSERT_FALSE(decision(kLan).byProfile);  // the list for everyone decided
+  src.paused = true;
+  TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kRewrite), static_cast<int>(decide(kLan)));
+  src.paused = false;
+  src.step = dns::FamilyStep::kRewriteAllowed;  // the profile has an allow rule for it
+  TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kRewrite), static_cast<int>(decide(kLan)));
+  TEST_ASSERT_TRUE(decision(kLan).byProfile);
 }
 
 static void test_a_device_without_a_profile_costs_no_question() {
@@ -265,6 +283,7 @@ int main(int, char**) {
   RUN_TEST(test_ban_beats_everything);
   RUN_TEST(test_rewrite_beats_the_lists_and_applies_while_paused);
   RUN_TEST(test_the_profile_comes_after_a_ban_and_before_the_rest);
+  RUN_TEST(test_safe_search_does_not_open_what_is_blocked_for_everyone);
   RUN_TEST(test_a_device_without_a_profile_costs_no_question);
   RUN_TEST(test_a_device_with_limits_keeps_every_answer_for_a_minute_at_most);
   RUN_TEST(test_pause_lets_listed_names_through);

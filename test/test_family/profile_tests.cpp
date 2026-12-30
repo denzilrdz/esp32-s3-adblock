@@ -172,7 +172,7 @@ void test_order_inside_a_profile() {
   ASSERT_SAME(FamilyStep::kAllowed, ask(p, "games.shop.org"));
   // An allowed service still has its restricted mode.
   ASSERT_SAME(Status::kOk, rule(p, true, "youtube.com"));
-  ASSERT_SAME(FamilyStep::kRewrite, ask(p, "www.youtube.com"));
+  ASSERT_SAME(FamilyStep::kRewriteAllowed, ask(p, "www.youtube.com"));
   ASSERT_SAME(FamilyStep::kAllowed, ask(p, "music.youtube.com"));
   ASSERT_SAME(FamilyStep::kBlocked, ask(p, "i.ytimg.com"));
   // Nothing opens a bedtime or a pause, but the names a device needs to see the network.

@@ -458,7 +458,7 @@ dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, siz
   if (target && aliasAnswer(target, rewrite)) {
     t.layer = Layer::kSafeSearch;
     t.offset = 0;
-    return FamilyStep::kRewrite;
+    return allowed ? FamilyStep::kRewriteAllowed : FamilyStep::kRewrite;
   }
   if (!allowed) return FamilyStep::kNone;
   t.layer = Layer::kAllow;

@@ -40,6 +40,11 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
       case dns::PolicyAction::kRewrite:  // a loop is SERVFAIL (DnsService::processRewrite)
         verdict_.outcome =
             answer_.end == dns::RewriteAnswer::End::kLoop ? QueryOutcome::kFailed : QueryOutcome::kRewritten;
+        if (plan.byProfile) {  // the lists were asked too, and don't block it
+          verdict_.layer = WhyLayer::kSafeSearch;
+          verdict_.rule[0] = 0;
+          verdict_.secondsLeft = 0;
+        }
         break;
       case dns::PolicyAction::kForward:
         if (!askedBan_) verdict_.layer = WhyLayer::kOwnLookup;
@@ -140,7 +145,10 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
     }
     offset_ = trace.offset;
     snprintf(verdict_.rule, sizeof(verdict_.rule), "%s", q.qname + trace.offset);
-    return m.result == blocklist::MatchResult::kBlocked;
+    if (m.result != blocklist::MatchResult::kBlocked) return false;
+    verdict_.profileId = 0;  // for everyone, also if safe search was next
+    verdict_.profile[0] = 0;
+    return true;
   }
   void record(uint32_t, bool) override {}
 

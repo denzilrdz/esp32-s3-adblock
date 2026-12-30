@@ -32,7 +32,10 @@ enum class FamilyStep : uint8_t {
   kPaused,   // no internet now
   kAllowed,  // a rule of the profile: the lists don't count
   kBlocked,
-  kRewrite,  // safe search: the RewriteAnswer is filled
+  // Safe search, the RewriteAnswer is filled. It is a limit: a name that the lists block for everyone
+  // stays blocked, but for a profile that allows it.
+  kRewrite,
+  kRewriteAllowed,
 };
 
 struct Decision {
@@ -72,7 +75,8 @@ class IPolicySources {
 //  1. the device's own lookups (127.0.0.0/8) skip everything;
 //  2. a banned client gets kBan, whatever else applies;
 //  3. the profile of the device: a pause or bedtime, its rules, blocked services, safe search.
-//     They hold while blocking is paused, which is meant for ads and not for a bedtime;
+//     They hold while blocking is paused, which is meant for ads and not for a bedtime. Safe
+//     search doesn't open a name that the lists block, unless the profile allows it;
 //  4. DNS rewrites, also while blocking is paused, and before the lists;
 //  5. the blocking pause;
 //  6. the lists, unless the profile allows the name.
@@ -98,7 +102,10 @@ inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clien
     d.action = PolicyAction::kPause;
   } else if (family == FamilyStep::kBlocked) {
     d.action = PolicyAction::kBlock;
-  } else if (family == FamilyStep::kRewrite || src.rewrite(q, rewrite)) {
+  } else if (family == FamilyStep::kRewrite && src.blockingOn() && src.listed(q)) {
+    d.action = PolicyAction::kBlock;
+    d.byProfile = false;
+  } else if (d.byProfile || src.rewrite(q, rewrite)) {
     d.action = PolicyAction::kRewrite;
   } else if (family != FamilyStep::kAllowed && src.blockingOn() && src.listed(q)) {
     d.action = PolicyAction::kBlock;
