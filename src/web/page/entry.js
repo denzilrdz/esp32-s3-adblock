@@ -1,0 +1,765 @@
+// Before the dashboard and around a restart: connecting, login, own password, waiting, updating, first steps.
+// st.ph says which: conn unre login own rst send refused check, and in = the dashboard itself.
+const arcsArt = (n) =>
+  s(
+    "svg",
+    { class: "arcs", viewBox: "0 0 200 200", "aria-hidden": "true" },
+    [88, 64, 40].map((r, i) => {
+      const d = `M${100 - r} 100A${r} ${r} 0 1 0 100 ${100 - r}`;
+      return [
+        s("path", { d, opacity: 0.2 }),
+        3 - i <= n ? s("path", { d, class: "ar", pathLength: 1 }) : null,
+      ];
+    }),
+  );
+// n: how many arcs are full, 0 = stopped, 1 to 3 = how far.
+const gate = (n, title, text, ...right) =>
+  h(
+    "main",
+    { class: "gate", "data-id": "gate" },
+    h("div", { class: "logo" }, LOGO(), h("span", {}, "S3 AdBlock")),
+    h(
+      "div",
+      { class: "pn", "data-id": "p" + n },
+      arcsArt(n),
+      h("h1", {}, title),
+      text ? h("p", {}, text) : null,
+    ),
+    h("div", { class: "cc" }, right),
+  );
+const steps = (...a) =>
+    h(
+      "ol",
+      { class: "st" },
+      a.map((x, i) => h("li", {}, h("i", {}, i + 1), h("div", {}, x))),
+    ),
+  tip = (cls, i, ...x) => h("div", { class: "note " + cls }, ic(i), h("span", { class: "nx" }, x));
+
+const WHY = {
+  out: ["You were logged out", "The blocker restarted, or you were away for a while."],
+  back: ["The blocker is back", "A restart logs everyone out. Log in to go on."],
+  moved: ["You were logged out", "Log in with your new password."],
+  left: ["You are logged out", "Log in to see what the blocker is doing."],
+};
+const G = {
+  conn: () => gate(1, "Connecting to your blocker", "", card("", h("p", {}, "This takes a moment."))),
+  unre: () =>
+    gate(
+      0,
+      "Can’t reach the blocker",
+      "Trying again every few seconds.",
+      card(
+        "",
+        head("Check these two"),
+        steps("Is this device on your home Wi-Fi?", "Is the blocker plugged in? Its light should be on."),
+        btn("Try now", work("Trying", start), { cls: "main wd" }),
+      ),
+      tip(
+        "inf",
+        "info",
+        B("No internet at home either?"),
+        " Unplug the blocker, wait 10 seconds and plug it in again. Still nothing after 2 minutes: set your router’s DNS back to automatic.",
+      ),
+    ),
+  login() {
+    const left = Math.ceil(((st.lock || 0) - Date.now()) / 1000),
+      up = lastUpdate(),
+      [t, x] =
+        left > 0
+          ? ["Too many tries", "Someone entered a wrong password five times on this device."]
+          : st.why === "back" && up
+            ? [
+                "Update installed",
+                `The blocker has restarted${up.to ? " with version " + up.to : ""}. Log in to check it.`,
+              ]
+            : WHY[st.why] || ["Welcome back", "Log in to see what the blocker is doing."];
+    return gate(
+      left > 0 ? 0 : st.err ? 2 : 3,
+      t,
+      x,
+      dirty()
+        ? tip("inf", "info", "What you changed before is kept. You find it again after logging in.")
+        : null,
+      h(
+        "section",
+        { class: "card", "data-id": "lg" + (left > 0) },
+        form(
+          login,
+          fld({
+            id: "pass",
+            label: "Password",
+            type: "password",
+            ac: "current-password",
+            dis: left > 0,
+            hint: "The one you chose during Wi-Fi setup.",
+          }),
+          h("button", { class: "btn main wd", disabled: left > 0 }, "Log in"),
+          h(
+            "details",
+            { "data-id": "fg" },
+            h("summary", {}, "Forgot it?"),
+            h(
+              "ul",
+              {},
+              h(
+                "li",
+                {},
+                "Open the web installer on a computer, connect the blocker and choose to erase it. This removes all settings, so restore your backup afterwards.",
+              ),
+              h(
+                "li",
+                {},
+                "Never chose one? Then log in once with the setup code. The blocker prints it on its serial console when it starts.",
+              ),
+            ),
+            fld({
+              id: "user",
+              label: "User name",
+              val: "admin",
+              ac: "username",
+              hint: "Always admin, unless you built the firmware with another one.",
+            }),
+          ),
+        ),
+      ),
+      h(
+        "p",
+        { class: "sub fine" },
+        "Your browser says “Not secure” because the blocker has no web certificate. That is normal on a home network. Don’t use a password you use elsewhere.",
+      ),
+    );
+  },
+  own: () =>
+    gate(
+      3,
+      "Choose your own password",
+      "It replaces the setup code.",
+      card(
+        "",
+        form(
+          (el, b) => newPassword(el.p0, el.p1, el.p1, b),
+          userName(),
+          fld({
+            id: "p0",
+            label: "Setup code you just logged in with",
+            val: st.code,
+            hint: "It was printed on the serial console.",
+          }),
+          fld({
+            id: "p1",
+            label: "New password",
+            type: "password",
+            ac: "new-password",
+            max: 64,
+            hint: "10 or more characters. The eye shows what you typed.",
+          }),
+          h("button", { class: "btn main wd" }, "Save password"),
+          h("p", { class: "sub gap" }, "You will be logged out everywhere else."),
+        ),
+      ),
+    ),
+  rst() {
+    const u = RB.ver != null,
+      up = lastUpdate() || {};
+    if (!RB.wifi && Date.now() - RB.at > 180000)
+      return gate(
+        0,
+        "Still not back",
+        "It has been more than 3 minutes.",
+        card(
+          "",
+          steps(
+            "Unplug the blocker, wait 10 seconds and plug it in again.",
+            "Still nothing after 2 minutes? Set your router’s DNS back to automatic, so that the internet works again.",
+            [
+              "Did its address change? Look for ",
+              B((S && S.hostname) || "s3adblock"),
+              " in your router’s device list.",
+            ],
+          ),
+          btn("Try now", work("Trying", start), { cls: "main wd" }),
+        ),
+      );
+    if (RB.wifi)
+      return gate(
+        1,
+        "Now join the blocker’s Wi-Fi",
+        "Websites won’t load at home until it is set up again.",
+        card(
+          "",
+          steps(
+            ["Open the Wi-Fi settings of your phone and join ", B("S3-AdBlock-…"), "."],
+            "A page opens by itself. Choose your new Wi-Fi there.",
+            "The blocker may get another address. Then change the DNS setting of your router as well.",
+          ),
+        ),
+      );
+    return gate(
+      u ? 2 : 1,
+      u ? "Restarting with the update" : "Restarting",
+      "Websites won’t load at home until it is back.",
+      card(
+        "",
+        RB.to
+          ? [
+              h("p", {}, "This page then opens ", h("a", { class: "lk", href: RB.to }, RB.to), "."),
+              RB.trial
+                ? h(
+                    "p",
+                    { class: "gap" },
+                    B("Log in there within 10 minutes"),
+                    " to keep the new address. Otherwise the blocker goes back to an address from the router by itself.",
+                  )
+                : null,
+            ]
+          : u
+            ? [
+                h("p", {}, "You have to log in again afterwards."),
+                h(
+                  "p",
+                  { class: "gap" },
+                  `If ${up.to ? "version " + up.to : "the new version"} doesn’t start properly, the blocker goes back to ${up.from} by itself.`,
+                ),
+              ]
+            : h("p", {}, "Stay on this page. It tells you when the blocker answers again."),
+      ),
+    );
+  },
+  send: () =>
+    gate(
+      1,
+      U.load ? "Fetching the update" : "Sending the update",
+      "Keep this page open. Blocking keeps working.",
+      card(
+        "",
+        head(U.name),
+        big(U.pc, h("small", {}, "%")),
+        h(
+          "div",
+          {
+            class: "pb",
+            role: "progressbar",
+            "aria-label": U.load ? "Update fetched" : "Update sent",
+            "aria-valuemin": 0,
+            "aria-valuemax": 100,
+            "aria-valuenow": U.pc,
+          },
+          h("i", { style: `transform:translateX(${U.pc - 100}%)` }),
+        ),
+        h(
+          "p",
+          { class: "gap" },
+          U.pc >= 100 ? "Checking the file…" : U.left ? `About ${U.left} seconds left` : "Starting…",
+        ),
+        h(
+          "button",
+          { type: "button", class: "btn wd", disabled: U.pc >= 100, onclick: () => U.stop.go && U.stop.go() },
+          "Stop",
+        ),
+      ),
+    ),
+  refused: () =>
+    gate(
+      0,
+      "Nothing changed",
+      "Your current version keeps running.",
+      tip("bad", "warn", U.err),
+      card(
+        "",
+        h("p", {}, "If the file didn’t arrive completely, just send it again."),
+        fileBtn("Choose another file", "main wd"),
+        btn(
+          "Back to the dashboard",
+          () => {
+            st.ph = "in";
+            page("settings");
+            refresh();
+          },
+          { cls: "wd" },
+        ),
+      ),
+    ),
+  check: () => checklist(),
+};
+
+// ---- the first question, and again every 5 s until there is an answer
+let retry;
+async function start() {
+  clearTimeout(retry);
+  try {
+    S = await get("/api/stats", 10000);
+    S._at = Date.now();
+    LAST.full = LAST.live = S._at;
+    await begin();
+  } catch (e) {
+    if (e.status === 401) st.ph = "login";
+    else {
+      if (st.ph !== "rst") {
+        st.ph = "unre";
+        retry = setTimeout(start, 5000);
+      }
+    }
+    draw();
+  }
+}
+// Logged in: everything is read once before the first page is shown.
+async function begin() {
+  st.err = st.why = st.code = "";
+  if (S && S.setupRequired) {
+    st.ph = "own";
+    return draw();
+  }
+  Object.assign(st, { ph: "in", first: 1, lost: 0 });
+  for (const k in LAST) if (k !== "full" || !S) LAST[k] = 0;
+  HI = HL = CF = JB = null;
+  draw();
+  await refresh();
+  if (st.ph !== "in" || st.first) return;
+  if (!UP) checkUpdate();
+  if (!keep("setup") && isNew()) {
+    st.ph = "check";
+    draw();
+  }
+}
+function signedOut(why) {
+  if (st.ph === "login") return;
+  for (const d of $$("dialog[open]")) d.close();
+  Object.assign(st, { ph: "login", why: why || "out", err: 0, open: "" });
+  Object.assign(LG, { rows: [], reset: null });
+  clearTimeout(timer);
+  draw();
+}
+async function login(el, b) {
+  const F = el.pass;
+  if (!F.value) return bad(F, "Enter the password.");
+  const user = el.user.value.trim() || "admin",
+    r = await busy(b, "Checking", () => post("/api/login", { user, pass: F.value }));
+  st.user = user;
+  if (r.status === 429) {
+    st.lock = Date.now() + (r.retry || 30) * 1000;
+    return tick();
+  }
+  if (!r.ok) {
+    st.err = r.status === 401;
+    draw();
+    return bad(F, st.err ? "That isn’t the password. Check capital letters and try again." : plain(r.text));
+  }
+  S = null;
+  st.lock = 0;
+  if (r.text === "setup") {
+    st.code = F.value;
+    st.ph = "own";
+    return draw();
+  }
+  return begin();
+}
+function tick() {
+  if (st.ph !== "login") return;
+  draw();
+  const p = $("#pass"),
+    F = p.closest(".fld"),
+    left = Math.ceil((st.lock - Date.now()) / 1000);
+  // Said once, not every second.
+  $(".msg", F).setAttribute("aria-live", F.dataset.s && left > 0 ? "off" : "polite");
+  if (left > 0) {
+    msg(F, "err", "You can try again in ", B(left), left === 1 ? " second." : " seconds.");
+    return setTimeout(tick, 1000);
+  }
+  msg(F, "", "You can try again now.");
+  p.focus();
+}
+// Also for the dialog under Settings. All sessions end with the old password, so this one logs in again.
+async function newPassword(old, a, b, main, done) {
+  if (!old.value) return bad(old, "Enter this one first.");
+  if (a.value.length < 10) return bad(a, `Use at least 10 characters. This has ${a.value.length}.`);
+  msg(a.closest(".fld"), "ok", "Long enough.");
+  if (a.value !== b.value) return bad(b, "The two aren’t the same.");
+  const pass = a.value,
+    r = await busy(main, "Saving", () => post("/api/password", { current: old.value, next: pass }));
+  if (r.status === 401) return signedOut();
+  if (!r.ok) {
+    const cur = /^current password/.test(r.text);
+    return bad(
+      cur ? old : a,
+      r.status === 429
+        ? "Too many tries. Wait a few minutes."
+        : cur
+          ? "That isn’t it. Check capital letters."
+          : plain(r.text),
+    );
+  }
+  if (done) done();
+  const again = await post("/api/login", { user: st.user || "admin", pass });
+  if (!again.ok) return signedOut("moved");
+  toast("Password changed");
+  if (st.ph === "own") {
+    S = null;
+    await begin();
+  }
+}
+
+// ---- waiting for a restart that this page asked for
+let RB = null;
+function restarted(o) {
+  RB = { at: Date.now(), ...o };
+  // Opened by its address, which a new name doesn't change: that keeps working.
+  if (RB.to && !RB.ip && !location.hostname.endsWith(".local")) RB.to = null;
+  Object.assign(st, { ph: "rst", lost: 0 });
+  clearTimeout(timer);
+  for (const d of $$("dialog[open]")) d.close();
+  draw();
+  if (RB.to) setTimeout(() => (location.href = RB.to), 20000);
+  else if (!RB.wifi) setTimeout(waitBack, 3000);
+}
+async function waitBack() {
+  if (st.ph !== "rst") return;
+  try {
+    const x = await get("/api/health", 4000);
+    // A small running time: this is the blocker after the restart, not one that is about to go.
+    if (x.uptimeS * 1000 < Date.now() - RB.at + 3000) {
+      S = null;
+      st.why = "back";
+      await start();
+      if (st.ph === "in") toast("The blocker is back");
+    }
+  } catch {}
+  if (st.ph !== "rst") return;
+  draw();
+  setTimeout(waitBack, 3000);
+}
+const restart = (k) =>
+  ask(
+    "Restart the blocker?",
+    DOWN,
+    "Restart",
+    async () => {
+      const r = await post("/api/reboot");
+      if (r.status === 401) return signedOut();
+      if (!r.ok) {
+        toast(plain(r.text), null, 1);
+        return false;
+      }
+      restarted({});
+    },
+    k,
+  );
+
+// ---- updates. What was tried is kept for this tab, so that the page can say how it went after the login.
+let U = {};
+const lastUpdate = () => {
+  try {
+    return JSON.parse(tabKeep("upd"));
+  } catch {}
+};
+// An app image says so at byte 32. A "factory" image or anything else starts differently.
+async function notAnUpdate(file) {
+  const b = new Uint8Array(await file.slice(0, 36).arrayBuffer());
+  return b[0] === 0xe9 && b[32] === 0x32 && b[33] === 0x54 && b[34] === 0xcd && b[35] === 0xab
+    ? ""
+    : [B("This file isn’t an update."), " Choose the one whose name starts with “firmware”, not “factory”."];
+}
+function sending(o) {
+  U = { pc: 0, stop: {}, ...o };
+  st.ph = "send";
+  scrollTo(0, 0);
+  draw();
+}
+async function sendUpdate(file, ver) {
+  const wrong = await notAnUpdate(file);
+  if (wrong) return refused(wrong);
+  const t0 = Date.now(),
+    from = S.version,
+    to = ver || (/(\d+\.\d+\.\d+)/.exec(file.name) || [])[1] || "";
+  sending({ name: file.name });
+  const r = await upload(
+    "/api/firmware",
+    file,
+    (a, b) => {
+      const t = (Date.now() - t0) / 1000;
+      U.pc = Math.floor((100 * a) / b);
+      U.left = t > 2 ? Math.max(5, Math.ceil(((b - a) * t) / a / 5) * 5) : 0;
+      draw();
+    },
+    U.stop,
+  );
+  if (r.status === 401) return signedOut();
+  // Everything is out and there is no answer: it may be restarting. What runs afterwards tells.
+  if (r.ok || (!r.status && U.pc >= 100 && r.text !== "stopped")) {
+    tabKeep("upd", JSON.stringify({ from, to }));
+    return restarted({ ver: to });
+  }
+  refused(
+    r.text === "stopped"
+      ? "Sending was stopped."
+      : r.status === 500
+        ? "The blocker couldn’t use this file. It may be damaged or incomplete."
+        : r.status
+          ? plain(r.text)
+          : "The connection broke off before the file was complete.",
+  );
+}
+function refused(t) {
+  U.err = t;
+  st.ph = "refused";
+  scrollTo(0, 0);
+  draw();
+}
+function fileBtn(t, cls, k) {
+  const i = h("input", {
+    type: "file",
+    accept: ".bin",
+    hidden: true,
+    onchange: (e) => e.target.files[0] && sendUpdate(e.target.files[0]),
+  });
+  return [i, btn(t, (e) => e.currentTarget.previousSibling.click(), { cls, k })];
+}
+// update.json on the project's site: null = not asked yet
+let UP = null;
+async function checkUpdate() {
+  UP = { state: "asking" };
+  draw();
+  try {
+    const r = await fetch(S.updateUrl + "update.json", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw Error();
+    const j = await r.json();
+    if (!/^\d+\.\d+\.\d+$/.test(j.version) || !j.firmware || !(j.size > 0)) throw Error();
+    UP = {
+      ...j,
+      at: Date.now(),
+      state: !newer(j.version, S.version)
+        ? "latest"
+        : // What this page can't install safely: a newer format of that file, or a release that needs a cable.
+          (j.schema || 1) > 1 || (j.minUpdateFrom && newer(j.minUpdateFrom, S.version))
+          ? "cable"
+          : "new",
+      release: /^https:\/\//.test(j.release) ? j.release : "",
+    };
+  } catch {
+    UP = { state: "failed" };
+  }
+  draw();
+}
+const getUpdate = (k) =>
+  ask(
+    `Install version ${UP.version}?`,
+    `The blocker restarts at the end, and websites won’t load at home for a short time. If the new version doesn’t start properly, it goes back to ${S.version} by itself.`,
+    "Install",
+    () => void fetchUpdate(),
+    k,
+  );
+async function fetchUpdate() {
+  const want = UP,
+    ctl = new AbortController();
+  sending({ name: "Version " + want.version, load: 1, stop: { go: () => ctl.abort() } });
+  let file;
+  try {
+    const r = await fetch(new URL(want.firmware, S.updateUrl), { cache: "no-store", signal: ctl.signal });
+    if (!r.ok) throw Error();
+    const parts = [],
+      rd = r.body.getReader();
+    let n = 0;
+    for (let q; !(q = await rd.read()).done; ) {
+      parts.push(q.value);
+      n += q.value.length;
+      U.pc = Math.min(99, Math.floor((100 * n) / want.size));
+      draw();
+    }
+    if (n !== want.size) throw Error();
+    file = new File(parts, `firmware-esp32s3-v${want.version}.bin`);
+  } catch {
+    return refused(
+      ctl.signal.aborted
+        ? "The download was stopped."
+        : "The update couldn’t be fetched completely. Check that this device has internet.",
+    );
+  }
+  return sendUpdate(file, want.version);
+}
+// The one line about an update, on Home.
+function updateNote() {
+  const u = lastUpdate();
+  if (!u || !HL)
+    return UP && UP.state === "new" && keep("undone") !== UP.version
+      ? note(
+          "u",
+          0,
+          "up",
+          [B(`Version ${UP.version} is ready.`), " Installing it keeps your settings."],
+          sm("Install", () => getUpdate("un"), { k: "un" }),
+        )
+      : null;
+  if (HL.otaRolledBack || (u.to && S.version !== u.to)) {
+    if (u.to) keep("undone", u.to);
+    return note(
+      "u",
+      1,
+      "warn",
+      [
+        B("The update was undone."),
+        ` ${u.to || "The new version"} didn’t start properly, so ${S.version} is running again. Blocking works as before.`,
+      ],
+      sm("Copy support info", support, { k: "us" }),
+    );
+  }
+  return HL.otaPending
+    ? note("u", 0, "info", [
+        B(`Updated to ${S.version}.`),
+        ` It is being checked for a few minutes and goes back to ${u.from} by itself if something is wrong.`,
+      ])
+    : note(
+        "u",
+        0,
+        "ok",
+        [B("Update finished."), ` Version ${S.version} passed its check.`],
+        sm(
+          "OK",
+          () => {
+            tabKeep("upd", null);
+            draw();
+          },
+          { k: "uo" },
+        ),
+      );
+}
+
+// ---- first steps. Which are done is kept in this browser.
+let CK = { open: 0, done: 0 };
+const others = () => devices().list.filter((d) => !isMe(d.ip) && d.q > 0);
+// Nothing has ever asked it: the router doesn't know it yet.
+const isNew = () => !S.clients.length && !((HI && HI.hours) || []).some((x) => x[1] > 20);
+const setupNote = () =>
+  keep("setup") === "later" && isNew()
+    ? note(
+        "s",
+        0,
+        "info",
+        [B("Setup isn’t finished."), " Your router doesn’t send devices to the blocker yet."],
+        sm("Finish setup", openSetup, { k: "fs" }),
+      )
+    : null;
+function openSetup() {
+  CK = { open: 0, done: 0 };
+  st.ph = "check";
+  scrollTo(0, 0);
+  draw();
+}
+function checklist() {
+  const go = (o) => () => {
+      Object.assign(CK, o);
+      draw();
+    },
+    leave = () => {
+      keep("setup", CK.done > 1 ? "done" : "later");
+      st.ph = "in";
+      page("home");
+      refresh();
+    },
+    test = work("Asking", async () => {
+      try {
+        await ASK.full();
+        await ASK.hist();
+      } catch {}
+      const n = others().length;
+      Object.assign(CK, { n, test: n ? "ok" : "no", done: n ? 2 : 1 });
+    }),
+    part = (i, t, ...x) => {
+      const on = CK.done > i,
+        open = CK.open === i;
+      return h(
+        "section",
+        { class: "card", "data-id": "c" + i },
+        h(
+          "button",
+          {
+            type: "button",
+            class: "stp",
+            "aria-expanded": String(open),
+            "data-k": "c" + i,
+            onclick: go({ open: open ? -1 : i }),
+          },
+          h("span", { class: "dot " + (on ? "s-g" : "s-in") }, on ? ic("ok") : i + 1),
+          h("span", {}, t),
+          ic("next"),
+        ),
+        open ? h("div", { class: "bd" }, x) : null,
+      );
+    };
+  return gate(
+    CK.done + 1,
+    CK.done > 1 ? "All set" : CK.done ? "1 of 2 done" : "Two steps left",
+    CK.done > 1
+      ? "Ads are being turned away for every device that uses the blocker."
+      : "You can do them later. Find them again under Settings, “Finish setup”.",
+    part(
+      0,
+      "Tell your router to use the blocker",
+      h(
+        "p",
+        {},
+        "First write down your router’s current DNS setting, or take a photo. You need it if you ever remove the blocker.",
+      ),
+      h(
+        "p",
+        { class: "gap" },
+        "Then open your router’s page, find ",
+        B("DNS server"),
+        " under LAN or DHCP, and enter:",
+      ),
+      h(
+        "div",
+        { class: "cp" },
+        h("code", {}, S.ip),
+        sm("Copy", (e) => (e.currentTarget.textContent = copy(S.ip) ? "Copied" : "Copy it by hand")),
+      ),
+      sub(
+        "Leave the second DNS empty, or devices go around the blocker. Reserve this address for the blocker too, so that it stays the same.",
+      ),
+      btn("Done, next step", go({ done: Math.max(1, CK.done), open: 1 }), { cls: "main wd" }),
+    ),
+    part(
+      1,
+      "Test that it works",
+      CK.test === "ok"
+        ? tip(
+            "inf good",
+            "ok",
+            B("It works."),
+            ` ${CK.n === 1 ? "Another device already asks" : CK.n + " other devices already ask"} the blocker.`,
+          )
+        : CK.test === "no"
+          ? tip(
+              "bad",
+              "warn",
+              B("No other device has asked yet."),
+              " Turn Wi-Fi off and on, on this device and on your phone. They keep the old setting until they reconnect, sometimes for a day.",
+            )
+          : h(
+              "p",
+              {},
+              "Turn Wi-Fi off and on, on every phone and computer. Devices keep their old setting until they reconnect.",
+            ),
+      CK.test === "ok" ? null : btn(CK.test ? "Test again" : "Test now", test, { cls: "main wd", k: "tst" }),
+    ),
+    zoneGap()
+      ? h(
+          "div",
+          { class: "note inf", "data-id": "cz" },
+          ic("info"),
+          h(
+            "span",
+            { class: "nx" },
+            B("The blocker’s clock isn’t on your time zone."),
+            ` ${ahead()} Updates and restarts follow the blocker’s clock.`,
+          ),
+          sm("Use my time zone", (e) => useMyZone(e.currentTarget), { k: "cz" }),
+        )
+      : null,
+    btn(CK.done > 1 ? "Open the dashboard" : "Skip for now", leave, {
+      cls: "wd" + (CK.done > 1 ? " main" : ""),
+      k: "sk",
+    }),
+  );
+}
