@@ -19,13 +19,10 @@ bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv);
 // Clears the saved Wi-Fi credentials and a static IP: the next network may use other
 // addresses (BOOT held for 10 s, or dashboard "Forget Wi-Fi").
 void resetNetwork(hal::IKeyValueStore& kv);
-// Never returns: serves the setup page until credentials are saved, then reboots. On a
+// Never returns: serves the setup pages (lib/core/portal) until credentials are saved, then reboots. On a
 // board without a dashboard password it also asks for one (PasswordStore::canSetInitial()).
 // A configured device that merely failed to join reboots and retries every 3 min.
 [[noreturn]] void runSetupPortal(WebServer& server, const char* apPrefix, const char* hostname,
                                  auth::PasswordStore& passwords);
-
-// HTML text/attribute escaping (inputs such as scanned SSIDs are attacker-controlled).
-String htmlEscape(const String& s);
 
 }  // namespace web

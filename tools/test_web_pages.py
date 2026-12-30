@@ -1,5 +1,5 @@
 """Guards for the web pages (skill web-ui): the dashboard in src/web/page.h, the setup
-portal in src/web/portal.cpp and the installer site in installer/.
+portal in lib/core/portal and src/web/portal.cpp, and the installer site in installer/.
 
 They check the rules a browser won't flag until it is too late: the flash size budget,
 no innerHTML, nothing loaded from other sites (the CSPs forbid it, and the setup portal
@@ -32,12 +32,14 @@ def header_bytes(text: str) -> bytes:
     return bytes(int(v, 16) for v in re.findall(r"0x([0-9a-f]{2})", m.group(1)))
 
 
-def portal_head() -> str:
-    src = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
-    block = src[src.index("kHead[] PROGMEM") : src.index("const char kLock")]
+def portal_pages() -> str:
+    """All markup of the setup pages, in source order."""
+    src = (ROOT / "lib/core/portal/pages.cpp").read_text(encoding="utf-8")
+    code = "\n".join(
+        line for line in src.splitlines() if not line.lstrip().startswith(("//", "#"))
+    )
     return "".join(
-        ast.literal_eval('"' + s + '"')
-        for s in re.findall(r'"((?:[^"\\]|\\.)*)"', block)
+        re.sub(r"\\(.)", r"\1", s) for s in re.findall(r'"((?:[^"\\]|\\.)*)"', code)
     )
 
 
@@ -1396,45 +1398,56 @@ class FirmwareTlsTest(unittest.TestCase):
 
 
 class PortalPageTest(unittest.TestCase):
+    """What the pages say and accept is tested natively (test/test_portal); this checks
+    the rules that only show in the sources."""
+
+    def setUp(self):
+        self.src = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
+        self.pages = portal_pages()
+
     def test_works_offline_without_script(self):
-        head = portal_head()
-        self.assertIn("<meta name=viewport", head)
-        # iOS opens captive portals in a mini-browser: plain HTML forms, no script tags.
-        self.assertNotIn("<script", head)
-        self.assertEqual(external_loads(head), [])
+        self.assertIn("<meta name=viewport", self.pages)
+        self.assertEqual(external_loads(self.pages), [])
+        # iOS opens captive portals in a mini-browser: everything is a link or a form.
+        # Scripts only add hints, and the box that needs one stays hidden without it.
+        for tag in re.findall(r"<(?:button|a|form)\b[^>]*>", self.pages):
+            self.assertNotRegex(tag, r"\bon\w+=|type=button", tag)
+        self.assertIn("<label class=ck hidden>", self.pages)
+        self.assertIn(".ck[hidden]{display:none}", self.pages)
+        self.assertNotIn("innerHTML", self.pages)
+        self.assertNotIn("data-go", self.pages)
 
-    def test_two_step_join_asks_for_the_password(self):
-        # Regressions: a hidden SSID typed under "Other" was saved as a preselected
-        # network, and a secured network could be saved without a password (it never
-        # joined and took DNS down). Networks are now buttons that open a join page,
-        # which asks for the password, and the board checks it before saving.
-        src = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
-        loop = src[src.index('portalNetworks = "";') : src.index("uint8_t mac[6];")]
-        self.assertNotIn("checked", loop)
-        self.assertIn("<button class=net name=s", loop)
-        self.assertIn('server.on("/join"', src)
-        self.assertIn('" required minlength=8"', src)
-        save = src[src.index('server.on("/wifisave"') :]
-        self.assertLess(
-            save.index("util::checkCredentials"), save.index("pendingPass = pw")
-        )
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_scripts_parse(self):
+        scripts = re.findall(r"<script>(.*?)</script>", self.pages, re.S)
+        self.assertEqual(len(scripts), 2)
+        for script in scripts:
+            subprocess.run(
+                ["node", "--check", "-"], input=script.encode(), check=True, timeout=30
+            )
 
-    def test_first_password_step(self):
-        src = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
-        # Offered only while the store allows it, never on a configured board.
-        save = src[src.index('server.on("/wifisave"') :]
-        self.assertIn("if (passwords.canSetInitial())", save)
-        # Typed twice (no JavaScript to show it), checked before anything is saved.
-        step = src[src.index('server.on("/password", HTTP_POST') :]
-        self.assertLess(
-            step.index('server.arg("k") != pendingToken'),
-            step.index("passwords.setInitial("),
+    def test_routes(self):
+        # Every body is bounded, and what changes something is a POST: a phone that loads
+        # its last page again must not start a search or a restart.
+        self.assertNotRegex(self.src, r"server\.(on|onNotFound)\(")
+        self.assertIn(
+            "new BoundedRoute(uri, method, std::move(fn), nullptr, kMaxForm)", self.src
         )
-        self.assertLess(step.index("don't match"), step.index("passwords.setInitial("))
-        self.assertLess(step.index("passwords.setInitial("), step.index("finish();"))
-        page = src[src.index("String passwordPage(") : src.index("runSetupPortal(")]
-        self.assertNotIn("<script", page)
-        self.assertNotIn("onclick", page)
+        for uri in ("/wifisave", "/password", "/scan", "/retry"):
+            self.assertIn(f'route("{uri}", HTTP_POST', self.src)
+            self.assertIn(f"method=post action={uri}", self.pages)
+
+    def test_no_password_in_the_log(self):
+        for call in re.findall(r"Serial\.printf?(?:ln)?\((.*?)\);", self.src, re.S):
+            self.assertNotRegex(call, r"\bpass\b|\bpw\b|password|savedPass", call)
+
+    def test_failed_details_open_setup_again(self):
+        # New details count as never joined before they are written: a power cut in
+        # between must not leave the board retrying them for good.
+        save = self.src[self.src.index("bool saveWifi(") :]
+        self.assertLess(
+            save.index('putBool("joined", false)'), save.index('putString("ssid"')
+        )
         # The password is final once Wi-Fi has joined.
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         self.assertLess(
