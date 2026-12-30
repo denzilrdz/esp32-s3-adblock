@@ -554,13 +554,37 @@ stateDiagram-v2
   not swapped.
 - **Flash space:** the temp file and the live file coexist. With about 7.9 MB of
   LittleFS, each may be up to about 3.9 MB (≈ 900k names). The updater checks free
-  space before downloading.
+  space before downloading. A failed install can leave the live file and `.old` behind,
+  and a third large list doesn't fit, so `BlocklistUpdater::reclaimSpace()` runs before
+  every download and before an upload writes `/upload.tmp`. It deletes stale temp files,
+  then one of the two copies, only after fully validating the other:
+
+  | Live file              | `.old`     | Removed                                   |
+  | ---------------------- | ---------- | ----------------------------------------- |
+  | valid                  | any        | `.old`                                    |
+  | invalid (format error) | valid      | live, and its ETag; `.old` stays in place |
+  | invalid                | invalid    | nothing                                   |
+  | read error             | any        | nothing                                   |
+  | invalid                | read error | nothing                                   |
+
+  `validateFile()` reports a read that stops short of the file's size as a read error,
+  not as corruption. If the download or upload then fails, `.old` is the only copy: the
+  list in memory keeps blocking, boot recovery restores the file, and the next update
+  downloads without an ETag. (If the removed file was serving lookups itself, `.old` is
+  loaded at once.)
+
+- **Uploads and updates exclude each other:** `beginUpload()` takes the update lock
+  before the first byte is written and waits 1 s at most; during an update the upload is
+  refused with "update in progress". The lock is held until the web server reports the
+  upload as ended or aborted (it always does, also when the client disappears).
+  `util::HeldLock` makes the release safe to repeat.
 - **The swap (double buffering + atomic pointer):**
   1. Validate `/blocklist.tmp`.
   2. Rename the live file to `/blocklist.old`, then `/blocklist.tmp` → live.
      Keep `.old` until installation succeeds. On boot, a valid leftover `.old`
      with a missing or invalid live file is restored. If that rollback fails,
-     subsequent updates preserve the backup rather than discarding it.
+     subsequent updates preserve the backup rather than discarding it. A `.old` that
+     can't be read at boot is kept too, unless the live file can't be read either.
   3. Allocate a new PSRAM buffer and read the file into it.
   4. `IndexHolder::publish()`: the holder has two slots and a reader count per slot.
      A reader increments its slot's count, re-checks the current slot, reads, and

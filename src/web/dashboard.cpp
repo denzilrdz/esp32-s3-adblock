@@ -30,7 +30,7 @@ namespace {
 constexpr const char* kTag = "web";
 constexpr const char* kCsrfHeader = "X-Requested-With";
 constexpr const char* kCsrfValue = "adblock";
-constexpr const char* kUploadTmp = "/upload.tmp";
+constexpr const char* kUploadTmp = update::Paths{}.upload;
 constexpr const char* kSessionCookie = "ab_session";
 constexpr size_t kPageSendPiece = 1436;  // one TCP segment
 constexpr uint32_t kPageSendBudgetMs = 20000;
@@ -816,10 +816,20 @@ void Dashboard::handleListUpload() {
       const Check c = check(Access::kAuth);
       uploadAuthorized_ = c.ok;
       uploadResult_ = c.ok ? "upload incomplete" : c.message;
-      if (c.ok)
-        file = LittleFS.open(kUploadTmp, "w");
-      else
+      if (!uploadAuthorized_) {
         rejectUpload(c);
+        break;
+      }
+      uploadProgress();
+      // Without the lock the file is read and dropped: browsers don't show a reply that
+      // comes before they have sent the whole request.
+      if (!ctx_.blocklist->beginUpload()) {
+        uploadResult_ = "update in progress: try again in a few minutes";
+        break;
+      }
+      uploadProgress();  // checking two large lists takes a while
+      file = LittleFS.open(kUploadTmp, "w");
+      if (!file) uploadResult_ = "cannot write to flash";
       break;
     }
     case UPLOAD_FILE_WRITE:
@@ -837,10 +847,12 @@ void Dashboard::handleListUpload() {
         uploadResult_ = String(update::updateStatusName(r.status)) + ": " + r.detail;
       }
       LittleFS.remove(kUploadTmp);
+      ctx_.blocklist->endUpload();
       break;
     case UPLOAD_FILE_ABORTED:
       if (file) file.close();
       LittleFS.remove(kUploadTmp);
+      ctx_.blocklist->endUpload();
       uploadResult_ = "upload aborted";
       break;
   }

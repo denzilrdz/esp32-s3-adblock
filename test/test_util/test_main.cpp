@@ -16,6 +16,7 @@
 #include "util/cert_time.h"
 #include "util/civil_time.h"
 #include "util/crc32.h"
+#include "util/held_lock.h"
 #include "util/net.h"
 #include "util/send_deadline.h"
 #include "util/sha256.h"
@@ -24,6 +25,45 @@
 
 void setUp() {}
 void tearDown() {}
+
+struct FakeLockable {
+  bool tryLock(uint32_t) {
+    if (locked) return false;
+    return locked = true;
+  }
+  void unlock() {
+    TEST_ASSERT_TRUE(locked);  // FreeRTOS asserts when a mutex is given twice
+    locked = false;
+  }
+  bool locked = false;
+};
+
+static void test_held_lock_is_released_on_every_way_out() {
+  FakeLockable m;
+  {
+    util::HeldLock<FakeLockable> upload(m);
+    upload.release();  // aborted before it started
+    TEST_ASSERT_TRUE(upload.acquire(0));
+    TEST_ASSERT_TRUE(m.locked);
+    upload.release();  // end...
+    upload.release();  // ...then aborted: the client left before the reply
+    TEST_ASSERT_FALSE(m.locked);
+    TEST_ASSERT_TRUE(upload.acquire(0));  // neither end nor aborted came: no self-deadlock
+    TEST_ASSERT_TRUE(upload.acquire(0));
+  }
+  TEST_ASSERT_FALSE(m.locked);
+}
+
+static void test_held_lock_never_releases_somebody_elses_lock() {
+  FakeLockable m;
+  m.locked = true;  // the maintenance task is updating
+  {
+    util::HeldLock<FakeLockable> upload(m);
+    TEST_ASSERT_FALSE(upload.acquire(0));
+    upload.release();
+  }
+  TEST_ASSERT_TRUE(m.locked);
+}
 
 static void test_crc32_matches_zlib_check_value() {
   const char* s = "123456789";  // standard CRC-32 check input
@@ -665,6 +705,8 @@ int main(int, char**) {
   RUN_TEST(test_send_all_gives_up_on_a_trickling_reader);
   RUN_TEST(test_send_all_stops_on_error_and_accepts_empty);
   RUN_TEST(test_private_ipv4_ranges);
+  RUN_TEST(test_held_lock_is_released_on_every_way_out);
+  RUN_TEST(test_held_lock_never_releases_somebody_elses_lock);
   RUN_TEST(test_crc32_matches_zlib_check_value);
   RUN_TEST(test_crc32_incremental_equals_one_shot);
   RUN_TEST(test_crc32_empty_is_zero);

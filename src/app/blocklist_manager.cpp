@@ -33,6 +33,9 @@ constexpr config::BlocklistUrlKeys kUrlKeys{kKeyUrl, update::BlocklistUpdater::k
 #define DEFAULT_BLOCKLIST_URL "https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin"
 #endif
 
+// loop() holds the update lock for a moment on every pass, for minutes during an update.
+constexpr uint32_t kUploadLockWaitMs = 1000;
+
 void yieldBriefly() {
   vTaskDelay(1);
 }
@@ -149,6 +152,11 @@ void BlocklistManager::publish(std::unique_ptr<blocklist::IIndex> index, bool in
   source_.setLiveCrc(crc);
 }
 
+bool BlocklistManager::hasActiveList() {
+  platform::LockGuard g(stateMutex_);
+  return holder_.count() != 0;
+}
+
 bool BlocklistManager::matchesActiveList(uint32_t crc) {
   platform::LockGuard g(stateMutex_);
   return holder_.count() != 0 && activeCrc_ == crc;
@@ -204,13 +212,18 @@ void BlocklistManager::loop() {
   warnUnlessSaved(saved);
 }
 
+bool BlocklistManager::beginUpload() {
+  if (!uploadLock_.acquire(kUploadLockWaitMs)) return false;
+  updater_.reclaimSpace();
+  return true;
+}
+
 update::UpdateReport BlocklistManager::installUpload(const char* path) {
   uint32_t ticket;
   {
     platform::LockGuard g(stateMutex_);
-    ticket = source_.ticket();  // before waiting for a running download
+    ticket = source_.ticket();  // the file has arrived; updates are locked out since beginUpload()
   }
-  platform::LockGuard updateLock(updateMutex_);
   const update::UpdateReport r = updater_.installFile(path);
   if (!r.success() && holder_.count() == 0) requestUpdate();  // blocking must not stay off
   if (!r.success()) return r;  // only the uploader is told: schedule and last result stay

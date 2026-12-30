@@ -155,6 +155,7 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   if (!url || !*url) return fail(UpdateStatus::kNoUrl, "no list URL configured");
   if (strncmp(url, "https://", 8) != 0) return fail(UpdateStatus::kNoUrl, "URL must be https://");
 
+  reclaimSpace();  // first: it may remove a damaged live file, and its ETag with it
   char etag[96] = {0};
   size_t etagLen = 0;
   const bool haveLive = fs_.exists(paths_.live);
@@ -165,12 +166,6 @@ UpdateReport BlocklistUpdater::update(const char* url) {
     kv_.getString(kEtagKey, etag, sizeof(etag));
   etagLen = strlen(etag);
 
-  fs_.remove(paths_.tmp);
-  // A failed install can leave both copies on disk. Reclaim space for the
-  // next download only after verifying that live is a complete stored list.
-  if (haveLive && fs_.exists(paths_.old) &&
-      blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_) == FormatError::kNone)
-    fs_.remove(paths_.old);
   DownloadSink sink(fs_, paths_.tmp, limits_);
   hal::HttpGetRequest req;
   req.url = url;
@@ -226,6 +221,29 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   const UpdateReport r = swapAndInstall(paths_.tmp, h, res.etag);
   if (r.success()) saveEtag(url, res.etag);
   return r;
+}
+
+void BlocklistUpdater::reclaimSpace() {
+  fs_.remove(paths_.tmp);
+  fs_.remove(paths_.upload);
+  if (!fs_.exists(paths_.live) || !fs_.exists(paths_.old)) return;
+  const FormatError live = blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_);
+  if (live == FormatError::kNone) {
+    fs_.remove(paths_.old);
+    return;
+  }
+  blocklist::Header h;
+  if (live == FormatError::kIoError ||
+      blocklist::validateFile(fs_, paths_.old, limits_.stored(), &h, tick_) != FormatError::kNone)
+    return;
+  log_.log(LogLevel::kWarn, kTag, "list on flash is damaged (%s): keeping only the backup",
+           blocklist::formatErrorName(live));
+  // The ETag described the live file; with it a 304 could keep an older backup.
+  kv_.erase(kEtagKey);
+  installer_.prepareSwap();
+  fs_.remove(paths_.live);
+  // Only a file-backed index went away with the live file. A list in memory goes on.
+  if (!installer_.hasActiveList()) installer_.install(paths_.old, h);
 }
 
 UpdateReport BlocklistUpdater::installFile(const char* path) {
@@ -335,7 +353,9 @@ RecoveryResult BlocklistUpdater::recover(hal::IFileSystem& fs, const blocklist::
                                          blocklist::ProgressFn tick) {
   RecoveryResult r;
   fs.remove(paths.tmp);
-  if (fs.exists(paths.live)) {
+  fs.remove(paths.upload);
+  const bool liveExists = fs.exists(paths.live);
+  if (liveExists) {
     r.liveError = blocklist::validateFile(fs, paths.live, limits.stored(), &r.header, tick);
     if (r.liveError == FormatError::kNone) {
       fs.remove(paths.old);
@@ -345,9 +365,10 @@ RecoveryResult BlocklistUpdater::recover(hal::IFileSystem& fs, const blocklist::
   } else {
     r.liveError = FormatError::kIoError;
   }
+  if (!fs.exists(paths.old)) return r;
   blocklist::Header oldHeader;
-  if (fs.exists(paths.old) &&
-      blocklist::validateFile(fs, paths.old, limits.stored(), &oldHeader, tick) == FormatError::kNone) {
+  const FormatError old = blocklist::validateFile(fs, paths.old, limits.stored(), &oldHeader, tick);
+  if (old == FormatError::kNone) {
     fs.remove(paths.live);
     if (fs.rename(paths.old, paths.live)) {
       r.haveList = true;
@@ -356,7 +377,13 @@ RecoveryResult BlocklistUpdater::recover(hal::IFileSystem& fs, const blocklist::
     }
     return r;
   }
-  fs.remove(paths.old);
+  // After a read error .old may still be the only good list: keep it for the next boot
+  // or update, and drop a live file known to be broken (with both left, a swap would
+  // refuse to choose). Only if neither can be read does .old go, so updates can go on.
+  if (old == FormatError::kIoError && (!liveExists || r.liveError != FormatError::kIoError))
+    fs.remove(paths.live);
+  else
+    fs.remove(paths.old);
   return r;
 }
 

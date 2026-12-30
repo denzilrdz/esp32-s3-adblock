@@ -22,7 +22,7 @@ class Mutex {
   }
 
   void lock() { xSemaphoreTake(handle_, portMAX_DELAY); }
-  bool tryLock() { return xSemaphoreTake(handle_, 0) == pdTRUE; }
+  bool tryLock(uint32_t waitMs = 0) { return xSemaphoreTake(handle_, pdMS_TO_TICKS(waitMs)) == pdTRUE; }
   void unlock() { xSemaphoreGive(handle_); }
 
  private:

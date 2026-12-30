@@ -27,6 +27,7 @@ struct Paths {
   const char* live = "/blocklist.bin";
   const char* tmp = "/blocklist.tmp";
   const char* old = "/blocklist.old";
+  const char* upload = "/upload.tmp";  // written by the dashboard, then installFile()
 };
 
 enum class UpdateStatus {
@@ -68,6 +69,9 @@ class IListInstaller {
   // LittleFS does not support renaming/removing a file that is still open.
   virtual void prepareSwap() {}
   virtual bool install(const char* path, const blocklist::Header& header) = 0;
+  // Whether any list is serving DNS (false e.g. after prepareSwap() released a
+  // file-backed one).
+  virtual bool hasActiveList() { return true; }
   // Whether the on-disk index identified by crc is the one currently serving DNS.
   virtual bool matchesActiveList(uint32_t crc) {
     (void)crc;
@@ -95,6 +99,14 @@ class BlocklistUpdater {
   UpdateReport update(const char* url);
   // Validates and installs a file already on flash (dashboard upload).
   UpdateReport installFile(const char* path);
+
+  // Makes room for one more list: call it, with updates locked out, before writing one.
+  // Removes stale temp files, then whichever of the live file and .old isn't needed
+  // (a failed install can leave both, and flash holds only two large lists). A copy only
+  // goes after the other one was fully validated; after a read error both stay.
+  // If the live file was the broken one, .old is left as the only copy: recover() or
+  // the next successful install puts a list back at the live path.
+  void reclaimSpace();
 
   // Optional callback during long validations (feeds the task watchdog on device).
   void setProgress(blocklist::ProgressFn tick) { tick_ = tick; }

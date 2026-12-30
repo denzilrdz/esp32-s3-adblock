@@ -21,6 +21,7 @@
 #include "sched/daily_scheduler.h"
 #include "update/list_source.h"
 #include "update/updater.h"
+#include "util/held_lock.h"
 
 namespace app {
 
@@ -73,10 +74,16 @@ class BlocklistManager final : public update::IListInstaller {
   // IListInstaller
   void prepareSwap() override;
   bool install(const char* path, const blocklist::Header& header) override;
+  bool hasActiveList() override;
   bool matchesActiveList(uint32_t crc) override;
 
+  // A dashboard upload (web task only). beginUpload() keeps updates out and frees flash,
+  // before anything is written to update::Paths::upload; false: an update is running.
+  // After it, call endUpload() on every way out (harmless when repeated or not begun).
+  bool beginUpload();
   // On success the uploaded list stays until requestUpdate() or a different URL.
-  update::UpdateReport installUpload(const char* path);
+  update::UpdateReport installUpload(const char* path);  // between the two
+  void endUpload() { uploadLock_.release(); }
   void requestUpdate();  // back to the URL's list, downloaded by the maintenance task
   // "" = the built-in default list. A different URL requests an update.
   enum class SetUrl { kSaved, kInvalid, kNotSaved };  // kNotSaved: NVS write failed, old URL kept
@@ -122,8 +129,9 @@ class BlocklistManager final : public update::IListInstaller {
   uint32_t urlRevision_ = 0;
   update::ListSourceState source_;
 
-  platform::Mutex updateMutex_;  // one update/upload at a time
-  platform::Mutex stateMutex_;   // rules + status + scheduler
+  platform::Mutex updateMutex_;                               // one update/upload at a time
+  util::HeldLock<platform::Mutex> uploadLock_{updateMutex_};  // web task: a whole upload
+  platform::Mutex stateMutex_;                                // rules + status + scheduler
   std::vector<String> block_, allow_;
   String url_;
   uint8_t hour_ = 2, minute_ = 0;

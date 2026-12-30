@@ -29,7 +29,8 @@ test/
   test_scheduler/test_main.cpp   02:00 local trigger, dedupe, retry, no-sync gating
   test_upstream/test_main.cpp    fallback chain, health FSM, pipelining, timeouts, blame
                                  windows (stuck bursts), kTooBig, plain-UDP socket rotation
-  test_updater/test_main.cpp     ETag, validation, atomic swap, corrupt download
+  test_updater/test_main.cpp     ETag, validation, atomic swap, corrupt download, room for
+                                 two lists only, a power cut after every file operation
   test_list_source/test_main.cpp uploaded list or URL: order of requests, restarts
                                  between NVS writes
   test_config/test_main.cpp      settings validation, NVS round trip, upstream chain
@@ -107,7 +108,8 @@ builder, including its limits against `format.h` and `partitions_16MB.csv`
 `src/` can't be compiled natively, so put the **decision** in `lib/core` as a small
 pure function or class and keep only the I/O in `src/`: e.g. `dns::decidePolicy()`
 (AppPolicy), `diag::otaVerdict()` (rollback), `clients::InFlightLimiter` and
-`util::sendAllWithDeadline()` (DnsService), `util::certValidity()` (TlsStream). A
+`util::sendAllWithDeadline()` (DnsService), `util::HeldLock` (upload lock),
+`util::certValidity()` (TlsStream). A
 change in `src/` that has no such seam needs one before its fix.
 
 ## Adding a fake

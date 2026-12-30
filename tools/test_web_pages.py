@@ -652,6 +652,21 @@ class DashboardServerTest(unittest.TestCase):
                     f"{fn}: uploadProgress() reachable without auth",
                 )
 
+    def test_blocklist_upload_locks_updates_out_and_always_lets_go(self):
+        # Issue #34: free flash under the update lock before writing. The WebServer ends
+        # every started upload with END or ABORTED (also when the client disappears).
+        body = self.src[self.src.index("void Dashboard::handleListUpload()") :]
+        body = body[: body.index("\n}\n")]
+        start, end = body.split("case UPLOAD_FILE_WRITE:")
+        self.assertLess(start.index("beginUpload()"), start.index("LittleFS.open("))
+        self.assertIn("update in progress", start)
+        end, aborted = end.split("case UPLOAD_FILE_ABORTED:")
+        for part in (end.split("case UPLOAD_FILE_END:")[1], aborted):
+            self.assertIn("endUpload();", part)
+            self.assertLess(
+                part.index("LittleFS.remove(kUploadTmp)"), part.index("endUpload();")
+            )
+
     def test_page_csp(self):
         for d in (
             "frame-ancestors 'none'",

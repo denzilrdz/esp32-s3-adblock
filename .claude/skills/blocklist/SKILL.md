@@ -95,6 +95,10 @@ Code: `lib/core/sched/daily_scheduler.*`, `lib/core/update/updater.*`, wired up 
 2. Due when local time ≥ 02:00 + jitter (0–10 min) and the last success date ≠
    today (stored in NVS: no double runs across reboots).
 3. GET with `If-None-Match: <stored ETag>`. 304 → "unchanged", done.
+   Before the request, `reclaimSpace()` removes stale temp files and the unneeded one of
+   live/`.old` (both can stay after a failed install; three large lists don't fit). It
+   never deletes a copy unless the other validated, nor anything after a read error
+   (`kIoError`). Uploads call it through `beginUpload()`, under the update lock.
 4. Stream 200 → `/blocklist.tmp`, resetting the watchdog per chunk. Check free space
    first.
 5. Validate: magic/version/bits, size formula, N ≤ max, N ≥ min (1000), CRC, bucket
@@ -112,7 +116,10 @@ Code: `lib/core/sched/daily_scheduler.*`, `lib/core/update/updater.*`, wired up 
    Only `https://` URLs are accepted, for the request and every redirect.
 
 Boot recovery: valid live → use it; else valid `.old` → restore it; else empty
-list + immediate download.
+list + immediate download (an unreadable `.old` stays: it may be the only list).
+
+When changing any file step: `test_every_power_cut_leaves_a_recoverable_list` cuts the
+power after each create, remove and rename (`MemFileSystem::onChange`).
 
 **Uploaded list:** `lib/core/update/list_source.*` (`bl_src`). After an upload nothing is
 scheduled until "Update now" or a different URL. Every new way to start a download goes

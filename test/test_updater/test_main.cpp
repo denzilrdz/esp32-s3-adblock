@@ -5,6 +5,7 @@
 
 #include <cstdio>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -21,15 +22,22 @@ using update::UpdateStatus;
 
 class RecordingInstaller final : public update::IListInstaller {
  public:
-  void prepareSwap() override { prepared++; }
+  void prepareSwap() override {
+    prepared++;
+    if (fileBacked) serving = false;
+  }
   bool install(const char* path, const blocklist::Header& h) override {
     calls++;
     lastPath = path;
     lastCount = h.count;
+    if (succeed) serving = true;
     return succeed;
   }
+  bool hasActiveList() override { return serving; }
   bool matchesActiveList(uint32_t) override { return active; }
   bool active = true;
+  bool serving = true;      // a list answers DNS
+  bool fileBacked = false;  // ...straight from the live file: prepareSwap() ends that
   int calls = 0;
   int prepared = 0;
   std::string lastPath;
@@ -388,14 +396,240 @@ static void test_manual_upload_install_and_rejection() {
   TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
 }
 
+// ---- issue #34: both copies left on flash, with room for two lists but not three ----
+
+static Bytes corrupted(Bytes b) {
+  b[b.size() / 2] ^= 0x55;
+  return b;
+}
+
+static void putBoth(const Bytes& live, const Bytes& old) {
+  delete fs;
+  fs = new MemFileSystem(2 * newList.size() + 4096);
+  fs->put("/blocklist.bin", live);
+  fs->put("/blocklist.old", old);
+  TEST_ASSERT_TRUE(fs->freeBytes() < newList.size());
+}
+
+// What Dashboard::handleListUpload() does: free space, write the file, install it.
+static update::UpdateReport uploadList(const Bytes& data) {
+  BlocklistUpdater u(limits(), *fs, http, kv, installer, logger);
+  u.reclaimSpace();
+  {
+    auto f = fs->open("/upload.tmp", hal::FileMode::kWrite);
+    if (f->write(data.data(), data.size()) != data.size()) {
+      update::UpdateReport r;
+      r.status = UpdateStatus::kNoSpace;
+      f.reset();
+      fs->remove("/upload.tmp");
+      return r;
+    }
+  }
+  return u.installFile("/upload.tmp");
+}
+
+static void reclaim() {
+  BlocklistUpdater(limits(), *fs, http, kv, installer, logger).reclaimSpace();
+}
+
+// Cuts the power after every file operation of `run`, and again after every operation of
+// the boot recovery that follows: a valid list must come back each time.
+static void assertSurvivesPowerCuts(const std::function<void()>& run) {
+  int cuts = 0;
+  const auto assertBoots = [](const MemFileSystem::Files& files) {
+    MemFileSystem boot;
+    boot.restore(files);
+    const auto r = BlocklistUpdater::recover(boot, limits());
+    TEST_ASSERT_TRUE(r.haveList);
+    TEST_ASSERT_EQUAL(static_cast<int>(blocklist::FormatError::kNone),
+                      static_cast<int>(blocklist::validateFile(boot, "/blocklist.bin", limits(), nullptr)));
+    TEST_ASSERT_EQUAL(1, boot.files().size());  // no leftover takes up space
+  };
+  fs->onChange = [&] {
+    cuts++;
+    assertBoots(fs->files());
+    MemFileSystem boot;
+    boot.restore(fs->files());
+    boot.onChange = [&] { assertBoots(boot.files()); };
+    BlocklistUpdater::recover(boot, limits());
+  };
+  run();
+  fs->onChange = nullptr;
+  TEST_ASSERT_TRUE(cuts > 0);
+}
+
+static void test_upload_has_room_when_a_failed_install_left_a_backup() {
+  putBoth(oldList, oldList);
+  TEST_ASSERT_EQUAL_STRING("updated", update::updateStatusName(uploadList(newList).status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_EQUAL(1, fs->files().size());
+}
+
+static void test_update_and_upload_have_room_when_live_is_invalid_and_backup_valid() {
+  http.next.body = newList;
+  putBoth(corrupted(newList), oldList);
+  TEST_ASSERT_EQUAL_STRING("updated", update::updateStatusName(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_EQUAL(1, fs->files().size());
+
+  putBoth(corrupted(newList), oldList);
+  TEST_ASSERT_EQUAL_STRING("updated", update::updateStatusName(uploadList(newList).status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_EQUAL(1, fs->files().size());
+}
+
+static void test_reclaim_removes_only_the_unneeded_copy() {
+  putBoth(newList, oldList);  // live valid: the backup goes
+  fs->put("/upload.tmp", Bytes(10, 1));
+  fs->put("/blocklist.tmp", Bytes(10, 1));
+  reclaim();
+  TEST_ASSERT_EQUAL(1, fs->files().size());
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_EQUAL(0, installer.prepared);  // the serving list isn't touched
+
+  putBoth(corrupted(newList), oldList);  // live invalid: it goes, released first
+  fs->onChange = [] { TEST_ASSERT_EQUAL(1, installer.prepared); };
+  reclaim();
+  TEST_ASSERT_EQUAL(1, fs->files().size());
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+  TEST_ASSERT_EQUAL(0, installer.calls);  // the list in memory keeps serving
+
+  putBoth(corrupted(newList), corrupted(oldList));  // neither valid: nothing goes
+  reclaim();
+  TEST_ASSERT_EQUAL(2, fs->files().size());
+
+  delete fs;  // a single copy is never touched, valid or not
+  fs = new MemFileSystem();
+  fs->put("/blocklist.bin", corrupted(newList));
+  reclaim();
+  TEST_ASSERT_TRUE(fs->exists("/blocklist.bin"));
+  fs->rename("/blocklist.bin", "/blocklist.old");
+  reclaim();
+  TEST_ASSERT_TRUE(fs->exists("/blocklist.old"));
+}
+
+static void test_reclaim_removes_nothing_after_a_read_error() {
+  // Whichever file can't be opened, or stops returning data in the header, the payload
+  // or just before its end: a read error is no proof of corruption.
+  for (const char* path : {"/blocklist.bin", "/blocklist.old"}) {
+    // For .old to be read at all, live must be invalid.
+    const Bytes live = std::string(path) == "/blocklist.bin" ? newList : corrupted(newList);
+    putBoth(live, oldList);
+    fs->failReadPath = path;
+    reclaim();
+    TEST_ASSERT_EQUAL(2, fs->files().size());
+    fs->failReadPath.clear();
+    fs->shortReadPath = path;
+    for (size_t at : {size_t{0}, size_t{10}, size_t{32}, size_t{100000}, oldList.size() - 4}) {
+      fs->shortReadAt = at;
+      reclaim();
+      TEST_ASSERT_EQUAL(2, fs->files().size());
+    }
+  }
+  TEST_ASSERT_EQUAL(0, installer.prepared);
+}
+
+static void test_failed_download_or_upload_after_reclaim_keeps_the_backup() {
+  http.next.body = newList;
+  http.next.truncateHalf = true;
+  putBoth(corrupted(newList), oldList);
+  TEST_ASSERT_FALSE(run().success());
+  TEST_ASSERT_EQUAL(1, fs->files().size());
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+  TEST_ASSERT_TRUE(installer.serving);
+  TEST_ASSERT_EQUAL(0, installer.calls);
+
+  // An upload that breaks off: half a file, never installed. The next one cleans it up.
+  reclaim();
+  fs->put("/upload.tmp", Bytes(newList.begin(), newList.begin() + newList.size() / 2));
+  const MemFileSystem::Files aborted = fs->files();
+  TEST_ASSERT_TRUE(BlocklistUpdater::recover(*fs, limits()).restoredOld);
+  TEST_ASSERT_EQUAL(1, fs->files().size());
+  fs->restore(aborted);
+  TEST_ASSERT_EQUAL_STRING("invalid list", update::updateStatusName(uploadList(Bytes(5000, 0)).status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+  fs->restore(aborted);
+  http.next.truncateHalf = false;
+  TEST_ASSERT_EQUAL_STRING("updated", update::updateStatusName(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_EQUAL(1, fs->files().size());
+}
+
+static void test_every_power_cut_leaves_a_recoverable_list() {
+  const Bytes third = testbl::build(testbl::syntheticNames(1100, "third"));
+  http.next.body = newList;
+  for (const Bytes& live : {third, corrupted(third)}) {
+    for (bool installs : {true, false}) {
+      installer = RecordingInstaller{};
+      installer.succeed = installs;
+      putBoth(live, oldList);
+      assertSurvivesPowerCuts([] { run(); });
+      putBoth(live, oldList);
+      assertSurvivesPowerCuts([] { uploadList(newList); });
+    }
+  }
+}
+
+static void test_reclaim_drops_the_validator_with_the_live_file() {
+  // The ETag described the removed file: a 304 would keep an older .old list "up to date".
+  putBoth(corrupted(newList), oldList);
+  kv.setString(BlocklistUpdater::kEtagKey, "new");
+  kv.setString(BlocklistUpdater::kEtagUrlKey, kUrl);
+  http.next.error = hal::HttpError::kConnect;
+  run();
+  TEST_ASSERT_EQUAL_STRING("", http.requests[0].ifNoneMatch.c_str());
+  char etag[8];
+  TEST_ASSERT_FALSE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));
+}
+
+static void test_reclaim_serves_the_backup_if_nothing_else_does() {
+  // A file-backed index (PSRAM short) lives in the file being removed.
+  installer.fileBacked = true;
+  putBoth(corrupted(newList), oldList);
+  reclaim();
+  TEST_ASSERT_TRUE(installer.serving);
+  TEST_ASSERT_EQUAL_STRING("/blocklist.old", installer.lastPath.c_str());
+  TEST_ASSERT_EQUAL_UINT32(1000, installer.lastCount);
+}
+
+static void test_live_file_that_cannot_be_removed_keeps_the_backup() {
+  putBoth(corrupted(newList), oldList);
+  fs->failRemovePath = "/blocklist.bin";
+  http.next.body = newList;
+  TEST_ASSERT_EQUAL_STRING("not enough flash", update::updateStatusName(run().status));
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+}
+
+static void test_boot_keeps_a_backup_it_could_not_read() {
+  // After reclaimSpace() .old can be the only list: one read error at boot must not
+  // delete it, and the next update must still go through.
+  http.next.body = newList;
+  for (bool brokenLive : {false, true}) {
+    putBoth(corrupted(newList), oldList);
+    if (!brokenLive) fs->remove("/blocklist.bin");
+    fs->shortReadPath = "/blocklist.old";
+    fs->shortReadAt = 100000;
+    TEST_ASSERT_FALSE(BlocklistUpdater::recover(*fs, limits()).haveList);
+    TEST_ASSERT_NOT_NULL(fs->get("/blocklist.old"));
+    TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+    const MemFileSystem::Files kept = fs->files();
+    TEST_ASSERT_EQUAL_STRING("updated", update::updateStatusName(run().status));
+    fs->restore(kept);
+    fs->shortReadPath.clear();
+    TEST_ASSERT_TRUE(BlocklistUpdater::recover(*fs, limits()).restoredOld);
+  }
+}
+
 static void test_boot_recovery_paths() {
   // (a) valid live list: stale temp/old files are cleaned up.
   fs->put("/blocklist.tmp", Bytes(10, 1));
+  fs->put("/upload.tmp", Bytes(10, 1));
   fs->put("/blocklist.old", oldList);
   auto r = BlocklistUpdater::recover(*fs, limits());
   TEST_ASSERT_TRUE(r.haveList);
   TEST_ASSERT_FALSE(r.restoredOld);
   TEST_ASSERT_FALSE(fs->exists("/blocklist.tmp"));
+  TEST_ASSERT_FALSE(fs->exists("/upload.tmp"));
   TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
   // (b) power lost mid-swap: live corrupt, old valid -> restore old.
   Bytes half(newList.begin(), newList.begin() + newList.size() / 2);
@@ -496,6 +730,16 @@ int main(int, char**) {
   RUN_TEST(test_disk_list_without_active_index_is_reinstalled);
   RUN_TEST(test_rejects_non_https_and_empty_urls);
   RUN_TEST(test_manual_upload_install_and_rejection);
+  RUN_TEST(test_upload_has_room_when_a_failed_install_left_a_backup);
+  RUN_TEST(test_update_and_upload_have_room_when_live_is_invalid_and_backup_valid);
+  RUN_TEST(test_reclaim_removes_only_the_unneeded_copy);
+  RUN_TEST(test_reclaim_removes_nothing_after_a_read_error);
+  RUN_TEST(test_failed_download_or_upload_after_reclaim_keeps_the_backup);
+  RUN_TEST(test_every_power_cut_leaves_a_recoverable_list);
+  RUN_TEST(test_reclaim_drops_the_validator_with_the_live_file);
+  RUN_TEST(test_reclaim_serves_the_backup_if_nothing_else_does);
+  RUN_TEST(test_live_file_that_cannot_be_removed_keeps_the_backup);
+  RUN_TEST(test_boot_keeps_a_backup_it_could_not_read);
   RUN_TEST(test_boot_recovery_paths);
   RUN_TEST(test_a_stored_list_over_the_new_cap_still_loads);
   RUN_TEST(test_update_status_codes_and_stored_results);
