@@ -21,8 +21,12 @@ class IClock {
   // Seconds since the Unix epoch (UTC). Only valid when wallClockSynced().
   virtual int64_t unixTime() const = 0;
 
-  // Local civil time for the configured time zone. Only valid when wallClockSynced().
-  virtual util::CivilTime localTime() const = 0;
+  // Local civil time for the configured time zone at any moment, past or coming (clock
+  // changes included).
+  virtual util::CivilTime localTimeAt(int64_t unixSeconds) const = 0;
+
+  // The same for now. Only valid when wallClockSynced().
+  util::CivilTime localTime() const { return localTimeAt(unixTime()); }
 };
 
 }  // namespace hal

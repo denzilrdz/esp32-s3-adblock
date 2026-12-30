@@ -877,7 +877,7 @@ struct StepClock final : hal::IClock {
   uint64_t monotonicMs() const override { return ms++; }
   bool wallClockSynced() const override { return true; }
   int64_t unixTime() const override { return kUnix + static_cast<int64_t>(ms / 1000); }
-  util::CivilTime localTime() const override { return {}; }
+  util::CivilTime localTimeAt(int64_t) const override { return {}; }
 };
 
 static void test_a_rule_that_ends_between_two_clock_readings() {

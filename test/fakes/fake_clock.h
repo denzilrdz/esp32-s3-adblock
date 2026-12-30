@@ -10,10 +10,14 @@ class FakeClock final : public hal::IClock {
   uint64_t monotonicMs() const override { return mono_ms_; }
   bool wallClockSynced() const override { return synced_; }
   int64_t unixTime() const override { return unix_; }
-  util::CivilTime localTime() const override { return util::civilFromUnix(unix_, offset_); }
+  util::CivilTime localTimeAt(int64_t unixSeconds) const override {
+    return util::civilFromUnix(unixSeconds, rule_ ? rule_(unixSeconds) : offset_);
+  }
 
   void setSynced(bool synced) { synced_ = synced; }
   void setUtcOffset(int32_t seconds) { offset_ = seconds; }
+  // A zone with clock changes: the UTC offset at a moment. setLocal() doesn't know it.
+  void setOffsetRule(int32_t (*rule)(int64_t unixSeconds)) { rule_ = rule; }
   void setUnix(int64_t unixSeconds) { unix_ = unixSeconds; }
 
   // Sets wall time from a local civil time (UTC+05:30 unless setUtcOffset() changed it).
@@ -41,5 +45,6 @@ class FakeClock final : public hal::IClock {
   uint64_t sub_ms_ = 0;
   bool synced_ = false;
   int32_t offset_ = kDefaultUtcOffset;
+  int32_t (*rule_)(int64_t) = nullptr;
   int64_t unix_ = 0;
 };
