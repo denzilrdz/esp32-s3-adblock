@@ -56,6 +56,16 @@ def seeds():
         b"HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\n"
         b"Content-Length: %d\r\nConnection: keep-alive\r\n\r\n" % len(a)
     )
+    kids = {
+        "name": "Kids",
+        "safeSearch": True,
+        "youtube": "strict",
+        "services": ["tiktok", "youtube"],
+        "bedtimes": [{"days": [0, 1, 2, 3, 4], "from": "21:00", "to": "07:00"}],
+        "allow": ["school.example.com"],
+        "block": ["example.com"],
+        "devices": ["aa:bb:cc:dd:ee:ff", "192.168.1.20"],
+    }
     settings = {
         "format": "esp32-s3-adblock-settings",
         "version": 1,
@@ -74,6 +84,7 @@ def seeds():
             }
         ],
         "devices": [{"mac": "02:00:00:00:00:01", "name": "Küche", "type": "tv"}],
+        "profiles": [kids],
     }
     return {
         "dns_query": {
@@ -105,6 +116,12 @@ def seeds():
             b"#02:00:00:00:00:02 - 10.0.0.7 shared\n",
             "domains": b"\x02*.Ads.Example.com.\n  tracker.example.net \n",
             "add": b"\x03nas.home 192.168.1.10",
+        },
+        "profiles": {
+            "file": b"\x01profiles 1\np 1 1 2 -1 Kids\ns 1 tiktok\nb 1 62 1260 420\n"
+            b"+ 1 school.example.com\n- 1 example.com\np 2 0 0 1767229200 Guests\n"
+            b"d 1 aa:bb:cc:dd:ee:ff 192.168.1.20\nd 2 - 192.168.1.21\n",
+            "json": b"\0" + json.dumps(kids).encode(),
         },
         "portal": {
             "join": b"\x90\x0a486f6d65\n\n\nHome",
