@@ -50,6 +50,7 @@ static void configure() {
 static void powerBack() {
   kv.failAfter = kv.failOnce = SIZE_MAX;
   kv.failWrites = false;
+  kv.restart();
 }
 
 static void assertUntouched() {
@@ -57,6 +58,8 @@ static void assertUntouched() {
   TEST_ASSERT_FALSE(passwords().canSetInitial());
   TEST_ASSERT_TRUE(wifiSaved());
   TEST_ASSERT_EQUAL_STRING("static", ipMode().c_str());
+  TEST_ASSERT_TRUE(portal::setupDone(kv));  // as at every start that joins
+  TEST_ASSERT_FALSE(portal::needsPress(kv));
 }
 
 // Like the first start: setup network, new password, and nothing old gets in.
@@ -67,6 +70,7 @@ static void assertReset() {
   TEST_ASSERT_FALSE(s.verify("admin", auth::kPlaceholderPassword));
   TEST_ASSERT_TRUE(s.canSetInitial());
   TEST_ASSERT_FALSE(wifiSaved());
+  TEST_ASSERT_TRUE(portal::needsPress(kv));
   TEST_ASSERT_EQUAL_STRING("dhcp", ipMode().c_str());
   char url[64];
   TEST_ASSERT_TRUE(kv.getString("bl_url", url, sizeof(url)));
@@ -75,9 +79,13 @@ static void assertReset() {
 static void setUpAgain() {
   auth::PasswordStore s = passwords();
   TEST_ASSERT_TRUE(s.setInitial(kNew, nullptr));
-  portal::WifiStore wifi(kv);
+  portal::WifiStore wifi(kv, &kv);
   TEST_ASSERT_TRUE(wifi.saveWifi("Home", "wifi password"));
+  TEST_ASSERT_TRUE(portal::needsPress(kv));  // a typing mistake: setup opens once more
+  TEST_ASSERT_EQUAL(ResetResult::kNone, portal::finishReset(kv, kv));
   TEST_ASSERT_TRUE(s.lockInitial());
+  TEST_ASSERT_TRUE(portal::setupDone(kv));
+  TEST_ASSERT_FALSE(portal::needsPress(kv));
 }
 
 static void assertSetUpAgain() {
@@ -89,6 +97,7 @@ static void assertSetUpAgain() {
 void setUp() {
   fakeRandom = FakeRandom{};
   configure();
+  kv.hideFailedErase = true;
 }
 void tearDown() {}
 
@@ -111,13 +120,17 @@ static void test_power_cut_after_every_write_is_finished_at_the_next_start() {
   const size_t before = kv.writes;
   portal::resetAccess(kv, kv);
   const size_t steps = kv.writes - before;
-  TEST_ASSERT_GREATER_THAN(5, steps);
+  TEST_ASSERT_GREATER_THAN(6, steps);
   for (size_t cut = 0; cut <= steps; cut++) {
     configure();
     kv.failAfter = kv.writes + cut;
     portal::resetAccess(kv, kv);
     // As it lies in flash: setup never opens while the old password is still there.
-    if (!wifiSaved()) TEST_ASSERT_FALSE(passwords().verify("admin", kOld));
+    kv.restart();
+    if (!wifiSaved()) {
+      TEST_ASSERT_FALSE(passwords().verify("admin", kOld));
+      TEST_ASSERT_TRUE(portal::needsPress(kv));
+    }
     // Joined without a password: nobody gets in without the code from the serial console.
     if (wifiSaved() && !passwords().verify("admin", kOld)) TEST_ASSERT_TRUE(passwords().mustChange());
     powerBack();
@@ -135,12 +148,13 @@ static void test_power_cut_after_every_write_is_finished_at_the_next_start() {
 }
 
 static void test_power_cut_while_finishing_is_finished_too() {
-  for (size_t first = 1; first < 8; first++) {
-    for (size_t second = 0; second < 8; second++) {
+  for (size_t first = 1; first < 10; first++) {
+    for (size_t second = 0; second < 10; second++) {
       configure();
       kv.failAfter = kv.writes + first;
       portal::resetAccess(kv, kv);
       kv.failAfter = kv.writes + second;
+      kv.restart();
       portal::finishReset(kv, kv);
       powerBack();
       portal::finishReset(kv, kv);
@@ -159,8 +173,9 @@ static void test_flash_that_takes_no_writes_changes_nothing() {
 }
 
 static void test_password_that_cannot_be_erased_changes_nothing() {
-  kv.failOnce = kv.writes + 1;  // the marker is written, the password stays
+  kv.failOnce = kv.writes + 2;  // the marks are written, the password stays
   TEST_ASSERT_EQUAL(ResetResult::kFailed, portal::resetAccess(kv, kv));
+  powerBack();
   assertUntouched();
   // Reported as failed, so it must not happen by itself weeks later.
   TEST_ASSERT_EQUAL(ResetResult::kNone, portal::finishReset(kv, kv));
@@ -170,7 +185,7 @@ static void test_password_that_cannot_be_erased_changes_nothing() {
 }
 
 static void test_any_single_failed_write_never_leaves_setup_open_with_the_old_password() {
-  for (size_t bad = 0; bad < 8; bad++) {
+  for (size_t bad = 0; bad < 10; bad++) {
     configure();
     kv.failOnce = kv.writes + bad;
     const ResetResult r = portal::resetAccess(kv, kv);
@@ -185,22 +200,100 @@ static void test_any_single_failed_write_never_leaves_setup_open_with_the_old_pa
 }
 
 static void test_wifi_that_cannot_be_erased_is_unfinished() {
-  kv.failAfter = kv.writes + 2;  // the marker and the password
+  kv.failAfter = kv.writes + 3;  // the marks and the password
   TEST_ASSERT_EQUAL(ResetResult::kUnfinished, portal::resetAccess(kv, kv));
+  kv.restart();
   TEST_ASSERT_TRUE(wifiSaved());
   TEST_ASSERT_TRUE(passwords().mustChange());
   TEST_ASSERT_EQUAL(ResetResult::kUnfinished, portal::finishReset(kv, kv));
+  TEST_ASSERT_TRUE(portal::needsPress(kv));  // the name only looks erased: setup opens
   powerBack();
   TEST_ASSERT_EQUAL(ResetResult::kDone, portal::finishReset(kv, kv));
   assertReset();
 }
 
+// Nothing takes a write, but erased keys look gone until the next start.
+static void test_a_failed_erase_never_looks_like_a_reset() {
+  for (int holds = 0; holds < 3; holds++) {
+    kv.failAfter = kv.writes + (holds == 0 ? 2 : 0);
+    TEST_ASSERT_EQUAL(ResetResult::kFailed, portal::resetAccess(kv, kv));
+  }
+  kv.failWrites = false;
+  kv.failAfter = SIZE_MAX;
+  // Works again, in the same run: this one counts.
+  TEST_ASSERT_EQUAL(ResetResult::kDone, portal::resetAccess(kv, kv));
+  powerBack();
+  TEST_ASSERT_FALSE(passwords().verify("admin", kOld));
+}
+
+struct ClosedStore final : hal::IKeyValueStore {  // a namespace that can't be opened
+  bool getString(const char*, char*, size_t) const override { return false; }
+  bool setString(const char*, const char*) override { return false; }
+  bool getU32(const char*, uint32_t&) const override { return false; }
+  bool setU32(const char*, uint32_t) override { return false; }
+  bool getBool(const char*, bool&) const override { return false; }
+  bool setBool(const char*, bool) override { return false; }
+  bool getI64(const char*, int64_t&) const override { return false; }
+  bool setI64(const char*, int64_t) override { return false; }
+  bool getBlob(const char*, uint8_t*, size_t, size_t&) const override { return false; }
+  bool setBlob(const char*, const uint8_t*, size_t) override { return false; }
+  bool erase(const char*) override { return false; }
+};
+
+static void test_wifi_details_that_cannot_be_opened_are_not_gone() {
+  ClosedStore wifi;
+  TEST_ASSERT_FALSE(portal::forgetWifi(wifi));
+  TEST_ASSERT_EQUAL(ResetResult::kUnfinished, portal::resetAccess(kv, wifi));
+  TEST_ASSERT_EQUAL(ResetResult::kDone, portal::finishReset(kv, kv));
+  assertReset();
+}
+
+// Another reset may have been cut off before the setup that follows is confirmed.
+static void test_the_press_is_needed_until_the_board_has_joined() {
+  TEST_ASSERT_FALSE(portal::needsPress(kv));
+  portal::resetAccess(kv, kv);
+  for (int start = 0; start < 3; start++) {
+    TEST_ASSERT_EQUAL(ResetResult::kNone, portal::finishReset(kv, kv));
+    TEST_ASSERT_TRUE(portal::needsPress(kv));
+  }
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(portal::setupDone(kv));
+  powerBack();
+  TEST_ASSERT_TRUE(portal::needsPress(kv));
+  TEST_ASSERT_TRUE(portal::setupDone(kv));
+  TEST_ASSERT_TRUE(portal::setupDone(kv));  // and at every later start: nothing to write
+  portal::forgetWifi(kv);                   // "Forget Wi-Fi" on the dashboard
+  TEST_ASSERT_FALSE(portal::needsPress(kv));
+}
+
+static void test_a_failed_second_reset_still_needs_the_press() {
+  portal::resetAccess(kv, kv);  // and nobody has done the setup yet
+  kv.failOnce = kv.writes + 1;  // only the password's erase fails
+  TEST_ASSERT_EQUAL(ResetResult::kFailed, portal::resetAccess(kv, kv));
+  powerBack();
+  TEST_ASSERT_TRUE(portal::needsPress(kv));
+}
+
+// Saved details end the reset too: a board whose password is in the firmware stores none that
+// would tell a leftover mark apart.
+static void test_new_wifi_details_remove_a_leftover_mark() {
+  kv.setU32("reset_begun", 0);
+  auth::PasswordStore::eraseStored(kv);
+  portal::WifiStore wifi(kv, &kv);
+  TEST_ASSERT_TRUE(wifi.saveWifi("Home", "wifi password"));
+  TEST_ASSERT_TRUE(portal::needsPress(kv));
+  TEST_ASSERT_EQUAL(ResetResult::kNone, portal::finishReset(kv, kv));
+  TEST_ASSERT_TRUE(wifiSaved());
+}
+
 // The mark can stay behind: flash fault, or older firmware (rollback) that doesn't know it.
 static void test_a_leftover_mark_never_removes_a_newer_password() {
-  kv.failAfter = kv.writes + 2;
+  kv.failAfter = kv.writes + 3;
   portal::resetAccess(kv, kv);
   powerBack();
-  setUpAgain();
+  // As older firmware would do it.
+  TEST_ASSERT_TRUE(passwords().setInitial(kNew, nullptr));
+  portal::WifiStore(kv).saveWifi("Home", "wifi password");
   assertSetUpAgain();
   assertSetUpAgain();  // and the mark is gone
 }
@@ -209,6 +302,7 @@ static void test_a_board_without_a_password_is_reset_too() {
   kv = MemKvStore{};
   portal::WifiStore(kv).saveWifi("Home", "wifi password");
   TEST_ASSERT_EQUAL(ResetResult::kDone, portal::resetAccess(kv, kv));
+  TEST_ASSERT_TRUE(portal::needsPress(kv));
   TEST_ASSERT_FALSE(wifiSaved());
   TEST_ASSERT_EQUAL(ResetResult::kDone, portal::resetAccess(kv, kv));  // nothing there: fine
   setUpAgain();
@@ -222,6 +316,8 @@ static void test_mistyped_first_password_is_reset_before_wifi_joined() {
   TEST_ASSERT_EQUAL(ResetResult::kDone, portal::resetAccess(kv, kv));
   TEST_ASSERT_TRUE(passwords().mustChange());
   TEST_ASSERT_FALSE(passwords().verify("admin", kOld));
+  uint32_t mark;
+  TEST_ASSERT_FALSE(kv.getU32(auth::PasswordStore::kInitialKey, mark));
 }
 
 // Built from source with real values in src/secrets.h: back to those, as at its first start.
@@ -249,6 +345,11 @@ int main() {
   RUN_TEST(test_password_that_cannot_be_erased_changes_nothing);
   RUN_TEST(test_any_single_failed_write_never_leaves_setup_open_with_the_old_password);
   RUN_TEST(test_wifi_that_cannot_be_erased_is_unfinished);
+  RUN_TEST(test_a_failed_erase_never_looks_like_a_reset);
+  RUN_TEST(test_wifi_details_that_cannot_be_opened_are_not_gone);
+  RUN_TEST(test_the_press_is_needed_until_the_board_has_joined);
+  RUN_TEST(test_a_failed_second_reset_still_needs_the_press);
+  RUN_TEST(test_new_wifi_details_remove_a_leftover_mark);
   RUN_TEST(test_a_leftover_mark_never_removes_a_newer_password);
   RUN_TEST(test_a_board_without_a_password_is_reset_too);
   RUN_TEST(test_mistyped_first_password_is_reset_before_wifi_joined);

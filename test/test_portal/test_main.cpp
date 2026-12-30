@@ -513,6 +513,210 @@ static void test_storage_that_fails_is_not_called_saved() {
   ASSERT_HAS(b.body(), "couldn’t save this");
 }
 
+// ---- After a reset with the BOOT button: a press ends the setup (ARCHITECTURE.md §8.4)
+
+namespace {
+
+struct ResetBoard : Board {
+  explicit ResetBoard(const char* password = auth::kPlaceholderPassword)
+      : Board(afterReset(), "admin", password) {
+    flow.tick(kStart);
+  }
+  static constexpr uint32_t kStart = 0xFFFFF000;  // wraps while it waits
+  static portal::Start afterReset() {
+    portal::Start s = fresh();
+    s.needsPress = true;
+    return s;
+  }
+  // Up to the page that asks for the press. Returns the phone's token.
+  std::string submit(const char* wifi = "Home", const char* password = "blocker-password") {
+    flow.saveWifi("", wifi, "12345678");
+    const std::string t = token();
+    flow.choosePassword(t, password, password);
+    return t;
+  }
+  std::string waitPage(const std::string& token) {
+    flow.wait(token);
+    return body();
+  }
+  void press() { flow.pressed(now); }
+  void tick(uint32_t afterMs) { flow.tick(now = kStart + afterMs); }
+  uint32_t now = kStart;
+  void assertNothingSaved() {
+    TEST_ASSERT_EQUAL(0, store.saves);
+    TEST_ASSERT_FALSE(passwords.hasStoredPassword());
+    TEST_ASSERT_FALSE(flow.finished());
+  }
+};
+constexpr uint32_t kWaitMs = Flow::kPressWaitMs, kPauseMs = Flow::kPressPauseMs;
+
+}  // namespace
+
+static void test_after_a_reset_a_press_ends_the_setup() {
+  ResetBoard b;
+  b.flow.home();
+  ASSERT_HAS(b.body(), "Step 1 of 3");
+  b.press();  // too early: means nothing, now or later
+  b.flow.saveWifi("", "Ho<me", "12345678");
+  ASSERT_HAS(b.body(), "Step 2 of 3");
+  ASSERT_HAS(b.body(), "Continue</button>");
+  const std::string token = b.token();
+  TEST_ASSERT_EQUAL(200, b.flow.choosePassword(token, "blocker-password", "blocker-password"));
+  const std::string page = b.body();
+  ASSERT_HAS(page, "Step 3 of 3");
+  ASSERT_HAS(page,
+             "Press the <b>BOOT</b> button on the blocker once to finish. It will join <b>Ho&lt;me</b>.");
+  ASSERT_HAS(page, "120 seconds");
+  ASSERT_HAS(page, ("<meta http-equiv=refresh content=\"3;url=/wait?k=" + token + "\">").c_str());
+  b.assertNothingSaved();
+  b.tick(60000);
+  ASSERT_HAS(b.waitPage(token), "60 seconds");
+  b.assertNothingSaved();
+  b.press();
+  TEST_ASSERT_EQUAL_STRING("Ho<me", b.store.savedSsid.c_str());
+  TEST_ASSERT_TRUE(b.passwords.verify("admin", "blocker-password"));
+  TEST_ASSERT_FALSE(b.flow.finished());  // the phone hasn't seen it yet
+  ASSERT_HAS(b.waitPage(token), "Saved. Now joining Ho&lt;me");
+  TEST_ASSERT_TRUE(b.flow.finished());
+}
+
+static void test_a_press_from_before_the_wait_means_nothing() {
+  ResetBoard b;
+  b.tick(500);
+  b.submit("Stranger", "strange-password");
+  b.flow.pressed(b.kStart + 499);  // the finger was down before the page asked for it
+  b.assertNothingSaved();
+  b.flow.pressed(b.kStart + 500);
+  TEST_ASSERT_EQUAL(1, b.store.saves);
+}
+
+static void test_a_first_start_needs_no_press() {
+  Board b;
+  b.flow.saveWifi("", "Home", "12345678");
+  ASSERT_HAS(b.body(), "Step 2 of 2");
+  b.flow.choosePassword(b.token(), "blocker-password", "blocker-password");
+  TEST_ASSERT_TRUE(b.flow.finished());
+}
+
+static void test_without_a_press_nothing_is_saved() {
+  ResetBoard b;
+  const std::string token = b.submit();
+  b.tick(kWaitMs - 1);
+  TEST_ASSERT_TRUE(b.flow.waiting());
+  b.tick(kWaitMs);
+  TEST_ASSERT_FALSE(b.flow.waiting());
+  b.press();
+  b.assertNothingSaved();
+  const std::string page = b.waitPage(token);
+  ASSERT_HAS(page, "Nothing was saved");
+  ASSERT_NOT(page, "http-equiv=refresh");
+  // The page of the first phone may still say "press" for a moment: no new wait right away.
+  b.submit("Stranger", "strange-password");
+  TEST_ASSERT_FALSE(b.flow.waiting());
+  b.press();
+  b.assertNothingSaved();
+  b.tick(kWaitMs + kPauseMs);
+  b.submit();
+  b.press();
+  TEST_ASSERT_EQUAL(1, b.store.saves);
+}
+
+static void test_a_second_setup_switches_the_button_off() {
+  for (int how = 0; how < 3; how++) {
+    ResetBoard b;
+    const std::string stranger = b.submit("Stranger", "strange-password");
+    b.flow.home();  // looking is allowed: phones do it by themselves
+    ASSERT_HAS(b.body(), "Someone is already finishing the setup");
+    ASSERT_HAS(b.body(), "don’t press");
+    ASSERT_NOT(b.body(), "Stranger");
+    b.flow.join("");
+    ASSERT_HAS(b.body(), "Someone is already finishing the setup");
+    if (how == 0)
+      TEST_ASSERT_EQUAL(409, b.flow.saveWifi("", "Home", "12345678"));
+    else if (how == 1)  // with the token, which anyone can read from the air
+      TEST_ASSERT_EQUAL(409, b.flow.choosePassword(stranger, "blocker-password", "blocker-password"));
+    else
+      TEST_ASSERT_EQUAL(409, b.flow.choosePassword("", "strange-password", "strange-password"));
+    ASSERT_HAS(b.body(), "Someone is already finishing the setup");
+    ASSERT_HAS(b.waitPage(stranger), "The button is switched off");
+    ASSERT_HAS(b.body(), "Don’t press <span");
+    b.press();
+    b.assertNothingSaved();
+    b.tick(kWaitMs);
+    b.tick(kWaitMs + kPauseMs);
+    b.submit();
+    b.press();
+    TEST_ASSERT_EQUAL_STRING("Home", b.store.savedSsid.c_str());
+    TEST_ASSERT_TRUE(b.passwords.verify("admin", "blocker-password"));
+  }
+}
+
+static void test_sending_the_same_form_twice_is_one_setup() {
+  ResetBoard b;
+  const std::string token = b.submit();
+  TEST_ASSERT_EQUAL(200, b.flow.choosePassword(token, "blocker-password", "blocker-password"));
+  ASSERT_HAS(b.body(), "Step 3 of 3");
+  b.press();
+  TEST_ASSERT_EQUAL(1, b.store.saves);
+  TEST_ASSERT_EQUAL(200, b.flow.choosePassword(token, "blocker-password", "blocker-password"));
+  TEST_ASSERT_TRUE(b.flow.finished());
+}
+
+static void test_the_restart_does_not_need_the_phone() {
+  ResetBoard b;
+  b.submit();
+  b.press();
+  b.flow.home();  // some other phone
+  ASSERT_HAS(b.body(), "Someone is already finishing the setup");
+  TEST_ASSERT_FALSE(b.flow.finished());
+  b.tick(Flow::kSavedShownMs - 1);
+  TEST_ASSERT_FALSE(b.flow.finished());
+  b.tick(Flow::kSavedShownMs);
+  TEST_ASSERT_TRUE(b.flow.finished());
+}
+
+static void test_press_with_a_password_from_the_firmware() {
+  ResetBoard b("a-strong-default");
+  b.flow.home();
+  ASSERT_HAS(b.body(), "Step 1 of 2");
+  b.flow.saveWifi("", "Home", "12345678");
+  ASSERT_HAS(b.body(), "Step 2 of 2");
+  b.assertNothingSaved();
+  const std::string page = b.page();
+  const std::string token = page.substr(page.find("/wait?k=") + 8, 32);
+  b.flow.saveWifi("", "Home", "12345678");  // sent twice
+  b.press();
+  TEST_ASSERT_EQUAL(1, b.store.saves);
+  ASSERT_HAS(b.waitPage(token), "Saved. Now joining Home");
+}
+
+static void test_a_press_that_cannot_be_saved_says_so() {
+  ResetBoard b;
+  const std::string token = b.submit();
+  b.store.fail = true;
+  b.press();
+  TEST_ASSERT_FALSE(b.flow.waiting());
+  ASSERT_HAS(b.waitPage(token), "couldn’t save this");
+  TEST_ASSERT_FALSE(b.flow.finished());
+  b.store.fail = false;
+  b.tick(kPauseMs);
+  b.submit();
+  b.press();
+  TEST_ASSERT_EQUAL(1, b.store.saves);
+}
+
+static void test_bad_passwords_are_refused_before_the_press() {
+  ResetBoard b;
+  b.flow.saveWifi("", "Home", "12345678");
+  TEST_ASSERT_EQUAL(400,
+                    b.flow.choosePassword(b.token(), auth::kPlaceholderPassword, auth::kPlaceholderPassword));
+  TEST_ASSERT_FALSE(b.flow.waiting());
+  for (const char* token : {"", "0", "00000000000000000000000000000000"}) {
+    b.flow.wait(token);
+    ASSERT_NOT(b.body(), "BOOT");
+  }
+}
+
 static void test_failed_pages_claim_only_what_is_known() {
   const struct {
     JoinProblem problem;
@@ -743,14 +947,16 @@ static void test_one_failed_write_never_mixes_details() {
 }
 
 static void test_forgetting_wifi_leaves_nothing() {
-  for (size_t cut = 0; cut < 4; cut++) {
+  for (size_t cut = 0; cut < 5; cut++) {
     MemKvStore kv;
     portal::WifiStore(kv).saveWifi("Home", "wifi-password");
     portal::markJoined(kv);
+    kv.hideFailedErase = true;
     kv.failAfter = kv.writes + cut;
-    TEST_ASSERT_EQUAL(cut > 0, portal::forgetWifi(kv));  // the name goes first
-    TEST_ASSERT_EQUAL(cut == 0, load(kv).any());
-    if (cut == 3) TEST_ASSERT_EQUAL(0, kv.size());
+    TEST_ASSERT_EQUAL(cut > 1, portal::forgetWifi(kv));  // the name goes before the password
+    kv.restart();
+    TEST_ASSERT_EQUAL(cut <= 1, load(kv).any());
+    if (cut == 4) TEST_ASSERT_EQUAL(0, kv.size());
   }
   MemKvStore empty;
   TEST_ASSERT_TRUE(portal::forgetWifi(empty));
@@ -889,6 +1095,16 @@ int main(int, char**) {
   RUN_TEST(test_blocker_password_checks);
   RUN_TEST(test_only_the_phone_with_the_token_sets_the_password);
   RUN_TEST(test_storage_that_fails_is_not_called_saved);
+  RUN_TEST(test_after_a_reset_a_press_ends_the_setup);
+  RUN_TEST(test_a_press_from_before_the_wait_means_nothing);
+  RUN_TEST(test_a_first_start_needs_no_press);
+  RUN_TEST(test_without_a_press_nothing_is_saved);
+  RUN_TEST(test_a_second_setup_switches_the_button_off);
+  RUN_TEST(test_sending_the_same_form_twice_is_one_setup);
+  RUN_TEST(test_the_restart_does_not_need_the_phone);
+  RUN_TEST(test_press_with_a_password_from_the_firmware);
+  RUN_TEST(test_a_press_that_cannot_be_saved_says_so);
+  RUN_TEST(test_bad_passwords_are_refused_before_the_press);
   RUN_TEST(test_failed_pages_claim_only_what_is_known);
   RUN_TEST(test_failed_page_details);
   RUN_TEST(test_hostile_names_on_every_page);

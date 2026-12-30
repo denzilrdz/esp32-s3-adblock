@@ -213,7 +213,8 @@ native tests; pre-push = clang-tidy + esp32s3 firmware build.
   a 10 s hold while the firmware runs (`platform::bootButtonHeld()`, acts on release). It clears
   Wi-Fi, static IP **and dashboard password** (`web::resetAccess()`, ARCHITECTURE.md §8.4); the
   dashboard's "Forget Wi-Fi" (`web::resetNetwork()`) keeps the password. Never call the first
-  one for anything that comes over the network or the serial port.
+  one for anything that comes over the network or the serial port. The setup after such a reset ends
+  with a short press of BOOT (`portal::needsPress()`): `Flow` writes nothing before it.
   Serial tools drive the same pin through DTR: never act on a mere low level.
 - **Static IP is tried, not trusted** (`config::StaticIpTrial`): only a dashboard login at the
   new address keeps it. Any new way to set `ip_*` must call `prepare()` before saving.

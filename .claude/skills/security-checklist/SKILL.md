@@ -60,7 +60,8 @@ network as hostile.
       (`diag::History::setLevel()` for today's lists in `GET /api/history`).
 - [ ] Only a hold of the BOOT button removes the password (`web::resetAccess()`): no route,
       serial command or timer. A new step in that reset keeps the order of ARCHITECTURE.md
-      §8.4 and gets the power-cut tests of `test_reset`.
+      §8.4 and gets the power-cut tests of `test_reset`. The setup after it saves nothing before
+      the press of the button; a second form while one waits switches the button off.
 - [ ] Failed-login backoff still applies (per client + fixed 1 s delay); no endpoint
       leaks passwords, the password hash, the setup code, `OTA_PASS` or Wi-Fi
       credentials. The setup code is only ever printed to the serial console.

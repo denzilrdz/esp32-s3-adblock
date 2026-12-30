@@ -48,6 +48,7 @@
 #include "platform/tls_stream.h"
 #include "platform/transports.h"
 #include "platform/watchdog.h"
+#include "portal/reset.h"
 #include "sched/reboot_schedule.h"
 #include "secrets.h"  // first-boot defaults only (copy secrets.example.h); gitignored
 #include "tasks/dns_service.h"
@@ -758,7 +759,8 @@ void setup() {
   WiFi.setHostname(gHostname);  // before starting Wi-Fi, for the DHCP hostname
   if (!web::connectWifi(gConfig.ip, gKv))
     web::runSetupPortal(gServer, kApPrefix, gHostname, *gPasswords, gKv);  // reboots when done
-  // Joined: the setup page may no longer replace the password.
+  // Joined: the setup is over, and its page may no longer replace the password.
+  if (!portal::setupDone(gKv)) Serial.println("[ERROR] NVS: setup not marked as done; retrying next boot");
   if (!gPasswords->lockInitial())
     Serial.println("[ERROR] NVS: setup password not locked; retrying next boot");
   Serial.printf("Wi-Fi up: %s\n", WiFi.localIP().toString().c_str());

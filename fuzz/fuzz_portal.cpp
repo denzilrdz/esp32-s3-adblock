@@ -61,6 +61,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   portal::Start start;
   start.savedSsid = near.ssid;
   start.savedHasPassword = (form & 0x80) != 0;
+  start.needsPress = (form & 0x10) != 0;
   start.problem = static_cast<util::JoinProblem>(state % 6);
 
   MemKvStore kv;
@@ -74,6 +75,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     case 1:
       flow.saveWifi(fields[0], fields[1], fields[2], (form & 0x40) != 0);
       // Whatever the scan shows, a password that was sent is the one that is saved.
+      flow.pressed(0);
       if (flow.finished() && fields[2] != store.saved) abort();
       break;
     case 2: {  // the second step, with the token its page carries
@@ -83,6 +85,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       const size_t at = form.out.find("name=k value=");
       const std::string token = at == std::string::npos ? "" : form.out.substr(at + 13, 32);
       flow.choosePassword(token, fields[1], fields[2]);
+      if (start.needsPress && (flow.finished() || passwords.hasStoredPassword())) abort();
+      flow.choosePassword(fields[3], fields[1], fields[2]);
+      flow.pressed(0);
+      flow.wait(token);
       break;
     }
     case 3: flow.searchAgain(0); break;

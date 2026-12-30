@@ -1440,7 +1440,7 @@ class PortalPageTest(unittest.TestCase):
         # its last page again must not start a search or a restart.
         self.assertNotRegex(self.src, r"server\.(on|onNotFound)\(")
         self.assertIn(
-            "new BoundedRoute(uri, method, std::move(fn), nullptr, kMaxForm)", self.src
+            "new BoundedRoute(uri, method, handler, nullptr, kMaxForm)", self.src
         )
         for uri in ("/wifisave", "/password", "/scan", "/retry"):
             self.assertIn(f'form("{uri}", ', self.src)
@@ -1489,7 +1489,7 @@ class PortalPageTest(unittest.TestCase):
             r"return flow->saveWifi\(view\(id\), view\(name\), view\(password\), "
             r'server\.hasArg\("o"\)\);',
         )
-        self.assertIn("portal::WifiStore store(wifiKv());", self.src)
+        self.assertIn("portal::WifiStore store(wifiKv(), &kv);", self.src)
         self.assertNotIn("Preferences", self.src)
         # An unreadable value isn't an empty one: an empty password means "open".
         kv = (ROOT / "src/platform/nvs_kv_store.h").read_text(encoding="utf-8")
@@ -1528,12 +1528,25 @@ class PortalPageTest(unittest.TestCase):
             r"if \(!platform::bootButtonHeld\(\)\) return;\s+"
             r"if \(resetAccess\(kv\)\) platform::restart\(kResetReason\);",
         )
+        # A short press ends a setup after a reset; what it means is up to the flow.
+        self.assertRegex(
+            loop,
+            r"\n    if \(platform::bootButton\(\)\.takeShortPress\(&beganMs\)\) flow->pressed\(beganMs\);"
+            r"\s+restartIfFinished\(\);",
+        )
+        self.assertEqual(self.src.count("flow->pressed("), 1)
+        self.assertRegex(loop, r"^while \(true\) \{\s+flow->tick\(millis\(\)\);")
+        self.assertIn("if (saved.any() && !flow->waiting() && ", loop)
+        self.assertIn("start.needsPress = portal::needsPress(kv);", self.src)
         reset = self.src[self.src.index("void resetNetwork(") :]
         reset = reset[: reset.index("\n}\n")]
         self.assertLess(
             reset.index("config::useDhcp(kv)"),
             reset.index("portal::forgetWifi(wifiKv())"),
         )
+        # "Forget Wi-Fi" on the dashboard: the login stays.
+        self.assertEqual(len(re.findall(r"\(kv\)|wifiKv\(\)", reset)), 2, reset)
+        self.assertNotRegex(reset, r"auth|erase|PasswordStore")
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         self.assertIn("*gPasswords, gKv);", main)
 
@@ -1557,6 +1570,29 @@ class PortalPageTest(unittest.TestCase):
         # "Forget Wi-Fi" is for someone who is logged in: it keeps the password.
         dashboard = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
         self.assertIn("resetNetwork(*ctx_.kv);", dashboard)
+
+    def test_reset_results_are_passed_on(self):
+        def body(name):
+            text = self.src[self.src.index(name) :]
+            return re.sub(r"\s+", " ", text[: text.index("\n}\n")])
+
+        access = body("bool resetAccess(")
+        self.assertIn("switch (portal::resetAccess(kv, wifiKv())) {", access)
+        self.assertRegex(
+            access, r"kFailed: Serial\.println\(\"[^\"]*\"\); return false;"
+        )
+        self.assertRegex(
+            access, r"kUnfinished: Serial\.println\(\"[^\"]*\"\); return true;"
+        )
+        self.assertRegex(
+            access, r"default: Serial\.println\(\"[^\"]*\"\); return true;"
+        )
+        self.assertEqual(access.count("return"), 3)
+        finish = body("void finishReset(")
+        self.assertIn(
+            "{ switch (portal::finishReset(kv, wifiKv())) { case portal::ResetResult::kNone: return;",
+            finish,
+        )
 
     def test_begun_reset_is_finished_before_anything_is_reachable(self):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
@@ -1592,6 +1628,11 @@ class PortalPageTest(unittest.TestCase):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         self.assertLess(
             main.index("web::connectWifi("), main.index("gPasswords->lockInitial()")
+        )
+        # Until then a setup after a reset needs the button, also after a typing mistake.
+        self.assertEqual(main.count("portal::setupDone("), 1)
+        self.assertLess(
+            main.index("web::runSetupPortal("), main.index("portal::setupDone(gKv)")
         )
 
 

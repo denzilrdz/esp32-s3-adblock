@@ -82,6 +82,7 @@ int Flow::refuse(Page page, const char* error) {
 }
 
 int Flow::home() {
+  if (busy()) return showBusy();
   if (search_.busy()) return show(Page::kSearching);
   show(hasSaved() ? Page::kFailed : Page::kNetworks);
   if (searchFailed_) error_ = "The search didn’t work. This is the list from before.";
@@ -89,6 +90,7 @@ int Flow::home() {
 }
 
 int Flow::join(std::string_view id) {
+  if (busy()) return showBusy();
   typed_ = !parseHex(id, ssid_, sizeof(ssid_));
   if (typed_) ssid_[0] = 0;
   security_ = needed();
@@ -97,6 +99,11 @@ int Flow::join(std::string_view id) {
 
 int Flow::saveWifi(std::string_view id, std::string_view name, std::string_view password,
                    bool withoutPassword) {
+  if (busy()) {
+    char sent[util::kMaxSsidLength + 1];
+    const bool same = (parseHex(id, sent, sizeof(sent)) ? std::string_view(sent) : name) == pendingSsid_;
+    return secondForm(same && password == pendingPassword_ && !pendingNew_[0]);
+  }
   join(id);
   bool plain = true;  // no zero byte, which would cut the name or password short
   if (typed_) {
@@ -121,15 +128,19 @@ int Flow::saveWifi(std::string_view id, std::string_view name, std::string_view 
 
   copy(ssid_, pendingSsid_);
   copy(password, pendingPassword_);
-  token_[0] = 0;
-  if (!passwords_.canSetInitial()) return finish();
+  pendingNew_[0] = 0;
+  newToken();
+  return passwords_.canSetInitial() ? show(Page::kPassword) : finish(Page::kJoin);
+}
+
+void Flow::newToken() {
   for (size_t i = 0; i < 4; i++)
     snprintf(token_ + 8 * i, sizeof(token_) - 8 * i, "%08lx", static_cast<unsigned long>(random_.next32()));
-  return show(Page::kPassword);
 }
 
 int Flow::choosePassword(std::string_view token, std::string_view first, std::string_view second) {
-  if (!token_[0] || token != token_) {  // for example a page from before a restart
+  if (busy()) return secondForm(token == token_ && pendingNew_[0] && first == pendingNew_ && second == first);
+  if (!token_[0] || token != token_ || !pendingSsid_[0]) {  // for example a page from before a restart
     show(hasSaved() ? Page::kFailed : Page::kNetworks);
     error_ = "Setup started over. Choose your Wi-Fi again.";
     return 200;
@@ -142,13 +153,27 @@ int Flow::choosePassword(std::string_view token, std::string_view first, std::st
     return refuse(Page::kPassword, "That is your Wi-Fi password. Choose a different one.");
   if (!copy(first, next))
     return refuse(Page::kPassword, "That password is too long. Use up to 64 letters and digits.");
-  if (!passwords_.setInitial(next, nullptr))
-    return refuse(Page::kPassword, "That password can’t be used, or it couldn’t be saved. Try another one.");
+  constexpr const char* kUnusable = "That password can’t be used, or it couldn’t be saved. Try another one.";
+  if (start_.needsPress) {
+    if (auth::PasswordStore::rejectNew(next)) return refuse(Page::kPassword, kUnusable);
+    const int status = finish(Page::kPassword);
+    if (waiting()) copy(next, pendingNew_);
+    return status;
+  }
+  if (!passwords_.setInitial(next, nullptr)) return refuse(Page::kPassword, kUnusable);
   newPassword_ = true;
-  return finish();
+  return finish(Page::kPassword);
 }
 
-int Flow::finish() {
+int Flow::finish(Page from) {
+  if (start_.needsPress) {
+    if (press_ != Press::kNone && nowMs_ - sinceMs_ < kPressPauseMs)
+      return refuse(from, "Another setup has just ended. Wait 10 seconds, then send this again.");
+    press_ = Press::kWaiting;
+    sinceMs_ = nowMs_;
+    contested_ = false;
+    return show(Page::kPress);
+  }
   if (!store_.saveWifi(pendingSsid_, pendingPassword_)) {
     refuse(Page::kJoin, "The blocker couldn’t save this. Try again.");
     return 500;
@@ -157,7 +182,55 @@ int Flow::finish() {
   return show(Page::kSaved);
 }
 
+int Flow::secondForm(bool same) {
+  if (same) return wait(token_);
+  if (waiting()) contested_ = true;
+  return showBusy(409);
+}
+
+int Flow::wait(std::string_view token) {
+  if (press_ == Press::kNone || token != token_) return home();
+  switch (press_) {
+    case Press::kWaiting: return show(Page::kPress);
+    case Press::kSaved: return show(Page::kSaved);
+    default: return show(Page::kEnded);
+  }
+}
+
+void Flow::endWait(Press how) {
+  press_ = how;
+  sinceMs_ = nowMs_;
+  memset(pendingPassword_, 0, sizeof(pendingPassword_));
+  if (how != Press::kSaved) {
+    memset(pendingNew_, 0, sizeof(pendingNew_));
+    pendingSsid_[0] = 0;
+  }
+}
+
+void Flow::pressed(uint32_t beganMs) {
+  if (!waiting() || contested_ || static_cast<int32_t>(beganMs - sinceMs_) < 0) return;
+  if ((pendingNew_[0] && !passwords_.setInitial(pendingNew_, nullptr)) ||
+      !store_.saveWifi(pendingSsid_, pendingPassword_))
+    return endWait(Press::kFailed);
+  newPassword_ = pendingNew_[0] != 0;
+  copy(pendingSsid_, ssid_);
+  endWait(Press::kSaved);
+}
+
+void Flow::tick(uint32_t nowMs) {
+  nowMs_ = nowMs;
+  if (waiting() && nowMs_ - sinceMs_ >= kPressWaitMs) endWait(Press::kExpired);
+}
+
+const char* Flow::step(int n) const {
+  static const char* const kSteps[2][3] = {{"Step 1 of 2", "Step 2 of 2", ""},
+                                           {"Step 1 of 3", "Step 2 of 3", "Step 3 of 3"}};
+  const int all = 1 + passwords_.canSetInitial() + start_.needsPress;
+  return all == 1 ? nullptr : kSteps[all - 2][n - 1];
+}
+
 int Flow::searchAgain(uint32_t nowMs) {
+  if (busy()) return showBusy();
   if (search_.request(nowMs)) {
     searchFailed_ = false;
     return show(Page::kSearching);
@@ -169,6 +242,7 @@ int Flow::searchAgain(uint32_t nowMs) {
 }
 
 int Flow::tryAgain() {
+  if (busy()) return showBusy();
   if (!canTryAgain()) return home();
   copy(start_.savedSsid, ssid_);
   return show(Page::kSaved);

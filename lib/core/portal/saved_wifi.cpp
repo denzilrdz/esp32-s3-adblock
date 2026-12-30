@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "portal/reset.h"
+
 namespace portal {
 
 namespace {
@@ -37,9 +39,15 @@ bool markJoined(hal::IKeyValueStore& kv) {
 }
 
 bool forgetWifi(hal::IKeyValueStore& kv) {
-  for (const char* key : {kSsid, kPassword, kJoined}) kv.erase(key);
+  // A write first: details that can't be opened read as missing too.
+  if (!kv.setBool(kJoined, false)) return false;
   char name[util::kMaxSsidLength + 1];
-  return !kv.getString(kSsid, name, sizeof(name));
+  const bool saved = kv.getString(kSsid, name, sizeof(name));
+  // After a failed erase NVS says "missing", but only until the next start.
+  const bool gone = kv.erase(kSsid) || !saved;
+  kv.erase(kPassword);
+  kv.erase(kJoined);
+  return gone;
 }
 
 Start startFrom(const SavedWifi& saved, util::JoinProblem problem) {
@@ -55,10 +63,10 @@ Start startFrom(const SavedWifi& saved, util::JoinProblem problem) {
 // again, not be retried for good. The old name goes before the password changes and the new
 // one comes last, so that no name is ever saved with another network's password.
 bool WifiStore::saveWifi(const char* ssid, const char* password) {
+  if (settings_) dropResetMark(*settings_);
   if (!kv_.setBool(kJoined, false)) return false;
   char now[util::kMaxPassphraseLength + 1];
-  kv_.erase(kSsid);
-  if (kv_.getString(kSsid, now, sizeof(now))) return false;
+  if (kv_.getString(kSsid, now, sizeof(now)) && !kv_.erase(kSsid)) return false;
   // Read back: a failed write of "" can't be told from a good one.
   return kv_.setString(kPassword, password) && kv_.getString(kPassword, now, sizeof(now)) &&
          strcmp(now, password) == 0 && kv_.setString(kSsid, ssid);

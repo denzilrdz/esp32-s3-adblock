@@ -55,6 +55,8 @@ class PasswordStore {
   // board has joined Wi-Fi. A configured board that returns to setup never allows it.
   bool canSetInitial() const { return mustChange() || initial_; }
   bool setInitial(const char* next, const char** why);
+  // Why `next` can't be a password, or nullptr.
+  static const char* rejectNew(const char* next);
   // Wi-Fi joined: the password is final. False if NVS failed (call again next boot).
   bool lockInitial();
 
@@ -62,7 +64,7 @@ class PasswordStore {
   // that already exists keeps what it has read.
   // Tells one stored password from another (from its random salt); 0 = none stored.
   static uint32_t storedId(const hal::IKeyValueStore& kv);
-  // True once no password is stored.
+  // True once no password is stored, on flash too.
   static bool eraseStored(hal::IKeyValueStore& kv);
 
  private:

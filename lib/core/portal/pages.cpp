@@ -174,6 +174,9 @@ void Flow::render(Html& out) const {
     case Page::kSearching: renderSearching(out); break;
     case Page::kJoin: renderJoin(out); break;
     case Page::kPassword: renderPassword(out); break;
+    case Page::kPress: renderPress(out); break;
+    case Page::kEnded: renderEnded(out); break;
+    case Page::kBusy: renderBusy(out); break;
     case Page::kSaved: renderSaved(out); break;
   }
   out.raw("</main></html>");
@@ -220,12 +223,11 @@ void Flow::renderMore(Html& out, bool searchButton) const {
 }
 
 void Flow::renderNetworks(Html& out) const {
-  const char* step = passwords_.canSetInitial() ? "Step 1 of 2" : nullptr;
   if (count_ == 0) {
-    top(out, step, 0);
+    top(out, step(1), 0);
     out.raw("No <span class=nb>Wi-Fi</span> found</h1></div>");
   } else {
-    top(out, step, 1);
+    top(out, step(1), 1);
     out.raw("Choose your <span class=nb>Wi-Fi</span></h1><p>The blocker will join it.</p></div>");
   }
   out.raw(kSymbols);
@@ -343,8 +345,7 @@ void Flow::renderSearching(Html& out) const {
 }
 
 void Flow::renderJoin(Html& out) const {
-  const bool twoSteps = passwords_.canSetInitial();
-  top(out, twoSteps ? "Step 1 of 2" : nullptr, error_ ? 0 : 1);
+  top(out, step(1), error_ ? 0 : 1);
   out.raw(typed_ ? "Other network" : "Join your <span class=nb>Wi-Fi</span>").raw("</h1></div>");
   if (error_) note(out, Tone::kError, error_);
   out.raw("<form class=c method=post action=/wifisave><label class=l for=s>");
@@ -391,12 +392,12 @@ void Flow::renderJoin(Html& out) const {
     }
     out.raw("</p>").raw(kShowPassword);
   }
-  out.raw("<button class=bt>").raw(twoSteps ? "Continue" : "Save and join");
+  out.raw("<button class=bt>").raw(step(1) ? "Continue" : "Save and join");
   out.raw("</button></form><a class=bk href=/>‹ All networks</a>");
 }
 
 void Flow::renderPassword(Html& out) const {
-  top(out, "Step 2 of 2", 2);
+  top(out, step(2), 2);
   out.raw("Choose a password for the blocker</h1></div>");
   if (error_) note(out, Tone::kError, error_);
   out.raw(
@@ -413,7 +414,56 @@ void Flow::renderPassword(Html& out) const {
   out.raw(
       "\" id=r name=r type=password data-p maxlength=64 autocomplete=new-password required minlength=10 "
       "aria-describedby=rh><p class=h id=rh aria-live=polite></p>");
-  out.raw(kShowPassword).raw("<button class=bt>Save and join</button></form>").raw(kPasswordHints);
+  out.raw(kShowPassword).raw("<button class=bt>").raw(start_.needsPress ? "Continue" : "Save and join");
+  out.raw("</button></form>").raw(kPasswordHints);
+}
+
+// The page asks again by itself, without a script. It must not move each time it does.
+void Flow::renderPress(Html& out) const {
+  top(out, passwords_.canSetInitial() ? step(3) : step(2), 2);
+  out.raw(contested_ ? "Don’t press <span class=nb>the button</span>"
+                     : "Press <span class=nb>the button</span>");
+  out.raw("</h1></div><meta http-equiv=refresh content=\"3;url=/wait?k=")
+      .raw(token_)
+      .raw("\"><style>*{animation:none!important}</style>");
+  if (contested_) {
+    openNote(out, Tone::kError);
+    out.raw(
+        "<b>The button is switched off.</b> Somebody else is trying to set up the blocker too. Nothing "
+        "will be saved. You can start again in ");
+    out.number(secondsLeft() + kPressPauseMs / 1000).raw(" seconds.</div></div>");
+    return;
+  }
+  out.raw("<div class=c><p>Press the <b>BOOT</b> button on the blocker once to finish. It will join <b>");
+  name(out, pendingSsid_);
+  out.raw(
+         "</b>.</p><p class=h style=\"margin:12px 0 0\">A short press, and not the button marked RST. Until "
+         "then nothing is saved. You have ")
+      .number(secondsLeft())
+      .raw(
+          " seconds.</p></div><p class=h>Not what you entered? Don’t press. Wait until the time is up, then "
+          "start again.</p>");
+}
+
+void Flow::renderEnded(Html& out) const {
+  top(out, nullptr, 0);
+  out.raw("Nothing was saved</h1></div>");
+  note(out, Tone::kError,
+       press_ == Press::kFailed ? "The blocker couldn’t save this. Try again."
+       : contested_             ? "Somebody else was trying to set up the blocker too."
+                                : "Nobody pressed the BOOT button within 2 minutes.");
+  out.raw("<a class=bt href=/>Start again</a>");
+}
+
+void Flow::renderBusy(Html& out) const {
+  top(out, nullptr, 0);
+  out.raw("Please wait</h1></div>");
+  openNote(out, Tone::kInfo);
+  out.raw(
+      "<b>Someone is already finishing the setup.</b> Is it you, on another page or phone? Go back to that "
+      "page.</div></div><div class=c><p>Is it not you? Then don’t press the button on the blocker. Without "
+      "it "
+      "nothing is saved. Try again in 2 minutes.</p><a class=bt href=/>Try again</a></div>");
 }
 
 void Flow::renderSaved(Html& out) const {

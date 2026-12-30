@@ -1377,18 +1377,35 @@ which also ends every login session and lockout (both are only in RAM).
 Order of the writes, so that no cut and no failed write leaves the setup network open while the
 old password still counts:
 
-1. **Mark** (`reset_begun`): a reset has begun, and for which password (the first 4 bytes of its
-   random salt). If it can't be written, nothing happens.
-2. **Password.** Checked by reading. If it can't be erased, the mark goes too, a line in the log
-   says so, and nothing else changes.
+1. **Marks**: `reset_begun`, a reset has begun, and for which password (the first 4 bytes of its
+   random salt), and `setup_press`, see below. Without the first one nothing happens.
+2. **Password.** Overwritten, then erased: after a failed erase NVS says "missing" until the next
+   start, so only a write proves it. If that fails, the marks go too, a line in the log says so,
+   and nothing else changes.
 3. **Static IP and Wi-Fi details.** If power goes before this, the board may only be on the old
    Wi-Fi without a password, where nobody can choose one without the code from the serial
    console.
-4. **Mark removed.** While it is there, every start repeats steps 2 to 4 before it reads the
+4. **`reset_begun` removed.** While it is there, every start repeats steps 2 to 4 before it reads the
    settings or the password (`web::finishReset()`).
 
 A mark that stays behind (a flash fault, or a rollback to firmware that doesn't know it) must not
-remove a password chosen later: it names another one and is dropped.
+remove a password chosen later: it names another one and is dropped. Saving new Wi-Fi details
+drops it as well.
+
+**The setup after a reset ends with a short press of BOOT** (50 ms to 3 s, `setup_press`,
+`portal::needsPress()`). The board still holds the owner's rules and names, and whoever finishes
+the setup is its admin; somebody nearby can fill in the pages, but not press the button. Not at a
+first start, when there is nothing to protect, and not after "Forget Wi-Fi", which keeps the password.
+
+- The checked details wait in RAM, for 2 minutes. Nothing is written before the press. The page
+  shows the Wi-Fi name and asks the board again every 3 s (`/wait`, a refresh without a script).
+- One setup waits at a time. Any form that comes in meanwhile switches the button off until the
+  time is up, even with the right token: anyone can read that from the air. So a press never
+  confirms details other than the ones on the board's own page. The same form sent twice is not a
+  second setup, and opening a page isn't either (phones do that by themselves).
+- After a wait that ended, no new one starts for 10 s: the page that said "press" has refreshed.
+- The press is needed until the board has joined (`portal::setupDone()`), so also after a restart
+  or a wrong Wi-Fi password.
 
 **Values in `src/secrets.h`** count again, as at the first start. A real `WEB_PASS` is then the
 password, so whoever changed it because others know it must change it again. With a placeholder or
@@ -1476,13 +1493,15 @@ password; the reset doesn't change it.
     is refused. "Forget Wi-Fi"
     on a configured board opens the setup page again but never offers a password.
   - **Forgotten password:** only a hold of the BOOT button removes it (§8.4), never a request
-    or a serial command. Then the board is as open as at its first start: until its owner has
-    finished the setup, anyone in radio range can, also with a Wi-Fi of their own, and then
-    read what stays on the board (rules, device names, rewrites, hourly totals; not the query
-    log, which is only in RAM). Accepted: whoever can press the button can also read the flash
-    over USB. Not told apart from a press: a serial program that holds the line low for 10 to
-    30 s and then lets go (DTR on without RTS). It needs a cable, and that computer could erase
-    the board anyway.
+    or a serial command. The setup that follows needs a short press of the button, so
+    somebody near can't take over the board with what stays on it. What remains: they can keep
+    the setup busy (each try costs the owner 2 minutes), and read the new passwords from the air,
+    as at any setup (§9.1). Somebody who is there at that moment can also put up a copy of the
+    setup network, show the owner a faked "press the button" page and have their own setup waiting
+    on the real board; without a display on the board the owner can't see that. **DTR:** a serial program drives the same line. One that holds it
+    low for 10 to 30 s and lets go resets the board, one that does so for 50 ms to 3 s while
+    a setup waits confirms it; the board can't tell. Usual monitors set DTR and RTS together,
+    which leaves the line alone, and flashing tools reset the chip as well. It needs a cable.
   - Without the setup page (Wi-Fi from `secrets.h`), a random one-time setup code printed on the
     serial console is required; a placeholder/weak `secrets.h` password never works.
   - Changing the password checks the current one (or the setup code) through the
@@ -1628,7 +1647,8 @@ password; the reset doesn't change it.
 `web::runSetupPortal()` opens the network `S3-AdBlock-XXXX` when there are no Wi-Fi details, or
 new ones didn't work. It has no password, so anyone near can use it until the board joins.
 `portal::Flow` judges every form (native tests, fuzz target `portal`); `src/web/portal.cpp`
-moves bytes and drives the radio. Nothing is saved before the last step.
+moves bytes and drives the radio. Nothing is saved before the last step; after a reset with the
+BOOT button that is a press of it (§8.4).
 
 - **No script needed.** Links and forms only; scripts add "Show password" and typing hints.
   Any unknown address answers 200 with the first page, which makes phones open it by

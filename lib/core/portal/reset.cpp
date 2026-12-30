@@ -8,15 +8,19 @@ namespace portal {
 
 namespace {
 
-constexpr char kMark[] = "reset_begun";
+constexpr char kMark[] = "reset_begun", kPress[] = "setup_press";
 
-ResetResult carryOut(hal::IKeyValueStore& kv, hal::IKeyValueStore& wifi) {
-  if (!auth::PasswordStore::eraseStored(kv)) {
+ResetResult carryOut(hal::IKeyValueStore& kv, hal::IKeyValueStore& wifi, bool passwordGone) {
+  bool before = false;  // needed already: an earlier reset whose setup isn't finished
+  kv.getBool(kPress, before);
+  const bool marked = before || kv.setBool(kPress, true);
+  if (!passwordGone && !auth::PasswordStore::eraseStored(kv)) {
     kv.erase(kMark);
+    if (!before) kv.erase(kPress);
     return ResetResult::kFailed;
   }
   const bool dhcp = config::useDhcp(kv);
-  if (!forgetWifi(wifi) || !dhcp) return ResetResult::kUnfinished;
+  if (!forgetWifi(wifi) || !dhcp || !marked) return ResetResult::kUnfinished;
   kv.erase(kMark);
   return ResetResult::kDone;
 }
@@ -25,7 +29,7 @@ ResetResult carryOut(hal::IKeyValueStore& kv, hal::IKeyValueStore& wifi) {
 
 ResetResult resetAccess(hal::IKeyValueStore& kv, hal::IKeyValueStore& wifi) {
   if (!kv.setU32(kMark, auth::PasswordStore::storedId(kv))) return ResetResult::kFailed;
-  return carryOut(kv, wifi);
+  return carryOut(kv, wifi, false);
 }
 
 ResetResult finishReset(hal::IKeyValueStore& kv, hal::IKeyValueStore& wifi) {
@@ -36,7 +40,23 @@ ResetResult finishReset(hal::IKeyValueStore& kv, hal::IKeyValueStore& wifi) {
     kv.erase(kMark);
     return ResetResult::kNone;
   }
-  return carryOut(kv, wifi);
+  return carryOut(kv, wifi, stored == 0);  // read before anything was erased: it is right
+}
+
+bool needsPress(const hal::IKeyValueStore& kv) {
+  bool press = false;
+  uint32_t begun;
+  return (kv.getBool(kPress, press) && press) || kv.getU32(kMark, begun);
+}
+
+bool setupDone(hal::IKeyValueStore& kv) {
+  bool press = false;
+  return !kv.getBool(kPress, press) || !press || kv.setBool(kPress, false);
+}
+
+void dropResetMark(hal::IKeyValueStore& kv) {
+  uint32_t begun;
+  if (kv.getU32(kMark, begun) && kv.setBool(kPress, true)) kv.erase(kMark);
 }
 
 }  // namespace portal

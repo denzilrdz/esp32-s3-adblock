@@ -31,11 +31,14 @@ Start startFrom(const SavedWifi& saved, util::JoinProblem problem);
 
 class WifiStore final : public ICredentialStore {
  public:
-  explicit WifiStore(hal::IKeyValueStore& kv) : kv_(kv) {}
+  // `settings`: where a reset leaves its mark (portal/reset.h). New details end it.
+  explicit WifiStore(hal::IKeyValueStore& kv, hal::IKeyValueStore* settings = nullptr)
+      : kv_(kv), settings_(settings) {}
   bool saveWifi(const char* ssid, const char* password) override;
 
  private:
   hal::IKeyValueStore& kv_;
+  hal::IKeyValueStore* settings_;
 };
 
 }  // namespace portal

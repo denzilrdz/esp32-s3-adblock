@@ -39,13 +39,28 @@ class MemKvStore final : public hal::IKeyValueStore {
   }
 
   bool erase(const char* key) override {
-    if (failing() || data_.erase(key) == 0) return false;
+    if (failing()) {
+      const auto it = data_.find(key);
+      if (hideFailedErase && it != data_.end()) {
+        hidden_[key] = it->second;
+        data_.erase(it);
+      }
+      return false;
+    }
+    if (data_.erase(key) == 0) return false;
     writes++;
     return true;
   }
   size_t size() const { return data_.size(); }
+  void restart() {
+    data_.insert(hidden_.begin(), hidden_.end());
+    hidden_.clear();
+  }
 
   bool failWrites = false;  // simulate a full/broken NVS
+  // NVS drops a key from its table in RAM before it changes the flash: after a failed erase it
+  // reads as missing, and is back after restart().
+  bool hideFailedErase = false;
   size_t writes = 0;
   size_t failAfter = SIZE_MAX;  // NVS breaks (or power is cut) after this many changes
 
@@ -77,5 +92,5 @@ class MemKvStore final : public hal::IKeyValueStore {
     return put(key, std::string(reinterpret_cast<const char*>(&v), sizeof(T)));
   }
 
-  std::map<std::string, std::string> data_;
+  std::map<std::string, std::string> data_, hidden_;
 };

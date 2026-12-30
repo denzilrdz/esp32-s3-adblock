@@ -295,7 +295,8 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
   start.hostname = hostname;
   memset(saved.password, 0, sizeof(saved.password));  // not needed any more
   platform::EspRandom random;                         // the radio is on: real entropy
-  portal::WifiStore store(wifiKv());
+  start.needsPress = portal::needsPress(kv);
+  portal::WifiStore store(wifiKv(), &kv);
   // Setup mode only (this function never returns), so these are never freed.
   const std::unique_ptr<portal::Flow> flow(new portal::Flow(start, passwords, random, store));
   const std::unique_ptr<char[]> buffer(new char[kPiece]);
@@ -319,15 +320,22 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
 
   const auto arg = [&server](const char* name) { return server.arg(name); };
   const auto view = [](const String& s) { return std::string_view(s.c_str(), s.length()); };
-  const auto send = [&](int status) {
-    sendPage(server, *flow, status, buffer.get(), kv);
+  const auto restartIfFinished = [&]() {
     if (!flow->finished()) return;
     waitOrReset(900, kv);  // the page has to arrive
     while (platform::bootButton().inProgress(millis())) waitOrReset(50, kv);
     platform::restart("Wi-Fi setup saved");
   };
-  const auto route = [&server](const char* uri, HTTPMethod method, std::function<void()> fn) {
-    server.addHandler(new BoundedRoute(uri, method, std::move(fn), nullptr, kMaxForm));
+  const auto send = [&](int status) {
+    sendPage(server, *flow, status, buffer.get(), kv);
+    restartIfFinished();
+  };
+  const auto route = [&](const char* uri, HTTPMethod method, std::function<void()> fn) {
+    const auto handler = [&, fn]() {
+      flow->tick(millis());  // reading the request may have taken seconds
+      fn();
+    };
+    server.addHandler(new BoundedRoute(uri, method, handler, nullptr, kMaxForm));
   };
   const auto form = [&](const char* uri, std::function<int()> fn) {
     route(uri, HTTP_POST, [&, fn]() {
@@ -349,6 +357,10 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
     const String token = arg("k"), first = arg("n"), second = arg("r");
     return flow->choosePassword(view(token), view(first), view(second));
   });
+  route("/wait", HTTP_GET, [&]() {  // the page that waits for the button asks again by itself
+    const String token = arg("k");
+    send(flow->wait(view(token)));
+  });
   form("/scan", [&]() { return flow->searchAgain(millis()); });
   form("/retry", [&]() { return flow->tryAgain(); });
   route(nullptr, HTTP_ANY, [&]() { send(flow->home()); });  // "/" and any captive-portal probe
@@ -357,14 +369,19 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
                 apIP.toString().c_str());
   uint32_t t0 = millis();
   while (true) {
+    flow->tick(millis());
     dnsPortal.processNextRequest();
     server.handleClient();
     driveSearch(*flow, found);
     resetIfBootHeld(kv);
+    uint32_t beganMs;
+    if (platform::bootButton().takeShortPress(&beganMs)) flow->pressed(beganMs);
+    restartIfFinished();
     delay(2);
     if (WiFi.softAPgetStationNum() > 0) t0 = millis();  // someone is setting it up
     // Not under a held BOOT button: the chip would start in its flashing mode.
-    if (saved.any() && millis() - t0 > 180000UL && !platform::bootButton().inProgress(millis())) {
+    if (saved.any() && !flow->waiting() && millis() - t0 > 180000UL &&
+        !platform::bootButton().inProgress(millis())) {
       Serial.println("[setup] retrying Wi-Fi");
       platform::restart("setup portal: retrying Wi-Fi");
     }

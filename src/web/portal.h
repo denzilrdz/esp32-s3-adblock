@@ -30,6 +30,7 @@ void finishReset(hal::IKeyValueStore& kv);
 // board without a dashboard password it also asks for one (PasswordStore::canSetInitial()).
 // A configured device that merely failed to join reboots and retries every 3 min.
 // Holding BOOT for 10 s calls resetAccess(kv) and restarts, as while the firmware runs.
+// After a reset with the button, a short press of it ends the setup (portal/reset.h).
 [[noreturn]] void runSetupPortal(WebServer& server, const char* apPrefix, const char* hostname,
                                  auth::PasswordStore& passwords, hal::IKeyValueStore& kv);
 
