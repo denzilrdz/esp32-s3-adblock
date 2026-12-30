@@ -40,9 +40,11 @@ network as hostile.
 - [ ] Anything that checks a password (login, password change, future re-auth)
       goes through `verifyPassword()`: lockout + 1 s delay. Never call
       `PasswordStore::verify()`/`change()` on user input without it.
-- [ ] Data GET routes call `guard(Access::kRead)` (login + Host check); only the page shell, 404,
-      `/api/health`, `/api/login` and `/api/logout` use `guard(Access::kPublic)`. Never send
-      `WWW-Authenticate` (it pops up the browser's login box over the page's own).
+- [ ] Data GET routes call `guard(Access::kRead)` (login + Host check). Public
+      (`Access::kPublic`, Host check only) are the page `/`, its script and font, `/api/health`, 404,
+      and login and logout, which also run `postChecks()`. A new route goes into the table of
+      `RouteAccessTest` (`tools/test_web_pages.py`), which fails for an unlisted one or another
+      level. Never send `WWW-Authenticate` (it pops up the browser's login box over the page's own).
 - [ ] The page still names the SHA-256 of its script (`integrity` in `load.js`), and the
       script and font routes use `sendVersionedHeaders()`.
 - [ ] The page's CSP (`pageCsp()` in `dashboard.cpp`) keeps `connect-src` to
@@ -68,8 +70,10 @@ network as hostile.
 - [ ] Failed-login backoff still applies (per client + fixed 1 s delay); no endpoint
       leaks passwords, the password hash, the setup code, `OTA_PASS` or Wi-Fi
       credentials. The setup code is only ever printed to the serial console.
-- [ ] Responses to unauthenticated users reveal nothing beyond the static page
-      shell (no stats, config, clients or version). The one exception is
+- [ ] Responses to unauthenticated users reveal nothing beyond the static page, its script and
+      its font (no stats, config or clients). Two things tell the version: the names of script and
+      font, which change with every build, so other sites must not be able to test for them
+      (`Cross-Origin-Resource-Policy`, also on 404), and
       `GET /api/health`: exactly the fields of `diag::writeHealthJson()` (version
       and coarse status, no clients, names, settings or URLs; `test_health` fails on
       any other key). Never widen it without updating that test and ARCHITECTURE.md §9.
