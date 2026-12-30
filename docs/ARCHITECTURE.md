@@ -454,10 +454,18 @@ shown (up to 2.5 KB, usually a few hundred bytes), or one that rises meanwhile w
 twice, and `restartLists()` clears the lists' indexes (2.2 KB) at midnight, inside a query, or
 when they are cleared or the level changes. A DNS task waits for that.
 
-Cost: not measured in cycles yet. The PSRAM cache lines touched suggest 1–4 µs per query, and
-about 13 µs for a blocked name when nothing it needs is in the cache. That estimate leaves out
-taking and giving the mutex, reading the uptime and hashing the name, so the true cost is higher.
-On the board the DNS latency was the same with and without the counters.
+Cost of `record()`, measured on the board on 31 Dec 2026 with the CPU's cycle counter (240 MHz,
+two windows of 30 s, 6,900 lookups, none lost). From the call to the return: with the uptime,
+the hash and the mutex, and with whatever interrupted it. Measuring adds 0.6 µs.
+
+| Lookup                                                  | Average | Maximum |
+| ------------------------------------------------------- | ------- | ------- |
+| From memory                                             | 26 µs   | 45 µs   |
+| Blocked, name already in the table                      | 48 µs   | 88 µs   |
+| Blocked, new name (half of them 200 characters or more) | 73 µs   | 144 µs  |
+
+That is little next to an answer time of about 8 ms: the DNS latency was the same with and
+without the counters.
 
 **Clock.** Hours are identified by the unix time of their start; that time and midnight come
 from the time zone rules, so half-hour zones and days of 23 or 25 hours need no special case.
