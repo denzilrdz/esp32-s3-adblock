@@ -430,8 +430,11 @@ bool essentialName(const char* name, size_t len) {
   const string_view n(name, len);
   for (const string_view e : kExact)
     if (n == e) return true;
-  constexpr string_view kPool = ".pool.ntp.org";
-  return n.size() > kPool.size() && n.substr(n.size() - kPool.size()) == kPool;
+  // The time again, and calls over Wi-Fi: "epdg.epc.mnc001.mcc262.pub.3gppnetwork.org" is the way to
+  // the phone company (3GPP TS 23.003). In a home without reception it is the only one.
+  for (const string_view zone : {".pool.ntp.org", ".pub.3gppnetwork.org"})
+    if (n.size() > zone.size() && n.substr(n.size() - zone.size()) == zone) return true;
+  return false;
 }
 
 dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, size_t len,

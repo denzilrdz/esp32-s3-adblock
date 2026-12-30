@@ -183,6 +183,9 @@ void test_order_inside_a_profile() {
       ASSERT_SAME(FamilyStep::kPaused, ask(p, n, nullptr, by));
     ASSERT_SAME(FamilyStep::kNone, ask(p, "captive.apple.com", nullptr, by));
     ASSERT_SAME(FamilyStep::kNone, ask(p, "2.pool.ntp.org", nullptr, by));
+    ASSERT_SAME(FamilyStep::kNone,
+                ask(p, "epdg.epc.mnc001.mcc262.pub.3gppnetwork.org", nullptr, by));  // Wi-Fi calls
+    ASSERT_SAME(FamilyStep::kPaused, ask(p, "evilpub.3gppnetwork.org", nullptr, by));
   }
 }
 
