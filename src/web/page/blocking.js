@@ -62,7 +62,13 @@ function ruleNotes() {
     again = (k, d) =>
       sm(
         "Try again",
-        work("Loading", () => act("/api/rules/load", d, "Loaded again")),
+        work("Loading", async () => {
+          const r = await act("/api/rules/load", d);
+          if (r.ok && !r.bad)
+            toast(
+              /removed/.test(r.text) ? "Loaded again. What couldn’t be read is removed." : "Loaded again",
+            );
+        }),
         { k },
       ),
     box = (k, t, b) => note("r" + k, 0, "warn", t, b),
@@ -299,7 +305,7 @@ const mendRedirects = () =>
     async () => {
       const r = await act("/api/rewrites/reset");
       if (r.ok && !r.bad) toast(plain(r.text));
-      return r.ok;
+      return r.ok || r.status === 409; // 409: nothing is missing any more
     },
     "re0",
   );
@@ -358,6 +364,7 @@ function redirectsCard() {
           "*.example.com covers every name under example.com, but not example.com itself. An exact name wins.",
           "With an address like 192.168.1.20, lookups for the newer kind of address (IPv6) stay empty, and the other way round. A name can have one of each.",
           "Redirects win over your blocklist and your own sites, also while blocking is off. Paused devices get no answers at all.",
+          "They stay after a restart. One that ends by itself then waits until the clock is set.",
           "A device may keep an older answer for a few minutes.",
         ].map((t) => h("li", {}, t)),
       ),

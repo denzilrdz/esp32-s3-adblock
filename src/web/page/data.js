@@ -76,7 +76,8 @@ async function act(path, data, good) {
   r.bad = isBad(r);
   if (r.bad) toast(plain(r.text), null, 1);
   else if (good) toast(good);
-  if (r.ok) await fresh("full");
+  // Also after most refusals: the blocker may have kept a part, or the page showed an old state.
+  if (r.status && r.status !== 400) await fresh("full");
   return r;
 }
 

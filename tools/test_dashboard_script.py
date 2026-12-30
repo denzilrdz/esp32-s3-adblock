@@ -232,7 +232,7 @@ class DashboardScriptTest(unittest.TestCase):
             assert.equal(r.bad, bad, t);
             assert.equal(shown.length, 1); assert.equal(shown[0][1], bad, t);
             if (!bad) assert.equal(shown[0][0], 'Done');
-            assert.equal(LAST.full === 0, status === 200, t);
+            assert.equal(LAST.full === 0, status === 200 || status === 507, t);
           }
           assert.match(plain('not saved: storage is full'), /^Not saved: storage is full\.$/);
           assert.match(plain(''), /didn’t answer/);
@@ -313,7 +313,7 @@ class DashboardScriptTest(unittest.TestCase):
             r"""
         const acts1 = [], sm = (t, fn) => { const b = h('button', {}, t); b.go = fn; return b }, work = (_, fn) => fn;
         const note = (id, bad, i, t, b) => h('div', {}, t, b);
-        act = (p, d) => { acts1.push([p, d || {}]) };
+        act = async (p, d) => { acts1.push([p, d || {}]); return {} };
         """.replace("act =", "globalThis.act1 ="),
             part("blocking.js", "function ruleNotes(", "function rulesCard(").replace(
                 "act(", "act1("
@@ -339,6 +339,14 @@ class DashboardScriptTest(unittest.TestCase):
         assert.equal(both.length, 2);
         assert.deepEqual(press(both[0]), [['/api/rules/load', {}]]);
         [n] = notes({stale: true}); assert.match(text(n), /can’t start yet.*keeps trying/);
+        // Timed rules only allow: one notice about the allowed sites, with every reason in it.
+        for (const [name, words] of [['stale', /can’t start yet/], ['timedIncomplete', /removes what still can’t be read/]]) {
+          const one = notes({[name]: true, allowIncomplete: true});
+          assert.equal(one.length, 1);
+          assert.match(text(one[0]), words); assert.match(text(one[0]), /allowed sites.*completely/);
+          assert.equal(notes({[name]: true}).length, 1);
+          assert.doesNotMatch(text(notes({[name]: true})), /blocked sites/);
+        }
         """,
         )
 
@@ -390,6 +398,102 @@ class DashboardScriptTest(unittest.TestCase):
         assert.equal(st.ph, 'login');
         assert.equal(draws, 2);
         })();
+        """,
+        )
+
+    def test_answers_about_rules_and_redirects_are_shown(self):
+        self.run_js(
+            UI,
+            self.POLL,
+            DATA.replace("function post(", "function post1(").replace(
+                "async function fresh(", "async function fresh1("
+            ),
+            """const sm = (t, go) => ({go}), work = (_, fn) => fn, note = (...x) => x;
+               let answer, asked = [], job;
+               const ask = (t, x, v, fn) => { job = fn };
+               const post = async (...a) => { asked.push(a); return answer };
+               const fresh = async (...k) => { asked.push(k) };""",
+            part("blocking.js", "function ruleNotes(", "function rulesCard("),
+            part("blocking.js", "const mendRedirects", "function redirectsCard("),
+            r"""
+        (async () => {
+          const reply = (status, text) => { answer = {status, ok: status === 200, text}; shown.length = asked.length = 0 };
+          S = {rulesState: {timedIncomplete: true}};
+          const again = ruleNotes().flat(9).find(x => x && x.go).go;
+          reply(200, 'custom rules loaded'); await again();
+          assert.deepEqual(asked, [['/api/rules/load', {timed: 1}], ['full']]);
+          assert.deepEqual(shown, [['Loaded again', false]]);
+          reply(200, 'custom rules loaded; timed allow rules that could not be read were removed'); await again();
+          assert.deepEqual(shown, [['Loaded again. What couldn’t be read is removed.', false]]);
+          // A part may apply now: the page has to look again.
+          reply(507, "a rule list on flash can't be read completely; what could be read applies"); await again();
+          assert.ok(shown.length === 1 && shown[0][1]);
+          assert.deepEqual(asked[1], ['full']);
+
+          mendRedirects();
+          reply(200, 'started again with the 3 rewrites that could be read; the rest is lost');
+          assert.equal(await job(), true);
+          assert.equal(asked[0][0], '/api/rewrites/reset');
+          assert.deepEqual(shown, [['Started again with the 3 redirects that could be read; the rest is lost.', false]]);
+          reply(409, 'not needed: the saved rewrites were read completely');
+          assert.equal(await job(), true);  // nothing left to ask
+          assert.deepEqual(asked[1], ['full']);
+          reply(507, 'not saved: storage is full or failing');
+          assert.equal(await job(), false); assert.ok(shown[0][1]);
+          reply(0, ''); assert.equal(await job(), false); assert.equal(asked.length, 1);
+        })();
+        """,
+        )
+
+    def test_the_firmwares_texts_use_the_words_of_the_page(self):
+        root = PAGE.parents[2]
+        code = (root / "lib/core/rules/rewrites.cpp").read_text(encoding="utf-8")
+        code = code[code.index("* rewriteStatusMessage(") :]
+        code = code[: code.index("\n}\n")]
+        dash = (root / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        texts = re.findall(r"return ((?:\s*\"(?:[^\"\\]|\\.)*\")+);", code)
+        texts += re.findall(
+            r"(?:kTimed\w+ =|sendText\(\d+,)((?:\s*\"(?:[^\"\\]|\\.)*\")+)", dash
+        )
+        texts = [
+            "".join(json.loads(x) for x in re.findall(r'"(?:[^"\\]|\\.)*"', t))
+            for t in texts
+        ]
+        self.assertGreater(len(texts), 60)
+        self.assertTrue(any("Allowlist card" in t for t in texts))
+        self.run_js(
+            UI,
+            self.POLL,
+            DATA,
+            f"for (const t of {json.dumps(texts)}) assert.doesNotMatch(plain(t), /rewrite|Allowlist/i);",
+        )
+
+    def test_the_firmwares_history_answer_fits(self):
+        # The text that test/test_history (test_json) expects from the firmware's own writer.
+        self.run_js(
+            UI,
+            self.POLL,
+            DATA,
+            r"""
+        const T = Date.UTC(2026, 11, 31, 10, 1, 40);
+        Date.now = () => T;
+        S = {timeSynced: true, now: '2026-12-31 10:01', _at: T, clients: [
+          {ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:0f', blocked: 9, allowed: 0, banned: false}]};
+        const answer = (now, hours, today) => ({now, you: '192.168.1.31', hours, today, _at: T});
+        HI = answer(T / 1000, [[T / 1000 - 100, 7, 4, 1, 2, 1, 1, 41]], {since: T / 1000, names: true, devicesOn: true,
+          devices: [{ip: '192.168.1.31', mac: '', n: 4, b: 1}, {ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:0f', n: 3, b: 3}],
+          top: [{d: 'ads.example', n: 3, ip: '192.168.1.20'}]});
+        assert.deepEqual(days(HI, zoneMs()).T, {q: 7, b: 4, m: 1, s: 2, tb: 1, tm: 1, ts: 41});
+        assert.equal(sinceWords(), 'since ' + clk(T));
+        const d = devices();
+        assert.ok(d.today);
+        assert.deepEqual(d.list.map(x => [x.ip, x.q, x.b]).sort(), [['192.168.1.20', 3, 3], ['192.168.1.31', 4, 1]]);
+        // Names only: the counts since the start are all there is.
+        HI.today = {since: T / 1000, names: true, devicesOn: false, devices: [], top: [{d: 'ads.example', n: 1, ip: ''}]};
+        assert.ok(!devices().today); assert.equal(devices().list[0].q, 9);
+        // No clock yet.
+        HI = answer(0, [], {since: 0, names: true, devicesOn: true, devices: [], top: []});
+        assert.equal(days(HI, 0), null); assert.equal(sinceWords(), 'since the last start');
         """,
         )
 

@@ -1132,20 +1132,36 @@
               : "";
         if (!domainOk(d) || !k) {
           code = 400;
-          msg = !domainOk(d) ? "invalid domain" : "invalid answer";
+          msg = !domainOk(d)
+            ? "invalid domain (use a name like nas.home or *.example.com for its subdomains)"
+            : "answer must be an IPv4 address, an IPv6 address or a domain name";
+          break;
+        }
+        if (!(Number.isInteger(m) && m >= 0 && m <= 1440)) {
+          code = 400;
+          msg = "duration must be 1 to 1440 minutes (24 h), or 0 for good";
           break;
         }
         // Same name again replaces it; a name holds one IPv4 and one IPv6, or one alias.
-        st.rewrites = st.rewrites.filter(
-          (r) => !(r.d === d && (r.k === k || r.k === "alias" || k === "alias")),
-        );
-        if (st.rewrites.length >= 64) {
+        if (st.rewrites.some((r) => r.d === d && r.k !== k && (r.k === "alias" || k === "alias"))) {
           code = 409;
-          msg = "rewrite table full";
+          msg =
+            "this name already has a rewrite of the other kind (a name gets addresses or an alias, not both): remove it first";
           break;
         }
-        st.rewrites.push({ d, t, k, end: m ? now + m * MIN : 0 });
-        msg = "rewrite added";
+        const old = st.rewrites.findIndex((r) => r.d === d && r.k === k),
+          was = st.rewrites[old];
+        if (!was && st.rewrites.length >= 64) {
+          code = 409;
+          msg = "rewrite list full (64): remove one first";
+          break;
+        }
+        st.rewrites.splice(was ? old : st.rewrites.length, 1, { d, t, k, end: m ? now + m * MIN : 0 });
+        msg = !was
+          ? "rewrite added"
+          : m && !was.end
+            ? "rewrite updated; it replaces the permanent one, so the name has no rewrite when this ends"
+            : "rewrite updated";
         break;
       }
       case "/api/rewrites/reset":
