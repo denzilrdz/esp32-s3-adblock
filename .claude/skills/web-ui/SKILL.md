@@ -13,7 +13,7 @@ forbid them, the setup portal has no internet, and the dashboard lives in flash.
 | ------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Dashboard    | `src/web/page/`         | CSP: only the page's own two small scripts (by hash) and what they load (`'strict-dynamic'`), no `'unsafe-inline'` for scripts. Budgets below.                                                                                                                                            |
 | Setup portal | `lib/core/portal/`      | Opened by phones' captive mini-browsers (iOS CNA: little JS): **must work without JS**. Written in pieces through `portal::Html`; every name through `text()`.                                                                                                                            |
-| Installer    | `installer/index.html`  | CSP `script-src 'self'`: **no inline script**. `__VERSION__` is stamped by release.yml. esp-web-tools vendored and hash-checked. `404.html`.                                                                                                                                              |
+| Installer    | `installer/index.html`  | CSP `script-src 'self'`: **no inline script**. `__VERSION__` is filled in by `tools/build_site.sh`. esp-web-tools vendored and hash-checked. `404.html`.                                                                                                                                  |
 | Demo         | `installer/demo/api.js` | The dashboard on Pages at `/demo/`, built by `tools/build_demo.py` (scripts and font as files next to it, CSP `script-src 'self'`). `api.js` loads first and answers `/api/*` in the browser with simulated traffic: **a new dashboard endpoint or field needs a matching answer there**. |
 
 `tools/test_web_pages.py` checks size, CSP, no markup from strings, no external loads and one
@@ -106,7 +106,9 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 ## Asking the blocker
 
 - One request at a time, for everything: `round()` in `data.js` picks what is most overdue for
-  the open page, one request every 10 s. A new kind of data goes into `wants()` and `ASK`,
+  the open page, one request every 10 s. The charts come from `GET /api/history`, where the board
+  counts hours for 8 days (ARCHITECTURE.md §4.5); the page only keeps the last answer times of the
+  providers and lookups per minute, until it is closed. A new kind of data goes into `wants()` and `ASK`,
   never into a timer of its own. `begin()` (after a login) clears every wait.
 - Every change goes through `post()` (the only one that sends a POST, with
   `X-Requested-With: adblock`), mostly as `act()`. **Any 401 means "session ended"**: a route
@@ -138,7 +140,8 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 ## Preview without a board
 
 Build the demo and open it: `python3 tools/build_demo.py <dir> 0.10.0`, then serve `<dir>`
-over HTTP. Its login accepts any password. To see a state (a problem, an empty list, a full
+over HTTP. Its login accepts any password. Never build a preview or picture from a real `/api/stats`: it has
+the names and addresses of the devices at home. To see a state (a problem, an empty list, a full
 memory), wrap `fetch` after `api.js` and change the answer.
 
 Check 390 and 1280 px, dark and light, and every accent on Home before committing. The
