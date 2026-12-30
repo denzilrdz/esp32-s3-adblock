@@ -1396,14 +1396,20 @@ drops it as well.
 `portal::needsPress()`). The board still holds the owner's rules and names, and whoever finishes
 the setup is its admin; somebody nearby can fill in the pages, but not press the button. Not at a
 first start, when there is nothing to protect, and not after "Forget Wi-Fi", which keeps the password.
+Installing over USB without "Erase device" also removes the password but keeps rules, bans and
+rewrites, and that setup needs no press: it takes a cable, and the installer offers to erase.
 
 - The checked details wait in RAM, for 2 minutes. Nothing is written before the press. The page
   shows the Wi-Fi name and asks the board again every 3 s (`/wait`, a refresh without a script).
 - One setup waits at a time. Any form that comes in meanwhile switches the button off until the
   time is up, even with the right token: anyone can read that from the air. So a press never
   confirms details other than the ones on the board's own page. The same form sent twice is not a
-  second setup, and opening a page isn't either (phones do that by themselves).
-- After a wait that ended, no new one starts for 10 s: the page that said "press" has refreshed.
+  second setup, and opening a page isn't either (phones do that by themselves). Step 1 sent again
+  always gets the "busy" page, whether the Wi-Fi password was right or not. Only the button tells:
+  it goes off after a wrong one. So a stranger who reads the token from the air can check one
+  guess per wait, fewer than 30 an hour; the same network carried the password itself in clear.
+- After a wait that ended, and after a press that didn't count, no new wait starts for 10 s: the page
+  that said "press" has refreshed by then.
 - The press is needed until the board has joined (`portal::setupDone()`), so also after a restart
   or a wrong Wi-Fi password.
 
@@ -1498,7 +1504,9 @@ password; the reset doesn't change it.
     the setup busy (each try costs the owner 2 minutes), and read the new passwords from the air,
     as at any setup (§9.1). Somebody who is there at that moment can also put up a copy of the
     setup network, show the owner a faked "press the button" page and have their own setup waiting
-    on the real board; without a display on the board the owner can't see that. **DTR:** a serial program drives the same line. One that holds it
+    on the real board; without a display on the board the owner can't see that. Or they switch the button off and keep the web
+    server busy, so that the owner's page stands still at "Press the button", and then let their own
+    setup wait. That is why the page says not to press when its seconds stand still. **DTR:** a serial program drives the same line. One that holds it
     low for 10 to 30 s and lets go resets the board, one that does so for 50 ms to 3 s while
     a setup waits confirms it; the board can't tell. Usual monitors set DTR and RTS together,
     which leaves the line alone, and flashing tools reset the chip as well. It needs a cable.

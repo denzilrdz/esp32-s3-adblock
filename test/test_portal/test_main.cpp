@@ -556,7 +556,6 @@ static void test_after_a_reset_a_press_ends_the_setup() {
   ResetBoard b;
   b.flow.home();
   ASSERT_HAS(b.body(), "Step 1 of 3");
-  b.press();  // too early: means nothing, now or later
   b.flow.saveWifi("", "Ho<me", "12345678");
   ASSERT_HAS(b.body(), "Step 2 of 3");
   ASSERT_HAS(b.body(), "Continue</button>");
@@ -567,6 +566,7 @@ static void test_after_a_reset_a_press_ends_the_setup() {
   ASSERT_HAS(page,
              "Press the <b>BOOT</b> button on the blocker once to finish. It will join <b>Ho&lt;me</b>.");
   ASSERT_HAS(page, "120 seconds");
+  ASSERT_HAS(page, "Seconds not counting down? Don’t press.");
   ASSERT_HAS(page, ("<meta http-equiv=refresh content=\"3;url=/wait?k=" + token + "\">").c_str());
   b.assertNothingSaved();
   b.tick(60000);
@@ -651,6 +651,84 @@ static void test_a_second_setup_switches_the_button_off() {
   }
 }
 
+// A phone that goes back and sends step 1 again. The answer is the same as for a stranger, who
+// could try Wi-Fi passwords here.
+static void test_step_one_again_keeps_the_button_on() {
+  for (const char* password : {auth::kPlaceholderPassword, "a-strong-default"}) {
+    ResetBoard b(password);
+    const auto start = [&b]() {
+      b.flow.saveWifi("", "Home", "12345678");
+      if (!b.token().empty()) b.flow.choosePassword(b.token(), "blocker-password", "blocker-password");
+      TEST_ASSERT_TRUE(b.flow.waiting());
+    };
+    start();
+    TEST_ASSERT_EQUAL(409, b.flow.saveWifi("", "Home", "12345678"));
+    const std::string right = b.page();
+    TEST_ASSERT_EQUAL(409, b.flow.saveWifi(hexOf("Home"), "", "12345678"));
+    TEST_ASSERT_TRUE(right == b.page());
+    ASSERT_HAS(right, "Someone is already finishing the setup");
+    b.press();
+    TEST_ASSERT_EQUAL(1, b.store.saves);
+    for (const char* guess : {"12345679", "1234567", "123456789", ""}) {
+      ResetBoard c(password);
+      c.flow.saveWifi("", "Home", "12345678");
+      if (!c.token().empty()) c.flow.choosePassword(c.token(), "blocker-password", "blocker-password");
+      TEST_ASSERT_EQUAL(409, c.flow.saveWifi("", "Home", guess));
+      TEST_ASSERT_TRUE(right == c.page());
+      c.press();
+      TEST_ASSERT_EQUAL(0, c.store.saves);
+    }
+  }
+}
+
+static void test_searching_and_retrying_while_a_setup_waits() {
+  portal::Start s = Board::failed(JoinProblem::kNotFound);
+  s.needsPress = true;
+  Board b(s);
+  b.flow.tick(1000);
+  b.flow.saveWifi("", "Home", "12345678");
+  b.flow.choosePassword(b.token(), "blocker-password", "blocker-password");
+  TEST_ASSERT_TRUE(b.flow.waiting());
+  b.flow.tryAgain();
+  ASSERT_HAS(b.body(), "Someone is already finishing the setup");
+  TEST_ASSERT_FALSE(b.flow.finished());  // it would restart the board
+  b.flow.searchAgain(1000);
+  ASSERT_HAS(b.body(), "Someone is already finishing the setup");
+  TEST_ASSERT_TRUE(b.flow.pollSearch(1000) == SearchGate::Step::kNone);  // the network stays up
+  b.flow.pressed(1000);
+  TEST_ASSERT_EQUAL(1, b.store.saves);
+}
+
+static void test_the_token_of_a_setup_that_ended_is_worth_nothing() {
+  ResetBoard b;
+  const std::string token = b.submit();
+  b.tick(kWaitMs);
+  b.tick(kWaitMs + kPauseMs);
+  b.flow.choosePassword(token, "blocker-password", "blocker-password");
+  TEST_ASSERT_FALSE(b.flow.waiting());
+  ASSERT_HAS(b.body(), "Setup started over");
+}
+
+// Somebody presses because of a page that no longer shows what is going on.
+static void test_a_press_that_does_not_count_delays_the_next_setup() {
+  ResetBoard b;
+  b.press();
+  b.tick(kPauseMs - 1);
+  b.submit("Stranger", "strange-password");
+  TEST_ASSERT_FALSE(b.flow.waiting());
+  ASSERT_HAS(b.body(), "Wait 10 seconds");
+  b.press();
+  b.tick(2 * kPauseMs - 2);
+  b.submit("Stranger", "strange-password");
+  TEST_ASSERT_FALSE(b.flow.waiting());
+  b.tick(2 * kPauseMs - 1);
+  b.submit();
+  TEST_ASSERT_TRUE(b.flow.waiting());
+  b.tick(3 * kPauseMs);
+  b.press();
+  TEST_ASSERT_EQUAL(1, b.store.saves);
+}
+
 static void test_sending_the_same_form_twice_is_one_setup() {
   ResetBoard b;
   const std::string token = b.submit();
@@ -696,7 +774,8 @@ static void test_a_press_that_cannot_be_saved_says_so() {
   b.store.fail = true;
   b.press();
   TEST_ASSERT_FALSE(b.flow.waiting());
-  ASSERT_HAS(b.waitPage(token), "couldn’t save this");
+  ASSERT_HAS(b.waitPage(token), "Setup isn’t finished");  // half of it may be on flash
+  ASSERT_NOT(b.body(), "Nothing was saved");
   TEST_ASSERT_FALSE(b.flow.finished());
   b.store.fail = false;
   b.tick(kPauseMs);
@@ -1100,6 +1179,10 @@ int main(int, char**) {
   RUN_TEST(test_a_first_start_needs_no_press);
   RUN_TEST(test_without_a_press_nothing_is_saved);
   RUN_TEST(test_a_second_setup_switches_the_button_off);
+  RUN_TEST(test_step_one_again_keeps_the_button_on);
+  RUN_TEST(test_searching_and_retrying_while_a_setup_waits);
+  RUN_TEST(test_the_token_of_a_setup_that_ended_is_worth_nothing);
+  RUN_TEST(test_a_press_that_does_not_count_delays_the_next_setup);
   RUN_TEST(test_sending_the_same_form_twice_is_one_setup);
   RUN_TEST(test_the_restart_does_not_need_the_phone);
   RUN_TEST(test_press_with_a_password_from_the_firmware);

@@ -115,7 +115,7 @@ You need:
 > **Already using the blocker?** Update it [from the dashboard](#updating-firmware)
 > instead. The web installer always removes the password, the Wi-Fi details and all
 > settings. With _Erase device_ ticked it also removes your rules, banned devices and DNS
-> rewrites.
+> rewrites. Without it they stay, and whoever then does the setup gets them.
 
 <details>
 <summary><b>Or build and flash from source</b> (macOS/Linux/Windows with PlatformIO)</summary>
@@ -800,15 +800,19 @@ other settings stay.
    DNS: devices that use it have no internet.
 3. Do the [Wi-Fi setup](#2-connect-it-to-wi-fi) again and choose a new password.
 4. The page then asks for one short press of **BOOT**. Check that it shows your Wi-Fi, then press.
-   You have 2 minutes. This way nobody nearby can take over the blocker with your rules in it.
-   Does the page say that someone else is already finishing the setup? Then don't press, wait 2
-   minutes and try again.
+   You have 2 minutes. This keeps somebody nearby from taking over the blocker. Don't press if the
+   seconds on the page don't count down, or if it says that someone else is already finishing the
+   setup: wait 2 minutes and try again. Somebody who is nearby at that very moment could still show
+   you a faked setup network, so look for a second one with the same name first.
 5. Check that the blocker still has the address your router uses as DNS, as in
    [step 4](#4-point-your-network-at-it).
 
+Is the setup always busy, or is the button broken? Set the blocker up in another place or later. Or
+[install it again](#1-install-it-on-the-board) over USB with _Erase device_ ticked: that also removes
+your rules.
+
 No setup network after a minute? Then the hold was too short or too long, or the blocker was just
-updating its list: try again. Did you
-build the firmware yourself with a password or Wi-Fi in `src/secrets.h`? Those count again after
+updating its list: try again. Did you build the firmware yourself with a password or Wi-Fi in `src/secrets.h`? Those count again after
 the reset, as at the [first start](#3-log-in-to-the-dashboard).
 
 ### Other problems

@@ -46,7 +46,8 @@ class Flow {
  public:
   static constexpr size_t kMaxNetworks = 15;
   static constexpr uint32_t kPressWaitMs = 120000;
-  // Between two waits. A phone's page asks every 3 s, so it never says "press" for another's.
+  // After a wait, and after a press that didn't count. A phone's page asks every 3 s, so it
+  // doesn't say "press" any more when somebody else's setup starts to wait.
   static constexpr uint32_t kPressPauseMs = 10000;
   static constexpr uint32_t kSavedShownMs = 15000;  // for the phone to see "Saved"
 
@@ -119,8 +120,11 @@ class Flow {
   int finish(Page from);
   bool busy() const { return press_ == Press::kWaiting || press_ == Press::kSaved; }
   int showBusy(int status = 200) { return show(Page::kBusy, status); }
-  // A form while a setup waits: the same one sent twice, or somebody else's.
-  int secondForm(bool same);
+  bool isPendingPassword(std::string_view sent) const;
+  void startPause() {
+    pausing_ = true;
+    pauseMs_ = nowMs_;
+  }
   void endWait(Press how);
   void newToken();
   const char* step(int n) const;
@@ -167,6 +171,8 @@ class Flow {
   Press press_ = Press::kNone;
   bool contested_ = false;
   uint32_t nowMs_ = 0, sinceMs_ = 0;  // since press_ is what it is
+  bool pausing_ = false;
+  uint32_t pauseMs_ = 0;
 };
 
 }  // namespace portal

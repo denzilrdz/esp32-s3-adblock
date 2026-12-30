@@ -102,7 +102,9 @@ int Flow::saveWifi(std::string_view id, std::string_view name, std::string_view 
   if (busy()) {
     char sent[util::kMaxSsidLength + 1];
     const bool same = (parseHex(id, sent, sizeof(sent)) ? std::string_view(sent) : name) == pendingSsid_;
-    return secondForm(same && password == pendingPassword_ && !pendingNew_[0]);
+    // The same answer in either case: this is no place to try Wi-Fi passwords.
+    if (waiting() && !(same && isPendingPassword(password))) contested_ = true;
+    return showBusy(409);
   }
   join(id);
   bool plain = true;  // no zero byte, which would cut the name or password short
@@ -139,7 +141,11 @@ void Flow::newToken() {
 }
 
 int Flow::choosePassword(std::string_view token, std::string_view first, std::string_view second) {
-  if (busy()) return secondForm(token == token_ && pendingNew_[0] && first == pendingNew_ && second == first);
+  if (busy()) {
+    if (token == token_ && pendingNew_[0] && first == pendingNew_ && second == first) return wait(token_);
+    if (waiting()) contested_ = true;
+    return showBusy(409);
+  }
   if (!token_[0] || token != token_ || !pendingSsid_[0]) {  // for example a page from before a restart
     show(hasSaved() ? Page::kFailed : Page::kNetworks);
     error_ = "Setup started over. Choose your Wi-Fi again.";
@@ -167,8 +173,10 @@ int Flow::choosePassword(std::string_view token, std::string_view first, std::st
 
 int Flow::finish(Page from) {
   if (start_.needsPress) {
-    if (press_ != Press::kNone && nowMs_ - sinceMs_ < kPressPauseMs)
-      return refuse(from, "Another setup has just ended. Wait 10 seconds, then send this again.");
+    if (pausing_)
+      return refuse(from,
+                    "The button was pressed, or another setup has ended, a moment ago. Wait 10 seconds, then "
+                    "send this again.");
     press_ = Press::kWaiting;
     sinceMs_ = nowMs_;
     contested_ = false;
@@ -182,10 +190,11 @@ int Flow::finish(Page from) {
   return show(Page::kSaved);
 }
 
-int Flow::secondForm(bool same) {
-  if (same) return wait(token_);
-  if (waiting()) contested_ = true;
-  return showBusy(409);
+bool Flow::isPendingPassword(std::string_view sent) const {
+  char padded[sizeof(pendingPassword_)] = {};
+  if (!copy(sent, padded)) return false;
+  return util::constantTimeEqual(reinterpret_cast<const uint8_t*>(padded),
+                                 reinterpret_cast<const uint8_t*>(pendingPassword_), sizeof(padded));
 }
 
 int Flow::wait(std::string_view token) {
@@ -200,6 +209,7 @@ int Flow::wait(std::string_view token) {
 void Flow::endWait(Press how) {
   press_ = how;
   sinceMs_ = nowMs_;
+  startPause();
   memset(pendingPassword_, 0, sizeof(pendingPassword_));
   if (how != Press::kSaved) {
     memset(pendingNew_, 0, sizeof(pendingNew_));
@@ -208,7 +218,7 @@ void Flow::endWait(Press how) {
 }
 
 void Flow::pressed(uint32_t beganMs) {
-  if (!waiting() || contested_ || static_cast<int32_t>(beganMs - sinceMs_) < 0) return;
+  if (!waiting() || contested_ || static_cast<int32_t>(beganMs - sinceMs_) < 0) return startPause();
   if ((pendingNew_[0] && !passwords_.setInitial(pendingNew_, nullptr)) ||
       !store_.saveWifi(pendingSsid_, pendingPassword_))
     return endWait(Press::kFailed);
@@ -219,6 +229,7 @@ void Flow::pressed(uint32_t beganMs) {
 
 void Flow::tick(uint32_t nowMs) {
   nowMs_ = nowMs;
+  if (pausing_ && nowMs_ - pauseMs_ >= kPressPauseMs) pausing_ = false;
   if (waiting() && nowMs_ - sinceMs_ >= kPressWaitMs) endWait(Press::kExpired);
 }
 

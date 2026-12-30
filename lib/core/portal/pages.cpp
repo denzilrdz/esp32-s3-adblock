@@ -441,15 +441,17 @@ void Flow::renderPress(Html& out) const {
          "then nothing is saved. You have ")
       .number(secondsLeft())
       .raw(
-          " seconds.</p></div><p class=h>Not what you entered? Don’t press. Wait until the time is up, then "
+          " seconds.</p></div><p class=h><b>Seconds not counting down? Don’t press.</b> Then this page is "
+          "out "
+          "of date.</p><p class=h>Not what you entered? Don’t press either. Wait until the time is up, then "
           "start again.</p>");
 }
 
 void Flow::renderEnded(Html& out) const {
   top(out, nullptr, 0);
-  out.raw("Nothing was saved</h1></div>");
+  out.raw(press_ == Press::kFailed ? "Setup isn’t finished</h1></div>" : "Nothing was saved</h1></div>");
   note(out, Tone::kError,
-       press_ == Press::kFailed ? "The blocker couldn’t save this. Try again."
+       press_ == Press::kFailed ? "The blocker couldn’t save all of it. Set it up again."
        : contested_             ? "Somebody else was trying to set up the blocker too."
                                 : "Nobody pressed the BOOT button within 2 minutes.");
   out.raw("<a class=bt href=/>Start again</a>");
@@ -463,7 +465,9 @@ void Flow::renderBusy(Html& out) const {
       "<b>Someone is already finishing the setup.</b> Is it you, on another page or phone? Go back to that "
       "page.</div></div><div class=c><p>Is it not you? Then don’t press the button on the blocker. Without "
       "it "
-      "nothing is saved. Try again in 2 minutes.</p><a class=bt href=/>Try again</a></div>");
+      "nothing is saved. Try again in 2 minutes.</p><a class=bt href=/>Try again</a></div>"
+      "<p class=h>Always busy, or the button is broken? Set the blocker up in another place or later. Or "
+      "install it again over USB with “Erase device”: that also removes your rules.</p>");
 }
 
 void Flow::renderSaved(Html& out) const {

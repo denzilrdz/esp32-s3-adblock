@@ -1537,6 +1537,12 @@ class PortalPageTest(unittest.TestCase):
         self.assertEqual(self.src.count("flow->pressed("), 1)
         self.assertRegex(loop, r"^while \(true\) \{\s+flow->tick\(millis\(\)\);")
         self.assertIn("if (saved.any() && !flow->waiting() && ", loop)
+        # Reading a request takes up to seconds: each handler starts with the right time.
+        self.assertRegex(
+            self.src,
+            r"const auto handler = \[&, fn\]\(\) \{\s+flow->tick\(millis\(\)\);[^\n]*\n\s+fn\(\);",
+        )
+        self.assertEqual(self.src.count("server.addHandler("), 1)
         self.assertIn("start.needsPress = portal::needsPress(kv);", self.src)
         reset = self.src[self.src.index("void resetNetwork(") :]
         reset = reset[: reset.index("\n}\n")]
