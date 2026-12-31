@@ -59,7 +59,10 @@ Dashboard updates skip versions: a board jumps from whatever it runs to the late
    annotated): `git tag -s vX.Y.Z -m "vX.Y.Z"`, check with `git tag -v vX.Y.Z`.
 7. **Ask the user before pushing the tag**: `git push origin vX.Y.Z` (this one tag, never `--tags`)
    starts `release.yml` and can't be taken back: published releases are immutable, and boards offer
-   the update within minutes. Watch it (`gh run watch <id>`) to the end.
+   the update within minutes of step 8.
+8. **The owner approves the signing.** The run stops at `sign` and waits: open it on GitHub, _Review deployments_, check that
+   tag and commit are the ones from step 6, tick `release-signing`, _Approve and deploy_. Claude never approves. Then watch it
+   (`gh run watch <id>`) to the end. A re-run of `sign` asks again.
 
 Every Pages deploy, the daily one included, takes `installer/` and the dashboard demo from `main`, not from the
 last release. So text about features that aren't released goes live with the first deploy after
@@ -101,7 +104,7 @@ anywhere: it contains `src/secrets.h`.
   `gh run rerun <id> --failed`.
 - `release` failed at "Check the signature …": nothing is published. The message says which boards wouldn't accept
   the file. Usually the secret isn't the key that belongs to `signing/main.pub.pem`: set it again and rerun **all**
-  jobs (`gh run rerun <id>`), as the file must be signed again. If a tag that never became a release is in the way, delete that tag (ask first).
+  jobs (`gh run rerun <id>`), as the file must be signed again. If a tag that never became a release is in the way, delete that tag (ask first; a tag ruleset must be off for that moment).
 - `release` failed: nothing is on Pages, no board is offered anything.
 - `installer` failed with the release already published: `gh run rerun <id> --failed`. If that fails too,
   or the tag is v0.10.0 or older (its workflow can't deploy on a re-run), `gh workflow run pages.yml`
@@ -125,18 +128,28 @@ What is signed and what boards check: ARCHITECTURE.md §9, Signed updates. **All
 by hand.** Claude never makes, asks for, reads or stores a private key or its passphrase, and changes nothing in the
 repository's settings.
 
-**The first time** (before 1.0.0 is tagged):
+**The first time**, before the last board tests of 1.0.0: a build with `NOT SET` accepts everything, so testing it
+says nothing about what is released. Never tag 1.0.0 with other keys than those that stay: every board with 1.0.0 only
+knows these two.
 
-1. On GitHub: _Settings → Environments → New environment_ `release-signing`. _Required reviewers_: the owner.
-   _Deployment branches and tags → Selected_: add the tag rule `v*`, and no branch.
-2. `tools/make_signing_keys.sh`: asks for a passphrase for each of the two keys and writes the public ones into `signing/`.
-3. Run the `openssl … | gh secret set …` line it prints. The key goes into the environment, not into the repository's secrets.
-4. Store both files and passphrases as it says; the spare neither on this computer nor on GitHub.
-5. Commit `signing/*.pub.pem` with a PR **before** the release. Never tag 1.0.0 with other keys than those that stay:
-   every board with 1.0.0 only knows these two.
+1. On GitHub: _Settings → Environments → New environment_ `release-signing`. _Required reviewers_: the owner;
+   leave _Prevent self-review_ off, or nobody can approve. _Deployment branches and tags → Selected_: add the tag rule
+   `v*`, and no branch.
+2. Recommended: _Settings → Rules → Rulesets → New tag ruleset_ for `v*` with _Restrict updates_ and _Restrict deletions_, so
+   that nobody can point the tag of a release to another commit or delete it. (To delete a tag that never
+   became a release, switch it off for that moment.)
+3. `tools/make_signing_keys.sh`: asks for a passphrase (at least 5 random words) for each of the two keys and writes the
+   public ones into `signing/`.
+4. Run the line it prints (`k=$(openssl …) && … gh secret set …`). Then check where the secret is:
+   `gh secret list --env release-signing` shows `FIRMWARE_SIGNING_KEY`, and `gh secret list` (the repository's own) does
+   **not**: there every workflow could read it. If it does: `gh secret delete FIRMWARE_SIGNING_KEY`.
+5. Store both files and passphrases as the script says; the spare neither on this computer nor on GitHub.
+6. Commit `signing/*.pub.pem` locally, on the branch of the release: no PR of its own, as nothing of 1.0.0 is pushed before
+   the release day.
+7. Final build and board tests with these keys. Then the release day: push, PR, merge, tag, approve (step 8 above), release notes.
 
 **The main key is lost or may be known to somebody else:** put the spare's file back into the folder, `tools/make_signing_keys.sh --rotate`,
-run the printed `gh secret set` line, commit `signing/`, release. All boards accept it: they know the spare. If the key leaked, release soon:
+run the line it prints, commit `signing/`, release. All boards accept it: they know the spare. If the key leaked, release soon:
 until a board is updated it also accepts files signed with the leaked key. **The spare is lost:** `--new-spare`, commit, release.
 
 **A second rotation** (the key that was the first spare is gone too). Boards with a release from before the first rotation know
@@ -148,8 +161,18 @@ neither key, so the check in `release` stops the workflow. Then:
 3. Say under **Changed**: "From a version before 1.3.0: download `firmware-esp32s3-v1.3.0.bin` from its release page, install it
    under _Settings → Update → Use a file_, then update as usual. No USB cable needed." That file has a valid signature for them, so no warning appears.
 
-Better: rotate a second time only when needed, and keep the old keys: as long as a key is only retired and not
-leaked, releases can go on being signed with it.
+**A third rotation** and later ones make that a chain, as each release is only known to boards with the one before. Say the
+second rotation was released as 1.6.0: `min-update-from` is `1.6.0`, and the notes say "From before 1.3.0: install 1.3.0
+from its file, then 1.6.0 from its file, then update as usual. From 1.3.0 up to 1.6.0: only 1.6.0 first." Which releases accept
+a file: `python3 tools/firmware_signature.py check <file> <vX.Y.Z>`.
+
+**Rotate only once per release.** A key that no release has had is unknown to all boards. The script compares with the last tag
+and asks for a "yes" if the new main key isn't in it.
+
+**Going back to a release from before a rotation:** boards with the new keys no longer know the retired one, so the genuine older
+file looks changed or signed by somebody else. Take it from its release page, check it with
+`gh attestation verify <file> -R denzilrdz/esp32-s3-adblock`, then confirm the question on the page, or
+`tools/board_update.py … --other-key`. Never `--unsigned`: that is for files without a signature.
 
 **Both keys are lost at once:** no board in use accepts a new signature. `--none`, then `tools/make_signing_keys.sh`; `min-update-from` is
 the new version; the notes ask everybody to install the file by hand and to confirm that it isn't signed for their version.

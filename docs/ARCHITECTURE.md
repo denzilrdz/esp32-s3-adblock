@@ -2333,7 +2333,9 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
     release (from `installer/min-update-from` on) wouldn't accept the signature, the workflow stops before
     anything is published (`tools/firmware_signature.py`). `tools/build_site.sh` checks again at every Pages deploy.
   - **A lost key never cuts a board off:** the spare takes over, and every board knows it. After two lost keys, or both
-    at once, a file chosen by hand still works (skill `release`, Signing keys).
+    at once, a file chosen by hand still works (skill `release`, Signing keys). The other way round, a release from
+    before a change of the keys looks as if somebody else had signed it: going back to it needs the question
+    (`allow=unsigned`, `board_update.py --other-key`).
   - **Not covered:** whoever controls the GitHub account, the workflow or the secret; a manipulated build tool (what it builds gets signed); USB and the web installer; ArduinoOTA;
     a session that sends `allow=unsigned`; the update to 1.0.0 itself, as 0.10.0 checks nothing.
 - **Blocklist and upstream integrity:** HTTPS/DoT/DoH with certificate verification.
