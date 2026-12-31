@@ -95,8 +95,15 @@ function nameIt(d) {
           if ([...name].length > 32) return bad(el.dn, "Use up to 32 characters.");
           if (!(await busy(b, "Saving", () => sure("live")))) return;
           if (await moved(d)) return x();
-          const c = client(d.ip) || S.clients.find((q) => d.mac && macOf(q) === d.mac);
-          if (c && ["name", "type"].some((k) => (c[k] || "") !== (d[k] || ""))) {
+          // Behind a repeater a hardware address stands for several devices.
+          const c =
+            client(d.ip) ||
+            S.clients.find((q) => d.mac && macOf(q) === d.mac && d.key !== "ip" && q.key !== "ip");
+          if (!c) {
+            x();
+            return toast("The blocker doesn’t know this device right now. Nothing was saved.", null, 1);
+          }
+          if (["name", "type"].some((k) => (c[k] || "") !== (d[k] || ""))) {
             x();
             nameIt({ ...c, ip: idOf(c), mac: macOf(c) });
             return toast(
@@ -142,7 +149,7 @@ function nameIt(d) {
             sel(
               "Kind of device",
               kind ? [["", "As found: " + kindWord(kind)], ...KINDS.slice(1)] : KINDS,
-              d.type || kind,
+              d.type || "",
               (v) => (type = v),
               "",
               "lt",

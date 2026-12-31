@@ -523,8 +523,10 @@ class DashboardLogicTest(unittest.TestCase):
           [{found: 'Tab-9'}, {found: 'Tab-8'}, ['Tab-9', 'Tab-8']], [{found: '192.168.1.21'}, {}, ['192.168.1.21' + A, '192.168.1.21']], [{found: 'ip-192-168-1-21'}, {}, ['ip-192-168-1-21' + A, '192.168.1.21']],
           [{found: 'aa-bb-cc-dd-ee-01'}, {}, ['aa-bb-cc-dd-ee-01' + A, '192.168.1.21']],
           // However an address is written. The firmware turns - and _ of a DHCP name into spaces.
-          ...['ip 192 168 1 21', 'ip_192_168_1_21', '192–168–1–21', '192·168·1·21', '192。168。1。21', '192 . 168 . 1 . 21', '٠١٢.١٦٨.١.٢', 'fe80::1', 'fe80 1', '2001:db8::7', '2001-db8--7', 'fd00 1 2 3 4 5 6 7', 'aa bb cc dd ee 01', 'aa_bb_cc_dd_ee_01'].map(n => [{found: n}, {}, [n + A, '192.168.1.21']]),
-          ...['Pixel 9.1', 'Galaxy S24', 'Tab 9 2', 'Cafe-Radio 2', 'iPad 12.9'].map(n => [{found: n}, {}, [n, '192.168.1.21']]),
+          ...['ip 192 168 1 21', 'ip_192_168_1_21', '192–168–1–21', '192·168·1·21', '192。168。1。21', '192 . 168 . 1 . 21', '٠١٢.١٦٨.١.٢', 'fe80::1', 'fe80 1', '2001:db8::7', '2001-db8--7', 'fd00 1 2 3 4 5 6 7', 'aa bb cc dd ee 01', 'aa_bb_cc_dd_ee_01', '192-168-1-21', '192_168_1_21', 'Tab 192 168 1 21', 'x10.0.0.1', 'fe80--1', '::1', '2001 db8--7', '2001:db8:0:0:0:0:0:7', 'fd00 a1b2 2 c3d4 5 e5f6 6 abcd'].map(n => [{found: n}, {}, [n + A, '192.168.1.21']]),
+          ...['Pixel 9.1', 'Galaxy S24', 'Tab 9 2', 'Cafe-Radio 2', 'iPad 12.9', 'Galaxy Tab A 10 1', 'Galaxy-Tab-A-10-1', 'Galaxy Tab A 8.0 2019', 'iPad de Fab Dupont', 'Cafe80', 'Radio 2 a b c', 'Tab 2 3 4 10a'].flatMap(n => [[{found: n}, {}, [n, '192.168.1.21']], [{name: n}, {}, [n, '192.168.1.21']]]),
+          // A name of the owner's as it always was.
+          ...['Room 1 2 3 4', 'Shelf 1-2-3-4', 'fe80'].map(n => [{name: n}, {}, [n, '192.168.1.21']]), [{name: '192.168.1.21'}, {}, ['192.168.1.21' + A, '192.168.1.21']],
           // Words that this page uses itself.
           ...['Everyone', 'every one', 'Everyone else', 'All devices', 'This device', 'Dad’s phone this device', 'Laptop (this one)', 'unknown device'].map(n => [{found: n}, {}, [n + A, '192.168.1.21']]), [{name: 'Everyone'}, {}, ['Everyone', '192.168.1.21']],
           // Between names of the owner nothing changes.
@@ -542,19 +544,19 @@ class DashboardLogicTest(unittest.TestCase):
         const at1 = () => [dialog().querySelector('#dn').value, dialog().querySelector('option[selected]').value], mac = FD(20).mac, KEEP1 = 'Keep or change the name Tab-9';
         // One press on Save keeps the name. The kind stays a guess, so that a better one can take its place.
         let c = open2({found: 'Tab-9', foundType: 'tablet'}); assert.match(text(c), /NameTab-9The device chose this name itself, so it may be wrong\.Keep or change/); assert.match(text(c), /Address192\.168\.1\.20/);
-        press(c, KEEP1); assert.match(text(dialog()), /Name this device.*chose this name itself\. Save to keep it, or write your own\./); assert.doesNotMatch(text(dialog()), /Look twice/); assert.deepEqual(at1(), ['Tab-9', 'tablet']); assert.match(text(dialog()), /Probably a tablet\./);
+        press(c, KEEP1); assert.match(text(dialog()), /Name this device.*chose this name itself\. Save to keep it, or write your own\./); assert.doesNotMatch(text(dialog()), /Look twice/); assert.deepEqual(at1(), ['Tab-9', '']); assert.match(text(dialog()), /Probably a tablet\.As found: tablet/);
         await save2(); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Tab-9'}]]); assert.ok(!dialog());
         // One that may be meant to deceive says where it comes from.
         press(open2({found: 'Tab-9'}, FD(21, {name: 'tab 9'})), 'Keep or change the name Tab-9 (192.168.1.20)'); assert.match(text(dialog()), /Look twice: it could mean another device\. This one has the address 192\.168\.1\.20\./);
         // Only a kind was found.
-        press(open2({foundType: 'smart'}), 'Name 192.168.1.20'); assert.deepEqual(at1(), ['', 'smart']); assert.match(text(dialog()), /Probably a smart device\./); assert.doesNotMatch(text(dialog()), /chose this name/);
+        press(open2({foundType: 'smart'}), 'Name 192.168.1.20'); assert.deepEqual(at1(), ['', '']); assert.match(text(dialog()), /Probably a smart device\./); assert.doesNotMatch(text(dialog()), /chose this name/);
         await save2('Heating'); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Heating'}]]);
         // Chosen by the owner: stored, also the way back to what was found.
-        press(open2({foundType: 'smart'}), 'Name 192.168.1.20'); await save2('Heating', 'tv'); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Heating', type: 'tv'}]]);
+        press(open2({foundType: 'smart'}), 'Name 192.168.1.20'); await save2('Heating', 'smart'); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Heating', type: 'smart'}]]);
         press(open2({name: 'Mine', type: 'tv', foundType: 'speaker'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', 'tv']); assert.match(text(dialog()), /As found: speaker/); assert.doesNotMatch(text(dialog()), /Not set|Probably/); await save2(null, ''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Mine', type: ''}]]);
         // Without a name the blocker drops a kind that isn't sent with it.
         press(open2({name: 'Mine', type: 'tv'}), 'Rename Mine'); await save2(''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: '', type: 'tv'}]]);
-        press(open2({name: 'Mine', found: 'Tab-9', foundType: 'tv'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', 'tv']); assert.match(text(dialog()), /Leave it empty to use the name that was found: Tab-9/); assert.match(text(dialog()), /As found/);
+        press(open2({name: 'Mine', found: 'Tab-9', foundType: 'tv'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', '']); assert.match(text(dialog()), /Leave it empty to use the name that was found: Tab-9/); assert.match(text(dialog()), /As found/);
         // Emptied: the found one is back, and that is said.
         reply = () => { GET['/api/stats'] = () => aStats({clients: [FD(20, {found: 'Tab-9'})]}); return [200, 'ok'] };
         await save2(''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: ''}]]); assert.match(said(), /It has no name from you, so the found one is shown: Tab-9/);
@@ -564,8 +566,13 @@ class DashboardLogicTest(unittest.TestCase):
         // Named elsewhere while the dialog was open: that isn't replaced, by a found name least of all. What holds now is shown.
         for (const now of [{name: 'Mum laptop', type: 'laptop'}, {name: 'Mum laptop'}, {type: 'laptop'}]) for (const word of [null, 'Typed']) for (const ip of ['192.168.1.20', '192.168.1.77']) {
           press(open2({found: 'Tab-9', foundType: 'smart'}), KEEP1); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [FD(20, {found: 'Tab-9', foundType: 'smart', ...now, ip})]}); await save2(word);
-          assert.deepEqual(SENT, []); assert.equal(document.querySelectorAll('dialog').filter(d => d.open).length, 1); assert.deepEqual(at1(), [now.name || 'Tab-9', now.type || 'smart']); assert.match(said(), /name or kind of this device was changed elsewhere\. Nothing was saved\. This is how it is now\./);
+          assert.deepEqual(SENT, []); assert.equal(document.querySelectorAll('dialog').filter(d => d.open).length, 1); assert.deepEqual(at1(), [now.name || 'Tab-9', now.type || '']); assert.match(said(), /name or kind of this device was changed elsewhere\. Nothing was saved\. This is how it is now\./);
           await save2(); assert.equal(SENT.length, 1); assert.equal(SENT[0][1].name, now.name || 'Tab-9'); assert.ok(!dialog());
+        }
+        // Gone from the list, and another one behind the same repeater isn't it, also if the blocker no longer sees that they share.
+        for (const was of ['ip', 'mac']) for (const key of ['ip', 'mac']) if (was + key !== 'macmac') {
+          press(open2({key: was, found: 'Tab-9'}), KEEP1); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [FD(30, {mac, key, name: 'Mum laptop'})]}); await save2('Heating');
+          assert.deepEqual(SENT, []); assert.ok(!dialog(), was + key); assert.match(said(), /blocker doesn’t know this device right now\. Nothing was saved\./);
         }
         // The state can't be read: nothing is sent.
         press(open2({found: 'Tab-9'}), KEEP1); GET['/api/stats'] = GET['/api/stats?view=live'] = () => 503; await save2(); assert.deepEqual(SENT, []); assert.ok(dialog());
