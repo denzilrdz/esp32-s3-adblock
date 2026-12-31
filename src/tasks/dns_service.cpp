@@ -7,6 +7,7 @@
 #include <cstring>
 #include <new>
 
+#include "platform/perf_profile.h"
 #include "util/bytes.h"
 #include "util/net.h"
 #include "util/send_deadline.h"
@@ -256,6 +257,7 @@ void DnsService::upstreamTaskEntry(void* self) {
 
 size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef& client, Work& work,
                                 uint8_t* out, size_t outCap, bool* forwarded) {
+  ADBLOCK_PERF_SAMPLE(queryProfile, "dns.query");
   if (forwarded) *forwarded = false;
   stats_.queries++;
   if (client.origin == Origin::kTcp) stats_.tcpQueries++;
@@ -264,7 +266,9 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
     return 0;
   }
   dns::Query q;
+  ADBLOCK_PERF_SAMPLE(parseProfile, "dns.parse");
   const dns::ParseStatus st = dns::parseQuery(pkt, len, q);
+  ADBLOCK_PERF_END(parseProfile);
   dns::Rcode errorRcode = dns::Rcode::kNoError;
   switch (st) {
     case dns::ParseStatus::kOk: break;
@@ -308,10 +312,12 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
   // Cache hit: only answers from authenticated upstreams are cached, so AD may pass.
   size_t n;
   cache::ResponseCache::KeyHash cacheKey;
+  ADBLOCK_PERF_SAMPLE(cacheProfile, "dns.cache");
   {
     platform::LockGuard g(cacheMutex_);
     n = cache_->lookup(q, work.scratch, work.scratchCap, &cacheKey);
   }
+  ADBLOCK_PERF_END(cacheProfile);
   if (n) {
     dns::ClientReplyOptions co;
     co.authenticatedUpstream = cfg_.passAd;  // only authenticated answers are cached
@@ -343,10 +349,12 @@ size_t DnsService::processRewrite(const dns::Query& q, const ClientRef& client, 
   }
   size_t n;
   cache::ResponseCache::KeyHash cacheKey;
+  ADBLOCK_PERF_SAMPLE(cacheProfile, "dns.rewrite-cache");
   {
     platform::LockGuard g(cacheMutex_);
     n = cache_->lookup(work.target, work.scratch, work.scratchCap, &cacheKey);
   }
+  ADBLOCK_PERF_END(cacheProfile);
   if (n) {
     stats_.cacheHits++;
     return dns::buildRewriteReply(q, rw, work.scratch, n, limit, out, outCap);

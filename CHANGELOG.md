@@ -32,6 +32,11 @@ All notable changes to this project are documented here. The format follows
   without sleeping while submissions are queued, and avoid stale-descriptor and
   full-buffer reads in the TCP listener.
 
+### Changed
+
+- Compact DNS cache entries to save a further 64 KiB of PSRAM at the default capacity,
+  reduce repeated DNS question processing, and add opt-in serial profiling and a host benchmark.
+
 ## [0.10.0] - 2026-12-26
 
 Setup no longer needs the serial console, and the board can have a static IP. Update from

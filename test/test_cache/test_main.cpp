@@ -385,9 +385,23 @@ static void test_checking_disabled_answers_are_not_cached() {
   TEST_ASSERT_TRUE(c->lookup(cdQuery, out, sizeof(out)) > 0);
 }
 
+static void test_timestamp_survives_low_word_wrap_and_long_uptime() {
+  const dns::Query q = query("example.com");
+  fakeClock.advanceMs((uint64_t{1} << 32) - fakeClock.monotonicMs() - 500);
+  TEST_ASSERT_TRUE(put(q, answerA("example.com", 60)));
+  fakeClock.advanceMs(1000);
+  TEST_ASSERT_TRUE(c->lookup(q, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL_UINT32(59, firstAnswerTtl(q.qnameWireLen));
+  fakeClock.advanceMs(59000);
+  TEST_ASSERT_EQUAL(0, c->lookup(q, out, sizeof(out)));
+  TEST_ASSERT_TRUE(put(q, answerA("example.com", 60)));
+  fakeClock.advanceMs(uint64_t{1} << 32);
+  TEST_ASSERT_EQUAL(0, c->lookup(q, out, sizeof(out)));
+}
+
 static void test_compact_pool_size_and_index_limits() {
   const cache::CacheConfig defaults;
-  TEST_ASSERT_EQUAL_UINT32(2686976, cache::ResponseCache::requiredBytes(defaults));
+  TEST_ASSERT_EQUAL_UINT32(2621440, cache::ResponseCache::requiredBytes(defaults));
   cache::CacheConfig cfg;
   cfg.maxEntries = 65535;
   cfg.arenaBytes = 65535 * cache::ResponseCache::kBlockSize;
@@ -426,6 +440,7 @@ static void test_unrepresentable_cache_is_disabled() {
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_compact_pool_size_and_index_limits);
+  RUN_TEST(test_timestamp_survives_low_word_wrap_and_long_uptime);
   RUN_TEST(test_unrepresentable_cache_is_disabled);
   RUN_TEST(test_checking_disabled_answers_are_not_cached);
   RUN_TEST(test_hit_returns_answer_with_aged_ttl);

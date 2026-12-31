@@ -86,7 +86,6 @@ ParseStatus parseQuery(const uint8_t* pkt, size_t len, Query& out) {
   const uint16_t ar = readU16Be(pkt + 10);
   if (qd != 1) return ParseStatus::kFormErr;
 
-  memset(out.qnameCase, 0, sizeof(out.qnameCase));
   const NameParse np = parseUncompressedName(pkt, len, kHeaderSize, out.qnameWire, out.qname, out.qnameCase);
   if (!np.ok || np.end + 4 > len) return ParseStatus::kFormErr;
   out.qnameWireLen = np.wireLen;
@@ -387,10 +386,23 @@ bool responseMatches(const uint8_t* msg, size_t len, uint16_t id, const Query& q
   if (len < kHeaderSize || !q.hasQuestion) return false;
   if (readU16Be(msg) != id) return false;
   if (!(readU16Be(msg + 2) & flag::kQr) || readU16Be(msg + 4) != 1) return false;
-  const size_t qEnd = questionEnd(msg, len);
-  if (qEnd == 0) return false;
-  if (!nameEquals(msg, len, kHeaderSize, q.qnameWire, q.qnameWireLen)) return false;
-  return readU16Be(msg + qEnd - 4) == q.qtype && readU16Be(msg + qEnd - 2) == q.qclass;
+  return matchesQuestion(msg, len, q);
+}
+
+bool matchesQuestion(const uint8_t* msg, size_t len, const Query& q) {
+  // Query names are validated, lowercase and uncompressed. The usual upstream
+  // question is identical; compare it in one pass instead of traversing labels
+  // twice. Mixed case or compression still uses the original bounded checks.
+  const size_t wireLen = q.qnameWireLen;
+  size_t end;
+  if (wireLen && len >= kHeaderSize + wireLen + 4 && memcmp(msg + kHeaderSize, q.qnameWire, wireLen) == 0) {
+    end = kHeaderSize + wireLen;
+  } else {
+    const size_t qEnd = questionEnd(msg, len);
+    if (!qEnd || !nameEquals(msg, len, kHeaderSize, q.qnameWire, wireLen)) return false;
+    end = qEnd - 4;
+  }
+  return readU16Be(msg + end) == q.qtype && readU16Be(msg + end + 2) == q.qclass;
 }
 
 size_t stripTrailingOpt(uint8_t* msg, size_t len, const ResponseInfo& info) {
@@ -417,9 +429,13 @@ bool ageTtls(uint8_t* msg, size_t len, uint32_t elapsed) {
 }
 
 void writeQuestionName(const Query& q, uint8_t* dst) {
-  for (size_t i = 0; i < q.qnameWireLen; i++) {
-    const uint8_t c = q.qnameWire[i];
-    dst[i] = (q.qnameCase[i / 8] >> (i % 8)) & 1u ? static_cast<uint8_t>(c - ('a' - 'A')) : c;
+  memcpy(dst, q.qnameWire, q.qnameWireLen);
+  // Most clients send lowercase names. Skip groups of eight bytes with no case
+  // bits set, while still echoing every uppercase byte for DNS 0x20 clients.
+  for (size_t i = 0; i < q.qnameWireLen; i += 8) {
+    uint8_t mask = q.qnameCase[i / 8];
+    for (size_t j = i; mask && j < q.qnameWireLen; j++, mask >>= 1)
+      if (mask & 1u) dst[j] = static_cast<uint8_t>(dst[j] - ('a' - 'A'));
   }
 }
 
@@ -452,10 +468,14 @@ size_t finalizeForClient(const uint8_t* answer, size_t len, const Query& q, cons
   // The answer's question is the upstream's (lowercase); echo the client's spelling.
   // Only over an uncompressed name of the same length (a pointer there would differ).
   if (q.hasQuestion) {
-    const NameParse np = parseUncompressedName(out, body, kHeaderSize, nullptr, nullptr);
-    if (np.ok && np.wireLen == q.qnameWireLen &&
-        nameEquals(out, body, kHeaderSize, q.qnameWire, q.qnameWireLen))
+    const size_t wireLen = q.qnameWireLen;
+    if (wireLen && body >= kHeaderSize + wireLen && memcmp(out + kHeaderSize, q.qnameWire, wireLen) == 0) {
       writeQuestionName(q, out + kHeaderSize);
+    } else {
+      const NameParse np = parseUncompressedName(out, body, kHeaderSize, nullptr, nullptr);
+      if (np.ok && np.wireLen == wireLen && nameEquals(out, body, kHeaderSize, q.qnameWire, wireLen))
+        writeQuestionName(q, out + kHeaderSize);
+    }
   }
   if (truncated || (upFlags & flag::kTc)) flags |= flag::kTc;
   writeU16Be(out, q.id);

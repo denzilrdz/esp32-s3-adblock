@@ -201,6 +201,10 @@ struct ResponseInfo {
 // Walks a response; false if it is malformed, not a response, or QDCOUNT != 1.
 bool inspectResponse(const uint8_t* msg, size_t len, ResponseInfo& info);
 
+// Compare the complete question (name, type, class) of a response against a
+// validated Query. Does not check the message ID, flags or question count.
+bool matchesQuestion(const uint8_t* msg, size_t len, const Query& q);
+
 // True if `msg` is a response to `q` sent with upstream ID `id` (ID + question match).
 bool responseMatches(const uint8_t* msg, size_t len, uint16_t id, const Query& q);
 

@@ -77,8 +77,11 @@ class ResponseCache {
   static constexpr Index kNone = 0xFFFFu;
 
   struct Entry {
-    uint64_t insertedMs;
-    uint64_t expiresMs;
+    // A full 64-bit monotonic timestamp split into words keeps the entry aligned
+    // to 4 bytes. Store the TTL rather than a second absolute timestamp.
+    uint32_t insertedMsLow;
+    uint32_t insertedMsHigh;
+    uint32_t ttlSeconds;
     uint32_t hash;
     Index bucketNext;  // also the free-list link
     Index lruPrev;
@@ -88,7 +91,7 @@ class ResponseCache {
     uint8_t dnssecOk;
   };
 
-  static_assert(sizeof(Entry) == 32, "cache entries must stay compact");
+  static_assert(sizeof(Entry) == 28, "cache entries must stay compact");
   static bool supported(const CacheConfig& cfg);
   static uint32_t keyHash(const dns::Query& q);
   static uint32_t bucketCountFor(uint32_t maxEntries);
