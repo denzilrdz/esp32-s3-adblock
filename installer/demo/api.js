@@ -1682,15 +1682,16 @@
     colours: ["#settings", "Appearance"],
     privacy: ["#settings", "Privacy"],
   };
-  const [page, title] = CARDS[new URLSearchParams(location.search).get("see")] || [];
+  const see = new URLSearchParams(location.search).get("see");
+  const [page, title] = Object.hasOwn(CARDS, see) ? CARDS[see] : [];
   if (page && page === location.hash) {
     let last = NaN,
       looks = 0;
     const timer = setInterval(() => {
       const h2 = [...document.querySelectorAll("main .card h2")].find((e) => e.textContent === title),
         y = h2 && h2.getBoundingClientRect().top + scrollY;
-      if (y === last) h2.closest(".card").scrollIntoView();
       if (y === last || ++looks > 40 || scrollY > 0) clearInterval(timer);
+      if (y === last && scrollY === 0) h2.closest(".card").scrollIntoView();
       last = y || NaN;
     }, 200);
   }

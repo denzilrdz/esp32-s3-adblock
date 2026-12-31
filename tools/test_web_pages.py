@@ -3564,6 +3564,37 @@ class DemoSiteTest(unittest.TestCase):
         for see, page in re.findall(r"\?see=(\w+)#(\w+)", " ".join(texts)):
             self.assertEqual(cards.get(see), page)
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_links_into_the_demo_scroll_once(self):
+        api = (ROOT / "installer/demo/api.js").read_text(encoding="utf-8")
+        block = api[api.index("  const CARDS = {") : api.rindex("})();")]
+        js = r"""
+        const assert = require('node:assert/strict');
+        // Each step is what the page shows at one look: [scrollY, top of the card on the page].
+        const visit = (search, hash, steps) => {
+          let tick, jumps = 0, now = [0, 0];
+          const card = {scrollIntoView: () => jumps++};
+          const h2 = {textContent: 'Kids', closest: () => card,
+            getBoundingClientRect: () => ({top: now[1] - now[0]})};
+          new Function('location', 'document', 'setInterval', 'clearInterval', 'at', `
+            with (at) { ${BLOCK} }`)({search, hash}, {querySelectorAll: () => [h2]},
+            fn => { tick = fn; return 1 }, () => { tick = 0 }, {get scrollY() { return now[0] }});
+          for (now of steps) if (tick) tick();
+          return [jumps, !!tick];
+        };
+        const still = [[0, 700], [0, 700], [0, 700]];
+        assert.deepEqual(visit('?see=family', '#devices', still), [1, false]);
+        assert.deepEqual(visit('?see=family', '#devices', [[0, 500], [0, 700]]), [0, true]);
+        // The visitor scrolled between two looks: no jump.
+        assert.deepEqual(visit('?see=family', '#devices', [[0, 700], [90, 700], [0, 700]]), [0, false]);
+        for (const see of ['', '?see=', '?see=other', '?see=constructor', '?see=__proto__', '?see=toString'])
+          assert.deepEqual(visit(see, '#devices', still), [0, false], see);
+        """.replace("${BLOCK}", "${" + json.dumps(block) + "}")
+        r = subprocess.run(
+            ["node", "-e", js], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+
     def test_deployed_and_linked(self):
         script = (ROOT / "tools/build_site.sh").read_text(encoding="utf-8")
         self.assertIn('tools/build_demo.py" "$site/demo"', script)
