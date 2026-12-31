@@ -590,7 +590,7 @@ addEventListener("beforeunload", (e) => {
 });
 
 // ---- choosing and sending a file
-// o: {label, hint, accept, out: the button that closes the sheet, if check() can ask,
+// o: {label, hint, accept, if check() can ask, out: the button that closes the sheet, and intro: its text,
 // check(file) -> "", what is wrong with it or {ask, list: more below it or "", verb}, send(file, progress, stop) -> error or ""}
 function drop(o) {
   const L = h("div", { class: "dz", "aria-live": "polite" }),
@@ -609,15 +609,19 @@ function drop(o) {
           () => L.closest("dialog").close(),
         ),
       );
-      if (o.out) o.out.style.display = "none"; // one way out is enough
+      // One way out is enough, and a small screen has no room for both texts.
+      show(o.out, "none");
+      show(o.intro, "none");
       $("button", L).focus();
     },
+    show = (e, how) => e && (e.style.display = how),
     again = () => {
+      show(o.intro, "");
       L.replaceChildren(zone());
       $("input", L).focus();
     },
     send = async (file) => {
-      if (o.out) o.out.style.display = "";
+      show(o.out, "");
       const bar = h("i"),
         pc = h("span", { class: "tn" }, "0%"),
         P = h(

@@ -628,7 +628,7 @@ const OLDLIST = "https://github.com/denzilrdz/esp32-s3-adblock/releases/download
 // A backup has the address of the blocklist too, and another address is loaded at once.
 const strOf = (v) => (typeof v === "string" ? v.trim() : "");
 // Lasting redirects as the blocker reads them: by name and kind (of two, the last counts), with one way to
-// write each. Every one: [name, target, whether it stays at home]. One with a wrong type makes the blocker
+// write each. Every one: [name, target, 0 a public address, 1 another name, 2 at home]. One with a wrong type makes the blocker
 // refuse the whole file.
 function redirectsOf(list) {
   const m = new Map();
@@ -644,7 +644,7 @@ function redirectsOf(list) {
     const near = six
       ? /^(::1?$|f[cd][\da-f]{2}:|fe[89ab][\da-f]:)/
       : /^(0\.0\.0\.0$|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
-    m.set(d + (six ? " 6" : four ? " 4" : " n"), [d, t, (six || four) && near.test(t)]);
+    m.set(d + (six ? " 6" : four ? " 4" : " n"), [d, t, six || four ? (near.test(t) ? 2 : 0) : 1]);
   }
   return m;
 }
@@ -714,13 +714,22 @@ async function checkBackup(file) {
 const restore = (k) =>
   sheet(
     "Restore a backup",
-    "What is in the file replaces what is here: settings, sites, lasting redirects, device names, pauses and profiles. The blocker keeps its own name. A file with an error changes nothing. The blocker may restart afterwards.",
-    (x, _, out = btn("Close", x, { cls: "wd" })) => [
+    "",
+    (
+      x,
+      _,
+      out = btn("Close", x, { cls: "wd" }),
+      intro = say(
+        "What is in the file replaces what is here: settings, sites, lasting redirects, device names, pauses and profiles. The blocker keeps its own name. A file with an error changes nothing. The blocker may restart afterwards.",
+      ),
+    ) => [
+      intro,
       h(
         "div",
         { class: "gap" },
         drop({
           out,
+          intro,
           label: "Choose a backup file",
           hint: "It ends in .json",
           accept: ".json,application/json",

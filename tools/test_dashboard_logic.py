@@ -1626,7 +1626,10 @@ class DashboardLogicTest(unittest.TestCase):
         let t = await back([], [BANK]); assert.equal(named(t), 'bank.example leads to 203.0.113.9'); assert.match(t, /1 redirect is new or/);
         const seen1 = () => inside(dialog(), 'button').filter(b => b.style.display !== 'none').map(text); assert.deepEqual(seen1(), ['Cancel', 'Restore']); assert.equal(text(document.activeElement), 'Cancel');
         await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.ok(!dialog());
-        await back([], [BANK]); await press(dialog(), 'Restore'); await flush(); assert.deepEqual(SENT, sent); assert.deepEqual(seen1(), ['Choose another', 'Close']);
+        // The question has the room of the introduction, which is back when a file is chosen again.
+        const intro = () => inside(dialog(), '.say').some(p => /What is in the file replaces/.test(text(p)) && p.style.display !== 'none');
+        await back([], [BANK]); assert.ok(!intro()); await press(dialog(), 'Restore'); await flush(); assert.deepEqual(SENT, sent); assert.deepEqual(seen1(), ['Choose another', 'Close']);
+        await press(dialog(), 'Choose another'); assert.ok(intro()); assert.deepEqual(seen1(), ['Close']); await back([NAS], [NAS]); assert.ok(intro());
         // Another target, one more kind of address for the same name, and one that ends by itself but would stay with the file.
         assert.equal(named(await back([['bank.example', '192.168.1.5']], [BANK])), 'bank.example leads to 203.0.113.9');
         assert.equal(named(await back([NAS], [NAS, ['nas.home', '2001:db8::1']])), 'nas.home leads to 2001:db8::1');
@@ -1638,14 +1641,15 @@ class DashboardLogicTest(unittest.TestCase):
         // Twice in the file: the blocker takes the last one.
         assert.equal(named(await back([NAS], [NAS, ['NAS.home', '203.0.113.9']])), 'nas.home leads to 203.0.113.9');
         await back([NAS], [['nas.home', '203.0.113.9'], NAS]); assert.deepEqual(SENT, sent);
-        // What leaves the home network comes first: public addresses and other names. All are named.
+        // What leaves the home network comes first: public addresses, then other names. All are named.
         const home1 = [['a.home', '10.0.0.1'], ['b.home', '172.16.0.1'], ['c.home', '172.31.9.9'], ['d.home', '192.168.0.1'], ['e.home', '169.254.1.1'], ['f.home', '127.0.0.1'], ['g.home', '0.0.0.0'], ['h.home', '::'], ['i.home', '::1'], ['j.home', 'fd12::1'], ['k.home', 'fe80::1']];
         for (const x of [['172.15.0.1'], ['172.32.0.1'], ['11.0.0.1'], ['192.169.0.1'], ['100.64.0.1'], ['0.0.0.1'], ['2001:db8::1'], ['fc::1'], ['fc:a:1::1'], ['fe8::1'], ['::ffff:192.168.1.5', '::ffff:c0a8:105'], ['10.evil.example'], ['192.168.1.5.evil.example'], ['fd12.example']]) {
           t = named(await back([], [...home1, ['z.example', x[0]]])); assert.equal(t, `z.example leads to ${x[1] || x[0]}, ${home1.map(y => y.join(' leads to ')).join(', ')}`); }
         assert.match(await back([], [NAS, BANK]), /2 redirects are new or different\./);
         // Nothing hides behind a number: neither one after three harmless names, nor any of the 64 a file can have.
         const ali3 = ['printer.home', 'tv.home', 'music.home'].map(n => [n, 'nas.home']);
-        assert.match(await back([NAS], [...ali3, BANK]), /4 redirects are/); assert.deepEqual(lines1(), [...ali3, BANK].map(x => x.join(' leads to ')));
+        assert.match(await back([NAS], [...ali3, BANK]), /4 redirects are/); assert.deepEqual(lines1(), [BANK, ...ali3].map(x => x.join(' leads to ')));
+        assert.equal(named(await back([], [['a.home', '10.0.0.1'], ['b.home', 'fd00::1'], ['c.example', 'd.example'], ['e.example', '2001:db8::1'], ['f.home', 'a.home'], BANK])), 'e.example leads to 2001:db8::1, bank.example leads to 203.0.113.9, c.example leads to d.example, f.home leads to a.home, a.home leads to 10.0.0.1, b.home leads to fd00::1');
         const all64 = [...Array(64)].map((_, i) => [`n${i}.home`, '192.168.1.' + i]); assert.match(await back([], all64), /64 redirects are/); assert.deepEqual(lines1(), all64.map(x => x.join(' leads to ')));
         // The keyboard can reach and scroll it, before the buttons.
         const rl = inside(dialog(), '.rl')[0]; assert.deepEqual([rl.tabIndex ?? rl.at.tabindex, rl.at.role, rl.at['aria-label']].map(String), ['0', 'region', 'Redirects']);
