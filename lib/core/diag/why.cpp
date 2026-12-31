@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 #include "auth/auth.h"
 #include "family/services.h"
@@ -21,6 +22,10 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
     askedPolicy_ = true;
     client_ = client;
     return dns::decidePolicy(*this, q, client, rewrite);
+  }
+  bool refuses(const dns::Query& q, uint32_t client, const uint8_t* answer, size_t len,
+               dns::AnswerVerdict& out) override {
+    return dns::refuseAnswer(*this, q, client, answer, len, src_.whyChecks(), out);
   }
 
   void run(dns::Query& q, uint32_t client, const dns::LocalZoneOptions& zones, WhyVerdict& out) {
@@ -65,12 +70,12 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
       case WhyLayer::kPaused:
       case WhyLayer::kDevicePause: skip_ = v_->layer; return true;
       case WhyLayer::kAllowRule:
-      case WhyLayer::kTimedAllow: return leaveOut();
-      case WhyLayer::kBlockRule: return leaveOut();
+      case WhyLayer::kTimedAllow:
+      case WhyLayer::kBlockRule:
+      case WhyLayer::kProfileAllow:
+      case WhyLayer::kProfileBlock: return leaveOut();
       case WhyLayer::kBedtime:
       case WhyLayer::kProfilePause: skipClosure_ = v_->closure.by; return true;
-      case WhyLayer::kProfileAllow: return leaveOut();
-      case WhyLayer::kProfileBlock: return leaveOut();
       case WhyLayer::kService: skipServices_ = true; return true;
       case WhyLayer::kSafeSearch: skipSafeSearch_ = true; return true;
       default: return false;
@@ -94,8 +99,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
   // What the cache has for this name now. Another type can lead elsewhere.
   // `q` comes back as it was.
   void lookAtAnswers(dns::Query& q, uint32_t client) {
-    const dns::AnswerChecks checks = src_.whyChecks();
-    if (!checks.any()) return;
+    if (!src_.whyChecks().any()) return;
     const WhyVerdict asked = *v_;
     noAnswer_ = true;
     uint32_t pauseLeft = 0;
@@ -110,7 +114,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
         q.edns = dns::Edns{};
         if (!answer) continue;
         noAnswer_ = false;
-        if (dns::refuseAnswer(*this, q, client, answer, len, checks, refused_)) {
+        if (refuses(q, client, answer, len, refused_)) {
           if (refused_.why == dns::AnswerVerdict::Why::kHome) {
             *v_ = WhyVerdict{};
             v_->layer = WhyLayer::kRebind;

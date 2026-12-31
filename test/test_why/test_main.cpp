@@ -154,6 +154,10 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, dns::IAnswerSources
     memcpy(e.profile, profile.name, profile.nameLen + size_t{1});
     return family::judgeTarget(profile, n, len, &e.trace);
   }
+  bool refuses(const dns::Query& q, uint32_t client, const uint8_t* answer, size_t len,
+               dns::AnswerVerdict& out) override {
+    return dns::refuseAnswer(*this, q, client, answer, len, checks, out);
+  }
   dns::AnswerChecks whyChecks() override { return checks; }
   const uint8_t* whyAnswer(const dns::Query& q, size_t& len) override {
     if (!look(q)) return nullptr;
@@ -203,8 +207,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, dns::IAnswerSources
       case dns::PolicyAction::kForward: break;
     }
     dns::AnswerVerdict v;
-    if (look(q) && dns::refuseAnswer(*this, q, client, cached.data(), cached.size(), checks, v))
-      return QueryOutcome::kBlocked;
+    if (look(q) && refuses(q, client, cached.data(), cached.size(), v)) return QueryOutcome::kBlocked;
     return QueryOutcome::kForwarded;
   }
   diag::WhyReport why(const char* name, uint32_t client = 0) {

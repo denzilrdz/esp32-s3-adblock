@@ -263,6 +263,9 @@ class FakePolicy final : public dns::IQueryPolicy {
   dns::Decision decide(const dns::Query& q, uint32_t client, dns::RewriteAnswer& rw) override {
     return dns::decidePolicy(src, q, client, rw);
   }
+  bool refuses(const dns::Query&, uint32_t, const uint8_t*, size_t, dns::AnswerVerdict&) override {
+    return false;
+  }
 };
 
 static void assertPlan(dns::LocalAnswer local, PolicyAction action, const char* name, uint32_t client,

@@ -58,10 +58,8 @@ class IQueryPolicy {
   virtual Decision decide(const Query& q, uint32_t clientIpv4, RewriteAnswer& rewrite) = 0;
   // Before each reply with an answer to a query that decide() forwards, from the cache or an upstream:
   // refuseAnswer(). Any DNS task, as decide().
-  virtual bool refuses(const Query& /*q*/, uint32_t /*clientIpv4*/, const uint8_t* /*answer*/, size_t /*len*/,
-                       AnswerVerdict& /*out*/) {
-    return false;
-  }
+  virtual bool refuses(const Query& q, uint32_t clientIpv4, const uint8_t* answer, size_t len,
+                       AnswerVerdict& out) = 0;
 };
 
 // What the policy order below needs from the application (bans, rewrites, pause,

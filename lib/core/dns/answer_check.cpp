@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 #include "rules/rewrites.h"
 #include "util/bytes.h"
@@ -20,7 +21,7 @@ struct Walk {
   Walk(const uint8_t* m, size_t n) : msg(m), len(n) {
     if (len < kHeaderSize) return;
     an = readU16Be(msg + 6);
-    left = uint32_t{an} + readU16Be(msg + 8) + readU16Be(msg + 10);
+    left = an + readU16Be(msg + 8) + readU16Be(msg + 10);
     pos = skipName(msg, len, kHeaderSize);
     pos = pos ? pos + 4 : len;
   }
