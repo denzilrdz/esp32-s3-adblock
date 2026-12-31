@@ -2087,7 +2087,8 @@ flash write while nothing changes. Learned addresses don't count as a difference
 - the main board has no entries at all, this one does, and this pairing has not brought a good copy yet
   (`main_empty`, `ff_proven`): then the new, empty board was probably made the main one by mistake. The owner
   can say _copy anyway_ (`POST /api/follow/now` with `empty=1`). Later an empty main board is copied: if
-  its lists got lost by accident they are incomplete, or the mark in `/follow.id` is gone;
+  its lists got lost by accident they are incomplete, or the mark in `/follow.id` is gone. Accepted: a
+  list file that vanishes without a trace can't be told apart from an emptied list, and is copied as one;
 - a setting needs a restart, but new firmware is still on trial here or the main board started less than
   10 minutes ago. This is asked before the first part is saved.
 

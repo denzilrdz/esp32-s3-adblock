@@ -17,6 +17,8 @@ the board's settings file and must not exist yet: keep it until the board is as 
 must have no key and follow nobody. As "follower" this computer must be reachable from the board on port
 80 (firewall). Rules with an end, the static IP and an uploaded blocklist aren't in the settings file and
 aren't touched.
+
+Ctrl-C, SIGTERM and a closed terminal (SIGHUP) end the test early, but the board is still put back first.
 """
 
 import argparse
@@ -24,6 +26,7 @@ import json
 import os
 import pathlib
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -40,14 +43,37 @@ OWN = ("firmware", "hostname", "exported")
 MAX_RULES = 1000  # per list, RuleStore::kMaxRules
 
 
+STOP = (signal.SIGTERM, signal.SIGHUP)
+
+
 class Failed(Exception):
     pass
 
 
+class Stopped(Exception):
+    """SIGTERM or SIGHUP: an exception, so that the board is put back."""
+
+
+def ignore_stop():
+    for s in STOP:
+        signal.signal(s, signal.SIG_IGN)
+
+
+def on_stop(number, _frame):
+    ignore_stop()  # a second one must not end the cleanup
+    raise Stopped(number)
+
+
+def say(text):
+    """The terminal may be gone; that must not end the cleanup."""
+    try:
+        print(text)
+    except OSError:
+        pass
+
+
 def check(what, ok, detail=""):
-    print(
-        ("ok      " if ok else "FAILED  ") + what + (f" ({detail})" if detail else "")
-    )
+    say(("ok      " if ok else "FAILED  ") + what + (f" ({detail})" if detail else ""))
     if not ok:
         raise Failed(what)
 
@@ -114,7 +140,6 @@ class Sim(Board):
         self.command += ["--bind", bind, *options, "--port"]
         self.port, self.process = port, None
         super().__init__("", netrc)
-        self.start()
 
     def start(self):
         self.process = subprocess.Popen(
@@ -149,7 +174,7 @@ def memory(board, when):
     code, text = board.curl("/api/stats")
     if code == 200:
         s = json.loads(text)
-        print(
+        say(
             f"        {when}: heapMin {s.get('heapMin')}, heapBlock {s.get('heapBlock')}"
         )
 
@@ -170,8 +195,17 @@ class Test:
 
     def sim(self, name, *options, **more):
         s = Sim(self.args.folder, name, *options, **more)
-        self.sims.append(s)
+        self.sims.append(s)  # before the start: it is stopped whatever happens
+        s.start()
         return s
+
+    def twice(self, call, *args, **form):
+        """For the cleanup: one lost answer must not leave the board changed."""
+        code, text = call(*args, **form)
+        if code != 200:
+            time.sleep(self.args.pause)
+            code, text = call(*args, **form)
+        return code, text
 
     def again(self, follower, state):
         time.sleep(self.args.pause)  # the main board makes a copy at most every 5 s
@@ -180,10 +214,14 @@ class Test:
         time.sleep(min(1, self.args.pause))
         follower.wait(state)
 
-    def import_rules(self, board, rules, name):
-        path = self.args.folder / name
+    def rules_file(self, rules):
+        path = self.args.folder / "rules.json"
         file = {"format": "esp32-s3-adblock-settings", "version": 1, "rules": rules}
         path.write_text(json.dumps(file))
+        return path
+
+    def import_rules(self, board, rules):
+        path = self.rules_file(rules)
         start = time.monotonic()
         code, text = board.import_file(path)
         took = f"{time.monotonic() - start:.1f} s"
@@ -224,7 +262,7 @@ class Test:
         memory(self.board, f"before 2 x {count} rules")
         self.replaced = True
         for rules, what in ((more, f"2 x {count} rules copied"), (now, "gone again")):
-            self.import_rules(main, rules, "rules.json")
+            self.import_rules(main, rules)
             self.timed_copy(follower, what)
             memory(self.board, "after that")
             got = follower.json("/api/settings/export")["rules"]
@@ -265,6 +303,7 @@ class Test:
             getattr(self, self.args.role)()
             memory(self.board, "after")
         finally:
+            ignore_stop()
             try:
                 getattr(self, "end_" + self.args.role)()
             finally:
@@ -310,12 +349,19 @@ class Test:
         check("a withdrawn key gets nothing", second.rules() == self.board.rules())
 
     def end_main(self):
-        if self.replaced:
-            own = json.loads(self.before.read_text())["rules"]
-            self.import_rules(self.board, own, "rules.json")
-        self.board.post("/api/rules/remove", list="block", d=self.rule)
-        code, text = self.board.post("/api/follow/key/remove")
-        check("the key is withdrawn", code == 200, text)
+        # Each step also if the one before failed; the key first, it matters most.
+        try:
+            code, text = self.twice(self.board.post, "/api/follow/key/remove")
+            check("the key is withdrawn", code == 200, text)
+        finally:
+            try:
+                if self.replaced:
+                    own = json.loads(self.before.read_text())["rules"]
+                    path = self.rules_file(own)
+                    code, text = self.twice(self.board.import_file, path)
+                    check("the board's own rules are back", code == 200, text)
+            finally:
+                self.board.post("/api/rules/remove", list="block", d=self.rule)
         differ = self.same(
             json.loads(self.before.read_text()),
             self.board.json("/api/settings/export"),
@@ -369,9 +415,9 @@ class Test:
         check("back again: the rule goes away", self.rule not in self.board.rules())
 
     def end_follower(self):
-        code, text = self.board.post("/api/follow/stop")
+        code, text = self.twice(self.board.post, "/api/follow/stop")
         check("the board follows nobody", code == 200, text)
-        code, text = self.board.import_file(self.before)
+        code, text = self.twice(self.board.import_file, self.before)
         check("the settings file is imported again", code == 200, text)
         until = time.monotonic() + 60
         while True:  # it may restart
@@ -409,13 +455,24 @@ def main(argv=None):
     p.add_argument("--pause", type=float, default=6, help=argparse.SUPPRESS)
     args = p.parse_args(argv)
     args.ip = args.ip or own_ip(args.host)
+    # What is ignored already (nohup) stays so.
+    before = {s: signal.getsignal(s) for s in STOP}
+    for number, handler in before.items():
+        if handler != signal.SIG_IGN:
+            signal.signal(number, on_stop)
     try:
         Test(args).run()
+    except Stopped as e:
+        say("stopped; the board is as before")
+        return 128 + e.args[0]
     except (Failed, FileExistsError) as e:
-        print(f"FAILED  {e}")
-        print("The settings file from before is in the folder; look at /api/follow.")
+        say(f"FAILED  {e}")
+        say("The settings file from before is in the folder; look at /api/follow.")
         return 1
-    print("passed")
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+    say("passed")
     return 0
 
 

@@ -7,12 +7,14 @@ import io
 import json
 import pathlib
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -357,6 +359,80 @@ class TwoBoardsTest(unittest.TestCase):
         self.rule("first.example")
         self.board_script(self.main, "main", "--ip", OWN_IP, "--rules", "200")
 
+    def script_with_failing_imports(self, *failing):
+        """The numbers of the imports that fail: 1 brings the many rules, 2 takes them away, 3 and 4 are
+        the cleanup."""
+        self.rule("first.example")
+        netrc = self.folder / "netrc"
+        netrc.write_text("machine 127.0.0.1 login admin password unused\n")
+        real, calls = follow_board.Board.import_file, []
+
+        def flaky(board, path):
+            calls.append(path)
+            return (0, "") if len(calls) in failing else real(board, path)
+
+        out = io.StringIO()
+        args = [f"127.0.0.1:{self.main.port}", str(netrc), str(self.folder / "test")]
+        args += ["main", "--ip", OWN_IP, "--pause", "0.2", "--rules", "5"]
+        with (
+            contextlib.redirect_stdout(out),
+            unittest.mock.patch.object(follow_board.Board, "import_file", flaky),
+        ):
+            self.assertEqual(follow_board.main(args), 1, out.getvalue())
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(self.main.status(), {"role": "none"})
+        return out.getvalue()
+
+    def test_the_script_tries_the_restoring_import_again(self):
+        out = self.script_with_failing_imports(2, 3)
+        self.assertIn("ok      the board is as before", out)
+        self.assertEqual(self.main.rules(), ["first.example"])
+
+    def test_the_script_withdraws_the_key_if_the_import_fails(self):
+        out = self.script_with_failing_imports(2, 3, 4)
+        self.assertIn("FAILED  the board's own rules are back", out)
+        self.assertEqual(len(self.main.rules()), 6)
+
+    def stopped_script(self, board, role, line, number, *options):
+        """The script as a program that gets a signal after this line; nobody reads the rest."""
+        netrc = self.folder / "netrc"
+        netrc.write_text("machine 127.0.0.1 login admin password unused\n")
+        args = [f"127.0.0.1:{board.port}", str(netrc), str(self.folder / "test"), role]
+        script = subprocess.Popen(
+            [sys.executable, "-u", follow_board.__file__, *args, "--pause", "0.2"]
+            + list(options),
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(script.kill)
+        seen = []
+        for text in script.stdout:
+            seen.append(text)
+            if line in text:
+                break
+        else:
+            self.fail("".join(seen))
+        self.assertNotEqual(board.status()["role"], "none")
+        script.stdout.close()  # like a terminal that is gone
+        script.send_signal(number)
+        time.sleep(0.05)
+        script.send_signal(number)  # a second one changes nothing
+        self.assertEqual(script.wait(60), 128 + number)
+        self.assertEqual(board.status(), {"role": "none"})
+        self.assertEqual(board.rules(), ["first.example"])
+
+    def test_the_script_is_stopped_with_a_main_board(self):
+        self.rule("first.example")
+        options = ("--ip", OWN_IP, "--rules", "5")
+        self.stopped_script(self.main, "main", "rules copied", signal.SIGTERM, *options)
+
+    def test_the_script_is_stopped_with_a_follower(self):
+        board, options = self.follower_options()
+        board.call("/api/rules/add", list="block", d="first.example")
+        self.stopped_script(
+            board, "follower", "the rule arrives", signal.SIGHUP, *options
+        )
+
     def test_the_script_does_not_begin_with_too_many_rules(self):
         self.rule("first.example")
         netrc = self.folder / "netrc"
@@ -386,14 +462,17 @@ class TwoBoardsTest(unittest.TestCase):
     def test_the_script_for_a_real_follower(self):
         self.real_follower(["first.example"])
 
-    def real_follower(self, rules):
+    def follower_options(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = str(s.getsockname()[1])
         board = self.board("real", "--ip", OWN_IP, "--connect", f"127.0.0.1:{port}")
+        return board, ("--ip", MAIN_IP, "--port", port, "--bind", "127.0.0.1")
+
+    def real_follower(self, rules):
+        board, options = self.follower_options()
         for d in rules:
             board.call("/api/rules/add", list="block", d=d)
-        options = ("--ip", MAIN_IP, "--port", port, "--bind", "127.0.0.1")
         options += ("--rules", "50")
         self.board_script(board, "follower", *options, rules=rules)
 

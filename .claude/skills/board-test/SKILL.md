@@ -199,8 +199,11 @@ python3 tools/follow_board.py <host> <netrc> <new-folder-2> follower
 `--rules 1000` adds that many long block and allow rules on the main side for a while and prints the time
 of the copy and the memory. It saves the board's settings in the folder first and compares them at the end. `follower` needs port 80 of
 this computer to be reachable (macOS asks for the firewall), and it replaces the board's settings with the
-simulated board's copy of them, then imports the file again. The board should not restart. If it
-stops in the middle: `POST /api/follow/stop` and `/api/follow/key/remove`, then step 5 above.
+simulated board's copy of them, then imports the file again. The board should not restart. Ctrl-C,
+SIGTERM and a closed terminal still put the board back first; wait for it. After a `kill -9`, a crash of
+the computer or a failed cleanup do it by hand, **in both roles**: `POST /api/follow/key/remove` (main) or
+`POST /api/follow/stop` (follower), then import `settings-before.json` from the folder (step 5 above). In the
+main role, too, the board may still have the test's rules.
 
 ## The last release and back
 
