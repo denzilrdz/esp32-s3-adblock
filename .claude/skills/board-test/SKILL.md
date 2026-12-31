@@ -179,6 +179,9 @@ Before you start:
    minutes**, or the board goes back to DHCP. Only `/api/login` counts, not a `curl` with the netrc
    file. Do this before you flash the owner's image back.
 
+With `btn_pause` on, a DTR pulse of 50 ms to 1.5 s also pauses ad blocking for everybody. Turn it off, or end
+the pause (`POST /api/blocking/resume`), before other tests.
+
 A script can't check phones' setup windows, a real finger on the button, or an open twin network.
 
 ## The last release and back

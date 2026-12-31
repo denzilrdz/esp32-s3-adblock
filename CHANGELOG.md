@@ -114,6 +114,10 @@ update,** or a daily update replaces it.
   and Strong (about 398,000, with malware and phishing sites; it may break a site now and then).
   Choose one under _Blocking → List updates_, [what they
   block](https://github.com/denzilrdz/esp32-s3-adblock#stricter-blocklists).
+- **Pause ad blocking with the button on the board:** a short press of **BOOT** pauses it for 5 minutes, another
+  one ends the pause. Off by default.
+- **A dim light on the board** can show whether the blocker works, is paused or has a problem. Off by
+  default; not every board has one.
 - **Privacy:** _Settings → Privacy_ says what the blocker remembers: everything, no devices, or nothing.
   Scripts can read the lookups (`GET /api/log`) and the counters (`GET /api/history`).
 - **Home Assistant and Prometheus:** with a read-only key they can show how much was blocked and
@@ -129,6 +133,11 @@ update,** or a daily update replaces it.
   again; a static IP is removed. Until you finish, devices that use the blocker have no internet.
   Rules, bans and other settings stay. To change only the Wi-Fi, use _Settings → Network → Wi-Fi →
   Change_: it keeps the password, but not a static IP.
+- **With several access points of one name, such as a mesh or a repeater, the blocker joins the
+  strongest one,** not the first it finds. It chooses at the start and after a lost connection, and stays
+  with a connection that works.
+- The warning about a weak Wi-Fi signal comes after some minutes below -75 dBm and ends above -70 dBm. Before,
+  a single reading below -80 dBm raised it.
 - Your Wi-Fi password is refused as the dashboard password in the setup.
 - Names under `.lan`, `.internal` and `home.arpa` stay in your network: the blocker answers "no
   such name" itself instead of asking the public DNS servers, unless a DNS rewrite covers them.
@@ -182,7 +191,8 @@ For scripts:
   tried again (`retryDue`), each device's name, type and profile (`type`, `profile`, and `key`: whether it goes by hardware or IP
   address), saved data that couldn't be read completely (`devicesIncomplete`, `bansIncomplete`, `rewrites.incomplete`), and
   the number of profiles and of open requests from the help page (`family`, `help`), and allow rules with an end
-  (`rules.allowUntil`). `/api/config` has `help`, `qlog`, `key` and `key_used`.
+  (`rules.allowUntil`), and the access point (`wifi`: `bssid`, `channel`, `weak`). `/api/config` has `help`, `qlog`,
+  `btn_pause`, `led`, `led_pin`, `key` and `key_used`.
 - `/api/health` has the new issues `rules_off`, `rules_incomplete`, `profiles_incomplete`, `bans_incomplete`,
   `rewrites_incomplete`, `storage_unreadable`, `dns_down` and `blocklist_on_flash`.
 - `POST /api/storage/reset` starts with empty storage if the board can't read it any more.

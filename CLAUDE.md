@@ -220,7 +220,11 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   dashboard's "Forget Wi-Fi" (`web::resetNetwork()`) keeps the password. Never call the first
   one for anything that comes over the network or the serial port. The setup after such a reset ends
   with a short press of BOOT (`portal::needsPress()`): `Flow` writes nothing before it.
-  Serial tools drive the same pin through DTR: never act on a mere low level.
+  Serial tools drive the same pin through DTR: never act on a mere low level. A short press in
+  `loop()` pauses blocking (`btn_pause`, `util::PauseButton`, ARCHITECTURE.md §8.6); in the setup it
+  confirms (`takeShortPress()`): keep the two apart.
+- **Status light** (`led`, `led_pin` 48 or 38 only): never `rgbLedWrite()`, it waits without a limit
+  (`src/platform/status_light.cpp`), and never from the DNS tasks.
 - **Static IP is tried, not trusted** (`config::StaticIpTrial`): only a dashboard login at the
   new address keeps it. Any new way to set `ip_*` must call `prepare()` before saving.
 - **`loop()` stands still for minutes during a blocklist download.** What must happen within

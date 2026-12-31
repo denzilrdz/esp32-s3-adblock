@@ -135,6 +135,8 @@ reason ...): retry N` (our own retries: 10 s, 20 s, then every 30 s; a due retry
   `WiFi/src/STA.cpp` (`_is_staReconnectableReason`, e.g. 202, 210-212): that's why
   `superviseWifi()` (`util::WifiSupervisor`) retries on its own. Test reconnects by
   rebooting the router while recording the UART log (which port: skill `build-flash`).
+- Which access point the board is on now: `wifi` in `/api/stats` (`bssid`, `channel`). It takes the strongest
+  one when it joins and keeps it, so a better one switched on later needs a restart.
 - RSSI below about −75 dBm causes instability: move the board, or keep the antenna
   end clear of metal.
 - `WiFi.setSleep(false)` is set; power save adds DNS latency.

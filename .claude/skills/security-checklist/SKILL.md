@@ -77,6 +77,9 @@ network as hostile.
       serial command or timer. A new step in that reset keeps the order of ARCHITECTURE.md
       §8.4 and gets the power-cut tests of `test_reset`. The setup after it saves nothing before
       the press of the button; a second form while one waits switches the button off.
+- [ ] The station never joins below WPA2 when a password is saved: `WiFi.setMinSecurity()` before the only
+      `WiFi.begin()`, no own choice of an access point (`bssid`) and no `esp_wifi_set_config()`. The BSSID stays
+      behind the login (`/api/stats`), never in `/api/health` or a public page.
 - [ ] Failed-login backoff still applies (per client + fixed 1 s delay); no endpoint
       leaks passwords, the password hash, the setup code, `OTA_PASS` or Wi-Fi
       credentials. The setup code is only ever printed to the serial console.

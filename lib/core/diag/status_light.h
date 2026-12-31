@@ -1,5 +1,5 @@
 #pragma once
-// What the light on the board shows (ARCHITECTURE.md §8.5). Three states that differ without their
+// What the light on the board shows (ARCHITECTURE.md §8.6). Three states that differ without their
 // colour: steady = working, slow blink = paused, quick blink = nothing works or nothing is blocked.
 
 #include <cstddef>

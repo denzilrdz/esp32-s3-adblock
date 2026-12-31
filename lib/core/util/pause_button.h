@@ -1,5 +1,5 @@
 #pragma once
-// A short press of BOOT pauses ad blocking, if the owner turned that on (ARCHITECTURE.md §8.5).
+// A short press of BOOT pauses ad blocking, if the owner turned that on (ARCHITECTURE.md §8.6).
 // GPIO 0 isn't only a button: serial tools pull it through DTR, and the reset by holding it for
 // 10 seconds (util::ButtonHold) begins like a press. So one counts only if the line was quiet for
 // a while before it and stays quiet after it, and not right after a start.
