@@ -273,6 +273,8 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
   back to automatic. See [No internet at home?](#no-internet-at-home)
 - **Bedtimes and blocked services** hold in your Wi-Fi only, and there are ways around them:
   [what profiles can't do](#profiles-for-some-devices).
+- **A tracker behind another name isn't caught:** some sites hide one behind a name of their own (a CNAME). The
+  same holds for services and sites that a profile blocks.
 - **It isn't a virus scanner.** It stops lookups of names on its list, nothing else.
 - **YouTube and similar ads** come from the same domains as the videos: DNS can't
   block them without breaking the site.
@@ -471,11 +473,10 @@ file back, on the same board after an erase or on a second board:
 - Each section in the file replaces that part of the device (rules, bans, device names, rewrites and profiles as whole
   lists); a section you delete from the file leaves that part as it is. You can edit
   the file by hand.
-- Another blocklist address in the file is loaded at once and replaces a list you uploaded yourself.
-  The dashboard names the address and asks first; a script gets no question.
-- The same goes for a DNS server of its own that the file brings: whoever runs it sees every lookup and can
-  change the answers, so only restore files you know. And for new or changed redirects, as one is enough to
-  send a site to a wrong address: the dashboard names all of them, those that lead out of your network first.
+- **Only restore files you trust.** A file can bring its own DNS server: whoever runs it sees every lookup and can
+  change the answers. One redirect is enough to send a site to a wrong address. And another blocklist
+  address is loaded at once and replaces a list you uploaded yourself. The dashboard names all of them and asks
+  first, redirects that lead out of your network at the top; a script gets no question.
 - If the power goes during a restore, a part may be restored and a part not. Restore the same file again.
 - Changing the upstream DNS restarts the device; everything else applies at once.
 - Scripts: `curl -u admin:<password> http://s3adblock.local/api/settings/export -o settings.json`
