@@ -138,7 +138,8 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               device_store.*      the three together, for the DNS tasks and the dashboard (§5.9)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
   help/       help_desk.{h,cpp}   pauses and requests of the help page; help_page.* its rules,
-                                  words and JSON; list_pause.h for the DNS path (§5.12)
+                                  words and JSON; help_service.* the two together with devices,
+                                  profiles and rules; list_pause.h for the DNS path (§5.12)
   family/     profiles.{h,cpp}    profiles of some devices: rules, order, /profiles.txt (§5.11)
               profile_store.{h,cpp}  the table with its file; starts and ends bedtimes
               profile_json.{h,cpp}  one form for the API and the settings file
@@ -1012,7 +1013,8 @@ answers itself (§5.5) come before all of it.
 For people at home without the dashboard password: pause the block list for the own device for 5
 minutes, or ask the owner to unblock a site. Setting `help`, off by default; also off while no
 dashboard password is set. `lib/core/help` has the logic (`HelpDesk`: the tables; `help_page.*`: rules,
-words, JSON; `list_pause.h`: the question of the DNS path), `src/web/dashboard_help.cpp` the HTTP part,
+words, JSON; `help_service.*`: what is true for the device that asks, and what an answer may change;
+`list_pause.h`: the question of the DNS path), `src/web/dashboard_help.cpp` the HTTP part, which decides nothing,
 `src/web/help/` the page.
 
 | Route                                    | Login | What                                                            |
@@ -1035,12 +1037,20 @@ words, JSON; `list_pause.h`: the question of the DNS path), `src/web/dashboard_h
   allocation.
 - **An answer** is checked when it is given, not when it was asked for (`help::mayAllow()`): `hour` and `always` only if the main list blocks the
   name itself at that moment, and never if an own block rule or a limit of the profile is in play, also for a name below it. The
+  own block rules must be complete and in use first (`BlocklistManager::completeRules()`): after a failed start they are on
+  flash and off, and the allow rule would bring them back with itself on top. If they can't be read: 507. The
   rule is saved first; if that fails the request stays open. What the dashboard shows about a name leaves out pauses,
   bedtimes and bans (`help::LastingSources`): a site must not look open because the device has just paused the list.
 - **Limits:** 4 pauses and 5 requests per device and hour, 2 waiting per device, 16 requests, 32 devices with
   a count in each of two tables. Devices without a name or profile get half of the places at most. Nothing that
   waits or counts is pushed out. A device is recognised by MAC or address, whichever matches. Requests wait 24 hours, those
   of unknown devices 2; answered ones stay an hour.
+- **Clearing** (`HelpDesk::clear()`) also forgets the counts of unknown devices, as one host with many addresses can
+  hold all places they get. Pauses that run go on, and known devices keep their counts.
+- **The dashboard's own allow route** goes over such rules without a refusal, as there the owner decides, but its text
+  names the rule (`rules::warnGoesOver()`).
+- **Shared endings** (`sharedEnding()` in `help_page.cpp`) are a short list of our own, not the Public Suffix List
+  (10,000 lines): incomplete on purpose, the owner sees the name as well.
 - **All of it is in RAM** (9 KB, PSRAM). No route without a login writes to flash or to the log.
 - **The key** is random, made by the page at the first request, and kept in that browser. Without it
   `/help/state` lists no requests, so two people at one device don't see each other's.

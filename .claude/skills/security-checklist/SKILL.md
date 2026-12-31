@@ -49,6 +49,9 @@ network as hostile.
       something changes without a login. A new step there: only for the address that asks, bounded per
       device and in total, nothing that waits pushed out, no flash write, no name in a log line, the
       order of the checks in `check()` kept (`test_help_page_checks`).
+- [ ] What such a route decides is in `lib/core/help`, not in `src/web/`, so that a native test fails when a check
+      is gone. Whatever looks at the own block rules on behalf of somebody else calls `completeRules()` first: after a
+      failed start `rules(false)` is empty, not true.
 - [ ] The page still names the SHA-256 of its script (`integrity` in `load.js`), and the
       script and font routes use `sendVersionedHeaders()`.
 - [ ] The page's CSP (`pageCsp()` in `dashboard.cpp`) keeps `connect-src` to

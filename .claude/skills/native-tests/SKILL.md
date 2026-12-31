@@ -52,8 +52,9 @@ test/
                                  swap, repeater, old and damaged files, random networks vs a model
   test_family/                   profiles: bedtimes over clock changes, services, safe search, the
                                  file, the JSON, devices on a simulated network (a file each)
-  test_help/test_main.cpp        the help page: pauses, requests, floods, refusals, what an
-                                 answer may open, JSON for a visitor and for the owner
+  test_help/test_main.cpp        the help page: pauses, requests, floods, refusals, JSON
+  test_help/service_tests.cpp    the same with real devices, profiles and rules: what an answer may
+                                 open, also after a failed start
   test_timed_allow/test_main.cpp allow rules with an end: restarts, unsynced clock, clock
                                  steps, last moment, limit, failed saves
   test_why/test_main.cpp         GET /api/why on every layer; report vs real queries over

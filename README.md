@@ -639,15 +639,21 @@ The page needs no login, so everybody in your network can use it. Know this befo
   address_ [above](#profiles-for-some-devices).
 - **Never forward the blocker's port in your router.** The page only answers private addresses and refuses the
   router's own one, but the blocker isn't made to be reached from the internet.
-- **Name your devices.** Half of the 16 places for requests are kept for devices with a name or a profile, so that a
-  strange device can't take them all.
+- **Name your devices.** Half of the places are kept for devices with a name or a profile. A strange device can take
+  all the others: then devices without a name or profile can't ask, for 2 hours at a time, and can't pause, for an
+  hour at a time, and it can start again. Switching the page off and on clears everything, and so does
+  `POST /api/help/clear` (below), apart from pauses that run.
+- **A request can name more than one site.** A rule for `example.com` opens everything below it. The page refuses
+  names that many owners share, such as `github.io` or `s3.amazonaws.com`, but knows only the better-known ones: look at the
+  name before you allow it.
 
 Requests are kept in memory only: a restart removes them, and they are never in the log or in a settings file. A request that nobody
 answers goes after 24 hours (2 hours for a device without a name or profile).
 
 Scripts: `GET /api/help` lists the requests and paused devices, `POST /api/help/answer` (`id`, `name`,
 `answer` = `hour`, `always`, `no` or `done`) answers one, and `POST /api/help/clear` removes all, or
-with `unknown=1` only those of devices without a name or profile.
+with `unknown=1` only those of devices without a name or profile. Both also forget how often such devices
+have paused and asked.
 
 ### Why is this blocked?
 
