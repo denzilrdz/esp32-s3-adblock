@@ -628,25 +628,42 @@ const OLDLIST = "https://github.com/denzilrdz/esp32-s3-adblock/releases/download
 // A backup has the address of the blocklist too, and another address is loaded at once.
 async function checkBackup(file) {
   if (file.size > 1e6) return "This file is too big for a backup.";
-  let b;
+  let s, b, r;
   try {
-    b = JSON.parse(await file.text()).blocklist;
+    ({ settings: s, blocklist: b, rewrites: r } = JSON.parse(await file.text()));
   } catch {
     return "This isn’t a backup file, or it is damaged. Nothing changed.";
   }
-  if (!b || b.url === undefined) return ""; // the address stays
-  if (!(await sure("full"))) return "Nothing changed.";
-  const u = b.url && b.url !== OLDLIST ? b.url : urlOf(LISTS[0]);
-  return u === S.blocklist.url
-    ? ""
-    : {
-        ask: [
-          "The blocklist then comes from ",
-          h("b", { class: "brk" }, u),
-          ownFile() ? ". This replaces your own file. To go back to it, upload it again." : ".",
-        ],
-        verb: ownFile() ? "Replace my file" : "Restore",
-      };
+  if (b && b.url === undefined) b = 0; // the address stays
+  if (!s && !b) return "";
+  if (!(await sure("full", "conf"))) return "Nothing changed.";
+  // The own DNS server, if one is used: name and addresses. What the file leaves out stays as it is.
+  const ask = [],
+    own = (c) => {
+      const [p, q, name, ...ip] = ["up_pri", "up_sec", "up_cname", "up_cip", "up_cip2"].map((k) =>
+        String(c[k] || "").trim(),
+      );
+      return p === "custom" || q === "custom" ? `${name} (${ip.filter(Boolean).join(", ")})` : "";
+    },
+    dns = own({ ...CF, ...s }),
+    u = b && b.url && b.url !== OLDLIST ? b.url : urlOf(LISTS[0]),
+    list = b && u !== S.blocklist.url,
+    strong = (x) => h("b", { class: "brk" }, x);
+  if (dns && dns !== own(CF))
+    ask.push(
+      "Lookups then go to another DNS server: ",
+      strong(dns),
+      ". It sees every site opened at home and can lead people to a wrong one. Only restore this if you know it. ",
+    );
+  if (list)
+    ask.push(
+      "The blocklist then comes from ",
+      strong(u),
+      ownFile() ? ". This replaces your own file. To go back to it, upload it again. " : ". ",
+    );
+  if (!ask.length) return "";
+  if (r && r.length) ask.push(`The file also brings ${f(r.length)} redirect${r.length > 1 ? "s" : ""}.`);
+  return { ask, verb: list && ownFile() ? "Replace my file" : "Restore" };
 }
 const restore = (k) =>
   sheet(

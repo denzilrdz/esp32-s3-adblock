@@ -71,6 +71,8 @@ update,** or a daily update replaces it.
     dashboard password after the repair.
 - The setup never joins an open network in place of yours when you entered a password, and says so
   before it joins one without a password.
+- Restoring a backup asks first if the file brings another blocklist address or another DNS server of its
+  own, and names it. Such a server would see every lookup and could change the answers.
 - A settings file that has a section twice is refused: the dashboard and the blocker could read it
   differently.
 - The setup pages refuse most forms sent by other websites and can't be shown inside them.

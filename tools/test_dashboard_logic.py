@@ -1570,6 +1570,35 @@ class DashboardLogicTest(unittest.TestCase):
         for (const t of ['no json', 'null', '']) { await back({}, t); assert.deepEqual(SENT, []); assert.match(text(dialog()), /isn’t a backup file, or it is damaged/) }
         """)
 
+    def test_a_backup_with_another_dns_server_says_so_first(self):
+        self.run_page(r"""
+        const OWN = {up_pri: 'custom', up_sec: 'quad9', up_cip: '192.0.2.1', up_cip2: '192.0.2.2', up_cname: 'dns.mine.example'}, EVIL = {up_pri: 'custom', up_cip: '203.0.113.9', up_cip2: '', up_cname: 'dns.evil.example'};
+        const back = async (cfg, file, there = cfg) => {
+          document.querySelectorAll('dialog').forEach(d => d.close()); at('settings'); CF = aConfig({up_cip2: '', ...cfg}); GET['/api/config'] = () => there === 503 ? 503 : aConfig({up_cip2: '', ...there}); reply = () => [200, 'imported settings']; SENT.length = 0; restore('re');
+          inside(dialog(), 'input')[0].onchange({target: {files: [new File([JSON.stringify(file)], 'b.json')]}}); await flush(); return text(dialog());
+        };
+        const sent = [['/api/settings/import', 'file']], asks = /Lookups then go to another DNS server: /, list = {url: 'https://l.example/x.bin', time: '02:00'};
+        // Named before anything is sent, with what it can do.
+        let t = await back({}, {settings: EVIL}); assert.deepEqual(SENT, []);
+        assert.ok(t.includes('Lookups then go to another DNS server: dns.evil.example (203.0.113.9). It sees every site opened at home and can lead people to a wrong one. Only restore this if you know it.'), t); assert.doesNotMatch(t, /blocklist then|also brings/);
+        assert.equal(text(document.activeElement), 'Cancel'); await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []);
+        await back({}, {settings: EVIL}); await press(dialog(), 'Restore'); await flush(); assert.deepEqual(SENT, sent);
+        // Each part of it counts, as main or as backup provider. What the file leaves out stays as it is, and spaces are cut off, as the blocker does it.
+        for (const [cfg, s, shown] of [[{}, {...EVIL, up_pri: 'quad9', up_sec: 'custom'}, 'dns.evil.example (203.0.113.9)'], [OWN, {up_cip: '203.0.113.9'}, 'dns.mine.example (203.0.113.9, 192.0.2.2)'], [OWN, {up_cip2: '203.0.113.9'}, 'dns.mine.example (192.0.2.1, 203.0.113.9)'], [OWN, {up_cname: 'dns.evil.example'}, 'dns.evil.example (192.0.2.1, 192.0.2.2)'],
+          [{...OWN, up_pri: 'cloudflare'}, {up_pri: ' custom '}, 'dns.mine.example (192.0.2.1, 192.0.2.2)'], [{...OWN, up_pri: 'cloudflare'}, {up_sec: 'custom'}, 'dns.mine.example (192.0.2.1, 192.0.2.2)']]) { t = await back(cfg, {settings: s}); assert.ok(t.includes('another DNS server: ' + shown + '.'), t); assert.deepEqual(SENT, []) }
+        // The present one, Cloudflare and Quad9, one that isn't used, or none in the file: nothing new is asked.
+        for (const [cfg, file] of [[OWN, {settings: OWN}], [OWN, {settings: {...OWN, up_cname: ' dns.mine.example '}}], [OWN, {settings: {up_pri: 'quad9', up_sec: 'custom'}}], [OWN, {settings: {up_pri: 'cloudflare', up_sec: 'quad9'}}], [{}, {settings: {...EVIL, up_pri: 'quad9', up_sec: 'none'}}], [{}, {settings: {tz: 'UTC0'}}], [{}, {rewrites: [{name: 'nas.home', answer: '192.168.1.5'}]}], [{}, {settings: null}]]) { t = await back(cfg, file); assert.deepEqual(SENT, sent, t) }
+        // One question for both, and how many redirects come along.
+        t = await back({}, {settings: EVIL, blocklist: list, rewrites: [{name: 'a.home', answer: '192.168.1.5'}, {name: 'b.home', answer: '192.168.1.6'}]}); assert.match(t, asks); assert.match(t, /The blocklist then comes from https:\/\/l\.example\/x\.bin\./); assert.match(t, /The file also brings 2 redirects\./);
+        assert.match(await back({}, {settings: EVIL, rewrites: [{name: 'a.home', answer: '192.168.1.5'}]}), /The file also brings 1 redirect\./); assert.match(await back({}, {blocklist: list, rewrites: [{}]}), /The file also brings 1 redirect\./);
+        // An uploaded list that stays isn't called replaced.
+        const was = GET['/api/stats'], mine = aStats(); mine.blocklist = {...mine.blocklist, source: 'uploaded', from: ''}; GET['/api/stats'] = () => mine;
+        t = await back({}, {settings: EVIL}); assert.match(t, asks); assert.doesNotMatch(t, /own file/); assert.ok(inside(dialog(), 'button').some(b => text(b) === 'Restore')); if (was) GET['/api/stats'] = was; else delete GET['/api/stats'];
+        // Changed in another browser since; and if that can't be read, nothing is sent.
+        t = await back(OWN, {settings: OWN}, {}); assert.match(t, asks); assert.deepEqual(SENT, []);
+        t = await back(OWN, {settings: OWN}, 503); assert.match(t, /Nothing changed\./); assert.deepEqual(SENT, []);
+        """)
+
     def test_a_refused_update_without_a_reason_does_not_hang(self):
         self.run_page(r"""
         const image = new Uint8Array(40); image[0] = 0xe9; image.set([0x32, 0x54, 0xcd, 0xab], 32);

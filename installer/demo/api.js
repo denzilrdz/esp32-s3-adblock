@@ -1167,12 +1167,12 @@
       if (path === "/api/help") return json(helpAnswer(now));
       if (path === "/api/config") return json(st.cfg);
       if (path === "/api/settings/export") {
-        const { hostname, ...config } = st.cfg;
+        const { hostname, ...settings } = st.cfg;
         const out = {
           hostname,
           format: "adblock-settings",
           version: 1,
-          config,
+          settings,
           blocklist: { url: st.bl.url, time: st.bl.time },
           rules: st.rules,
           bans: st.clients.filter((c) => c.banned && c.ip).map((c) => c.ip),
@@ -1541,9 +1541,9 @@
             j = file ? JSON.parse(await file.text()) : null;
           if (j && typeof j === "object") {
             const old = LEVELS.indexOf(st.cfg.qlog);
-            if (j.config)
-              for (const k in j.config)
-                if (k in st.cfg && k !== "hostname" && !k.startsWith("ip_")) st.cfg[k] = j.config[k];
+            if (j.settings)
+              for (const k in j.settings)
+                if (k in st.cfg && k !== "hostname" && !k.startsWith("ip_")) st.cfg[k] = j.settings[k];
             if (!LEVELS.includes(st.cfg.qlog)) st.cfg.qlog = LEVELS[old];
             if (LEVELS.indexOf(st.cfg.qlog) > old) eraseLog();
             else if (LEVELS.indexOf(st.cfg.qlog) < old) st.listsFrom = now;
