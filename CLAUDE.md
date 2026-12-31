@@ -252,7 +252,9 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   `OTA_PASS` is real (10+ chars).
 - **Dashboard login:** every `/api` route needs the session cookie from `POST /api/login`,
   or Basic Auth, except `GET /api/health` (fixed fields, `diag::writeHealthJson()`), login and
-  logout. `/` (the page shell), its script and its font are public too. Never send
+  logout. Two keys open nothing else, both off by default: the read-only key `/api/summary` and
+  `/metrics`, the pairing key `/api/follow/pull`. `/` (the page shell), its script, its font and `/help` (off
+  by default) are public. `RouteAccessTest` lists every route. Never send
   `WWW-Authenticate` (the browser pop-up would cover the page's login form).
 - **No namespace `setup`:** Arduino.h declares `void setup()`, so code that includes it can't use
   one (the setup pages are `portal::`).
