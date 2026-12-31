@@ -1722,12 +1722,12 @@ metadata only and never imported):
 
 `lib/core/sched/reboot_schedule.{h,cpp}`, checked every 2 s from `loop()`:
 
-| Rule                     | Why                                                                                         |
-| ------------------------ | ------------------------------------------------------------------------------------------- |
-| Clock synced, year valid | no reboot at a time nobody chose                                                            |
-| 60-minute window         | a busy board (firmware upload in progress) or a DST gap still gets it; no catch-up later on |
-| Started < 10 min before  | it has just restarted: skip the day (also stops a loop if NVS can't be written)             |
-| `rb_last` = slot date    | saved before restarting: never twice for one day, also across DST's repeated hour           |
+| Rule                     | Why                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Clock synced, year valid | no reboot at a time nobody chose                                                                        |
+| 60-minute window         | a board busy with an upload (firmware, list, settings) or a DST gap still gets it; no catch-up later on |
+| Started < 10 min before  | it has just restarted: skip the day (also stops a loop if NVS can't be written)                         |
+| `rb_last` = slot date    | saved before restarting: never twice for one day, also across DST's repeated hour                       |
 
 The date recorded is the slot's own day, so a 23:30 slot that fires at 00:10 belongs
 to the day before. The restart reason (`scheduled reboot (weekly, Sun 04:00)`) is kept

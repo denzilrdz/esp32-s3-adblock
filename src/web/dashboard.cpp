@@ -1205,6 +1205,7 @@ void Dashboard::handleListUpload() {
         rejectUpload(c);
         break;
       }
+      uploading_.store(true);
       uploadLimit_.start(ctx_.server->client().fd());
       uploadProgress();
       if (!storageOk()) {
@@ -1363,6 +1364,7 @@ void Dashboard::handleFirmwareUpload() {
       rejectUpload(c);
       return;
     }
+    uploading_.store(true);
     uploadLimit_.start(ctx_.server->client().fd());
     ctx_.log->log(LogLevel::kInfo, "ota", "firmware upload: %s", u.filename.c_str());
     if (!firmware_.startFile()) {
@@ -1554,6 +1556,7 @@ void Dashboard::handleImportUpload() {
         rejectUpload(c);
         break;
       }
+      uploading_.store(true);
       uploadLimit_.start(ctx_.server->client().fd());
       // The settings alone could be saved, but the owner would take the file for restored.
       if (!storageOk()) {

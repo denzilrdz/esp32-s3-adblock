@@ -527,6 +527,31 @@ class DashboardServerTest(unittest.TestCase):
         self.assertRegex(part, r"esp_partition_read\([^;]*\) != ESP_OK\) return false;")
         self.assertRegex(part, r"if \(!p\) return false;")
 
+    def test_the_scheduled_restart_waits_for_every_upload(self):
+        # A list or a settings file was cut off, or a settings import stopped halfway.
+        for fn in ("handleListUpload", "handleFirmwareUpload", "handleImportUpload"):
+            body = self.src[self.src.index(f"void Dashboard::{fn}()") :]
+            body = body[: body.index("\n}\n")]
+            # Only once the login was checked: nobody else can put the restart off.
+            self.assertLess(
+                body.index("rejectUpload(c);"),
+                body.index("uploading_.store(true);"),
+                fn,
+            )
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        # Cleared in one place, however the request ended, and after its last handler.
+        self.assertRegex(
+            main, r"gServer\.handleClient\(\);\s+gDashboard->requestEnded\(\);"
+        )
+        restart = main[main.index("void maybeScheduledReboot()") :]
+        restart = restart[: restart.index("\n}\n")]
+        # Still due() for the rest of its hour: not marked as done.
+        self.assertRegex(
+            restart,
+            r"if \(Update\.isRunning\(\) \|\| gDashboard->uploading\(\)\) return;",
+        )
+        self.assertLess(restart.index("uploading()"), restart.index("markRebooting()"))
+
     def test_the_uptime_does_not_start_again_after_49_days(self):
         # millis() has 32 bits; the page also takes a smaller number for a restart.
         self.assertNotRegex(self.src, r"millis\(\) / 1000")

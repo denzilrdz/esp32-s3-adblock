@@ -106,6 +106,9 @@ class Dashboard {
   void begin();
   // Another task, every few seconds: ends an upload that takes too long (util::UploadLimit).
   void endSlowUpload();
+  // Another task: an upload is arriving or being applied. The web task ends that after every request.
+  bool uploading() const { return uploading_.load(); }
+  void requestEnded() { uploading_.store(false); }
 
  private:
   // kRead: logged in, any method, also during setup (GET /api/stats, /api/config).
@@ -212,6 +215,7 @@ class Dashboard {
 
   DashboardContext ctx_;
   bool uploadAuthorized_ = false;
+  std::atomic<bool> uploading_{false};
   String uploadResult_;
   update::FirmwareUpload firmware_;  // the request being received
   bool uploadSaved_ = true;          // false: list installed, but NVS couldn't record the upload

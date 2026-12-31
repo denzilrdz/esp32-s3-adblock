@@ -228,6 +228,7 @@ For scripts:
   during a blocklist download, or when the DNS service can't start at first. The dashboard stays
   reachable in the last case.
 - The dashboard's uptime no longer starts again from zero after 49.7 days.
+- A scheduled restart also waits for a list upload or a settings import, not only for firmware.
 
 ### Documentation
 

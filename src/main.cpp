@@ -199,14 +199,14 @@ void saveAndRestart(const char* why) {
   platform::restart(why);
 }
 
-// Restarts at the scheduled time (Settings → Scheduled reboot). Waits while a firmware
-// upload is being written: the reboot window is an hour long.
+// Restarts at the scheduled time (Settings → Scheduled reboot). Waits while an upload (firmware,
+// list, settings) arrives or is applied: each has 5 minutes to arrive, and the window is an hour long.
 void maybeScheduledReboot() {
   char why[48];
   {
     platform::LockGuard g(gRebootMutex);
     if (!gReboots || !gReboots->due()) return;
-    if (Update.isRunning()) return;
+    if (Update.isRunning() || gDashboard->uploading()) return;
     const sched::RebootPlan p = gReboots->plan();
     static const char* const kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     if (p.mode == sched::RebootMode::kWeekly)
@@ -350,6 +350,7 @@ void webTask(void*) {
   while (true) {
     gLiveness.beat(gWebAlive);
     gServer.handleClient();
+    gDashboard->requestEnded();
     ArduinoOTA.handle();
     vTaskDelay(pdMS_TO_TICKS(2));
   }
