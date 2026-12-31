@@ -335,17 +335,20 @@ randomly, try another cable or charger. Keep the PCB antenna away from metal.
 Everything else you need is in the [quick start](#quick-start).
 
 **What was tested** for 1.0, on a real ESP32-S3-DevKitC-1 (N16R8). The outage and the damaged storage were
-simulated with test versions of the firmware, and a computer pressed **BOOT** over USB:
+simulated with test versions of the firmware, and mostly a computer pressed **BOOT** over USB:
 
 - An internet outage of 60 seconds: no lookup waited longer than about 4 seconds for its answer.
 - Profiles: a bedtime that starts and ends on time, and a pause.
 - The help page, with its requests answered on the dashboard.
 - Bursts of up to 16 lookups at the same moment: none of 5,250 lookups in 450 bursts was lost.
-- Setup, and a password reset with **BOOT**.
+- Setup, and a password reset with **BOOT**, also by hand with a phone.
+- An open network with the name of the home Wi-Fi, from a phone next to the board: in three restarts and a setup the blocker
+  never joined it, and the setup page didn't offer it.
 - Updates over Wi-Fi, wrong and slow uploads, and damaged storage.
 - Signed updates, with keys made for the test: 0.10.0 took the signed file, and nine changed or wrongly signed files were refused.
 - Disguised trackers, and names that point into the home.
-- Pausing with **BOOT**, and the light. The test only drove the light; nobody checked its colours.
+- Pausing with **BOOT**, and the light, also by hand: steady while it works, slow yellow blinking while paused, quick red
+  blinking during the setup.
 - The read-only key: it opens its two pages only, and still works after a restart.
 
 <!-- GAP, fill in before v1.0.0 is tagged, with measured results only:
@@ -357,7 +360,8 @@ as a last resort on and off, the daily list update, and the automatic rollback o
 
 **A second blocker** was tested with one real board and one simulated board, a program on a computer that uses the same code.
 Each was the main blocker once, also with 2,000 long rules to copy. Two real boards have not run side by side, let alone for
-weeks. The choice between several access points hasn't been tested yet.
+weeks. With two access points of one name the blocker joined one or the other; whether it always takes the stronger one
+hasn't been checked.
 
 No other board and not every router was tested: please
 [report what doesn't work](https://github.com/denzilrdz/esp32-s3-adblock/issues).
