@@ -479,7 +479,7 @@ void Dashboard::handleStats() {
   // Keep the original response for scripts and older dashboards. The dashboard
   // requests a smaller view between full settings refreshes.
   const bool live = ctx_.server->arg("view") == "live";
-  const uint32_t up = millis() / 1000;
+  const uint32_t up = static_cast<uint32_t>(ctx_.clock->monotonicMs() / 1000);
   char uptime[24];
   snprintf(uptime, sizeof(uptime), "%lud %luh %lum", static_cast<unsigned long>(up / 86400),
            static_cast<unsigned long>((up % 86400) / 3600), static_cast<unsigned long>((up % 3600) / 60));

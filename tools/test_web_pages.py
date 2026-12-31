@@ -527,6 +527,11 @@ class DashboardServerTest(unittest.TestCase):
         self.assertRegex(part, r"esp_partition_read\([^;]*\) != ESP_OK\) return false;")
         self.assertRegex(part, r"if \(!p\) return false;")
 
+    def test_the_uptime_does_not_start_again_after_49_days(self):
+        # millis() has 32 bits; the page also takes a smaller number for a restart.
+        self.assertNotRegex(self.src, r"millis\(\) / 1000")
+        self.assertEqual(self.src.count("ctx_.clock->monotonicMs() / 1000"), 1)
+
     def test_a_list_read_from_flash_is_reported_once_it_stays_there(self):
         # Every update passes through the file for a moment, which isn't worth a warning.
         manager = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")

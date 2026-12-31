@@ -227,6 +227,7 @@ For scripts:
 - The board gets back on its feet by itself when the router loses its address, when Wi-Fi drops
   during a blocklist download, or when the DNS service can't start at first. The dashboard stays
   reachable in the last case.
+- The dashboard's uptime no longer starts again from zero after 49.7 days.
 
 ### Documentation
 
