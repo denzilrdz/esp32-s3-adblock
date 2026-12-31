@@ -233,8 +233,16 @@ const waited = () => SPOT.forEach((s) => (s.t = -1e9));
 const press = (e, words) => {
   const b = words === undefined ? e : button(e, words);
   assert.ok(b, "no button: " + words);
+  // A piece that a test has drawn by itself is on the page for the press.
+  let top = b;
+  while (top.parentElement) top = top.parentElement;
+  const loose = top !== document.body && !b.isConnected;
+  if (loose) document.body.append(top);
+  stands();
   waited();
-  return b.onclick({ currentTarget: b, target: b, preventDefault() {} });
+  const done = b.onclick({ currentTarget: b, target: b, preventDefault() {} });
+  if (loose) top.remove();
+  return done;
 };
 const flush = async (n = 30) => {
   for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));

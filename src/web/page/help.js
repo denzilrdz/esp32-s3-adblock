@@ -42,7 +42,8 @@ const helpOn = () => !!(S && S.help && S.help.on),
     const b = e.currentTarget;
     if (b._busy) return;
     stands();
-    const t = performance.now() - (SPOT.get(b.dataset.k) || 0).t < 1000 ? MOVED : one && SENDING ? WAIT1 : "";
+    const s = SPOT.get(b.dataset.k),
+      t = !s || performance.now() - s.t < 1000 ? MOVED : one && SENDING ? WAIT1 : "";
     if (!t) return f(e);
     // Said once, and never in place of an error.
     if (!$$(".tst").some((x) => x.matches("[role=alert]") || x.textContent === t)) toast(t);
@@ -50,7 +51,7 @@ const helpOn = () => !!(S && S.help && S.help.on),
 const MOVED = "The list has just changed. Look again, then tap.",
   WAIT1 = "One moment, your last answer is still being sent.";
 // Where the buttons are that send at once. Looked at after each drawing, four times a second and at the press,
-// so it doesn't matter what moved them. Places on the page, not in the window: scrolling doesn't count.
+// so it doesn't matter what moved them. One that does something else now ("Pause", "Resume") has just come. Places on the page, not in the window: scrolling doesn't count.
 function stands() {
   const now = performance.now(),
     gone = new Set(SPOT.keys());
@@ -59,10 +60,11 @@ function stands() {
       k = e.dataset.k,
       x = r.left + r.width / 2,
       y = r.top + r.height / 2 + scrollY,
+      l = e.getAttribute("aria-label") || e.textContent,
       s = SPOT.get(k);
     gone.delete(k);
     // Heights are fractions, so a place can be rounded another way without having moved.
-    if (!s || Math.abs(x - s.x) > 2 || Math.abs(y - s.y) > 2) SPOT.set(k, { x, y, t: now });
+    if (!s || s.l !== l || Math.abs(x - s.x) > 2 || Math.abs(y - s.y) > 2) SPOT.set(k, { x, y, l, t: now });
   }
   for (const k of gone) SPOT.delete(k);
   clearTimeout(STANDS);
@@ -116,11 +118,15 @@ function pausedTil(d) {
 async function answerRq(k, how) {
   const a = RQ.get(k);
   if (!a) return false;
+  let r;
   SENDING++;
-  const r = await post("/api/help/answer", { id: a.id, name: a.name, answer: how });
-  LAST.help = 0;
-  await settle(r);
-  SENDING--;
+  try {
+    r = await post("/api/help/answer", { id: a.id, name: a.name, answer: how });
+    LAST.help = 0;
+    await settle(r);
+  } finally {
+    SENDING--;
+  }
   // The question stays open only while the request can still be answered.
   if (!r.ok || r.bad) return r.status === 404 || !waits(RQ.get(k) || {});
   const but = /hour|always/.test(how) && odd(r);
