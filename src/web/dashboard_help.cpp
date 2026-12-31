@@ -41,6 +41,10 @@ struct Now {
 
 }  // namespace
 
+size_t Dashboard::helpWaiting() const {
+  return ctx_.help ? help::waiting(*ctx_.help, Now(ctx_).blocker) : 0;
+}
+
 bool Dashboard::helpOn() const {
   return ctx_.help && ctx_.help->isOn() && !ctx_.passwords->mustChange();
 }
@@ -138,7 +142,7 @@ void Dashboard::handleHelpAnswer() {
 void Dashboard::handleHelpClear() {
   if (!guard(Access::kAuth)) return;
   const bool unknown = ctx_.server->arg("unknown") == "1";
-  if (ctx_.help) ctx_.help->clear(unknown);
+  if (ctx_.help) help::clear(*ctx_.help, Now(ctx_).blocker, unknown);
   sendText(200,
            unknown ? "the requests of devices without a name or profile are gone" : "all requests are gone");
 }

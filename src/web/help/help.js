@@ -12,7 +12,10 @@
     until = 0, // stop asking for answers
     busy = 0, // actions running or waiting
     last = Promise.resolve(),
-    asked = 0;
+    asked = 0,
+    again = 0, // no look by itself before that
+    shown = "",
+    hours = []; // [text, answer] of what is open for an hour
   try {
     key = localStorage.getItem(KEY) || "";
   } catch {}
@@ -49,7 +52,7 @@
     } finally {
       clearTimeout(timer);
     }
-    if (!ok) throw text;
+    if (!ok) throw text || "The blocker refused this. Check what you typed and try again.";
     return text;
   };
 
@@ -73,7 +76,7 @@
     used: (s) => "You have paused 4 times in an hour. You can pause again in " + minutes(left(s.left)) + ".",
     denied: () => "This device can’t pause ad blocking. You can still ask below.",
     unseen: () =>
-      "This device doesn’t use the blocker directly, so a pause would do nothing. You can still ask below.",
+      "Open any site, then try again. If this stays, this device doesn’t use the blocker directly, so a pause would do nothing. You can still ask below.",
     new: () => "The blocker doesn’t know this device yet. Open any site, then try again.",
     closed: (s) => "No internet for this device " + (s.until ? "until " + s.until : "now") + ".",
     banned: () => "The owner has blocked this device.",
@@ -84,14 +87,18 @@
     ready: "Pause for 5 minutes",
     on: "End the pause now",
     new: "Try again",
+    unseen: "Try again",
     busy: "Try again",
   };
   const ANSWERS = {
     waiting: ["…", () => "Waiting for the owner"],
-    hour: ["✓", (a) => "Open for " + minutes(left(a.left || 0)) + " more. Load it again"],
-    always: ["✓", () => "Open now. Load it again"],
+    hour: [
+      "✓",
+      (a) => "Open for " + minutes(left(a.left || 0)) + " more. Load it again; it can take a minute",
+    ],
+    always: ["✓", () => "Open now. Load it again; it can take a minute"],
     no: ["×", () => "The owner said no"],
-    done: ["↻", () => "The owner has changed something. Try it again"],
+    done: ["↻", () => "The owner has changed something. Try it again; it can take a minute"],
   };
 
   const el = (tag, text) => {
@@ -108,11 +115,16 @@
       $("pb").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
     }
     $("pd").textContent = (NOTES[p] || NOTES.busy)(state);
+    for (const [e, a] of hours) e.textContent = ANSWERS.hour[1](a);
   };
 
   const show = () => {
     const p = state.pause,
       can = !["closed", "banned", "router"].includes(p);
+    // What was said about the pause before.
+    if (p !== shown && !busy) say("pm", "");
+    shown = p;
+    hours = [];
     $("pt").textContent = p === "on" ? "Ad blocking is paused" : "Pause ad blocking";
     $("pb").hidden = p !== "on";
     $("pp").hidden = !BUTTONS[p];
@@ -125,9 +137,11 @@
         const [icon, words] = ANSWERS[a.state] || ANSWERS.waiting;
         const li = el("li"),
           i = el("i", icon),
-          div = el("div", a.name);
+          div = el("div", a.name),
+          e = el("small", words(a));
         i.setAttribute("aria-hidden", "true");
-        div.append(el("small", words(a)));
+        div.append(e);
+        if (a.state === "hour") hours.push([e, a]);
         li.append(i, div);
         return li;
       }),
@@ -145,8 +159,9 @@
       show();
       return true;
     } catch (e) {
-      if (me === asked) {
-        state = null;
+      again = performance.now() + 20000;
+      // Once is no reason to take away what is known: the next look can work again.
+      if (me === asked && !state) {
         $("pb").hidden = true;
         $("pp").hidden = false;
         $("pp").textContent = "Try again";
@@ -164,6 +179,15 @@
     looking = true;
     await load();
     looking = false;
+  };
+
+  // Only the host goes to the blocker, in the form that DNS has. "" if there is none.
+  const host = (s) => {
+    try {
+      return new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : "http://" + s).hostname;
+    } catch {
+      return "";
+    }
   };
 
   // One request at a time: the blocker has a single task for all pages. A second press of the same
@@ -194,11 +218,11 @@
       const p = state && state.pause;
       if (p !== "ready" && p !== "on") return "";
       const text = await call("/help/pause", { on: p === "on" ? "0" : "1" });
-      return p === "on" ? text : "";
+      return text;
     });
   $("f").onsubmit = (e) => {
     e.preventDefault();
-    const d = $("d").value.trim();
+    const d = host($("d").value.trim());
     if (!d) return say("am", "Type the address of the site, like example.com.", true);
     act("am", "ab", async () => {
       makeKey();
@@ -217,10 +241,14 @@
   setInterval(() => {
     if (!state || !seen()) return;
     tick();
-    if ((state.pause === "on" || state.pause === "used") && !left(state.left)) look();
+    const over =
+      ((state.pause === "on" || state.pause === "used") && !left(state.left)) ||
+      hours.some(([, a]) => !left(a.left || 0));
+    if (over && performance.now() >= again) look();
   }, 1000);
   setInterval(() => {
-    if (state && seen() && performance.now() < until && state.asks.some((a) => a.state === "waiting")) look();
+    if (seen() && performance.now() < until && (!state || state.asks.some((a) => a.state === "waiting")))
+      look();
   }, 20000);
   until = performance.now() + 600000;
   look();

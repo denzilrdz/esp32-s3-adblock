@@ -41,14 +41,45 @@ bool explainLasting(const Blocker& b, const char* name, uint32_t ip, diag::WhyRe
   return diag::explain(lasting, name, ip, b.zones, out);
 }
 
+void refreshKnown(HelpDesk& desk, const Blocker& b) {
+  Visitor v;
+  for (size_t cursor = 0; desk.nextVisitor(cursor, v);) {
+    const uint32_t ip = addressOf(b, v.key);
+    clients::DeviceView now;
+    const uint8_t profile = b.devices.profileOf(ip);
+    // Gone, or another device has its address: nothing new about this one.
+    if (!b.devices.describe(ip, now) ||
+        (v.key.hasMac && (!now.key.hasMac || memcmp(now.key.mac, v.key.mac, sizeof(v.key.mac)) != 0)))
+      continue;
+    const bool known = profile || now.name[0];
+    if (known != v.known) desk.setKnown(v.key, known);
+  }
+}
+
+size_t waiting(HelpDesk& desk, const Blocker& b) {
+  refreshKnown(desk, b);
+  return desk.waiting();
+}
+
+void clear(HelpDesk& desk, const Blocker& b, bool onlyUnknown) {
+  refreshKnown(desk, b);
+  desk.clear(onlyUnknown);
+}
+
 Reply askFrom(HelpDesk& desk, const Blocker& b, uint32_t ip, const char* site, size_t siteLen,
               const char* key, size_t keyLen) {
   char name[rules::kMaxRuleDomain + 1];
   Reply r = ask(desk, situationOf(b, ip), site, siteLen, key, keyLen, name);
   if (r.code != 200) return r;
   const std::unique_ptr<diag::WhyReport> report(new (std::nothrow) diag::WhyReport());
-  if (report && explainLasting(b, name, ip, *report) && !isBlocked(report->now))
+  if (!report || !explainLasting(b, name, ip, *report) || isBlocked(report->now)) return r;
+  if (report->now.layer == diag::WhyLayer::kTimedAllow) {
+    const uint32_t m = minutesOf(report->now.secondsLeft);
+    snprintf(r.text, sizeof(r.text), "Asked. The site is open for %u more minute%s.",
+             static_cast<unsigned>(m), m == 1 ? "" : "s");
+  } else {
     snprintf(r.text, sizeof(r.text), "%s", kAskedNotBlocked);
+  }
   return r;
 }
 
@@ -66,6 +97,7 @@ Reply answerRequest(HelpDesk* desk, const Blocker& b, IOwnRules& rules, const ch
   int code = rule ? rules.storage() : 200;
   if (code != 200) return reply(code);
   const auto number = static_cast<uint32_t>(strtoul(id, nullptr, 10));
+  if (desk) refreshKnown(*desk, b);
   Request r;
   // The name too: after a restart the ids begin again.
   if (!desk || !desk->find(number, r) || strcmp(name, r.name) != 0)
@@ -83,7 +115,7 @@ Reply answerRequest(HelpDesk* desk, const Blocker& b, IOwnRules& rules, const ch
     const std::unique_ptr<diag::WhyReport> report(new (std::nothrow) diag::WhyReport());
     if (!report || !explainLasting(b, r.name, ip, *report))
       return reply(507, "not saved: not enough free memory");
-    const Reply may = mayAllow(r.name, report->now, blocks.get());
+    const Reply may = mayAllow(*report, a, blocks.get());
     if (may.code != 200) return may;
   }
   code = rules.allow(r.name, a == Answer::kHour ? HelpDesk::kHourMs / 1000 : 0, ip);

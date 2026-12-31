@@ -306,6 +306,33 @@ void HelpDesk::clear(bool onlyUnknown) {
   forgetUnknown(asks_, now);
 }
 
+bool HelpDesk::nextVisitor(size_t& cursor, Visitor& out) {
+  Guard g(lock_);
+  while (cursor < kMaxRequests + 2 * kMaxVisitors) {
+    const size_t i = cursor++;
+    if (i < kMaxRequests) {
+      if (!entries_[i].id) continue;
+      out = entries_[i].who;
+    } else {
+      const size_t u = (i - kMaxRequests) / 2;
+      out = i % 2 ? pauses_[u].who : asks_[u].who;
+    }
+    if (out.key.ip) return true;
+  }
+  return false;
+}
+
+void HelpDesk::setKnown(const clients::DeviceKey& k, bool known) {
+  Guard g(lock_);
+  const auto set = [&](Visitor& v) {
+    if (v.key.ip == k.ip && v.key.hasMac == k.hasMac && !memcmp(v.key.mac, k.mac, sizeof(k.mac)))
+      v.known = known;
+  };
+  for (Entry& e : entries_) set(e.who);
+  for (auto& u : pauses_) set(u.who);
+  for (auto& u : asks_) set(u.who);
+}
+
 bool HelpDesk::nextPaused(size_t& cursor, clients::DeviceKey& who, uint32_t& leftS) {
   const uint64_t now = clock_.monotonicMs();
   Guard g(lock_);

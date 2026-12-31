@@ -796,6 +796,7 @@
     st.clients = clients.map((c) => ({ ...c, banned: false }));
     st.paused = false;
     const v = verdict(q.name, q.ip, now);
+    if (v.by === "allow_until") v.next = verdict(q.name, q.ip, now, v);
     Object.assign(st, { profiles, clients, paused });
     return v;
   }
@@ -832,7 +833,9 @@
     if (q.state !== "waiting") return [409, "this request has been answered already"];
     let msg = "answered";
     if (how === "hour" || how === "always") {
-      const v = lasting(q, now);
+      let v = lasting(q, now);
+      const open = v.by === "allow_until" ? Math.ceil(v.secondsLeft / 60) : 0;
+      if (open && v.next) v = v.next; // what holds after the hour decides
       if (PROFILE_LAYERS.includes(v.by))
         return [409, "The limits of " + v.profile + " block it. Change them, then answer: try again."];
       if (v.by === "block") return [409, "You blocked this yourself. Change it under Blocking."];
@@ -841,6 +844,14 @@
           409,
           "The blocker doesn't block this site itself, so a rule would change nothing. " +
             "Look in Activity for what the device was refused.",
+        ];
+      if (open && how === "hour")
+        return [
+          409,
+          "This site is open for " +
+            open +
+            (open === 1 ? " more minute. " : " more minutes. ") +
+            "Always allow it, or answer when they are over.",
         ];
       if (how === "always") st.rules.allow.push(q.name);
       else st.allowUntil.push({ d: q.name, end: now + 60 * MIN });

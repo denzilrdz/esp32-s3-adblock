@@ -3,6 +3,7 @@
 // asks, and what the owner's answer may change. src/web/dashboard_help.cpp only passes on what came
 // in and sends what comes back, so that every decision is made here, where it is tested.
 
+#include <algorithm>
 #include <memory>
 
 #include "clients/device_store.h"
@@ -10,6 +11,7 @@
 #include "family/profile_store.h"
 #include "help/help_desk.h"
 #include "help/help_page.h"
+#include "help/list_pause.h"
 #include "rules/rule_list.h"
 
 namespace help {
@@ -29,6 +31,12 @@ Situation situationOf(const Blocker& b, uint32_t ip);
 uint32_t addressOf(const Blocker& b, const clients::DeviceKey& k);
 // What holds for a name and a device apart from pauses, bedtimes and bans.
 bool explainLasting(const Blocker& b, const char* name, uint32_t ip, diag::WhyReport& out);
+
+// A name or profile given (or taken) since somebody asked counts now, not only from the next time on.
+void refreshKnown(HelpDesk& desk, const Blocker& b);
+// These two after that: for the dashboard's badge, and POST /api/help/clear.
+size_t waiting(HelpDesk& desk, const Blocker& b);
+void clear(HelpDesk& desk, const Blocker& b, bool onlyUnknown);
 
 // POST /help/ask.
 Reply askFrom(HelpDesk& desk, const Blocker& b, uint32_t ip, const char* site, size_t siteLen,
@@ -57,6 +65,7 @@ bool writeRequests(Buffer& out, HelpDesk* desk, bool on, const Blocker& b) {
   const std::unique_ptr<diag::WhyReport> report(new (std::nothrow) diag::WhyReport());
   const std::unique_ptr<Request> r(new (std::nothrow) Request());
   if (!report || !r) return false;
+  if (desk) refreshKnown(*desk, b);
   util::CompactJson<Buffer> j(out, 1024);
   j << "{\"on\":" << (on ? "true" : "false") << ",\"max\":" << static_cast<uint32_t>(HelpDesk::kMaxRequests)
     << ",\"asks\":[";
@@ -68,11 +77,18 @@ bool writeRequests(Buffer& out, HelpDesk* desk, bool on, const Blocker& b) {
     writeRequest(j, *r, report->now);
   }
   j << "],\"paused\":[";
-  size_t cursor = 0;
+  size_t cursor = 0, listed = 0;
   clients::DeviceKey who;
-  for (bool first = true; desk && desk->nextPaused(cursor, who, left); first = false) {
-    who.ip = addressOf(b, who);
-    if (!first) j << ",";
+  uint32_t shown[HelpDesk::kMaxVisitors];
+  while (desk && desk->nextPaused(cursor, who, left)) {
+    // As the DNS path sees it: its profile may forbid it by now, or the address be somebody else's. A
+    // device can have two entries, by its address and by its MAC.
+    const uint32_t ip = addressOf(b, who);
+    left = listPaused(*desk, b.devices, b.profiles, ip, b.devices.profileOf(ip));
+    if (!left || std::find(shown, shown + listed, ip) != shown + listed) continue;
+    b.devices.whoIs(ip, who);
+    if (listed) j << ",";
+    shown[listed++] = ip;
     writePaused(j, who, left);
   }
   j << "]}";

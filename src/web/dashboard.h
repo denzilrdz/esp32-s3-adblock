@@ -188,6 +188,7 @@ class Dashboard {
   void handleCheck();                                         // dashboard_check.cpp
   // dashboard_help.cpp
   bool helpOn() const;
+  size_t helpWaiting() const;
   void sendReply(const help::Reply& r);
   void handleHelp();
   void handleHelpState();

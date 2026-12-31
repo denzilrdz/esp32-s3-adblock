@@ -1074,10 +1074,18 @@ class HelpPageTest(unittest.TestCase):
             "eval(",
             "Function(",
             "location",
-            "URL(",
+            "document.URL",
+            "baseURI",
+            "referrer",
             "href",
         ):
             self.assertNotIn(bad, self.js)
+        # Only of what was typed.
+        self.assertEqual(self.js.count("URL("), 1)
+        self.assertIn(
+            r'new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : "http://" + s).hostname',
+            self.js,
+        )
 
     def test_script_knows_every_state_of_the_firmware(self):
         src = (ROOT / "lib/core/help/help_page.cpp").read_text(encoding="utf-8")
@@ -1127,12 +1135,14 @@ class HelpPageTest(unittest.TestCase):
     let state = () => ({ip: '192.168.1.20', pause: 'ready', asks: []});
     globalThis.fetch = (path, o) => {
       calls.push([now, path, o.body && String(o.body)]); most = Math.max(most, ++open);
-      const text = o.method ? 'ok' : JSON.stringify(state(o));
+      const [code, text] = fails ? [0, ''] : o.method ? post(path, o.body) : [200, JSON.stringify(state(o))];
       return new Promise((ok, no) => {
         o.signal.addEventListener('abort', () => { open--; no(new Error('abort')) });
-        later(() => { if (o.signal.aborted) return; open--; ok({ok: true, text: async () => text}) }, takes);
+        later(() => { if (o.signal.aborted) return; open--; code ? ok({ok: code === 200, text: async () => text}) : no(new Error('down')) }, takes);
       });
     };
+    let fails = false, post = () => [200, 'ok'];
+    const words = e => e.textContent + ' ' + e.kids.map(words).join(' ');
     const waiting = () => ({ip: '192.168.1.20', pause: 'ready', asks: [{name: 'a.example', state: 'waiting'}]});
     """
 
@@ -1166,6 +1176,111 @@ class HelpPageTest(unittest.TestCase):
         await run(300000);
         assert.equal(calls.length, n + 1);  // answered: nothing to ask for
         assert.equal(most, 1);
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_goes_on_after_a_failed_look(self):
+        self.run_page(r"""
+        state = waiting;
+        PAGE
+        await run(1000);
+        fails = true;
+        await run(40000);
+        assert.equal(calls.length, 3);
+        assert.match(words($('al')), /Waiting for the owner/);  // not taken away
+        assert.match($('pd').textContent, /^For this device/);
+        fails = false;
+        state = () => ({...waiting(), asks: [{name: 'a.example', state: 'always'}]});
+        await run(20000);
+        assert.match(words($('al')), /Open now. Load it again; it can take a minute/);
+        // A pause that is over is no reason to ask a blocker that is away every second.
+        state = () => ({ip: '192.168.1.20', pause: 'on', left: 5, asks: []});
+        show(true);
+        await run(1000);
+        fails = true;
+        const n = calls.length;
+        await run(60000);
+        assert.ok(calls.length - n <= 4, calls.length - n);
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_starts_without_the_blocker(self):
+        self.run_page(r"""
+        fails = true;
+        PAGE
+        await run(1000);
+        assert.match($('pd').textContent, /doesn’t answer/);
+        assert.equal($('pp').textContent, 'Try again');
+        fails = false;
+        await run(20000);
+        assert.match($('pd').textContent, /^For this device/);
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_counts_an_open_hour_down(self):
+        self.run_page(r"""
+        const end = 150000;
+        state = () => ({ip: '192.168.1.20', pause: 'ready',
+          asks: now < end ? [{name: 'a.example', state: 'hour', left: Math.ceil((end - now) / 1000)}] : []});
+        PAGE
+        await run(1000);
+        assert.match(words($('al')), /Open for 3 minutes more/);
+        await run(100000);
+        assert.match(words($('al')), /Open for 1 minute more/);
+        assert.equal(calls.length, 1);
+        await run(60000);
+        assert.equal(words($('al')).trim(), '');
+        assert.equal(calls.length, 2);
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_buttons(self):
+        self.run_page(r"""
+        let pause = 'unseen';
+        state = () => ({ip: '192.168.1.20', pause, ...(pause === 'on' && {left: 300}), asks: []});
+        post = (path, b) => {
+          if (path === '/help/ask') return [200, 'Asked.'];
+          pause = b.get('on') === '1' ? 'on' : 'ready';
+          return [200, pause === 'on' ? 'Paused.' : 'On again.'];
+        };
+        PAGE
+        await run(1000);
+        assert.equal($('pp').textContent, 'Try again');
+        assert.match($('pd').textContent, /^Open any site, then try again/);
+        pause = 'ready';
+        const press = async () => { $('pp').onclick(); await run(1000); return calls.filter(c => c[2]).at(-1)?.[2] };
+        assert.equal(await press(), undefined);  // only looks again
+        assert.equal(await press(), 'on=1');
+        assert.equal($('pm').textContent, 'Paused.');  // in the live region, for screen readers
+        assert.equal($('pp').textContent, 'End the pause now');
+        assert.equal(await press(), 'on=0');
+        assert.equal($('pm').textContent, 'On again.');
+        assert.equal(await press(), 'on=1');
+        pause = 'ready';
+        show(true);
+        await run(1000);
+        assert.equal($('pm').textContent, '');  // "Paused." isn't true any more
+
+        const ask = async typed => {
+          const n = calls.length;
+          $('d').value = typed;
+          $('f').onsubmit({preventDefault() {}});
+          await run(1000);
+          return calls.length > n ? new URLSearchParams(calls[n][2]).get('d') : null;
+        };
+        const long = 'https://shop.example/' + 'x'.repeat(2000) + '?q=' + 'y'.repeat(2000);
+        for (const typed of ['shop.example', ' Shop.Example ', 'shop.example/cart', 'shop.example:8080', 'shop.example?x',
+            'https://user:secret@shop.example:8443/a?b=c#d', 'shop.example/?u=https://other.example/', long])
+          assert.equal(await ask(typed), 'shop.example', typed);
+        for (const typed of ['bücher.example', 'https://bücher.example/'])
+          assert.equal(await ask(typed), 'xn--bcher-kva.example', typed);
+        for (const typed of ['', '  ', 'my shop', 'http://', 'shop.example:x']) {
+          assert.equal(await ask(typed), null, typed);
+          assert.match($('am').textContent, /^Type the address/);
+        }
+        post = () => [413, ''];
+        await ask('shop.example');
+        assert.match($('am').textContent, /^The blocker refused this/);
         """)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -1377,6 +1492,8 @@ class RouteAccessTest(unittest.TestCase):
             "sendReply(help::askFrom(*ctx_.help, Now(ctx_).blocker, visitorIp(s), site.c_str(), "
             "site.length(), key.c_str(), key.length()));",
             "help::writeRequests(body, ctx_.help, helpOn(), Now(ctx_).blocker)",
+            "help::waiting(*ctx_.help, Now(ctx_).blocker)",
+            "help::clear(*ctx_.help, Now(ctx_).blocker, unknown);",
             'help::answerRequest(ctx_.help, Now(ctx_).blocker, rules, s.arg("id").c_str(), '
             's.arg("name").c_str(), s.arg("answer").c_str());',
         ):
@@ -2397,6 +2514,10 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   const help0 = await get('/api/help');
   const reply = (id, name, answer) => post('/api/help/answer', {id, name, answer});
   out.help = [help0.on, help0.asks.length, help0.asks.map(q => [q.state, q.outcome, !!q.limited].join()), (await get('/api/stats')).help.waiting];
+  // While an hour runs only "always" is left.
+  await post('/api/rules/add', {list: 'allow', d: 'app-measurement.com', s: '3600'});
+  out.helpOpen = (await reply(1, 'app-measurement.com', 'hour')).join(' ');
+  await post('/api/rules/remove', {list: 'allow', d: 'app-measurement.com'});
   out.helpAnswers = [(await reply(2, 'www.tiktok.com', 'always'))[0], (await reply(1, 'other.example', 'no'))[0],
     (await reply(1, 'app-measurement.com', 'maybe'))[0], (await reply(1, 'app-measurement.com', 'hour')).join(' '),
     (await reply(1, 'app-measurement.com', 'no'))[0], (await reply(2, 'www.tiktok.com', 'no'))[0]];
@@ -2852,6 +2973,10 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(
             res["help"],
             [True, 2, ["waiting,blocked,false", "waiting,blocked,true"], 2],
+        )
+        self.assertEqual(
+            res["helpOpen"],
+            "409 This site is open for 60 more minutes. Always allow it, or answer when they are over.",
         )
         self.assertEqual(
             res["helpAnswers"],

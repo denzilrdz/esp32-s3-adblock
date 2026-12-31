@@ -397,6 +397,9 @@ The page needs Safari 16.4, Chrome 111, Firefox 113 or newer.
 | Allow rules for 1 min to 24 h (up to 32)                                        | none                                                       |
 | DNS rewrites (up to 64, for good or 15 min to 24 h)                             | none                                                       |
 
+A device keeps a blocked answer for the _Blocked answer TTL_: a site that you allow, or a pause, works on it only after
+that time. Many browsers keep an answer for up to a minute anyway.
+
 `src/secrets.h` only holds first-boot defaults (Wi-Fi, initial dashboard password, the
 network OTA password). It is gitignored.
 
@@ -618,7 +621,7 @@ that reset is refused (507): see `storage_unreadable` under [Troubleshooting](#t
   limits of a profile stay on;
 - **ask you to unblock a site**. The request waits for you, with the device and the site. You allow the site for
   1 hour or for good, or say no. "Allow" opens it for all devices, as every allow rule, and only works if
-  the block list blocks that site.
+  the block list blocks that site. While "1 hour" runs you can still choose "always".
 
 It is **off** until you switch it on:
 

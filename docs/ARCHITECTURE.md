@@ -1045,6 +1045,13 @@ words, JSON; `help_service.*`: what is true for the device that asks, and what a
   a count in each of two tables. Devices without a name or profile get half of the places at most. Nothing that
   waits or counts is pushed out. A device is recognised by MAC or address, whichever matches. Requests wait 24 hours, those
   of unknown devices 2; answered ones stay an hour.
+- **While "1 hour" runs** the name is open, so what holds after it decides: `always` is possible if that is the main list,
+  `hour` isn't. Somebody who asks again is told how long the site is still open.
+- **Known or unknown** is worked out again (`help::refreshKnown()`) for the dashboard's lists, an answer and clearing, so that a
+  name given after the request counts. A device that is away stays what it was.
+- **Paused devices** in `GET /api/help` are those that the DNS path treats as paused at that moment, each once.
+- **The page sends only the host** of what was typed, as the browser reads it: paths, ports and letters such as ü are done
+  there, and a long URL stays under the 512 bytes. A look that fails is tried again after 20 s and takes nothing away.
 - **Clearing** (`HelpDesk::clear()`) also forgets the counts of unknown devices, as one host with many addresses can
   hold all places they get. Pauses that run go on, and known devices keep their counts.
 - **The dashboard's own allow route** goes over such rules without a refusal, as there the owner decides, but its text

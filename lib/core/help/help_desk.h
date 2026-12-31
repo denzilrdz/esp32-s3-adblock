@@ -88,6 +88,9 @@ class HelpDesk {
   // The requests: all, or those of unknown devices. Also what unknown devices have used up, as they can
   // hold every place that others like them could get. A pause that runs goes on.
   void clear(bool onlyUnknown);
+  // Everybody with a request or a count, one at a time, and what the owner knows about them by now.
+  bool nextVisitor(size_t& cursor, Visitor& out);
+  void setKnown(const clients::DeviceKey& k, bool known);
   bool nextPaused(size_t& cursor, clients::DeviceKey& who, uint32_t& leftS);
 
  private:

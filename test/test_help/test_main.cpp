@@ -436,6 +436,16 @@ static void test_sites() {
     return help::parseSite(s.c_str(), s.size(), out) ? std::string(out) : "-";
   };
   TEST_ASSERT_EQUAL_STRING("shop.example", site(" https://Shop.Example:8443/a?b=c ").c_str());
+  for (const char* typed :
+       {"shop.example/cart", "shop.example:8080", "shop.example?x", "shop.example:8080/a?b#c",
+        "shop.example#top", " shop.example/a b ", "shop.example/https://other.example/"})
+    TEST_ASSERT_EQUAL_STRING("shop.example", site(typed).c_str());
+  for (const char* bad : {"shop.example:80a", "shop.example:", "a@shop.example", "/shop.example", ":80", "?x",
+                          "b\xc3\xbc"
+                          "cher.example",
+                          "https://b\xc3\xbc"
+                          "cher.example/"})
+    TEST_ASSERT_EQUAL_STRING("-", site(bad).c_str());  // the page has sent the ASCII form
   TEST_ASSERT_EQUAL_STRING("shop.co.uk", site("shop.co.uk").c_str());
   TEST_ASSERT_EQUAL_STRING("someone.github.io", site("someone.github.io").c_str());
   TEST_ASSERT_EQUAL_STRING("xn--bcher-kva.example", site("xn--bcher-kva.example").c_str());

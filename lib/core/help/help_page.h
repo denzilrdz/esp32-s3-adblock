@@ -64,6 +64,7 @@ bool parseKey(const char* s, size_t len, uint64_t& out);
 // A name or a URL, as for "Why is this blocked?", but a site: not an address, and not one of the
 // better-known endings that many sites share ("co.uk", "github.io"), because a rule holds for all
 // names below it. The list is short and incomplete.
+// Also with a port, a path or a query behind a bare name. The page sends the ASCII form of the name.
 bool parseSite(const char* in, size_t len, char (&out)[rules::kMaxRuleDomain + 1]);
 
 // What holds for the name apart from pauses, bedtimes and bans: a site must not look open to the
@@ -100,6 +101,9 @@ bool isLimited(const diag::WhyVerdict& v);
 // name that the main list blocks now, and never over a rule of the owner's, also one for a name
 // below it. `v`: with LastingSources. `ownBlocks`: all of them, null is refused.
 Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleList* ownBlocks);
+// The same for `a`, also while "1 hour" runs: then what holds after it decides about "always".
+Reply mayAllow(const diag::WhyReport& r, Answer a, const rules::RuleList* ownBlocks);
+uint32_t minutesOf(uint32_t seconds);  // rounded up
 
 // GET /help/state. `key`: as it came; without a valid one no request is shown.
 // Changes nothing, as every website can cause it.

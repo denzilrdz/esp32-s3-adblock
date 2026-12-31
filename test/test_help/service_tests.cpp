@@ -363,6 +363,117 @@ void test_the_list_for_the_owner() {
   TEST_ASSERT_EQUAL_STRING("{\"on\":false,\"max\":16,\"asks\":[],\"paused\":[]}", o.s.c_str());
 }
 
+// "1 hour" was the answer, and now it shall be for good.
+void test_always_while_the_hour_runs() {
+  House h;
+  const uint32_t phone = h.lookup(20, 1);
+  h.ask(phone, "shop.example");
+  TEST_ASSERT_EQUAL(200, h.answer("shop.example", "hour").code);
+  h.clock.advanceSeconds(3600 - 12 * 60);
+  TEST_ASSERT_EQUAL_STRING("Asked. The site is open for 12 more minutes.", h.ask(phone, "shop.example").text);
+  TEST_ASSERT_EQUAL_STRING("Asked. The site is open for 12 more minutes.",
+                           h.ask(h.lookup(21, 2), "www.shop.example", "00000000000000b2").text);
+  const Reply hour = h.answer("shop.example", "hour");
+  TEST_ASSERT_EQUAL(409, hour.code);
+  TEST_ASSERT_EQUAL_STRING(
+      "This site is open for 12 more minutes. Always allow it, or answer when they are over.", hour.text);
+  TEST_ASSERT_EQUAL(200, h.answer("shop.example", "always").code);
+  TEST_ASSERT_TRUE(h.store.list(true)->contains({"shop.example", 12}));
+  h.clock.advanceSeconds(3600);
+  h.store.tickTimed();
+  TEST_ASSERT_FALSE(h.blocks("shop.example"));
+  h.ask(phone, "casino.example");
+  h.answer("casino.example", "hour");
+  h.clock.advanceSeconds(3541);
+  TEST_ASSERT_EQUAL_STRING("Asked. The site is open for 1 more minute.", h.ask(phone, "casino.example").text);
+}
+
+// An hour that the owner gave on the dashboard says nothing about for good.
+void test_always_while_the_hour_runs_keeps_the_own_rules() {
+  for (const char* own : {"casino.example\n", "www.casino.example\n"}) {
+    House h(own);
+    bool thisRunOnly;
+    TEST_ASSERT_TRUE(h.store.addTimed({"casino.example", 14}, 3600, thisRunOnly) == RuleStatus::kOk);
+    h.ask(h.lookup(20, 1), "casino.example");
+    const Reply r = h.answer("casino.example", "always");
+    TEST_ASSERT_EQUAL(409, r.code);
+    TEST_ASSERT_EQUAL(0, strncmp(r.text, "You blocked ", 12));
+    TEST_ASSERT_EQUAL(0, h.allowed);
+  }
+  // Nor does the list block it: a rule for good would open what nobody has closed.
+  House h;
+  bool thisRunOnly;
+  h.store.addTimed({"open.example", 12}, 3600, thisRunOnly);
+  h.ask(h.lookup(20, 1), "open.example");
+  TEST_ASSERT_EQUAL(409, h.answer("open.example", "always").code);
+}
+
+void test_only_pauses_that_hold_are_listed() {
+  House h;
+  const auto paused = [&h] {
+    const std::string s = h.json();
+    size_t n = 0;
+    for (size_t i = s.find("\"paused\""); (i = s.find("\"left\"", i + 1)) != std::string::npos;) n++;
+    return n;
+  };
+  // Counted by its address first, then known by its MAC: one device.
+  for (uint8_t i = 0; i < DeviceStore::kQuickTries; i++) {
+    h.devices.checkBanned(ip(20));
+    h.clock.advanceMs(DeviceStore::kRetryMs);
+  }
+  const uint32_t phone = ip(20);
+  TEST_ASSERT_EQUAL(200, help::setPause(h.desk, help::situationOf(h.b, phone), "1").code);
+  TEST_ASSERT_EQUAL(1, paused());
+  h.clock.advanceMs(DeviceStore::kRecheckMs);
+  h.lookup(20, 1);
+  const uint32_t holds = h.whyListPaused(phone);
+  TEST_ASSERT_EQUAL(holds ? 1 : 0, paused());
+  TEST_ASSERT_EQUAL(200, help::setPause(h.desk, help::situationOf(h.b, phone), "1").code);
+  TEST_ASSERT_TRUE(h.whyListPaused(phone) != 0);
+  TEST_ASSERT_EQUAL(1, paused());
+  // A profile that doesn't allow it ends it at once.
+  h.makeKid(phone);
+  h.devices.checkBanned(phone);
+  TEST_ASSERT_EQUAL(0, h.whyListPaused(phone));
+  TEST_ASSERT_EQUAL(0, paused());
+}
+
+// The owner has named the device since it asked.
+void test_a_device_that_was_named_since_is_known() {
+  House h;
+  const uint32_t phone = h.lookup(20, 1), guest = h.lookup(21, 2);
+  h.ask(phone, "shop.example");
+  h.ask(guest, "shop.example", "00000000000000b2");
+  h.name(phone, "Phone");
+  TEST_ASSERT_EQUAL(2, help::waiting(h.desk, h.b));
+  h.clock.advanceSeconds(3 * 3600);
+  TEST_ASSERT_EQUAL(1, help::waiting(h.desk, h.b));  // the guest's 2 hours are over
+  h.ask(guest, "shop.example", "00000000000000b2");
+  const uint32_t tablet = h.lookup(22, 3);
+  h.ask(tablet, "casino.example");
+  h.makeKid(tablet);
+  help::clear(h.desk, h.b, true);
+  TEST_ASSERT_EQUAL(2, h.desk.waiting());
+  // Away, or its address is somebody else's now: it stays what it was.
+  h.clock.advanceMs(DeviceStore::kRecheckMs);
+  h.lookup(20, 7);
+  help::clear(h.desk, h.b, true);
+  TEST_ASSERT_EQUAL(2, h.desk.waiting());
+  help::clear(h.desk, h.b, false);
+  TEST_ASSERT_EQUAL(0, h.desk.waiting());
+}
+
+// And the other way round.
+void test_a_device_without_its_name_is_unknown() {
+  House h;
+  const uint32_t phone = h.lookup(20, 1);
+  h.name(phone, "Phone");
+  h.ask(phone, "shop.example");
+  h.name(phone, "");
+  help::clear(h.desk, h.b, true);
+  TEST_ASSERT_EQUAL(0, h.desk.waiting());
+}
+
 // ---- What is true for the device that asks
 
 void test_the_state_of_a_device() {
@@ -432,6 +543,11 @@ void runServiceTests() {
   RUN_TEST(test_a_pause_changes_neither_what_the_owner_sees_nor_may);
   RUN_TEST(test_limits_of_the_profile_are_the_devices_own);
   RUN_TEST(test_the_list_for_the_owner);
+  RUN_TEST(test_always_while_the_hour_runs);
+  RUN_TEST(test_always_while_the_hour_runs_keeps_the_own_rules);
+  RUN_TEST(test_only_pauses_that_hold_are_listed);
+  RUN_TEST(test_a_device_that_was_named_since_is_known);
+  RUN_TEST(test_a_device_without_its_name_is_unknown);
   RUN_TEST(test_the_state_of_a_device);
   RUN_TEST(test_the_state_of_a_device_with_a_profile);
   RUN_TEST(test_who_is_known_to_the_owner);

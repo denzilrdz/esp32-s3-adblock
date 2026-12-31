@@ -574,8 +574,7 @@ void Dashboard::handleStats() {
   j << "],\"devicesIncomplete\":" << b(ctx_.clients->devices().namesIncomplete())
     << ",\"bansIncomplete\":" << b(ctx_.clients->devices().bansIncomplete())
     << ",\"family\":{\"profiles\":" << profiles.size() << ",\"incomplete\":" << b(profiles.incomplete())
-    << "},\"help\":{\"on\":" << b(helpOn()) << ",\"waiting\":" << (ctx_.help ? ctx_.help->waiting() : 0)
-    << "}";
+    << "},\"help\":{\"on\":" << b(helpOn()) << ",\"waiting\":" << helpWaiting() << "}";
   if (live) j << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");

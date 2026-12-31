@@ -1,5 +1,6 @@
 #include "help/help_page.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string_view>
@@ -193,6 +194,16 @@ bool parseKey(const char* s, size_t len, uint64_t& out) {
 bool parseSite(const char* in, size_t len, char (&out)[rules::kMaxRuleDomain + 1]) {
   out[0] = 0;
   char name[rules::kMaxRuleDomain + 1];
+  // "shop.example:8080/cart": whyName() knows ports and paths only after "://".
+  const std::string_view typed(in, len);
+  const size_t end = std::min(typed.find_first_of("/?#"), len);
+  if (typed.substr(0, end + 2).find("://") == std::string_view::npos) {
+    const size_t port = std::min(typed.find(':'), end);
+    const std::string_view digits = typed.substr(port, end - port);
+    if (digits.size() == 1 || digits.find_first_not_of("0123456789", 1) != std::string_view::npos)
+      return false;
+    len = port;
+  }
   if (!diag::whyName(in, len, name, sizeof(name))) return false;
   const std::string_view n(name);
   const size_t dot = n.rfind('.');
@@ -234,6 +245,25 @@ Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleLis
                        "You blocked something below this site yourself, and a rule for the site would "
                        "open it. Look under Blocking.");
   return Reply{};
+}
+
+uint32_t minutesOf(uint32_t seconds) {
+  return (seconds + 59) / 60;
+}
+
+Reply mayAllow(const diag::WhyReport& r, Answer a, const rules::RuleList* ownBlocks) {
+  if (r.now.layer != WhyLayer::kTimedAllow || !r.hasNext) return mayAllow(r.name, r.now, ownBlocks);
+  Reply may = mayAllow(r.name, r.next, ownBlocks);
+  // Several hours for the same name: nobody sees what holds after the last one.
+  const bool another = r.next.layer == WhyLayer::kTimedAllow;
+  if (!another && (may.code != 200 || a == Answer::kAlways)) return may;
+  if (!ownBlocks) return may;
+  const uint32_t m = minutesOf(r.now.secondsLeft);
+  may.code = 409;
+  snprintf(may.text, sizeof(may.text), "This site is open for %u more minute%s. %s", static_cast<unsigned>(m),
+           m == 1 ? "" : "s",
+           another ? "Answer when they are over." : "Always allow it, or answer when they are over.");
+  return may;
 }
 
 }  // namespace help
