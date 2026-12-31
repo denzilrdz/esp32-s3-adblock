@@ -126,6 +126,18 @@ function because({ data: y, r }) {
   }[y.by];
   return t && [t, less];
 }
+// A limit of a profile stopped it then, but isn't what decides now: "" or what it was.
+const then1 = ({ data: y, r }) =>
+  r.o === "c" && !/^(bedtime|profile_pause)$/.test(y.by)
+    ? "There was a bedtime or pause then."
+    : r.o === "q" && !/^(profile_block|service|safe_search|private_relay)$/.test(y.by)
+      ? "A limit of its profile blocked it then."
+      : "";
+// First what the log knows, then what holds now. That it would get an answer now is said by why().
+const reason = (w) => {
+  const t = then1(w);
+  return !t ? because(w) : [t, w.data.by === "none" && !noStore() ? "" : [" Now: ", because(w)]];
+};
 const RETRY = [
   "Try the page again. If it still fails, ",
   B("close and reopen it"),
@@ -157,6 +169,8 @@ function whyActs(w) {
         await askWhy(w);
       }),
     );
+  // What is offered would only fit the reason of now, and that didn't stop it.
+  if (then1(w)) return;
   if (noStore() && y.by !== "paused") return;
   // Stored lists that can't be read completely can't be changed: Blocking says what to do.
   const p = S.rulesState,
@@ -273,7 +287,7 @@ function why(w) {
           ? "Asking the blocker…"
           : w.did && was && !now
             ? RETRY
-            : because(w) || "The blocker gave no reason.",
+            : reason(w) || "The blocker gave no reason.",
       // What it was and what it would be now can differ: a rule or the list changed since.
       y && !w.did && was !== now
         ? now

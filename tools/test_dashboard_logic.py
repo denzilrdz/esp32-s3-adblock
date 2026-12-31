@@ -842,6 +842,36 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(said(), /This profile was changed or replaced meanwhile\./); assert.ok(dialog()); assert.ok(GOT.includes('/api/profiles'));
         """)
 
+    def test_the_end_of_a_pause_goes_by_the_blockers_clock(self):
+        self.run_page(self.FAMILY + r"""
+        const ends = (now, city, p = {bedtimes: []}, word = 'Pause the internet of Kids') => { home1({}, {now}, aProfile(p)); CF.tz = TZ.find(z => z[2].split(' ')[0] === city)[1]; HI = aHist([]); draw(); press(document.querySelector('#app'), word); return inside(dialog(), 'button').slice(0, 4).map(text) };
+        // This browser is on UTC, the blocker nine hours ahead: 00:30 there.
+        const Z = ends('2026-12-31 00:30', 'Asia/Tokyo'); assert.deepEqual(Z, ['30 minutesuntil 1:00 AM', '1 houruntil 1:30 AM', '2 hoursuntil 2:30 AM', 'Until morninguntil 7:00 AM']); await press(dialog(), 'Until morning'); await flush(); assert.equal(SENT[0][1].minutes, 390);
+        // The night to the 28th of March 2027 has an hour less in Berlin, the one to the 31st of October an hour more.
+        for (const [at1, now, minutes] of [[RealDate.UTC(2027, 2, 27, 22), '2027-03-27 23:00', 420], [RealDate.UTC(2027, 9, 30, 21), '2027-10-30 23:00', 540], [RealDate.UTC(2027, 5, 1, 5), '2027-06-01 07:00', 1440], [RealDate.UTC(2027, 5, 1, 4, 59), '2027-06-01 06:59', 1]]) {
+          NOW = at1; assert.equal(ends(now, 'Europe/Berlin')[3], 'Until morninguntil 7:00 AM'); await press(dialog(), 'Until morning'); await flush(); assert.equal(SENT[0][1].minutes, minutes, now) }
+        // A pause that ends in a bedtime doesn't bring the internet back.
+        NOW = RealDate.UTC(2026, 11, 30, 19); const T = [[3], [4]].map(days => ends('2026-12-30 19:00', 'UTC', {bedtimes: [{days, from: '20:30', to: '08:00'}]}));
+        assert.deepEqual(T[0], ['30 minutesuntil 7:30 PM', '1 houruntil 8:00 PM', '2 hoursuntil 9:00 PM, then bedtime', 'Until morninguntil 7:00 AM, then bedtime']); assert.deepEqual(T[1].filter(t => /bedtime/.test(t)), []);
+        // Not more than a week.
+        const late1 = {state: 'bedtime', bedtime: {until: NOW / 1000 + 10080 * 60 - 3 * 3600, untilText: 'Wed 16:00'}}; assert.deepEqual(ends('2026-12-30 19:00', 'UTC', {bedtimes: [], ...late1}, 'Keep off longer: Kids').map(t => t.split(' longer')[0]), ['1 hour', '2 hours', 'Until I resume it', 'Cancel']);
+        // Without an end.
+        ends('2026-12-30 19:00', 'UTC', {state: 'bedtime', bedtime: {}}, 'Keep off longer: Kids'); assert.match(text(dialog()), /This bedtime never ends\. If you change it, a pause still goes on\./);
+        """)
+
+    def test_bedtimes_that_are_easily_misread(self):
+        self.run_page(self.FAMILY + r"""
+        const b = (days, from, to) => ({days, from, to}), all = [0, 1, 2, 3, 4, 5, 6];
+        for (const [x, words1, note1] of [
+          [b([6], '21:00', '07:00'), 'Sat, 9:00 PM to 7:00 AM', null], [b([6], '05:00', '07:00'), 'Sat, 5:00 AM to 7:00 AM', null],
+          [b([0], '01:00', '06:00'), 'Night from Sat to Sun, 1:00 AM to 6:00 AM', 'It starts after midnight. For Sunday this is the night from Saturday to Sunday.'],
+          [b([0, 6], '00:00', '06:00'), 'Nights before Sat and Sun, 12:00 AM to 6:00 AM', 'It starts after midnight. For Saturday this is the night from Friday to Saturday.'], [b(all, '04:59', '06:00'), 'Every night, 4:59 AM to 6:00 AM', /^It starts after midnight/],
+          [b([1], '21:00', '21:00'), 'Mon, 24 hours from 9:00 PM', 'Start and end are the same: 24 hours without internet.'], [b(all, '21:00', '21:00'), 'Every day, 24 hours from 9:00 PM', /on every day: this bedtime never ends\./],
+          [b([], '01:00', '02:00'), null, null], [b([1], '', '02:00'), null, null],
+        ]) { if (words1) assert.equal(bedWords(x), words1); if (note1 instanceof RegExp) assert.match(bedNote(x), note1); else assert.equal(bedNote(x), note1) }
+        home1({}, {}, aProfile({bedtimes: [b([0], '01:00', '06:00')]})); press(document.querySelector('#app'), 'Edit the profile Kids'); assert.match(text(dialog()), /this is the night from Saturday to Sunday/);
+        """)
+
     def test_a_new_profile_needs_only_a_name(self):
         self.run_page(self.FAMILY + r"""
         home1(); press(document.querySelector('#app'), 'New profile'); assert.ok(inside(dialog(), 'details').every(d => !('open' in d.at))); assert.match(text(dialog()), /harder, not impossible/);
@@ -858,7 +888,7 @@ class DashboardLogicTest(unittest.TestCase):
         i.value = 'left.example'; await save('Create'); assert.deepEqual(sent(), []); assert.match(text(d), /Choose “Block” or “Allow” for this site/); i.value = '';
         await save('Create'); assert.deepEqual(sent(), [{name: 'Teens', services: ['youtube'], safeSearch: true, youtube: 'strict', bedtimes: [{days: [1, 2, 3, 4], from: '21:00', to: '07:00'}], allow: ['games.example'], block: ['a.example'], devices: ['aa:bb:cc:dd:ee:31', '192.168.1.20']}]);
         // A bedtime without an evening is none.
-        home1({}, {}, aProfile({bedtimes: [{days: [1], from: '21:00', to: '07:00'}]})); press(document.querySelector('#app'), 'Edit the profile Kids'); press(dialog(), 'Monday'); assert.match(text(dialog()), /Bedtimesnot complete/); await save(); assert.deepEqual(sent(), []); assert.match(said(), /at least one evening/);
+        home1({}, {}, aProfile({bedtimes: [{days: [1], from: '21:00', to: '07:00'}]})); press(document.querySelector('#app'), 'Edit the profile Kids'); press(dialog(), 'Monday'); assert.match(text(dialog()), /Bedtimesnot complete/); await save(); assert.deepEqual(sent(), []); assert.match(said(), /at least one day/);
         for (const [x, w] of [[[0, 1, 2, 3, 4, 5, 6], 'Every day'], [[0, 6], 'Sat and Sun'], [[0, 5, 6], 'Fri to Sun'], [[1, 3], 'Mon and Wed'], [[1], 'Mon'], [[0, 1, 3], 'Mon, Wed, and Sun']]) assert.equal(dayWords(x), w);
         """)
 
@@ -980,7 +1010,7 @@ class DashboardLogicTest(unittest.TestCase):
 
     def test_why_names_the_profile(self):
         self.run_page(self.FAMILY + r"""
-        home1(); at('activity'); const w = y => ({id: 'x', r: {n: 'a.example', ip: '192.168.1.12', o: 'q', t: NOW}, data: {profile: 'Kids', profileId: 1, outcome: 'blocked', ...y}});
+        home1(); at('activity'); const w = y => ({id: 'x', r: {n: 'a.example', ip: '192.168.1.12', o: /bedtime|pause/.test(y.by) ? 'c' : /allow/.test(y.by) ? 's' : 'q', t: NOW}, data: {profile: 'Kids', profileId: 1, outcome: 'blocked', ...y}});
         for (const [y, t] of [
           [{by: 'bedtime', until: 1, untilText: '07:00'}, 'Bedtime of Kids until 7:00 AM.'], [{by: 'bedtime'}, 'Bedtime of Kids.'],
           [{by: 'profile_pause', untilText: '22:00', then: {untilText: '07:00'}}, 'The internet of Kids is paused until 10:00 PM, then bedtime until 7:00 AM.'], [{by: 'profile_pause'}, 'The internet of Kids is paused.'],
@@ -989,6 +1019,14 @@ class DashboardLogicTest(unittest.TestCase):
           [{by: 'safe_search', outcome: 'rewritten'}, 'Kids gets it with safe search.'], [{by: 'safe_search'}, 'It has no safe search, so it is blocked for Kids.'],
           [{by: 'private_relay'}, 'Apple’s Private Relay is off for Kids, because lookups would get past the limits.'],
         ]) { assert.equal(text(because(w(y))), t); const a = words([whyActs(w(y))].flat().filter(Boolean)); assert.deepEqual(a, y.by === 'private_relay' ? [] : ['Go to profiles'], y.by) }
+        // The reason of then has gone: first what the log knows, then what holds now, and nothing to press.
+        const all1 = (o, y) => { const x = {id: 'x', r: {n: 'a.example', ip: '192.168.1.12', o, t: NOW}, data: {profile: 'Kids', ...y}}, t = why(x); assert.deepEqual(words(t), ['Close'], o + y.by); return text(t.querySelector('.say')) };
+        for (const [o, y, t] of [
+          ['c', {by: 'none', outcome: 'forwarded'}, 'There was a bedtime or pause then. It would get an answer now.'], ['q', {by: 'none', outcome: 'forwarded'}, 'A limit of its profile blocked it then. It would get an answer now.'],
+          ['q', {by: 'blocklist', outcome: 'blocked'}, 'A limit of its profile blocked it then. Now: This name is on your blocklist.'], ['c', {by: 'blocklist', outcome: 'blocked'}, 'There was a bedtime or pause then. Now: This name is on your blocklist.'],
+          ['q', {by: 'bedtime', outcome: 'blocked', untilText: '07:00'}, 'A limit of its profile blocked it then. Now: Bedtime of Kids until 7:00 AM.'], ['c', {by: 'service', service: 'TikTok', outcome: 'blocked'}, 'There was a bedtime or pause then. Now: Blocked for Kids: TikTok.'],
+          ['q', {by: 'allow', outcome: 'forwarded'}, 'A limit of its profile blocked it then. Now: You always allow a.example. It would get an answer now.'],
+        ]) assert.equal(all1(o, y), t);
         assert.match(text(because(w({by: 'none', outcome: 'forwarded', profilesIncomplete: true}))), /Not on any list.*Limits of this device may be missing, because the saved profiles can’t be read\./);
         // In the list: one word for each, and "Let through" has none of the blocked ones.
         const rec = (name, outcome, by, i) => ({seq: i, name, client: '192.168.1.12', outcome, by, ageMs: i, ms: 1});

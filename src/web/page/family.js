@@ -13,6 +13,21 @@ const profs = () => (PR && PR.profiles) || [],
   join1 = (a) => new Intl.ListFormat("en").format(a),
   wday = (i, weekday = "short") =>
     new Intl.DateTimeFormat("en", { weekday, timeZone: "UTC" }).format(Date.UTC(2026, 0, 4 + i)),
+  // The blocker's clock, as ms: now, and `min` minutes later. A clock change on the way counts.
+  wall = (min = 0) => {
+    const z = zoneMs(),
+      t = nowMs();
+    return (
+      stampMs(S.now) + Date.now() - S._at + min * 6e4 + (min ? zoneAt(t + min * 6e4, z) - zoneAt(t, z) : 0)
+    );
+  },
+  wallTi = (t) => ti(new Date(t).toISOString().slice(11, 16)),
+  // Minutes until it is seven in the morning there.
+  toMorning = () => {
+    const at = (t) => Math.floor((t % 864e5) / 6e4),
+      m = (1860 - at(wall())) % 1440 || 1440;
+    return m + 420 - at(wall(m));
+  },
   WEEK = [1, 2, 3, 4, 5, 6, 0],
   YT = [
     ["any", "Not filtered"],
@@ -36,11 +51,44 @@ function dayWords(d) {
   if (first.length === 1 && d.length > 2) return `${wday(first[0])} to ${wday(first[0] + d.length - 1)}`;
   return join1(WEEK.filter((x) => d.includes(x)).map((x) => wday(x)));
 }
-const bedWords = (b) => `${dayWords(b.days)}, ${ti(b.from)} to ${ti(b.to)}`;
+// Before five it still is the night of the day before for most people: "Sat, 1:00 AM" would be taken for
+// the end of Saturday.
+const late = (b) => b.from < "05:00",
+  night = (x, w = "long") => `from ${wday(x + 6, w)} to ${wday(x, w)}`,
+  nightWords = (d) =>
+    d.length === 7
+      ? "Every night"
+      : d.length === 1
+        ? "Night " + night(d[0], "short")
+        : "Nights before " + dayWords(d),
+  bedWords = (b) =>
+    `${late(b) ? nightWords(b.days) : dayWords(b.days)}, ${b.from === b.to ? `24 hours from ${ti(b.from)}` : `${ti(b.from)} to ${ti(b.to)}`}`,
+  // What the owner may not expect of these times.
+  bedNote = (b) => {
+    if (!b.days.length || !b.from || !b.to) return null;
+    const x = WEEK.find((q) => b.days.includes(q));
+    return b.from === b.to
+      ? b.days.length === 7
+        ? "Start and end are the same, on every day: this bedtime never ends."
+        : "Start and end are the same: 24 hours without internet."
+      : late(b)
+        ? `It starts after midnight. For ${wday(x, "long")} this is the night ${night(x)}.`
+        : null;
+  };
+// Whether it is bedtime then, by the blocker's clock.
+const inBed = (p, t) =>
+  p.bedtimes.some((b) =>
+    [0, 1].some((back) => {
+      const day = t - (t % 864e5) - back * 864e5,
+        at = (q) => day + q.split(":").reduce((h1, m) => h1 * 60 + +m, 0) * 6e4,
+        to = at(b.to) + (b.to <= b.from ? 864e5 : 0);
+      return b.days.includes(new Date(day).getUTCDay()) && at(b.from) <= t && t < to;
+    }),
+  );
 // When the next bedtime starts, by the blocker's clock: "21:00", "tomorrow 21:00", "Sun 21:00".
 function nextBed(p) {
-  const now = PR.clock && stampMs(S.now);
-  if (!now) return "";
+  if (!PR.clock || !stampMs(S.now)) return "";
+  const now = wall();
   const day = now - (now % 864e5);
   let best = Infinity;
   for (const b of p.bedtimes)
@@ -101,7 +149,11 @@ const pauseP = (p) => {
   sheet(
     bed ? `Keep ${Pn(p)} offline after the bedtime?` : `Pause the internet of ${Pn(p)}`,
     [
-      bed ? `The bedtime lasts${til(bed) || " on"}. A pause can last longer. ` : "",
+      bed
+        ? bed.untilText
+          ? `The bedtime lasts${til(bed)}. A pause can last longer. `
+          : "This bedtime never ends. If you change it, a pause still goes on. "
+        : "",
       mine ? ["The ", B("device you’re using"), " is one of them. It loses internet too."] : "",
     ],
     (x) => [
@@ -118,7 +170,7 @@ const pauseP = (p) => {
                     ["30 minutes", 30],
                     ["1 hour", 60],
                     ["2 hours", 120],
-                    ["Until morning", tillMorning() / 60],
+                    ["Until morning", toMorning()],
                   ]
               )
                 .filter((q) => q[1] <= 10080)
@@ -127,7 +179,11 @@ const pauseP = (p) => {
                     "button",
                     { type: "button", class: "btn two", onclick: go1(m, x) },
                     l,
-                    h("span", { class: "sub" }, "until " + clk(nowMs() + m * 6e4)),
+                    h(
+                      "span",
+                      { class: "sub" },
+                      `until ${wallTi(wall(m))}${inBed(p, wall(m)) ? ", then bedtime" : ""}`,
+                    ),
                   ),
                 ),
             ),
@@ -369,7 +425,7 @@ function editP(p) {
           { class: "bt1", "data-id": "b" + b.id },
           h(
             "div",
-            { class: "days", role: "group", "aria-label": "Evenings of bedtime " + (i + 1) },
+            { class: "days", role: "group", "aria-label": "Days of bedtime " + (i + 1) },
             WEEK.map((x) =>
               h(
                 "button",
@@ -408,6 +464,7 @@ function editP(p) {
               fo("ba");
             }),
           ),
+          bedNote(b) ? sub(bedNote(b)) : null,
         ),
       ),
       e.bedtimes.length < limits.bedtimes
@@ -421,7 +478,7 @@ function editP(p) {
             { k: "ba" },
           )
         : null,
-      sub("No internet between these times. Choose the evenings on which it starts. ", RUNNING),
+      sub("No internet between these times. Choose the days on which it starts. ", RUNNING),
     ],
     who1 = () => {
       const on = chosen1(),
@@ -638,7 +695,7 @@ async function saveP(e, p, D, el, b, x) {
   if ([...name].length > 32) return bad(el.fn, "Use up to 32 characters.");
   if (e.bedtimes.some((q) => !(q.days.length && q.from && q.to))) {
     open("fb");
-    return toast("A bedtime needs at least one evening, a start and an end.", null, 1);
+    return toast("A bedtime needs at least one day, a start and an end.", null, 1);
   }
   if (el.fs.value.trim()) {
     open("fo");
