@@ -853,6 +853,7 @@ class DashboardLogicTest(unittest.TestCase):
         // A pause that ends in a bedtime doesn't bring the internet back.
         NOW = RealDate.UTC(2026, 11, 30, 19); const T = [[3], [4]].map(days => ends('2026-12-30 19:00', 'UTC', {bedtimes: [{days, from: '20:30', to: '08:00'}]}));
         assert.deepEqual(T[0], ['30 minutesuntil 7:30 PM', '1 houruntil 8:00 PM', '2 hoursuntil 9:00 PM, then bedtime', 'Until morninguntil 7:00 AM, then bedtime']); assert.deepEqual(T[1].filter(t => /bedtime/.test(t)), []);
+        assert.ok(ends('2026-12-30 19:00', 'UTC', {bedtimes: [{days: [3], from: '19:15', to: '19:15'}]}).every(t => /then bedtime$/.test(t)));
         // Not more than a week.
         const late1 = {state: 'bedtime', bedtime: {until: NOW / 1000 + 10080 * 60 - 3 * 3600, untilText: 'Wed 16:00'}}; assert.deepEqual(ends('2026-12-30 19:00', 'UTC', {bedtimes: [], ...late1}, 'Keep off longer: Kids').map(t => t.split(' longer')[0]), ['1 hour', '2 hours', 'Until I resume it', 'Cancel']);
         // Without an end.
@@ -920,6 +921,8 @@ class DashboardLogicTest(unittest.TestCase):
         await save(); assert.deepEqual(sent().map(j => [j.id, j.was, j.services, j.bedtimes.length]), [[1, 'Kids', ['tiktok', 'xbox'], 1]]); assert.ok(!dialog());
         // Changed once more after that: asked again.
         d = open1(); tick('Xbox', true); there(aProfile({services: []})); await save(); there(aProfile({services: [], safeSearch: false})); await save(); assert.deepEqual(SENT, []); assert.match(text(d), /Different there: safe search\./); await save(); assert.equal(sent().length, 1);
+        // A device that was added there after the question would lose its limits: asked again too.
+        d = open1(); tick('Xbox', true); there(aProfile({services: []})); await save(); there(aProfile({services: [], devices: ['aa:bb:cc:dd:ee:12', '192.168.1.20', 'aa:bb:cc:dd:ee:31']})); await save(); assert.deepEqual(SENT, []); assert.match(text(d), /Different there: devices\..*If you replace it, Laptop goes back to Everyone/);
         // Another part, or the same in another order: no question.
         for (const o of [{youtube: 'strict'}, {devices: ['aa:bb:cc:dd:ee:12']}]) { open1(); tick('Xbox', true); there(aProfile(o)); await save(); assert.deepEqual(sent(), [{services: ['tiktok', 'xbox'], id: 1, was: 'Kids'}]) }
         open1({}, {}, aProfile({services: ['tiktok', 'xbox']})); tick('YouTube', true); there(aProfile({services: ['xbox', 'tiktok']})); await save(); assert.equal(sent().length, 1);
