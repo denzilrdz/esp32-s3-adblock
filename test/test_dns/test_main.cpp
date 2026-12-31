@@ -334,8 +334,7 @@ static void test_question_match_fast_path_and_fallback() {
   const Query q = parseOk(makeQuery("example.com", dns::kTypeA));
   Bytes plain = ResponseBuilder(1, "example.com", dns::kTypeA).build();
   TEST_ASSERT_TRUE(dns::matchesQuestion(plain.data(), plain.size(), q));
-  for (size_t n = 0; n < plain.size(); n++)
-    TEST_ASSERT_FALSE(dns::matchesQuestion(plain.data(), n, q));
+  for (size_t n = 0; n < plain.size(); n++) TEST_ASSERT_FALSE(dns::matchesQuestion(plain.data(), n, q));
   plain.back() = 2;  // wrong class
   TEST_ASSERT_FALSE(dns::matchesQuestion(plain.data(), plain.size(), q));
   // A compressed question points to the name after the type and class. Do not
@@ -349,8 +348,8 @@ static void test_question_match_fast_path_and_fallback() {
 }
 
 static void test_question_case_mask_across_maximum_name() {
-  const std::string name = std::string(63, 'A') + "." + std::string(63, 'b') + "." +
-                           std::string(63, 'C') + "." + std::string(61, 'D');
+  const std::string name = std::string(63, 'A') + "." + std::string(63, 'b') + "." + std::string(63, 'C') +
+                           "." + std::string(61, 'D');
   const Bytes packet = makeQuery(name, dns::kTypeA);
   const Query q = parseOk(packet);
   TEST_ASSERT_EQUAL(255, q.qnameWireLen);
