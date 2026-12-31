@@ -634,8 +634,8 @@ static void test_the_same_source_may_rename() {
   TEST_ASSERT_EQUAL_UINT32(r, t->revision());
   t->learn(hint(1, "Den", 1, DeviceType::kSpeaker, TypeFrom::kWord), true);  // the same name: no new guess
   TEST_ASSERT_EQUAL_STRING("tv:Den", nameOf(*t, 1).c_str());
-  t->learn(hint(1, "Kitchen", 1, DeviceType::kSpeaker, TypeFrom::kWord), true);
-  TEST_ASSERT_EQUAL_STRING("speaker:Kitchen", nameOf(*t, 1).c_str());
+  t->learn(hint(1, "Hall Speaker", 1, DeviceType::kSpeaker, TypeFrom::kWord), true);
+  TEST_ASSERT_EQUAL_STRING("speaker:Hall Speaker", nameOf(*t, 1).c_str());
   t->learn(hint(1, "Dana", 1), true);  // no word in it any more
   TEST_ASSERT_EQUAL_STRING(":Dana", nameOf(*t, 1).c_str());
   t->learn(hint(1, "", 0, DeviceType::kPrinter, TypeFrom::kService), true);
@@ -647,6 +647,18 @@ static void test_the_same_source_may_rename() {
   TEST_ASSERT_NOT_EQUAL(r, t->revision());
   t->learn(hint(2, "", 0), true);  // says nothing: no entry
   TEST_ASSERT_EQUAL(2, t->count());
+}
+
+static void test_a_new_name_keeps_the_type_another_source_told() {
+  auto t = std::make_unique<FoundDevices>();
+  t->learn(hint(1, "Acme Speaker 7", 1, DeviceType::kSpeaker, TypeFrom::kWord), true);  // DHCP
+  t->learn(hint(1, "Kitchen", 8), true);                                                // AirPlay
+  t->learn(hint(1, "Bath", 8), true);
+  TEST_ASSERT_EQUAL_STRING("speaker:Bath", nameOf(*t, 1).c_str());
+  t->learn(hint(1, "Bath TV", 8, DeviceType::kTv, TypeFrom::kWord), true);  // as sure, and newer
+  TEST_ASSERT_EQUAL_STRING("tv:Bath TV", nameOf(*t, 1).c_str());
+  t->learn(hint(1, "Bath", 8), true);  // now it was this name that told
+  TEST_ASSERT_EQUAL_STRING(":Bath", nameOf(*t, 1).c_str());
 }
 
 static void test_a_flood_of_made_up_macs() {
@@ -1247,6 +1259,7 @@ int main(int, char**) {
   RUN_TEST(test_mdns_cut_at_every_byte);
   RUN_TEST(test_the_better_source_wins_in_any_order);
   RUN_TEST(test_the_same_source_may_rename);
+  RUN_TEST(test_a_new_name_keeps_the_type_another_source_told);
   RUN_TEST(test_a_flood_of_made_up_macs);
   RUN_TEST(test_the_file);
   RUN_TEST(test_a_damaged_file);

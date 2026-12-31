@@ -74,10 +74,14 @@ void FoundDevices::learn(const Hint& h, bool client) {
     clients_ += client;
   }
   e->heard = ++heard_;
-  bool changed = false, renamed = false;
+  bool changed = false, anew = false;
   if (h.nameLen && h.nameRank >= e->nameRank) {
     if (h.nameLen != e->nameLen || memcmp(h.name, e->name, h.nameLen) != 0) {
-      renamed = h.nameRank == e->nameRank;
+      if (h.nameRank == e->nameRank) {
+        Hint old;  // what the old name told, and not another source
+        guessByWords(e->name, e->nameLen, TypeFrom::kWord, old);
+        anew = e->typeFrom == h.typeFrom || (e->typeFrom == TypeFrom::kWord && old.type == e->type);
+      }
       memcpy(e->name, h.name, h.nameLen);
       e->name[h.nameLen] = 0;
       e->nameLen = h.nameLen;
@@ -86,7 +90,6 @@ void FoundDevices::learn(const Hint& h, bool client) {
     changed |= h.nameRank != e->nameRank;
     e->nameRank = h.nameRank;
   }
-  const bool anew = renamed && (e->typeFrom == h.typeFrom || e->typeFrom == TypeFrom::kWord);
   if (h.typeFrom > e->typeFrom || anew) {
     changed |= h.type != e->type || h.typeFrom != e->typeFrom;
     e->type = h.type;
