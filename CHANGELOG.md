@@ -157,6 +157,11 @@ For scripts:
     still answers 200 and says so.
   - A settings import: 507 if memory is short, or if nothing of it could be saved.
   - `POST /api/firmware`: 400 for a wrong or damaged file and 507 if it can't be written (was 500).
+  - Blocklist: `POST /api/blocklist/settings` 500 if the address or time can't be saved; an upload 500 if the list is
+    in use but a restart may replace it. These two and `POST /api/blocklist/update`: 507 if the storage can't be read.
+  - `GET /api/settings/export`: 507 if a part can't be loaded or memory is short, 409 if a permanent rewrite would loop
+    without the others.
+  - An upload that takes over 5 minutes: 408, but usually the connection just closes without an answer.
   - Whatever needs a restart: 409 while a new version is still being checked.
 - `GET /` always answers compressed: curl needs `--compressed`.
 - Adding an allow rule answers with what now applies to the name, instead of `ok`.
@@ -168,7 +173,8 @@ For scripts:
   DNS service runs (`dnsRunning`) and how many replies couldn't be sent (`dns.sendFailed`). Also new: a DNS provider that waits to be
   tried again (`retryDue`), each device's name, type and profile (`type`, `profile`, and `key`: whether it goes by hardware or IP
   address), saved data that couldn't be read completely (`devicesIncomplete`, `bansIncomplete`, `rewrites.incomplete`), and
-  the number of profiles and of open requests from the help page (`family`, `help`). `/api/config` has `help` and `qlog`.
+  the number of profiles and of open requests from the help page (`family`, `help`), and allow rules with an end
+  (`rules.allowUntil`). `/api/config` has `help` and `qlog`.
 - `/api/health` has the new issues `rules_off`, `rules_incomplete`, `profiles_incomplete`, `bans_incomplete`,
   `rewrites_incomplete`, `storage_unreadable`, `dns_down` and `blocklist_on_flash`.
 - `POST /api/storage/reset` starts with empty storage if the board can't read it any more.
