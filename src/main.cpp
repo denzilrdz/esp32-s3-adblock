@@ -44,6 +44,7 @@
 #include "platform/listen_backlog.h"
 #include "platform/littlefs_fs.h"
 #include "platform/littlefs_partition.h"
+#include "platform/mdns_nsec.h"
 #include "platform/nvs_kv_store.h"
 #include "platform/psram.h"
 #include "platform/restart_info.h"
@@ -802,6 +803,7 @@ void setup() {
   Serial.printf("Wi-Fi up: %s\n", WiFi.localIP().toString().c_str());
   WiFi.setAutoReconnect(true);  // the core's quick retry; superviseWifi() covers the rest
   watchWifiEvents();
+  platform::setMdnsNsecHost(gHostname);
   if (MDNS.begin(gHostname)) MDNS.addService("http", "tcp", 80);
 
   static platform::HalLock checkLock;

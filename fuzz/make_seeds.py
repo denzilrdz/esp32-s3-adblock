@@ -49,6 +49,16 @@ def nxdomain(name: str) -> bytes:
     return msg
 
 
+def mdns(name: str) -> bytes:
+    """An mDNS reply as the component sends it: SRV, then the address it points to."""
+    msg = struct.pack(">HHHHHH", 0, 0x8400, 0, 1, 0, 1)
+    msg += qname("Blocker._http._tcp.local")
+    srv = struct.pack(">HHH", 0, 0, 80) + qname(name)
+    msg += struct.pack(">HHIH", 33, 0x8001, 120, len(srv)) + srv
+    owner = 0xC000 | (len(msg) - len(qname(name)))
+    return msg + struct.pack(">HHHIH4B", owner, 1, 0x8001, 120, 4, 192, 168, 1, 53)
+
+
 def seeds():
     a = response("example.com", 1, bytes([93, 184, 216, 34]))
     aaaa = response("example.com", 28, bytes(15) + b"\1", opt=True)
@@ -129,6 +139,11 @@ def seeds():
             "store": b"\x03" + profiles,
             "json": b"\0" + json.dumps(kids).encode(),
             "settings": b"\x02" + json.dumps({**kids, "newer": [1]}).encode(),
+        },
+        "mdns_nsec": {
+            "own": b"\x20" + mdns("s3adblock.local"),
+            "no_room": b"\x10" + mdns("s3adblock.local"),
+            "other": b"\x20" + mdns("other.local"),
         },
         "portal": {
             "join": b"\x90\x0a486f6d65\n\n\nHome",

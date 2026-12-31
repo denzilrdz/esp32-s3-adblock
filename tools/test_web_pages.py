@@ -19,7 +19,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
+import mdns_wrap
 from web_page import (
     FONT,
     HELP,
@@ -2341,6 +2343,82 @@ class QueryLogTest(unittest.TestCase):
             self.assertEqual(body.count("logged("), 1, fn)
             # The slot belongs to another task after completeSlot().
             self.assertLess(body.index("logged("), body.index("completeSlot("), fn)
+
+
+class MdnsNsecTest(unittest.TestCase):
+    """The NSEC record in our mDNS replies (src/platform/mdns_nsec.cpp, ARCHITECTURE.md §14)."""
+
+    def setUp(self):
+        self.src = (ROOT / "src/platform/mdns_nsec.cpp").read_text(encoding="utf-8")
+
+    def test_only_the_checked_library_is_wrapped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = pathlib.Path(tmp) / "libespressif__mdns.a"
+            self.assertIn("can't read", mdns_wrap.problem(lib))
+            lib.write_bytes(b"another version")
+            self.assertIn("is not the espressif/mdns", mdns_wrap.problem(lib))
+            known = hashlib.sha256(b"another version").hexdigest()
+            with unittest.mock.patch.object(mdns_wrap, "SHA256", known):
+                self.assertIsNone(mdns_wrap.problem(lib))
+
+    def test_the_build_stops_or_wraps(self):
+        for wrong in ("another library", None):
+            env = unittest.mock.MagicMock()
+            env.PioPlatform().get_package_dir.return_value = "/libs"
+            env.BoardConfig().get.return_value = "esp32s3"
+            env.Exit.side_effect = SystemExit
+            with (
+                unittest.mock.patch.object(
+                    mdns_wrap, "problem", return_value=wrong
+                ) as p,
+                unittest.mock.patch("sys.stderr"),
+            ):
+                if wrong:
+                    self.assertRaises(SystemExit, mdns_wrap.main, env)
+                    env.Append.assert_not_called()
+                else:
+                    mdns_wrap.main(env)
+                    env.Append.assert_called_once_with(
+                        LINKFLAGS=["-Wl,--wrap=mdns_priv_if_write"]
+                    )
+            p.assert_called_once_with(
+                pathlib.Path("/libs/esp32s3/lib/libespressif__mdns.a")
+            )
+
+    def test_the_wrap_is_part_of_the_firmware_build(self):
+        ini = (ROOT / "platformio.ini").read_text(encoding="utf-8")
+        self.assertIn("    pre:tools/mdns_wrap.py\n", ini)
+        self.assertIn(f"espressif/mdns {mdns_wrap.VERSION}", self.src)
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertRegex(
+            main,
+            r"platform::setMdnsNsecHost\(gHostname\);\s+if \(MDNS\.begin\(gHostname\)\)",
+        )
+
+    def test_anything_unexpected_goes_out_as_it_came(self):
+        body = self.src[self.src.rindex("size_t __wrap_mdns_priv_if_write(") :]
+        self.assertIn(
+            "if (gHost && data && ip_protocol == MDNS_IP_PROTOCOL_V4 && len <= sizeof(copy)) {",
+            body,
+        )
+        # The component's own buffer stays as it is: only a copy grows.
+        self.assertIn("dns::appendMdnsNsec(copy, len, sizeof(copy), gHost)", body)
+        self.assertRegex(
+            body,
+            r'if \(longer > len && !hasIpv6\("WIFI_STA_DEF"\) && !hasIpv6\("WIFI_AP_DEF"\)\)\s+'
+            r"return __real_mdns_priv_if_write\([^;]+, copy, longer\) == longer \? len : 0;",
+        )
+        self.assertTrue(
+            body.rstrip().endswith(
+                "return __real_mdns_priv_if_write(tcpip_if, ip_protocol, ip, port, data, len);\n}"
+            )
+        )
+
+    def test_the_station_has_no_ipv6(self):
+        # The web server listens on `::`. ARCHITECTURE.md §14 lists what has to come first.
+        for p in (ROOT / "src").rglob("*.[ch]*"):
+            text = p.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"enableIPv6\(|create_ip6_linklocal\(", p.name)
 
 
 class DnsCheckTest(unittest.TestCase):

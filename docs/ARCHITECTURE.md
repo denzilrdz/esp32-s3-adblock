@@ -91,6 +91,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               local_zones.{h,cpp} localhost, private zones, canary domains, resolver.arpa
               rewrite_reply.{h,cpp} replies for DNS rewrites (local A/AAAA, CNAME
                                   chain + decompressed upstream records)
+              mdns_nsec.{h,cpp}   "no IPv6 address" for our own mDNS replies (§14)
               query_policy.h      IQueryPolicy: forward / block / ban / rewrite;
                                   decidePolicy() = policy order, planQuery() = the
                                   whole order with the local and private names
@@ -164,6 +165,7 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
                               dependencies, starts tasks
   platform/   esp_clock.h, esp_random.h, serial_logger.h, rtos.h (Mutex),
               psram.h, littlefs_fs.h, nvs_kv_store.h, esp_http.* (HTTPS client),
+              mdns_nsec.* (the wrap around the mDNS component, §14),
               hung_start.* (a start that hangs before Wi-Fi, §4.3),
               tls_stream.* (mbedTLS + lwIP), transports.* (DoT, DoH, UDP)
   tasks/      dns_service.*       dns_io, dns_tcp and dns_up tasks
@@ -2383,6 +2385,30 @@ Hello, which is up to websites and browsers, or a VPN closes that gap.
   "secure DNS" in a browser bypass the blocker by design.
 - **Hard-coded DNS in apps/devices** (e.g. some smart TVs use 8.8.8.8) can only be
   stopped by router firewall rules, which is outside this device's control.
+
+**No IPv6 on the station.** The web server already listens on `::` (Arduino's `NetworkServer`), so
+switching IPv6 on (`enableIPv6()`) would open the dashboard on every IPv6 address at once. Before
+that:
+
+- Autoconfiguration is on in the prebuilt libraries: a router that announces a prefix also gives the
+  board global addresses, which mDNS then announces. Unless the router filters, the dashboard can be
+  reached from the internet.
+- `static_cast<uint32_t>(remoteIP())` is 0 for every IPv6 client. The login limit, "Is it working?" and
+  "this device" would take them all for one.
+- The check of the Host header cuts at the first `:`, so an IPv6 address as host is refused.
+- Port 53 stays IPv4 only.
+
+**`<hostname>.local` says that it has no IPv6 address.** The mDNS component (espressif/mdns 1.13.1)
+answers a question for one (AAAA) with the IPv4 address alone, and macOS waited 5 s for the rest at
+every `getaddrinfo()`. RFC 6762 §6.1 wants an NSEC record there. `dns::appendMdnsNsec()` adds it (17
+bytes) to the component's replies that carry our own address, and to nothing else. A linker wrap of its
+private `mdns_priv_if_write()` (`src/platform/mdns_nsec.cpp`) brings it in: no socket, no heap, no task.
+
+- Whatever isn't as expected goes out unchanged, also as soon as the interface has any IPv6 address.
+- `tools/mdns_wrap.py` compares the library's SHA-256 and stops the build at another one, because a
+  linker doesn't notice changed parameters.
+- Android probably still waits about 2 s, by its source: it asks for AAAA only over IPv6 multicast.
+- It goes away once the component does it itself (list in `mdns_nsec.cpp`).
 
 ---
 
