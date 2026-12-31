@@ -160,6 +160,12 @@ function rqWhy(a) {
         : null,
     ];
   if (a.by === "block") return ["You blocked this yourself. ", link("Look under Blocking", "blocking")];
+  if (a.by === "rebind")
+    return [
+      "This site points into your home network, so the blocker refuses it. If you know it, allow it yourself under ",
+      link("Blocking", "blocking"),
+      ".",
+    ];
   if (ruled(a) && S.rulesState.blockIncomplete)
     return [
       "Nothing can be allowed now, because some sites you blocked couldn’t be read. ",

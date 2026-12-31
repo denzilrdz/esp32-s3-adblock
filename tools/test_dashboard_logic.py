@@ -853,6 +853,220 @@ class DashboardLogicTest(unittest.TestCase):
         await pick1(file('factory.bin', new Uint8Array(40))); assert.deepEqual(SENT, []); assert.ok(!dialog()); assert.equal(st.ph, 'refused');
         """)
 
+    # A firmware file as the project signs it: 128 bytes at the end, with the target, the version and a mark.
+    SIGNED = r"""
+        const image = (n = 400) => { const b = new Uint8Array(n); b[0] = 0xe9; b.set([0x32, 0x54, 0xcd, 0xab], 32); return b };
+        const put = (b, at, s) => b.set([...s].map(c => c.charCodeAt(0)), at);
+        const signed = (v, mark = 'S3ADBLOCK-SIG-1\n') => { const b = image(), o = b.length - 128; put(b, o, 'esp32s3'); put(b, o + 16, v); put(b, o + 112, mark); return b };
+        const pick1 = async (name, b, s = {signedUpdates: true}) => { if (dialog()) dialog().close(); quiet(); at('settings'); Object.assign(S, s); const [i] = fileBtn('Use a file', '', 'uf');
+          i.onchange({target: {files: [new File([b], name)], value: 'x'}}); await flush(); return dialog() ? text(dialog()) : '' };
+        const go1 = async word => { press(dialog(), word); await flush(); return SENT.map(x => x[0]) };
+        const NOSIG = "This file isn't signed by the project. Nothing changed.", BADSIG = "The signature doesn't match: the file was changed, or somebody else signed it. Nothing changed.";
+    """
+
+    def test_a_signed_file_says_itself_which_version_it_is(self):
+        self.run_page(self.SIGNED + r"""
+        // Same or newer: today's question, by the version in the file and not the one in its name.
+        for (const v of ['1.2.0', '1.3.0', '1.10.0']) {
+          const t = await pick1('firmware-v9.9.9.bin', signed(v)); assert.ok(t.startsWith(`Install version ${v}?`), t); assert.doesNotMatch(t, /older|isn’t from/);
+          assert.deepEqual(await go1('Install'), ['/api/firmware']);
+        }
+        let t = await pick1('firmware-v9.9.9.bin', signed('1.1.0')); assert.match(t, /Install version 1\.1\.0\?.*older than 1\.2\.0, which you have now/);
+        assert.deepEqual(await go1('Install'), ['/api/firmware?allow=older']);
+        // A later kind of signature: not "unsigned", and nobody knows its version. The blocker answers.
+        for (const mark of ['S3ADBLOCK-SIG-2\n', 'S3ADBLOCK-SIG-10']) {
+          t = await pick1('firmware-v1.0.0.bin', signed('1.0.0', mark)); assert.match(t, /^Install this file\?/); assert.doesNotMatch(t, /older|isn’t from|1\.0\.0\?/);
+          assert.deepEqual(await go1('Install'), ['/api/firmware']);
+        }
+        t = await pick1('a.bin', signed('rubbish')); assert.match(t, /^Install this file\?.*doesn’t say which version/);
+        """)
+
+    def test_a_file_without_the_signature_needs_its_own_answer(self):
+        self.run_page(self.SIGNED + r"""
+        for (const b of [image(), image(40), signed('1.3.0', 'S3ADBLOCK-SIG-\n'), signed('1.3.0', 'x3ADBLOCK-SIG-1\n')]) {
+          const t = await pick1('mine.bin', b); assert.match(t, /^Install a file that isn’t from the project\?mine\.bin has no signature of the project\. That is normal for a version you built yourself, and for 0\.10\.0 or older\..*it was changed, so don’t install it.*lookups and passwords/);
+          assert.equal(text(document.activeElement), 'Cancel'); assert.ok(!button(dialog(), 'Install') || text(button(dialog(), 'Install')) === 'Install anyway');
+          press(dialog(), 'Cancel'); await flush(); assert.deepEqual(SENT, []);
+        }
+        await pick1('mine.bin', image()); assert.deepEqual(await go1('Install anyway'), ['/api/firmware?allow=unsigned']);
+        // Never remembered.
+        assert.match(await pick1('mine.bin', image()), /isn’t from the project/); dialog().close();
+        // A blocker without keys, or one that says nothing about them, takes any file: no question about it.
+        for (const s of [{signedUpdates: false}, {}]) { assert.match(await pick1('firmware-v1.1.0.bin', image(), s), /^Install version 1\.1\.0\?.*older than 1\.2\.0/); assert.deepEqual(await go1('Install'), ['/api/firmware']) }
+        """)
+
+    def test_what_is_offered_after_a_refused_file(self):
+        self.run_page(self.SIGNED + r"""
+        const shown1 = () => text(G.refused());
+        await pick1('new.bin', signed('1.3.0')); reply = () => [400, BADSIG]; await go1('Install'); assert.equal(st.ph, 'refused');
+        assert.match(shown1(), /The signature doesn't match: the file was changed, or somebody else signed it\.(?! Nothing)/); assert.ok(button(G.refused(), 'Choose another file'));
+        press(button(G.refused(), 'Install anyway')); let t = text(dialog());
+        assert.match(t, /^Install a file that isn’t from the project\?new\.bin was changed or signed by somebody else\./); assert.doesNotMatch(t, /has no signature/); assert.equal(text(document.activeElement), 'Cancel');
+        SENT = []; reply = () => [200, 'ok']; assert.deepEqual(await go1('Install anyway'), ['/api/firmware?allow=unsigned']);
+        // Another board: no way around it. Nor for the other answers.
+        for (const [a, words] of [['This file is for another kind of board. Nothing changed.', /another kind of board\. Choose the file for your board\./], ['This version is older than the one you have. Nothing changed.', /older/],
+          ["This file is made for a newer version: this one can't check its signature. Nothing changed.", /made for a newer version/], [NOSIG, /isn't signed by the project/]]) {
+          await pick1('new.bin', signed('1.3.0')); reply = () => [400, a]; await go1('Install'); assert.match(shown1(), words); assert.ok(!button(G.refused(), 'Install anyway'), a);
+        }
+        // Somebody chose to install it anyway, and it is still refused: not the same question again.
+        await pick1('mine.bin', image()); reply = () => [400, BADSIG]; await go1('Install anyway'); assert.ok(!button(G.refused(), 'Install anyway'));
+        """)
+
+    def test_a_download_never_gets_around_the_signature(self):
+        self.run_page(self.SIGNED + r"""
+        for (const a of [NOSIG, BADSIG]) {
+          at('settings'); S.signedUpdates = true; const b = image(); UP = {state: 'new', version: '1.3.0', firmware: 'f.bin', size: b.length, sha256: sha256(b)}; reply = () => [400, a];
+          const was = globalThis.fetch; globalThis.fetch = async p => { let n = 0; return {ok: true, body: {getReader: () => ({read: async () => n++ ? {done: true} : {done: false, value: b}, cancel: async () => 0})}} };
+          await fetchUpdate(); globalThis.fetch = was; await flush();
+          assert.deepEqual(SENT.map(x => x[0]), ['/api/firmware']); assert.equal(st.ph, 'refused');
+          assert.match(text(G.refused()), /Nothing changedYour current version.*(signed it|by the project)\. Try again later\./);
+          for (const w of ['Install anyway', 'Choose another file']) assert.ok(!button(G.refused(), w), w); assert.ok(button(G.refused(), 'Back to the dashboard'));
+        }
+        """)
+
+    def test_the_update_card_about_signatures_and_steps_in_between(self):
+        self.run_page(r"""
+        const card1 = (u, s) => { at('settings'); UP = u; Object.assign(S, s); return text(updateCard()) };
+        assert.match(card1({state: 'latest'}, {signedUpdates: false}), /built without signing keys, so it can’t check who made an update/);
+        for (const s of [{signedUpdates: true}, {}]) assert.doesNotMatch(card1({state: 'latest'}, s), /signing keys/);
+        const t = card1({state: 'cable', version: '3.0.0', release: 'https://x.example/'}); assert.match(t, /Version 3\.0\.0 is out, but it can’t be installed directly from 1\.2\.0\. The release notes say what to do\./); assert.match(t, /Release notes/); assert.doesNotMatch(t, /cable|What’s new/);
+        """)
+
+    BOX = r"""
+        const page = () => document.querySelector('#app'), cardOf = t => inside(page(), 'section').find(c => inside(c, 'h2').some(x => text(x) === t));
+        const show1 = (c = {}, s = {}) => { if (dialog()) dialog().close(); quiet(); at('settings'); ED = {}; Object.assign(CF, c); Object.assign(S, s); draw() };
+        const tap = l => { const b = inside(dialog() || page(), 'button').find(x => x.at['aria-label'] === l); assert.ok(b, l); return press(b) };
+        const choose = (l, v) => inside(page(), 'select').find(x => x.at['aria-label'] === l).onchange({target: {value: v}});
+    """
+
+    def test_the_button_on_the_blocker(self):
+        self.run_page(self.BOX + r"""
+        const C = {btn_pause: false, led: 'off', led_pin: 48};
+        show1(C); assert.match(text(cardOf('Button and light')), /Pause with the button/);
+        tap('Pause with the button'); assert.deepEqual(SENT, []);
+        assert.match(text(dialog()), /Anyone who can touch the blocker.*everyone.*5 minutes.*sites you blocked yourself.*Profiles, bedtimes and paused devices/);
+        GET['/api/config'] = () => aConfig({...C, btn_pause: true}); press(dialog(), 'Turn on'); await flush(); assert.deepEqual(SENT, [['/api/config', {btn_pause: 1}]]); assert.equal(CF.btn_pause, true); assert.ok(!dialog());
+        const t = text(cardOf('Button and light')); assert.match(t, /short press.*BOOT.*5 minutes.*Press again to end any pause/); assert.match(t, /10 seconds.*resets/); assert.match(t, /double press.*first 10 seconds.*blocklist is updated.*6 pauses in 10 minutes/);
+        // Off needs no question: that takes nothing away.
+        SENT = []; tap('Pause with the button'); await flush(); assert.ok(!dialog()); assert.deepEqual(SENT, [['/api/config', {btn_pause: 0}]]);
+        // Refused: it stays as it was.
+        show1(C); reply = () => [400, 'This setting can only be on (1) or off (0).']; tap('Pause with the button'); press(dialog(), 'Turn on'); await flush(); assert.equal(CF.btn_pause, false); assert.match(said(), /only be on/);
+        // An older blocker doesn't have it.
+        show1({}); assert.ok(!cardOf('Button and light')); assert.doesNotMatch(text(page()), /Pin of the status light/);
+        """)
+
+    def test_the_status_light(self):
+        self.run_page(self.BOX + r"""
+        const C = {btn_pause: false, led: 'off', led_pin: 48}, words = o => { show1({...C, ...o}); return text(cardOf('Button and light')) };
+        assert.doesNotMatch(words({}), /blinking/); assert.match(words({led: 'always'}), /Steady green: all is well\. Slow yellow blinking: paused\. Quick red blinking: a problem/);
+        assert.match(words({led: 'problems'}), /Quick red blinking: a problem.*Otherwise it is dark, also while paused/); assert.doesNotMatch(words({led: 'problems'}), /green: all/);
+        for (const led of ['problems', 'always']) assert.match(words({led}), /Not every board has this light.*other pin under Technical details.*go by the rhythm/);
+        show1(C); choose('Status light', 'always'); await flush(); assert.deepEqual(SENT, [['/api/config', {led: 'always'}]]); assert.ok(!dirty());
+        // The pin is a detail, and waits for "Save" like the others there. No restart.
+        show1(C); choose('Pin of the status light', '38'); assert.deepEqual(ED, {led_pin: '38'}); SENT = []; await saveEdits(h('button', {}, 'Save')); await flush(); assert.ok(!dialog()); assert.deepEqual(SENT.map(x => x[0]), ['/api/config']);
+        """)
+
+    def test_the_wifi_signal_and_the_access_point(self):
+        self.run_page(self.BOX + r"""
+        for (const [rssi, weak, word] of [[-50, false, 'Strong'], [-60, false, 'Strong'], [-61, false, 'Good'], [-70, false, 'Good'], [-71, false, 'Fair'], [-85, false, 'Fair'], [-78, true, 'Weak']]) {
+          show1({}, {rssi, wifi: {bssid: '02:00:5e:10:00:01', channel: 6, weak}}); assert.match(text(healthCard()), new RegExp('Wi-Fi signal' + word), rssi + word);
+          assert.equal(/restart.*strongest/i.test(text(cardOf('Network'))), weak);
+        }
+        // An older blocker: by the number alone.
+        show1({}, {rssi: -85}); assert.match(text(healthCard()), /Wi-Fi signalWeak/);
+        show1({}, {rssi: -50, wifi: {bssid: '02:00:5e:10:00:01', channel: 6, weak: false}}); const D = inside(page(), 'details')[0];
+        assert.match(text(D), /Access point02:00:5e:10:00:01, channel 6/); assert.match(text(D), /repeater without internet can be the strongest access point\. Switch it off, then restart the blocker/);
+        // It can tell where somebody lives: only there, never in what is copied for a report.
+        assert.equal(text(page()).split('02:00:5e').length, 2); assert.doesNotMatch(JSON.stringify(facts()), /02:00:5e/);
+        document.execCommand = () => false; support(); assert.doesNotMatch(text(dialog()), /02:00:5e/); dialog().close();
+        show1({}, {wifi: {bssid: '', channel: 0, weak: false}}); assert.doesNotMatch(text(page()), /Access point0|channel 0/);
+        assert.match(issWords('wifi_weak').join(' '), /closer to the router or an access point, then restart it/);
+        """)
+
+    KEY = BOX + r"""
+        const K = 'ab_0123456789abcdef0123456789abcdef01234567', row1 = () => inside(cardOf('Access and setup'), 'li').find(x => /^Read-only key/.test(text(x)));
+        const kept = () => JSON.stringify([ED, CF, st, SENT, GOT, {...localStorage}, {...sessionStorage}, location.hash, page() && text(page()), WY, U]);
+    """
+
+    def test_the_read_only_key_is_shown_once(self):
+        self.run_page(self.KEY + r"""
+        show1({key: false, key_used: -1}); assert.match(text(row1()), /Home Assistant/); tap('Create a read-only key');
+        assert.match(text(dialog()), /Prometheus.*totals.*can’t change anything.*pause/); assert.equal(inside(dialog(), 'a')[0].at.href, 'https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md'); assert.deepEqual(SENT, []);
+        reply = () => [200, JSON.stringify({key: K})]; GET['/api/config'] = () => aConfig({key: true, key_used: -1}); press(dialog(), 'Create key'); await flush(); assert.deepEqual(SENT, [['/api/key/new', {}]]);
+        const D = dialog(), field = inside(D, 'textarea')[0]; assert.equal(text(field), K); assert.equal(field.at.autocomplete, 'off'); assert.match(text(D), /only now/); assert.ok(!kept().includes(K));
+        // Copied without the clipboard API, which plain http doesn't have.
+        let got = ''; document.execCommand = () => { got = text(document.querySelectorAll('textarea').at(-1)); return true };
+        // Closing it before asks once.
+        press(D, 'Done'); assert.match(text(dialog()), /Close without copying\?.*shown again/); press(dialog(), 'Keep it open'); assert.ok(D.open);
+        press(D, 'Copy'); assert.equal(got, K); assert.match(said(), /Copied/); press(D, 'Done'); assert.ok(!D.open); assert.ok(!kept().includes(K)); D.remove(); assert.ok(!text(document.body).includes(K));
+        assert.match(text(row1()), /Not used since the last start/); assert.doesNotMatch(text(row1()), /never/i);
+        """)
+
+    def test_the_key_goes_with_the_session_and_when_copying_fails(self):
+        self.run_page(self.KEY + r"""
+        show1({key: false, key_used: -1}); tap('Create a read-only key'); reply = () => [200, JSON.stringify({key: K})]; press(dialog(), 'Create key'); await flush();
+        document.execCommand = () => false; const D = dialog(); press(D, 'Copy'); assert.match(said(), /Select the key and copy it/); assert.doesNotMatch(said(), /Copied/);
+        signedOut(); assert.ok(!D.open); assert.ok(!st.dlg); assert.ok(!kept().includes(K)); D.remove();
+        // Two at once, or no room: said, and no key on the page.
+        for (const [a, words] of [[[409, 'there is a key already; a new one replaces it'], /There is a key already/], [[507, 'not saved: storage is full or failing'], /storage is full/], [[200, '{}'], /didn’t answer/], [[200, 'x'], /didn’t answer/]]) {
+          show1({key: false, key_used: -1}); tap('Create a read-only key'); reply = () => a; press(dialog(), 'Create key'); await flush(); assert.match(said(), words); assert.equal(inside(document.body, 'textarea').length, 0);
+        }
+        """)
+
+    def test_replacing_and_removing_the_key_ask_first(self):
+        self.run_page(self.KEY + r"""
+        const C = {key: true, key_used: 61}; GET['/api/config'] = () => aConfig(C);
+        for (const [s, words] of [[-1, /Not used since the last start/], [0, /Last used less than a minute ago/], [61, /Last used 1 minute ago/], [7200, /Last used 2 hours ago/]]) { show1({key: true, key_used: s}); assert.match(text(row1()), words, String(s)) }
+        show1(C); tap('Manage the read-only key'); assert.match(text(dialog()), /stays.*password.*10 seconds/s);
+        press(dialog(), 'Replace'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Replace the key\?.*no more numbers until they have the new one/); reply = () => [200, JSON.stringify({key: K})];
+        await press(dialog(), 'Replace key'); await flush(); assert.deepEqual(SENT, [['/api/key/new', {replace: 1}]]); assert.equal(text(inside(dialog(), 'textarea')[0]), K); assert.equal(document.querySelectorAll('dialog').filter(d => d.open).length, 1); dialog().close();
+        show1(C); tap('Manage the read-only key'); press(dialog(), 'Remove'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Remove the key\?.*no more numbers/); GET['/api/config'] = () => aConfig({key: false, key_used: -1}); reply = () => [200, 'key removed'];
+        await press(dialog(), 'Remove key'); await flush(); assert.deepEqual(SENT, [['/api/key/remove', {}]]); assert.ok(!document.querySelectorAll('dialog').some(d => d.open)); assert.match(text(row1()), /Create/);
+        show1(C); tap('Manage the read-only key'); press(dialog(), 'Remove'); GET['/api/config'] = () => aConfig(C); reply = () => [507, 'not removed: storage is full or failing; the key still works']; await press(dialog(), 'Remove key'); await flush(); assert.match(said(), /the key still works/); assert.equal(CF.key, true);
+        // Who changes the password because somebody knows it has to know that the key stays.
+        for (const key of [true, false]) { show1({key, key_used: -1}); password('pw'); assert.equal(/read-only key.*replace it too/i.test(text(dialog())), key) }
+        show1({}); assert.ok(!row1());
+        """)
+
+    def test_disguised_trackers_and_names_that_point_home(self):
+        self.run_page(self.BOX + r"""
+        const C = {cname: true, rebind: false}; show1(C, {dns: {...aStats().dns, disguised: 12, rebind: 0}}); let t = text(cardOf('Protection'));
+        assert.match(t, /Disguised trackers.*hide a tracker behind a name of their own/); assert.match(t, /12 stopped since the last start/); assert.match(t, /allow its name under Activity/); assert.match(t, /Devices at home/);
+        tap('Disguised trackers'); await flush(); assert.deepEqual(SENT, [['/api/config', {cname: 0}]]); assert.match(said(), /Undo/);
+        // What stops working is said before it is on.
+        show1(C); tap('Devices at home'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /home server or fritz\.box, stops working until you allow it.*nas\.home.*Plex.*go on working.*Pausing.*doesn’t/);
+        press(dialog(), 'Turn on'); await flush(); assert.deepEqual(SENT, [['/api/config', {rebind: 1}]]);
+        show1({...C, rebind: true}); tap('Devices at home'); await flush(); assert.deepEqual(SENT, [['/api/config', {rebind: 0}]]);
+        show1({}); assert.ok(!cardOf('Protection'));
+        """)
+
+    def test_why_says_where_a_name_leads(self):
+        self.run_page(r"""
+        const T = 'x.tracker.example', r = {n: 'shop.example', ip: '192.168.1.20', o: 'b', t: NOW, ms: 1, x: 1};
+        const w1 = (y, o = {}) => { at('activity'); WY = {id: 'x', r: {...r, ...o}, data: {outcome: 'blocked', ...y}}; return text(why(WY)) }, buttons = (y, o) => { w1(y, o); return inside(whyActs(WY), 'button').map(text) };
+        const only = 'This name only leads to x.tracker.example, ';
+        for (const [y, words, b] of [
+          [{by: 'blocklist', rule: 'tracker.example', leadsTo: T}, only + 'which is on your blocklist.', ['Allow for 1 hour', 'Always allow']],
+          [{by: 'block', rule: 'tracker.example', leadsTo: T}, only + 'and you block tracker.example.', ['Stop blocking tracker.example']],
+          [{by: 'profile_block', rule: 'tracker.example', profile: 'Kids', leadsTo: T}, only + 'and the profile Kids blocks tracker.example.', ['Go to profiles']],
+          [{by: 'service', service: 'TikTok', profile: 'Kids', leadsTo: T}, only + 'and that belongs to TikTok, blocked for Kids.', ['Go to profiles']],
+          [{by: 'rebind', leadsTo: '192.168.1.1'}, 'This name points to 192.168.1.1 in your home network. Websites can use that to reach your devices, so the blocker refuses it. Only allow it if you know this name, such as your own server.', ['Allow for 1 hour', 'Always allow']],
+        ]) { assert.ok(w1(y).includes(words), w1(y)); assert.doesNotMatch(w1(y), /This name is on your blocklist/); assert.deepEqual(buttons(y), b) }
+        assert.match(w1({by: 'blocklist'}), /This name is on your blocklist/);
+        // An old line, and nobody knows now where the name leads: what the activity log kept, and nothing about now.
+        const old = {by: 'none', outcome: 'forwarded', noAnswer: true};
+        let t = w1(old, {by: 'cname', leads: T}); assert.match(t, /It led to x\.tracker\.example, which is blocked\./); assert.doesNotMatch(t, /would get an answer|Not on any list/); assert.deepEqual(buttons(old, {by: 'cname', leads: T}), ['Allow for 1 hour', 'Always allow']);
+        t = w1(old, {by: 'rebind', leads: '192.168.1.1'}); assert.match(t, /It pointed to 192\.168\.1\.1 in your home network/); assert.doesNotMatch(t, /would get an answer/);
+        t = w1(old, {o: 'q', by: 'profile', leads: T}); assert.match(t, /It led to x\.tracker\.example, which a limit of its profile blocked\./); assert.doesNotMatch(t, /would get an answer/); assert.deepEqual(buttons(old, {o: 'q', by: 'profile', leads: T}), []);
+        // Known again, and not blocked any more.
+        assert.match(w1({by: 'none', outcome: 'forwarded'}, {by: 'cname', leads: T}), /would get an answer now/);
+        const g = group([{seq: 1, at: NOW, name: 'shop.example', client: '', outcome: 'blocked', by: 'cname', leadsTo: T, ms: 1}])[0]; assert.deepEqual([g.o, g.by, g.leads], ['b', 'cname', T]);
+        // An allow rule that didn't help is said, not called allowed.
+        for (const a of ['shop.example is still blocked: it leads to x.tracker.example (tracker.example)', 'shop.example is still blocked: it points into your home network (192.168.1.1)']) assert.equal(odd({text: a}), plain(a));
+        // A request from the help page for such a name.
+        at('devices'); t = text(rqWhy({outcome: 'blocked', by: 'rebind', state: 'waiting', name: 'a.example', ip: '192.168.1.20'})); assert.match(t, /points into your home network, so the blocker refuses it\. If you know it, allow it yourself under Blocking/);
+        """)
+
     # The Devices page with profiles. home(o, stats, ...profiles) draws it; sent() is what went out as JSON.
     FAMILY = r"""
         const C = [{ip: '192.168.1.12', mac: 'aa:bb:cc:dd:ee:12', key: 'mac', name: 'Sam', profile: 1, blocked: 1, allowed: 9, seen: true}, {ip: '192.168.1.20', mac: '02:bb:cc:dd:ee:20', key: 'ip', profile: 1, blocked: 1, allowed: 5, seen: true},

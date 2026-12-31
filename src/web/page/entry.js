@@ -280,8 +280,15 @@ const G = {
       tip("bad", "warn", U.err),
       card(
         "",
-        h("p", {}, "If the file didn’t arrive completely, just send it again."),
-        fileBtn("Choose another file", "main wd"),
+        U.dl
+          ? null
+          : [
+              h("p", {}, "If the file didn’t arrive completely, just send it again."),
+              fileBtn("Choose another file", "main wd"),
+              U.redo
+                ? btn("Install anyway", () => askUnsigned(U.redo, "ia", 1), { cls: "wd", k: "ia" })
+                : null,
+            ],
         btn(
           "Back to the dashboard",
           () => {
@@ -520,7 +527,17 @@ function sending(o) {
   scrollTo(0, 0);
   draw();
 }
-async function sendUpdate(file, ver) {
+// The last 128 bytes of a file that the project signed: target, version, and what it is. The blocker decides,
+// this is only for the question. null: not signed. v is empty if the file doesn't say it in a way we know.
+async function signature(file) {
+  const b = new Uint8Array(await file.slice(-128).arrayBuffer()),
+    t = String.fromCharCode(...b);
+  return b.length === 128 && /^S3ADBLOCK-SIG-\d/.test(t.slice(112))
+    ? { v: (/^S3ADBLOCK-SIG-1\n\0*(\d+\.\d+\.\d+)\0*$/.exec(t.slice(112) + t.slice(16, 32)) || [])[1] || "" }
+    : null;
+}
+// allow: what the owner has agreed to, "older" or "unsigned". dl: it was downloaded, so there is nothing to agree to.
+async function sendUpdate(file, { ver, allow, dl } = {}) {
   const wrong = await notAnUpdate(file);
   if (wrong) return refused(wrong);
   const t0 = Date.now(),
@@ -528,7 +545,7 @@ async function sendUpdate(file, ver) {
     to = ver || inName(file);
   sending({ name: file.name });
   const r = await upload(
-    "/api/firmware",
+    "/api/firmware" + (allow ? "?allow=" + allow : ""),
     file,
     (a, b) => {
       const t = (Date.now() - t0) / 1000;
@@ -543,6 +560,19 @@ async function sendUpdate(file, ver) {
   if (r.ok || (!r.status && U.pc >= 100 && r.text !== "stopped")) {
     tabKeep("upd", JSON.stringify({ from, to }));
     return restarted({ ver: to });
+  }
+  // The title says already that nothing changed.
+  const no =
+    (/^(This file is(n't signed| for another| made for)|This version is older|The signature).*(?= Nothing changed\.$)/.exec(
+      r.text,
+    ) || [])[0];
+  if (no) {
+    U.dl = dl;
+    U.redo = !dl && allow !== "unsigned" && /^The signature doesn.t match/.test(no) && file;
+    return refused([
+      no,
+      dl ? " Try again later." : /another kind of board/.test(no) ? " Choose the file for your board." : null,
+    ]);
   }
   refused(
     r.text === "stopped"
@@ -566,23 +596,42 @@ const inName = (file) => (/(\d+\.\d+\.\d+)/.exec(file.name) || [])[1] || "";
 async function askFile(file, k) {
   const wrong = await notAnUpdate(file);
   if (wrong) return refused(wrong);
-  const v = inName(file);
+  const sig = S.signedUpdates ? await signature(file) : null;
+  if (S.signedUpdates && !sig) return askUnsigned(file, k);
+  const v = sig ? sig.v : inName(file),
+    old = v && newer(S.version, v);
   ask(
     v ? `Install version ${v}?` : "Install this file?",
     [
       B(file.name),
-      v && newer(S.version, v)
+      old
         ? [". ", B(`This is older than ${S.version}, which you have now.`)]
         : v
           ? "."
-          : ". Its name doesn’t say which version it is.",
+          : `. ${sig ? "It" : "Its name"} doesn’t say which version it is.`,
       ` The blocker restarts at the end, and websites won’t load at home for a short time.`,
     ],
     "Install",
-    () => void sendUpdate(file),
+    () => void sendUpdate(file, { ver: v, allow: sig && old && "older" }),
     k,
   );
 }
+// Each time anew: what is agreed to here holds for this file only. changed: the blocker has said so.
+const askUnsigned = (file, k, changed) =>
+  ask(
+    "Install a file that isn’t from the project?",
+    [
+      B(file.name),
+      changed
+        ? " was changed or signed by somebody else."
+        : " has no signature of the project. That is normal for a version you built yourself, and for 0.10.0 or older. A file of the project from 1.0.0 on always has a signature: if this is supposed to be one, it was changed, so don’t install it.",
+      ` ${changed ? "Don’t install it unless you know who made it" : "The same goes for a file you got from somebody else"}: it could read your network’s lookups and passwords.`,
+    ],
+    "Install anyway",
+    () => void sendUpdate(file, { allow: "unsigned" }),
+    k,
+    1,
+  );
 function fileBtn(t, cls, k) {
   const i = h("input", {
     type: "file",
@@ -716,7 +765,7 @@ async function fetchUpdate() {
         : "The update couldn’t be fetched completely. Check that this device has internet.",
     );
   }
-  return sendUpdate(file, want.version);
+  return sendUpdate(file, { ver: want.version, dl: 1 });
 }
 // The one line about an update, on Home.
 function updateNote() {

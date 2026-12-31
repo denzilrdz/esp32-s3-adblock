@@ -324,7 +324,8 @@ function toast(t, undo, err, small) {
   wait();
 }
 // ---- dialogs. body(close, leave) gives what is in it. With `live` it is made again with every new answer.
-// changed(): something in it would be lost. Then a tap beside it does nothing, and leave() and Escape ask.
+// changed(): something in it would be lost. Then a tap beside it does nothing, and leave() and Escape ask, with
+// the words that it gives or those for a form.
 let DN = 0;
 function sheet(title, text, body, back, live, closed, changed = () => 0) {
   let q;
@@ -332,18 +333,23 @@ function sheet(title, text, body, back, live, closed, changed = () => 0) {
     id = "dt" + ++DN,
     shut = () => d.close(),
     leave = () => {
-      if (!changed()) return shut();
+      const c = changed();
+      if (!c) return shut();
       // It closes by itself when it is saved.
       if ($$("form", d).some((f1) => f1._busy)) return;
       if (!q || !q.open)
         q = ask(
-          "Drop your changes?",
-          "Nothing of it is saved yet.",
-          "Drop them",
-          shut,
-          "",
-          1,
-          "Keep editing",
+          ...(c.verb
+            ? [c.title, c.text, c.verb, shut, "", 1, c.no]
+            : [
+                "Drop your changes?",
+                "Nothing of it is saved yet.",
+                "Drop them",
+                shut,
+                "",
+                1,
+                "Keep editing",
+              ]),
         );
     },
     esc = (e) => {

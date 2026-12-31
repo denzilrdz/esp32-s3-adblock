@@ -93,7 +93,9 @@ function useMyZone(b) {
 }
 
 const mb = (n) => n1.format(n / 1048576) + " MB",
-  signal = (r) => (r >= -60 ? "Strong" : r >= -70 ? "Good" : r >= -80 ? "Fair" : "Weak"),
+  // The blocker says itself when it is weak, by the mean of some minutes. Older ones don't.
+  signal = (r = S.rssi, w = S.wifi) =>
+    (w ? w.weak : r < -80) ? "Weak" : r >= -60 ? "Strong" : r >= -70 ? "Good" : "Fair",
   sw = (key, l, n) =>
     row(
       l,
@@ -143,7 +145,7 @@ function healthCard() {
         HL && HL.fsUsedPct != null && !noStore()
           ? ["Storage free", 100 - HL.fsUsedPct + "%"]
           : ["Temperature", S.temp + " °C"],
-        ["Wi-Fi signal", signal(S.rssi)],
+        ["Wi-Fi signal", signal()],
       ].map(([a, b]) => h("div", {}, h("span", {}, a), h("b", {}, b))),
     ),
   );
@@ -164,7 +166,7 @@ function updateCard() {
         new: [B("A new version is ready."), ` You have ${S.version}. Your settings stay.`],
         cable: [
           B(`Version ${u.version} is out,`),
-          " but it can’t be installed from here. It needs the web installer and a cable once.",
+          ` but it can’t be installed directly from ${S.version}. The release notes say what to do.`,
         ],
       }[u.state],
       fresh1 && keep("undone") === u.version
@@ -178,9 +180,12 @@ function updateCard() {
           h(
             "a",
             { class: "lk", href: u.release, target: "_blank", rel: "noopener noreferrer" },
-            "What’s new",
+            u.state === "cable" ? "Release notes" : "What’s new",
           ),
         )
+      : null,
+    S.signedUpdates === false
+      ? sub("This version was built without signing keys, so it can’t check who made an update.")
       : null,
     fill(),
     acts(
@@ -268,6 +273,71 @@ const privacyCard = () =>
           ),
         ),
   );
+// A setting that holds at once, without the bar for saving.
+async function setNow(k, v, ...good) {
+  const was = CF[k];
+  CF[k] = v;
+  draw();
+  const r = await act("/api/config", { [k]: typeof v === "boolean" ? +v : v });
+  if (r.ok && !r.bad) return toast(...good);
+  if (CF) CF[k] = was;
+  draw();
+}
+// A switch of that kind. on: the question before it is switched on, and what is said afterwards.
+const now2 = (k, l, n, on, good) =>
+  row(
+    l,
+    n,
+    tgl(
+      CF[k],
+      l,
+      () =>
+        CF[k] || !on
+          ? setNow(k, !CF[k], CF[k] ? "Switched off" : good, () => setNow(k, true, good))
+          : ask(on[0], on[1], "Turn on", () => void setNow(k, true, good), "g" + k),
+      "g" + k,
+    ),
+  );
+const protectCard = () => {
+  if (CF.cname === undefined) return null;
+  const n = (S.dns || {}).disguised,
+    m = S.dns.rebind;
+  return card(
+    "x6",
+    head("Protection"),
+    h(
+      "ul",
+      { class: "set top0" },
+      now2(
+        "cname",
+        "Disguised trackers",
+        [
+          "Some sites hide a tracker behind a name of their own. The blocker looks where a name leads, and blocks it if that is blocked. If a site stops working, allow its name under Activity.",
+          CF.cname && n ? h("span", { class: "gap" }, `${f(n)} stopped since the last start.`) : null,
+        ],
+        null,
+        "Disguised trackers are blocked",
+      ),
+      now2(
+        "rebind",
+        "Devices at home",
+        [
+          "A website can use a name that points into your home to reach your router or other devices through your browser. The blocker can refuse such names.",
+          CF.rebind && m ? h("span", { class: "gap" }, `${f(m)} refused since the last start.`) : null,
+        ],
+        [
+          "Refuse names that point into your home?",
+          [
+            "A public name of your own that leads to a device at home, such as a home server or fritz.box, ",
+            B("stops working until you allow it"),
+            ". Your redirects, names such as nas.home or nas.lan, and Plex go on working. Pausing the blocker doesn’t switch this off.",
+          ],
+        ],
+        "Names that point into your home are refused",
+      ),
+    ),
+  );
+};
 async function setLog(v, sure) {
   const was = CF.qlog;
   if (v === was) return;
@@ -565,7 +635,7 @@ const networkCard = () =>
       { class: "set top0" },
       row(
         "Wi-Fi",
-        `Connected, signal ${signal(S.rssi).toLowerCase()}`,
+        `Connected, signal ${signal().toLowerCase()}${S.wifi && S.wifi.weak ? ". A restart looks for the strongest access point" : ""}`,
         sm("Change", () => changeWifi("wf"), { k: "wf", l: "Change Wi-Fi" }),
       ),
       row(
@@ -759,7 +829,10 @@ const restore = (k) =>
 const password = (k) =>
   sheet(
     "Change the password",
-    "You need it to open this page. Every other device is logged out.",
+    [
+      "You need it to open this page. Every other device is logged out.",
+      CF.key ? " The read-only key stays valid. If somebody else knows it, replace it too." : null,
+    ],
     (x) =>
       form(
         (el, b) => newPassword(el.p0, el.p1, el.p2, b, x),
@@ -815,6 +888,169 @@ async function logOut() {
   signedOut("left");
   location.reload(); // nothing of it stays in memory
 }
+// ---- the read-only key. It is only ever in the open dialog: not in a variable that stays, not in the address,
+// not in what the browser stores, and not in a message.
+const guide = () =>
+    h(
+      "p",
+      { class: "gap" },
+      h(
+        "a",
+        {
+          class: "lk",
+          href: "https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md",
+          target: "_blank",
+          rel: "noopener noreferrer",
+        },
+        "How to set it up",
+      ),
+    ),
+  NOMORE = "Programs with the old key get no more numbers";
+const keyRow = () =>
+  CF.key === undefined
+    ? null
+    : row(
+        "Read-only key",
+        CF.key
+          ? CF.key_used < 0
+            ? "Not used since the last start"
+            : `Last used ${CF.key_used < 60 ? "less than a minute" : span(CF.key_used)} ago`
+          : "Shows the numbers in Home Assistant and similar programs",
+        CF.key
+          ? sm("Manage", () => manageKey("ky"), { k: "ky", l: "Manage the read-only key" })
+          : sm("Create", () => createKey("ky"), { k: "ky", l: "Create a read-only key" }),
+      );
+const KEYFOR =
+  "Home Assistant, Prometheus and similar programs can show the blocker’s numbers with it. They get totals only, no devices or websites. They can’t change anything and can’t pause blocking.";
+const createKey = (k) =>
+  sheet(
+    "Read-only key",
+    KEYFOR,
+    (x) => [
+      guide(),
+      two(
+        "Cancel",
+        btn("Create key", (e) => busy(e.currentTarget, "Working", () => newKey({}, x, k)), { cls: "main" }),
+        x,
+      ),
+    ],
+    k,
+  );
+async function newKey(data, x, k) {
+  const r = await post("/api/key/new", data);
+  let key = "";
+  try {
+    if (r.ok) key = JSON.parse(r.text).key || "";
+  } catch {}
+  // Its text has the key in it, so it is never shown as a message.
+  if (r.ok) r.text = "";
+  await settle(r);
+  if (!S || !CF) return false; // the session has ended
+  if (r.ok && !key) toast(plain(""), null, 1);
+  await fresh("conf");
+  if (!key) return r.status === 409 ? (x(), true) : false;
+  if (CF) CF.key = true;
+  draw();
+  x();
+  showKey(key, k);
+}
+function showKey(key, k) {
+  let safe = 0;
+  const box = h(
+    "textarea",
+    {
+      class: "ta",
+      readonly: true,
+      rows: 2,
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-label": "Read-only key",
+    },
+    key,
+  );
+  return sheet(
+    "Your read-only key",
+    [B("It is shown only now."), " Copy it into the program that shows the numbers."],
+    (x, leave) => [
+      box,
+      guide(),
+      two(
+        "Done",
+        btn(
+          "Copy",
+          () => {
+            safe = copy(key);
+            if (safe) return toast("Copied");
+            box.focus();
+            box.select();
+            safe = 1; // it is up to them now
+            toast("Select the key and copy it: this browser doesn’t let the page do it.", null, 1);
+          },
+          { cls: "main" },
+        ),
+        leave,
+      ),
+    ],
+    k,
+    0,
+    0,
+    () =>
+      !safe && {
+        title: "Close without copying?",
+        text: "The key isn’t shown again. You would have to make a new one.",
+        verb: "Close",
+        no: "Keep it open",
+      },
+  );
+}
+const manageKey = (k) =>
+  sheet(
+    "Read-only key",
+    KEYFOR,
+    (x) => [
+      sub(
+        "It stays when you change the password or the Wi-Fi. It goes when you hold BOOT for 10 seconds, and it isn’t in a backup.",
+      ),
+      guide(),
+      h(
+        "div",
+        { class: "g" },
+        btn(
+          "Remove",
+          () =>
+            ask(
+              "Remove the key?",
+              NOMORE + ".",
+              "Remove key",
+              async () => {
+                const r = await act("/api/key/remove", {}, "The key is removed");
+                await fresh("conf");
+                if (!r.ok || r.bad) return false;
+                x();
+              },
+              "kr",
+              1,
+            ),
+          { k: "kr" },
+        ),
+        btn(
+          "Replace",
+          () =>
+            ask(
+              "Replace the key?",
+              NOMORE + " until they have the new one.",
+              "Replace key",
+              () => newKey({ replace: 1 }, x, k),
+              "kn",
+              1,
+            ),
+          { k: "kn" },
+        ),
+      ),
+      btn("Close", x, { cls: "main wd" }),
+    ],
+    k,
+  );
 const accessCard = () =>
   card(
     "x6",
@@ -828,6 +1064,7 @@ const accessCard = () =>
         sm("Change", () => password("pw"), { k: "pw", l: "Change password" }),
       ),
       helpRow(),
+      keyRow(),
       row(
         "Finish setup",
         "Router and test, step by step",
@@ -836,6 +1073,69 @@ const accessCard = () =>
       row("Log out", "On this device", sm("Log out", work("Logging out", logOut), { k: "lo" })),
     ),
   );
+
+// ---- what is on the blocker itself
+const LIGHT = {
+  off: null,
+  problems: "Quick red blinking: a problem, such as no Wi-Fi. Otherwise it is dark, also while paused.",
+  always:
+    "Steady green: all is well. Slow yellow blinking: paused. Quick red blinking: a problem, such as no Wi-Fi.",
+};
+const boxCard = () =>
+  CF.led === undefined
+    ? null
+    : card(
+        "x6",
+        head("Button and light"),
+        h(
+          "ul",
+          { class: "set top0" },
+          now2(
+            "btn_pause",
+            "Pause with the button",
+            CF.btn_pause
+              ? [
+                  "A short press on the button marked BOOT turns blocking off for everyone for 5 minutes. Press again to end any pause.",
+                  h(
+                    "span",
+                    { class: "gap" },
+                    "Let go at once: holding it for 10 seconds resets the blocker. It takes half a second. Nothing happens on a double press, in the first 10 seconds, while the blocklist is updated, or after 6 pauses in 10 minutes.",
+                  ),
+                ]
+              : "A short press on the blocker turns blocking off for everyone for 5 minutes",
+            [
+              "Let the button pause blocking?",
+              "Anyone who can touch the blocker can then turn blocking off for everyone, for 5 minutes at a time. That also opens the sites you blocked yourself. Profiles, bedtimes and paused devices go on.",
+            ],
+            "The button works in 10 seconds",
+          ),
+          row(
+            "Status light",
+            CF.led === "off"
+              ? "Shows on the blocker whether it works"
+              : [
+                  LIGHT[CF.led],
+                  h(
+                    "span",
+                    { class: "gap" },
+                    "Still dark? Not every board has this light, and on some it is on the other pin under Technical details. If red and green are swapped, go by the rhythm.",
+                  ),
+                ],
+            sel(
+              "Status light",
+              [
+                ["off", "Off"],
+                ["problems", "Only for problems"],
+                ["always", "Always"],
+              ],
+              CF.led,
+              (v) => setNow("led", v, "Saved"),
+              "sled",
+              "lt",
+            ),
+          ),
+        ),
+      );
 
 // ---- technical details, closed by default
 const WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -1017,6 +1317,12 @@ function detailsCard() {
             [2, "Normal"],
             [3, "Everything"],
           ]),
+          CF.led_pin === undefined
+            ? null
+            : pick("led_pin", "Pin of the status light", "Try the other one if the light stays dark", [
+                [48, "48"],
+                [38, "38"],
+              ]),
           row(
             "Remembered answers",
             many(S.dns.cacheEntries, "name", "names"),
@@ -1030,7 +1336,13 @@ function detailsCard() {
       ),
     ),
     h("h3", {}, "State"),
-    dl(...facts()),
+    // Which access point it is can tell where somebody lives: only here, never in what is copied.
+    dl(...facts(), S.wifi && S.wifi.bssid && ["Access point", `${S.wifi.bssid}, channel ${S.wifi.channel}`]),
+    S.wifi
+      ? sub(
+          "The blocker takes the strongest access point when it starts, and stays with it. A repeater without internet can be the strongest access point. Switch it off, then restart the blocker.",
+        )
+      : null,
     acts(btn("Copy support info", support, { k: "cs" })),
   );
 }
@@ -1047,10 +1359,12 @@ function settings() {
     updateCard(),
     looks(),
     privacyCard(),
+    protectCard(),
     providerCard(),
     networkCard(),
     careCard(),
     accessCard(),
+    boxCard(),
     detailsCard(),
     h(
       "p",

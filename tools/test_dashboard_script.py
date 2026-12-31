@@ -321,7 +321,7 @@ class DashboardScriptTest(unittest.TestCase):
             await fetchUpdate(); return stopped;
           };
           await go([file.slice(0, 5000), file.slice(5000)]);
-          assert.equal(why, null); assert.deepEqual(sent, [file.length, '1.2.3']);
+          assert.equal(why, null); assert.deepEqual(sent, [file.length, {ver: '1.2.3', dl: 1}]);
           const other = file.slice(); other[77] ^= 1;
           await go([other]); assert.equal(sent, null); assert.match(why, /isn’t the published one/);
           await go([file.slice(1)]); assert.equal(sent, null); assert.ok(why);

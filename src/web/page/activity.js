@@ -94,7 +94,23 @@ function because({ data: y, r }) {
       y.bansIncomplete &&
         " A pause may be missing or on the wrong device, because the saved pauses can’t be read.",
     ];
+  // A name can lead to another one, or to an address: that is what decides then.
+  const to = B(y.leadsTo),
+    leads =
+      y.leadsTo &&
+      {
+        blocklist: "which is on your blocklist.",
+        block: ["and you block ", rule, "."],
+        profile_block: ["and the profile ", who, " blocks ", rule, "."],
+        service: ["and that belongs to ", B(y.service), ", blocked for ", who, "."],
+      }[y.by];
+  if (leads) return ["This name only leads to ", to, ", ", leads, less];
   const t = {
+    rebind: [
+      "This name points to ",
+      to,
+      " in your home network. Websites can use that to reach your devices, so the blocker refuses it. Only allow it if you know this name, such as your own server.",
+    ],
     none:
       r.o === "m"
         ? "Asked for a moment ago, so the blocker still knew the answer."
@@ -134,6 +150,17 @@ function because({ data: y, r }) {
   }[y.by];
   return t && [t, less];
 }
+// The blocker knew then where the name leads, but not now: only the line can say it, and nothing about now.
+const ledTo = ({ data: y, r }) =>
+  y.noAnswer && y.by === "none" && r.leads
+    ? r.by === "rebind"
+      ? ["It pointed to ", B(r.leads), " in your home network."]
+      : [
+          "It led to ",
+          B(r.leads),
+          r.by === "profile" ? ", which a limit of its profile blocked." : ", which is blocked.",
+        ]
+    : null;
 // A limit of a profile stopped it then, but isn't what decides now: "" or what it was.
 const then1 = ({ data: y, r }) =>
   r.o === "c" && !/^(bedtime|profile_pause)$/.test(y.by)
@@ -143,6 +170,8 @@ const then1 = ({ data: y, r }) =>
       : "";
 // First what the log knows, then what holds now. That it would get an answer now is said by why().
 const reason = (w) => {
+  const led = ledTo(w);
+  if (led) return led;
   const t = then1(w);
   return !t
     ? because(w)
@@ -201,7 +230,8 @@ function whyActs(w) {
       [X, o],
     );
   };
-  switch (y.by) {
+  switch (ledTo(w) ? "blocklist" : y.by) {
+    case "rebind":
     case "blocklist":
       return [
         p.timedIncomplete ? null : main("Allow for 1 hour", allow(3600)),
@@ -299,7 +329,7 @@ function why(w) {
             ? RETRY
             : reason(w) || "The blocker gave no reason.",
       // What it was and what it would be now can differ: a rule or the list changed since.
-      y && !w.did && was !== now
+      y && !w.did && was !== now && !ledTo(w)
         ? now
           ? " It would be blocked now."
           : y.by === "paused"
@@ -319,10 +349,13 @@ function why(w) {
             ? g.ip + (label(g.ip) === g.ip ? "" : `, ${client(g.ip).name} has this address now`)
             : "not stored",
         ],
+        g.leads && ["Led to", g.leads],
         ["Last asked", ago(g.t)],
         ["Times asked", f(g.x)],
         ["Answer took", took(g.ms)],
-      ].map(([a, q]) => h("div", {}, h("dt", {}, a), h("dd", { class: "brk" }, q))),
+      ]
+        .filter(Boolean)
+        .map(([a, q]) => h("div", {}, h("dt", {}, a), h("dd", { class: "brk" }, q))),
     ),
   );
 }

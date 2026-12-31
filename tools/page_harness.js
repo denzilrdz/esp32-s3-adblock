@@ -152,6 +152,7 @@ class El {
   focus() {
     document.activeElement = this;
   }
+  select() {}
   getBoundingClientRect() {
     const top = (this.offsetTop || 0) - scrollY;
     return { left: 0, top, width: 100, height: 20, bottom: top + 20, right: 100 };

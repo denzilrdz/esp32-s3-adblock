@@ -609,7 +609,19 @@ function group(rows) {
       id = [r.client, r.name, o === "m" ? "s" : o, Math.floor(r.at / 3e5)].join("|"),
       g = by.get(id);
     if (g) g.x++;
-    else by.set(id, { id, n: r.name, ip: r.client, o, t: r.at, ms: r.ms, x: 1 });
+    // by and leads: what the name led to, if that decided.
+    else
+      by.set(id, {
+        id,
+        n: r.name,
+        ip: r.client,
+        o,
+        t: r.at,
+        ms: r.ms,
+        x: 1,
+        by: r.by,
+        leads: r.leadsTo,
+      });
   }
   return [...by.values()];
 }
@@ -672,7 +684,7 @@ const ISS = {
   devices_incomplete: ["Some device names couldn’t be read.", "The Devices page says what to do.", "Show"],
   clock_unsynced: ["The clock isn’t set.", "Schedules and updates are waiting."],
   clock_zone: ["The blocker’s clock isn’t on your time zone.", () => ahead(), "Use my time zone"],
-  wifi_weak: ["Weak Wi-Fi.", "Move the blocker closer to the router."],
+  wifi_weak: ["Weak Wi-Fi.", "Move the blocker closer to the router or an access point, then restart it."],
   dns_slow: ["Lookups were slow in the last few minutes.", ""],
   queries_dropped: ["Some lookups were refused.", "One device may be asking far too often.", "Show devices"],
   heap_low: ["The blocker is very busy.", "If this stays for an hour, restart it."],
