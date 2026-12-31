@@ -2,8 +2,7 @@
 
 # esp32-s3-adblock
 
-**A Pi-hole on a tiny board.** Network-wide ad and tracker blocking with encrypted DNS,
-running on a small ESP32-S3 board powered over USB.
+**A Pi-hole on a tiny board.** It blocks ads and trackers for every phone, TV and laptop at home.
 
 [![build](https://github.com/denzilrdz/esp32-s3-adblock/actions/workflows/build.yml/badge.svg)](https://github.com/denzilrdz/esp32-s3-adblock/actions/workflows/build.yml)
 [![release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdenzilrdz.github.io%2Fesp32-s3-adblock%2Fupdate.json&query=%24.version&label=release&prefix=v&color=blue)](https://github.com/denzilrdz/esp32-s3-adblock/releases)
@@ -13,7 +12,7 @@ running on a small ESP32-S3 board powered over USB.
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [**Install from the browser**](https://denzilrdz.github.io/esp32-s3-adblock/) ·
-[Try the dashboard demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/) ·
+[**Try the demo**](https://denzilrdz.github.io/esp32-s3-adblock/demo/) ·
 [Quick start](#quick-start) ·
 [Router setup](docs/ROUTER_SETUP.md) ·
 [How it works](#how-it-works) ·
@@ -21,74 +20,57 @@ running on a small ESP32-S3 board powered over USB.
 [Write-up on DEV](https://dev.to/denzilrdz/i-built-a-pi-hole-on-an-esp32-s3-with-encrypted-dns-and-ota-rollback-4g3o) ·
 [Project page](https://denzilrodrigues.dev/projects/esp32-s3-adblock?ref=gh-esp32-s3-adblock)
 
+Built by [Denzil Rodrigues](https://denzilrodrigues.dev/?ref=gh-esp32-s3-adblock)
+
 </div>
 
----
+Plug a small ESP32-S3 board into a USB charger and tell your router to use it for DNS. Names of ads,
+trackers and known malware sites then lead nowhere, on every device at home and with nothing to
+install on them. It is for people who want what a Pi-hole does, without a computer that has to be
+looked after.
 
-It blocks ads, trackers and malware domains for **every device on your network**
-(phones, TVs, laptops, no apps to install), sends all other lookups to Cloudflare or
-Quad9 **encrypted with DNS-over-TLS** so your ISP can't read them, and **refreshes its
-blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
-
+<a href="https://denzilrdz.github.io/esp32-s3-adblock/demo/">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/dashboard-dark.png" />
-  <img src="docs/img/dashboard-light.png" alt="The esp32-s3-adblock dashboard: block rate, queries per minute, how queries were answered and upstream DNS status" width="100%" />
+  <img src="docs/img/dashboard-light.png" alt="Home page of the dashboard: how many lookups were blocked today compared with yesterday, the last 24 hours as bars, where answers came from, and how long they took" width="100%" />
 </picture>
+</a>
 
-## Highlights
+- **Limits for the children's devices.** Bedtimes, no TikTok or Roblox, safe search, or a pause right
+  now. They hold in your Wi-Fi; mobile data or a VPN gets around them.
+  [Family devices in the demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/#devices)
+- **Your provider can't read along.** Lookups leave your home encrypted. If that ever fails, plain DNS keeps
+  the internet working, unless you switch that off. Who looked up what stays on the board until it
+  restarts, or isn't kept at all if you prefer. [Privacy settings in the demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/#settings)
+- **No server to run.** No Raspberry Pi, no SD card, no operating system to update.
+- **When a site breaks, you can fix it.** The dashboard shows what was blocked and why, and allows it
+  for an hour or for good. If you like, the family gets a page to ask you.
+  [What was blocked, in the demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/#activity)
+- **It keeps itself up to date.** A new blocklist arrives every night. New firmware is one click, and a
+  version that doesn't start properly is undone by itself.
 
-| Feature                                | What you get                                                                                                  |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| **Quick setup**                        | Flash from Chrome/Edge with one click, pick your Wi-Fi on your phone, set a password, point the router at it. |
-| **Blocks for the whole network**       | Up to **900,000 domains** in PSRAM; one entry blocks a domain and all its subdomains.                         |
-| **Your ISP stops seeing your lookups** | Allowed queries leave encrypted (DNS-over-TLS, with DNS-over-HTTPS fallback), unlike a plain sinkhole.        |
-| **Maintenance-free**                   | The blocklist updates itself daily; firmware updates are one button on the dashboard, with rollback.          |
-| **Fast**                               | Blocklist and answer cache live in RAM: repeat lookups are answered in milliseconds.                          |
-| **Dashboard**                          | `http://s3adblock.local`: live stats, clients, your own block/allow rules, pause blocking, settings.          |
-| **DNS rewrites**                       | Point a name at your own IP or another domain, _Always_ or for 15 min to 24 h (`nas.home → 192.168.1.20`).    |
-| **Backup and scheduled reboot**        | Export all settings and rules to one file and import them on any board; optional daily or weekly reboot.      |
-| **Secure by default**                  | Password chosen during Wi-Fi setup, login lockout, CSRF and DNS-rebinding guards.                             |
-| **Tiny and low-power**                 | Runs from any stable 5 V USB supply; no computer to keep running.                                             |
-
-> [!NOTE]
-> **Early release, in daily use on an ESP32-S3-DevKitC-1 (N16R8).** Tested on
-> hardware: Wi-Fi setup (including hidden networks and a wrong password),
-> DNS-over-TLS, blocking and bans, the daily blocklist update and its "not modified"
-> check, failover to Quad9 and recovery after an internet outage, plain-DNS fallback on
-> and off, the dashboard, over-the-air updates and automatic rollback of a bad update,
-> and weeks of continuous running without a restart. Expect some rough edges; please
-> [report issues](https://github.com/denzilrdz/esp32-s3-adblock/issues).
+**What it can't do:** remove ads from YouTube videos, or stop a device that uses its own encrypted DNS. If the
+blocker is unplugged, websites stop loading until it is back. [All limits](#limitations)
 
 ## Contents
 
 - **[No internet at home?](#no-internet-at-home)**
-- [How it compares](#how-it-compares)
 - [Quick start](#quick-start)
-- [Features](#features)
-- [Hardware and requirements](#hardware)
+- [What it does](#features)
+- [Limitations](#limitations)
+- [How it compares](#how-it-compares)
+- [Hardware and what was tested](#hardware)
 - [How it works](#how-it-works)
-- [Configuration](#configuration)
+- [Using it](#configuration): [redirects](#dns-rewrites) · [devices](#device-names-and-bans) ·
+  [profiles](#profiles-for-some-devices) · [help page](#help-page) ·
+  [why is this blocked?](#why-is-this-blocked) · [stricter lists](#stricter-blocklists) ·
+  [backup](#backup-and-restore)
+- [For scripts and monitoring](#for-scripts-and-monitoring)
 - [Privacy](#privacy)
 - [Updating firmware](#updating-firmware)
-- [Limitations](#limitations)
 - [Stop using the blocker](#stop-using-the-blocker)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development) · [Roadmap](#roadmap) · [Support](#support) · [Credits](#credits)
-
-## How it compares
-
-|                       | **esp32-s3-adblock**                                            | Pi-hole on a Raspberry Pi   | Original [esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock) |
-| --------------------- | --------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------- |
-| Hardware              | ESP32-S3 board, USB-powered                                     | Pi + SD card + power supply | ESP32-C3 board                                                             |
-| Upkeep                | no OS or SD card; one-click firmware updates                    | OS updates, SD card wear    | no OS or SD card                                                           |
-| Upstream DNS          | **encrypted** (DoT, DoH fallback)                               | plain by default            | plain UDP to 9.9.9.9                                                       |
-| Blocklist             | up to 900k domains, in PSRAM                                    | millions, on disk           | read from flash                                                            |
-| Failed list update    | old list stays active                                           | old list stays active       | can leave no list loaded                                                   |
-| Dashboard login       | login screen, hashed password, setup code, lockout              | password                    | Basic Auth                                                                 |
-| Answer cache          | yes (PSRAM)                                                     | yes                         | no                                                                         |
-| Local DNS records     | rewrites, permanent or timed: IPv4, IPv6, CNAME, `*.` wildcards | permanent A/AAAA and CNAME  | no                                                                         |
-| Slow upstream answer  | other queries keep flowing; SERVFAIL after 2.5 to 5 s           | other queries keep flowing  | stalls every client                                                        |
-| DHCP server, IPv6 DNS | not yet                                                         | yes                         | no                                                                         |
 
 ## Quick start
 
@@ -234,47 +216,93 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 
 </details>
 
-## Features
+<a id="features"></a>
 
-- **Network-wide blocking**: up to 900,000 domains held in PSRAM (lookups are served
-  from RAM; above about 550,000, an updated list may be read from flash, which is slower, until
-  the next restart); a listed domain also blocks its subdomains; your own block and allow rules,
-  also allow rules that end by themselves after 1 minute to 24 hours.
-- **DNS rewrites**: answer a name (or every subdomain with `*.example.com`)
-  with an IPv4/IPv6 address or alias it to another domain (CNAME) for 15 minutes to
-  24 hours. Handy for testing a server before its DNS changes, reaching a LAN device by
-  name, or pointing a site somewhere else for a while. They survive a reboot and end on
-  their own.
-- **Profiles for some devices**: put the children's devices in a profile with bedtimes, blocked
-  services (YouTube, TikTok, Roblox and 20 more), safe search and rules of its own, or pause their
-  internet. See [what it can and can't do](#profiles-for-some-devices).
-- **Help page for the family** (off by default): when a site doesn't work, anybody at home can pause ad
-  blocking for their own device for 5 minutes, or ask you to unblock the site. See
-  [Help page](#help-page).
-- **Encrypted upstream DNS**: DNS-over-TLS to Cloudflare (1.1.1.1) and Quad9
-  (9.9.9.9) by fixed IP, certificates verified, TLS sessions resumed; DNS-over-HTTPS
-  fallback; plain DNS only as a last resort (and you can switch that off).
-- **Stays up**: health-tracked fallback chain with backoff, answers within a few seconds or a
-  clean SERVFAIL, PSRAM answer cache, watchdog on every task, automatic rollback of
-  bad firmware updates, Wi-Fi supervision.
-- **Self-updating blocklist**: daily at 02:00 local time (configurable). Unchanged
-  lists aren't downloaded again (ETag); a bad download never replaces the working list.
-  A list you upload yourself stays until you go back to the URL.
-- **Backup and restore**: export every setting, the reboot schedule, the blocklist
-  URL and time, your block/allow rules, banned clients, device names and profiles to one JSON file, and import
-  it on the same or a new board. A file with an error changes nothing.
-- **Scheduled reboot** (optional): every day or once a week at a time you pick, in
-  the device's time zone, never twice in a day and never right after a start.
-- **Privacy extras**: query padding, DNSSEC "validated" flag pass-through, local
-  answers for private names, and Firefox's DoH canary so Firefox keeps using it.
-- **Dashboard** at `http://s3adblock.local`: live stats, upstream health with a
-  one-click test of every upstream, clients,
-  block/allow rules, DNS rewrites, pause blocking, settings (with dropdowns for time
-  zones, times and TTLs), firmware and blocklist uploads, settings backup, and a
-  one-click update check.
-- **Secure by default**: hashed dashboard password chosen during Wi-Fi setup,
-  login lockout, CSRF and DNS-rebinding checks, HTTPS-only list
-  downloads, LAN-only DNS answers.
+## What it does
+
+**Blocking**
+
+- **One list for the whole home.** The default list has about 180,000 names and rarely gets in the way. Two
+  [stricter ones](#stricter-blocklists) have about 261,000 and 398,000, and
+  [your own](#your-own-blocklist) can have up to 900,000. A listed domain also blocks its subdomains.
+- **Your own allowed and blocked sites.** An allowed one can end by itself after 1 minute to 24 hours.
+- **A new list every night** at 02:00 local time (you can change that). An unchanged list isn't
+  downloaded again (ETag), and a bad download never replaces the working one. A list you upload yourself
+  stays until you go back to the URL.
+- **Pause** blocking for everyone, from the dashboard.
+
+**Your family's devices**
+
+- **[Profiles](#profiles-for-some-devices)** for the devices you choose: bedtimes, blocked services (YouTube,
+  TikTok, Roblox and 20 more), safe search, rules of their own, or a pause.
+- **[Help page](#help-page)**, off by default: when a site doesn't work, anybody at home can pause ad
+  blocking for their own device for 5 minutes, or ask you to unblock the site.
+- **[Names](#device-names-and-bans)** for devices, and a pause for a single one.
+
+**Lookups**
+
+- **Encrypted.** DNS-over-TLS to Cloudflare (1.1.1.1) and Quad9 (9.9.9.9) by fixed IP, with certificates
+  checked and TLS sessions resumed. DNS-over-HTTPS if that is blocked. Plain DNS only as a last resort,
+  and you can switch that off.
+- **Fast.** Blocklist and answer cache are in RAM: names asked for before are answered in milliseconds.
+- **[Redirects](#dns-rewrites)** (DNS rewrites): give a name, or every subdomain with `*.example.com`, an IPv4 or
+  IPv6 address or another domain (CNAME), for good or for 15 minutes to 24 hours. Handy for reaching a
+  device at home by name, or for testing a server before its DNS changes.
+- **For privacy:** query padding, DNSSEC "validated" flag pass-through, local answers for private names, and
+  Firefox's DoH canary so Firefox keeps using the blocker.
+
+**Looking after it**
+
+- **[Dashboard](#configuration)** at `http://s3adblock.local`, for phone and computer, with a test whether
+  the device in your hand uses the blocker.
+- **It stays up.** Several DNS servers with their health tracked, an answer within a few seconds or a clean
+  SERVFAIL, a watchdog on every task, Wi-Fi supervision, and automatic rollback of bad firmware.
+- **[Backup](#backup-and-restore)**: settings, rules, lasting redirects, devices and profiles in one JSON file, for the same
+  or a new board. A file with an error changes nothing.
+- **[Scheduled reboot](#scheduled-reboot)**, if you want one: every day or once a week, never twice in a day and
+  never right after a start.
+- **Secure by default:** password chosen during the Wi-Fi setup and stored as a hash, login lockout, CSRF
+  and DNS-rebinding checks, list downloads over HTTPS only, DNS answers for your own network only.
+
+## Limitations
+
+- **Your home needs the blocker to be on.** Devices look up every site through it. If it is
+  unplugged or broken, websites stop loading until it is back or you set your router's DNS
+  back to automatic. See [No internet at home?](#no-internet-at-home)
+- **Bedtimes and blocked services** hold in your Wi-Fi only, and there are ways around them:
+  [what profiles can't do](#profiles-for-some-devices).
+- **It isn't a virus scanner.** It stops lookups of names on its list, nothing else.
+- **YouTube and similar ads** come from the same domains as the videos: DNS can't
+  block them without breaking the site.
+- **IPv6 DNS from the router** and **browser/OS secure DNS** (Firefox DoH set by hand,
+  Chrome custom secure DNS, Android Private DNS, iCloud Private Relay) bypass any DNS
+  blocker. See [docs/ROUTER_SETUP.md](docs/ROUTER_SETUP.md).
+- **Devices with hard-coded DNS** (some TVs) need a router firewall rule.
+- **The dashboard is plain HTTP** (login form + session cookie): fine on a home LAN
+  you trust, not on a shared network.
+- **No DHCP server** (yet): your router must hand out the device as DNS.
+- DNS is served over IPv4 only.
+
+## How it compares
+
+From the projects' own pages and code, read on 31 December 2026:
+
+|                              | **esp32-s3-adblock**                            | [Pi-hole](https://docs.pi-hole.net/)                                                                                       | [esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock), the original |
+| ---------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Runs on                      | an ESP32-S3 board (N16R8)                       | [a computer with Linux](https://docs.pi-hole.net/main/prerequisites/), such as a Raspberry Pi: 512 MB of RAM, 2 GB of disk | an ESP32-C3 board, without PSRAM                                                |
+| To keep up to date           | the firmware, one click                         | the operating system and Pi-hole                                                                                           | the firmware, by upload                                                         |
+| Encrypted lookups            | built in (DNS-over-TLS, DNS-over-HTTPS)         | with a second program, such as [dnscrypt-proxy](https://docs.pi-hole.net/guides/dns/dnscrypt-proxy/)                       | no                                                                              |
+| Size of the blocklist        | up to 900,000 names                             | no limit named                                                                                                             | about 250,000; 537,000 without firmware updates over Wi-Fi                      |
+| Rules by device              | profiles, with bedtimes and services to block   | [groups](https://docs.pi-hole.net/group_management/) with their own lists and rules; times aren't mentioned                | ban a device                                                                    |
+| Names for things at home     | redirects, for good or for a time               | [yes, for good](https://docs.pi-hole.net/ftldns/configfile/)                                                               | not named                                                                       |
+| History                      | names until a restart, hourly totals for 8 days | names, [91 days](https://docs.pi-hole.net/ftldns/configfile/) unless you change it                                         | counts per device                                                               |
+| Answer cache                 | yes                                             | yes                                                                                                                        | planned                                                                         |
+| DHCP server                  | no                                              | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | an idea for later                                                               |
+| Devices can ask it over IPv6 | no                                              | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | no                                                                              |
+
+Pi-hole can do more and remembers more: a good choice if a server runs at home anyway. Encrypted lookups
+without a second program are [in its development version](https://github.com/pi-hole/FTL/pull/2940), not yet in
+v6.9.1.
 
 <a id="hardware"></a>
 
@@ -289,17 +317,17 @@ Only the ESP32-S3 is supported: the blocklist and DNS cache live in PSRAM, and t
 partition table needs 16 MB of flash.
 
 **Power:** any stable 5 V USB supply: a phone charger, a computer, or a router's USB
-port if it has one.
-Cheap or loose cables can brown out the board during Wi-Fi transmission; if it reboots
+port if it has one. Cheap or loose cables can brown out the board during Wi-Fi transmission; if it reboots
 randomly, try another cable or charger. Keep the PCB antenna away from metal.
 
-**You also need:**
+Everything else you need is in the [quick start](#quick-start).
 
-- A USB data cable and a **2.4 GHz Wi-Fi** network.
-- **Admin access to your router**, to set its DHCP DNS server (and ideally turn off
-  IPv6 DNS advertisement).
-- For the web installer: Chrome or Edge on a computer. To build from source:
-  [PlatformIO](https://platformio.org/) (CLI or the VS Code extension) and Python 3.11+.
+**What was tested.** The blocker runs every day in the author's home, on an ESP32-S3-DevKitC-1 (N16R8). Tested on
+that board: Wi-Fi setup (also with a hidden network and a wrong password), DNS-over-TLS, blocking,
+bans, profiles with a bedtime, the daily list update and its "not modified" check, failover to Quad9,
+recovery after an internet outage, plain DNS as a last resort on and off, the dashboard, updates over
+Wi-Fi and automatic rollback of a bad one. No other board and not every router was tested: please
+[report what doesn't work](https://github.com/denzilrdz/esp32-s3-adblock/issues).
 
 ## How it works
 
@@ -322,8 +350,8 @@ flowchart LR
 
 **Blocking.** Domains are stored as 48-bit hashes in a bucketed index (65,536 buckets).
 For `a.b.ads.example.com` the device checks the name and each parent down to
-`example.com`, so one list entry blocks a whole subtree. Your allowlist wins over
-everything, then your custom blocklist, then the main list. Blocked `A` queries get
+`example.com`, so one list entry blocks a whole subtree. Your allowlist
+wins over your custom blocklist and over the main list; redirects and a device's profile come before all three. Blocked `A` queries get
 `0.0.0.0`, `AAAA` gets `::`, and anything else (including the `HTTPS` records modern
 browsers ask for) gets an empty answer, never NXDOMAIN.
 
@@ -362,7 +390,9 @@ release asset, `…/releases/download/blocklist/blocklist.bin`, which stopped up
 
 Design details, memory budget and threading: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Configuration
+<a id="configuration"></a>
+
+## Using it
 
 Everything is on the dashboard at `http://s3adblock.local` (stored in flash/NVS,
 survives updates):
@@ -376,11 +406,6 @@ survives updates):
   each browser).
 
 The page needs Safari 16.4, Chrome 111, Firefox 113 or newer.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/settings-dark.png" />
-  <img src="docs/img/settings-light.png" alt="The Settings tab: upstream DNS, privacy options, a blocked-answer TTL dropdown, and a time zone dropdown with a weekly reboot on Sunday at 04:00" width="100%" />
-</picture>
 
 | Setting                                                                         | Default                                                    |
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -465,11 +490,6 @@ address or a domain name) and how long: _Always_, or 15 minutes to 24 hours.
 
 The same works for a printer or any other device. Good endings are `.home`, `.lan` and
 `.home.arpa`; `.local` doesn't work, as devices look such names up without DNS.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/rewrites-dark.png" />
-  <img src="docs/img/rewrites-light.png" alt="The Rewrites tab: a form with domain, answer and duration, and a list of active rewrites with the time left" width="100%" />
-</picture>
 
 | You enter                                    | Clients get                                                              |
 | -------------------------------------------- | ------------------------------------------------------------------------ |
@@ -690,6 +710,44 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
 - `"profilesIncomplete":true`: the saved profiles couldn't be read completely, so a limit may be missing.
 - `"bansIncomplete":true`: the same for the saved bans, so a ban may be missing or on the wrong device.
 
+### Stricter blocklists
+
+Three lists are rebuilt every day. Choose one under _Blocking → List updates → Choose_. If the new one can't be
+loaded, the old one goes on, and the page offers both ways out. In scripts, set its address (`POST /api/blocklist/settings` with `u=…`, empty for Light):
+
+| List     | Address: `https://denzilrdz.github.io/esp32-s3-adblock/…` | Names (Dec 2026) | Made from                                      | What may stop working                                                                                                 |
+| -------- | --------------------------------------------------------- | ---------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Light    | `blocklist.bin` (default)                                 | 181,000          | StevenBlack + Hagezi Light                     | Rarely anything. Some ad and "deal" links don't open                                                                  |
+| Balanced | `blocklist-balanced.bin`                                  | 261,000          | Light + Hagezi Pro                             | Now and then a site or a link. Also stops more tracking, crash reports of apps and fake shops                         |
+| Strong   | `blocklist-strong.bin`                                    | 398,000          | Balanced + Hagezi Pro++ + Hagezi's threat list | More often a site, a link in a newsletter, part of an app or a shop's checkout, so you'll need an allow rule at times |
+
+The big messaging, shopping and payment sites themselves are kept off all three lists.
+Strong also blocks services that check visitors and payments for fraud or bots
+(`forter.com`, `signifyd.com`, `riskified.com`, `js.datadome.co`): if a checkout or login page
+hangs, allow those first. If something breaks, allow that name, or go back one step. Hagezi's strictest list (Ultimate)
+isn't used, because it limits parts of WhatsApp, Messenger and Facebook. For scripts:
+`lists.json` at the same address has the count, size and build time of each list.
+
+### Your own blocklist
+
+```bash
+python3 tools/build_blocklist.py my.bin                       # default sources
+python3 tools/build_blocklist.py my.bin hosts.txt https://...  # hosts files, domain lists, AdGuard ||rules^
+```
+
+Upload `my.bin` under _Blocking → List updates → Use your own list_, or host it on HTTPS and
+set it as the address of the list (_Change_). Up to 900,000 names fit.
+
+An uploaded list stays, also across restarts: daily updates are off, and the blocklist card
+says so. _Update now_, or saving a different list URL (also by importing settings), goes
+back to the URL and downloads its list. Saving only the update time keeps the uploaded list.
+An uploaded file isn't part of a settings export. A list uploaded with v0.10.0 or older doesn't count as
+uploaded after the update to a newer version: upload it again, or a daily update replaces it.
+
+## For scripts and monitoring
+
+Most of this is on the dashboard too; you need it only for tools of your own.
+
 ### Counters for the charts
 
 `GET /api/history` (login needed) returns the totals of each hour of the last 8 days, and for
@@ -851,40 +909,6 @@ The response never includes client addresses, names, settings, URLs or crash
 details, but anyone on your network can read it (firmware version and build
 included). Example: `curl http://s3adblock.local/api/health`.
 
-### Stricter blocklists
-
-Three lists are rebuilt every day. Choose one under _Blocking → List updates → Choose_. If the new one can't be
-loaded, the old one goes on, and the page offers both ways out. In scripts, set its address (`POST /api/blocklist/settings` with `u=…`, empty for Light):
-
-| List     | Address: `https://denzilrdz.github.io/esp32-s3-adblock/…` | Names (Dec 2026) | Made from                                      | What may stop working                                                                                                 |
-| -------- | --------------------------------------------------------- | ---------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Light    | `blocklist.bin` (default)                                 | 181,000          | StevenBlack + Hagezi Light                     | Rarely anything. Some ad and "deal" links don't open                                                                  |
-| Balanced | `blocklist-balanced.bin`                                  | 261,000          | Light + Hagezi Pro                             | Now and then a site or a link. Also stops more tracking, crash reports of apps and fake shops                         |
-| Strong   | `blocklist-strong.bin`                                    | 398,000          | Balanced + Hagezi Pro++ + Hagezi's threat list | More often a site, a link in a newsletter, part of an app or a shop's checkout, so you'll need an allow rule at times |
-
-The big messaging, shopping and payment sites themselves are kept off all three lists.
-Strong also blocks services that check visitors and payments for fraud or bots
-(`forter.com`, `signifyd.com`, `riskified.com`, `js.datadome.co`): if a checkout or login page
-hangs, allow those first. If something breaks, allow that name, or go back one step. Hagezi's strictest list (Ultimate)
-isn't used, because it limits parts of WhatsApp, Messenger and Facebook. For scripts:
-`lists.json` at the same address has the count, size and build time of each list.
-
-### Your own blocklist
-
-```bash
-python3 tools/build_blocklist.py my.bin                       # default sources
-python3 tools/build_blocklist.py my.bin hosts.txt https://...  # hosts files, domain lists, AdGuard ||rules^
-```
-
-Upload `my.bin` under _Blocking → List updates → Use your own list_, or host it on HTTPS and
-set it as the address of the list (_Change_). Up to 900,000 names fit.
-
-An uploaded list stays, also across restarts: daily updates are off, and the blocklist card
-says so. _Update now_, or saving a different list URL (also by importing settings), goes
-back to the URL and downloads its list. Saving only the update time keeps the uploaded list.
-An uploaded file isn't part of a settings export. A list uploaded with v0.10.0 or older doesn't count as
-uploaded after the update to a newer version: upload it again, or a daily update replaces it.
-
 ## Privacy
 
 The blocker sees which sites every device in your home looks up. This is what it keeps and
@@ -940,22 +964,6 @@ the device goes back to the previous version at once. Without Wi-Fi or DNS it do
 minutes, or 10 if it never finishes starting. Until the check is over, don't unplug it: that undoes
 the update too. The dashboard refuses changes that need a restart meanwhile, and a reset with **BOOT** waits
 for up to 10 minutes. If nothing happens by then, hold it again.
-
-## Limitations
-
-- **Your home needs the blocker to be on.** Devices look up every site through it. If it is
-  unplugged or broken, websites stop loading until it is back or you set your router's DNS
-  back to automatic. See [No internet at home?](#no-internet-at-home)
-- **YouTube and similar ads** come from the same domains as the videos: DNS can't
-  block them without breaking the site.
-- **IPv6 DNS from the router** and **browser/OS secure DNS** (Firefox DoH set by hand,
-  Chrome custom secure DNS, Android Private DNS, iCloud Private Relay) bypass any DNS
-  blocker. See [docs/ROUTER_SETUP.md](docs/ROUTER_SETUP.md).
-- **Devices with hard-coded DNS** (some TVs) need a router firewall rule.
-- **The dashboard is plain HTTP** (login form + session cookie): fine on a home LAN
-  you trust, not on a shared network.
-- **No DHCP server** (yet): your router must hand out the device as DNS.
-- DNS is served over IPv4 only.
 
 ## Stop using the blocker
 
@@ -1090,8 +1098,6 @@ checks.
 ## License
 
 MIT. See [LICENSE](LICENSE) (original copyright retained).
-
-Built by [Denzil Rodrigues](https://denzilrodrigues.dev/?ref=gh-esp32-s3-adblock).
 
 <div align="center">
 
