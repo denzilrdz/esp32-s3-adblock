@@ -1121,7 +1121,7 @@ class HelpPageTest(unittest.TestCase):
       now = end;
     };
     class El {
-      constructor() { Object.assign(this, {at: {}, kids: [], classList: {toggle() {}}, textContent: '', value: ''}) }
+      constructor() { Object.assign(this, {at: {}, kids: [], classList: {er: false, toggle(_, on) { this.er = on }, contains() { return this.er }}, textContent: '', value: ''}) }
       setAttribute(k, v) { this.at[k] = v }
       getAttribute(k) { return this.at[k] ?? null }
       removeAttribute(k) { delete this.at[k] }
@@ -1231,6 +1231,98 @@ class HelpPageTest(unittest.TestCase):
         await run(60000);
         assert.equal(words($('al')).trim(), '');
         assert.equal(calls.length, 2);
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_looks_again_after_a_press_whose_look_failed(self):
+        page = r"""
+        let pause = 'ready', asks = [];
+        state = () => ({ip: '192.168.1.20', pause, ...(pause === 'on' && {left: 280}), asks});
+        post = path => {
+          if (path === '/help/ask') asks = [{name: 'a.example', state: 'waiting'}]; else pause = 'on';
+          later(() => { fails = true }, takes / 2);  // the look after it gets nothing
+          return [200, 'Done.'];
+        };
+        PAGE
+        await run(1000);
+        """
+        self.run_page(page + r"""
+        $('pp').onclick();
+        await run(1000);
+        assert.equal($('pm').textContent, 'Done.');
+        assert.equal($('pp').textContent, 'Pause for 5 minutes');  // not known yet
+        fails = false;
+        await run(20000);
+        assert.equal($('pp').textContent, 'End the pause now');
+        const n = calls.length;
+        await run(60000);
+        assert.equal(calls.length, n);  // known again: no more looks
+        """)
+        self.run_page(page + r"""
+        $('d').value = 'a.example';
+        $('f').onsubmit({preventDefault() {}});
+        await run(1000);
+        assert.equal(words($('al')).trim(), '');
+        fails = false;
+        await run(20000);
+        assert.match(words($('al')), /Waiting for the owner/);
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_when_the_pause_takes_too_long(self):
+        for look in (3000, 12000):  # the look after it: also slow, or not
+            self.run_page(r"""
+            let pause = 'ready';
+            state = () => { takes = LOOK; return {ip: '192.168.1.20', pause, ...(pause === 'on' && {left: 280}), asks: []} };
+            post = () => { pause = 'on'; takes = 12000; return [200, 'Paused.'] };
+            PAGE
+            await run(15000);
+            takes = 50;
+            state = () => ({ip: '192.168.1.20', pause: 'ready', asks: []});
+            show(true);
+            await run(1000);
+            state = () => { takes = LOOK; return {ip: '192.168.1.20', pause, ...(pause === 'on' && {left: 280}), asks: []} };
+            $('pp').onclick();
+            await run(10100);
+            assert.match($('pm').textContent, /doesn’t answer/);
+            await run(LOOK > 10000 ? 10000 : 3000);
+            state = () => { takes = 50; return {ip: '192.168.1.20', pause, left: 260, asks: []} };
+            await run(LOOK > 10000 ? 33000 : 0);
+            assert.equal($('pp').textContent, 'End the pause now');
+            assert.equal($('pm').textContent, '');  // it did answer
+            """.replace("LOOK", str(look)))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_after_a_restart_of_the_blocker(self):
+        self.run_page(r"""
+        let asks = [];
+        state = () => ({ip: '192.168.1.20', pause: 'ready', asks});
+        post = () => { asks = [{name: 'a.example', state: 'waiting'}]; return [200, 'Asked. The answer appears here.'] };
+        PAGE
+        await run(1000);
+        $('d').value = 'a.example';
+        $('f').onsubmit({preventDefault() {}});
+        await run(25000);
+        assert.match($('am').textContent, /^Asked/);
+        asks = [];
+        await run(20000);
+        assert.equal($('am').textContent, '');  // no answer will appear
+        $('d').value = '';
+        $('f').onsubmit({preventDefault() {}});
+        show(true);
+        await run(1000);
+        assert.match($('am').textContent, /^Type the address/);  // an error stays
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_when_the_hour_ends_without_the_blocker(self):
+        self.run_page(r"""
+        state = () => ({ip: '192.168.1.20', pause: 'ready', asks: [{name: 'a.example', state: 'hour', left: 30}]});
+        PAGE
+        await run(1000);
+        fails = true;
+        await run(40000);
+        assert.match(words($('al')), /The hour is over/);
         """)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")

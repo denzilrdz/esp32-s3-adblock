@@ -13,6 +13,7 @@
     busy = 0, // actions running or waiting
     last = Promise.resolve(),
     asked = 0,
+    stale = false, // the last look failed
     again = 0, // no look by itself before that
     shown = "",
     hours = []; // [text, answer] of what is open for an hour
@@ -94,7 +95,10 @@
     waiting: ["…", () => "Waiting for the owner"],
     hour: [
       "✓",
-      (a) => "Open for " + minutes(left(a.left || 0)) + " more. Load it again; it can take a minute",
+      (a) =>
+        left(a.left || 0)
+          ? "Open for " + minutes(left(a.left)) + " more. Load it again; it can take a minute"
+          : "The hour is over",
     ],
     always: ["✓", () => "Open now. Load it again; it can take a minute"],
     no: ["×", () => "The owner said no"],
@@ -123,6 +127,9 @@
       can = !["closed", "banned", "router"].includes(p);
     // What was said about the pause before.
     if (p !== shown && !busy) say("pm", "");
+    // Answered, or forgotten by a restart: nothing will appear.
+    if (!busy && !$("am").classList.contains("er") && !state.asks.some((a) => a.state === "waiting"))
+      say("am", "");
     shown = p;
     hours = [];
     $("pt").textContent = p === "on" ? "Ad blocking is paused" : "Pause ad blocking";
@@ -156,10 +163,12 @@
       if (me !== asked) return true; // a newer one is on its way
       at = performance.now();
       state = s;
+      stale = false;
       show();
       return true;
     } catch (e) {
       again = performance.now() + 20000;
+      if (me === asked) stale = true;
       // Once is no reason to take away what is known: the next look can work again.
       if (me === asked && !state) {
         $("pb").hidden = true;
@@ -195,6 +204,7 @@
   const act = async (id, button, work) => {
     const b = $(button),
       before = last;
+    let failed = false;
     if (b.getAttribute("aria-disabled")) return;
     b.setAttribute("aria-disabled", "true");
     busy++;
@@ -205,9 +215,12 @@
       say(id, await work());
     } catch (e) {
       say(id, typeof e === "string" ? e : "That didn’t work. Try again.", true);
+      failed = true;
     }
+    const was = shown;
     until = performance.now() + 600000;
     await load();
+    if (failed && id === "pm" && shown !== was) say(id, ""); // it worked, only the answer was late
     b.removeAttribute("aria-disabled");
     busy--;
     done();
@@ -247,7 +260,11 @@
     if (over && performance.now() >= again) look();
   }, 1000);
   setInterval(() => {
-    if (seen() && performance.now() < until && (!state || state.asks.some((a) => a.state === "waiting")))
+    if (
+      seen() &&
+      performance.now() < until &&
+      (!state || stale || state.asks.some((a) => a.state === "waiting"))
+    )
       look();
   }, 20000);
   until = performance.now() + 600000;
