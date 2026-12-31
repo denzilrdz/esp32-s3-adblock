@@ -670,7 +670,10 @@ const removeP = (p, x) =>
 // decision then, and everything that is shown is sent.
 function clash(e, D, now) {
   e.all = 1;
-  toast("Nothing was saved, because somebody changed this profile meanwhile. See above.", null, 1);
+  // The note stands at the top. A message would lie on the buttons.
+  const d = $$("dialog[open]").at(-1);
+  toastBox().replaceChildren();
+  if (d) $("h2", d).focus();
   if (!now) {
     Object.assign(e, { id: 0, other: 0 });
     e.note = [B("This profile was deleted elsewhere."), " Nothing was saved. Save again to create it anew."];

@@ -2786,6 +2786,11 @@ details > ul > li {
 .cks .ck {
   line-height: 1.2;
 }
+@media (max-width: 359px) {
+  .cks {
+    grid-template-columns: 1fr;
+  }
+}
 .bt1 {
   padding-bottom: 16px;
 }

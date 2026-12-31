@@ -917,7 +917,7 @@ class DashboardLogicTest(unittest.TestCase):
         const open1 = (...a) => { home1(...a); press(document.querySelector('#app'), 'Edit the profile Kids'); return dialog() }, there = (...p) => (GET['/api/profiles'] = () => someProfiles(p.length ? {} : {profiles: []}, ...p));
         // The same part was changed there: nothing is sent, and it says what is different.
         let d = open1(); tick('Xbox', true); there(aProfile({services: ['tiktok', 'youtube'], bedtimes: []})); await save(); assert.deepEqual(SENT, []); assert.ok(dialog());
-        assert.match(text(d), /“Kids” was changed elsewhere in the meantime\. Different there: blocked apps and bedtimes\. Nothing was saved\. Save again to replace that/); assert.match(said(), /Nothing was saved/); assert.doesNotMatch(text(d), /back to Everyone|Save as a new/);
+        assert.match(text(d), /“Kids” was changed elsewhere in the meantime\. Different there: blocked apps and bedtimes\. Nothing was saved\. Save again to replace that/); assert.equal(said(), ''); assert.equal(document.activeElement, d.querySelector('h2')); assert.doesNotMatch(text(d), /back to Everyone|Save as a new/);
         await save(); assert.deepEqual(sent().map(j => [j.id, j.was, j.services, j.bedtimes.length]), [[1, 'Kids', ['tiktok', 'xbox'], 1]]); assert.ok(!dialog());
         // Changed once more after that: asked again.
         d = open1(); tick('Xbox', true); there(aProfile({services: []})); await save(); there(aProfile({services: [], safeSearch: false})); await save(); assert.deepEqual(SENT, []); assert.match(text(d), /Different there: safe search\./); await save(); assert.equal(sent().length, 1);
@@ -929,11 +929,11 @@ class DashboardLogicTest(unittest.TestCase):
         // Renamed, with a device in common: replacing is the first choice, and it says who loses the limits.
         d = open1(); d.querySelector('#fn').value = 'Mine'; tick('Xbox', true); there(aProfile({name: 'Theirs', devices: ['aa:bb:cc:dd:ee:12', 'aa:bb:cc:dd:ee:31']})); await save(); assert.deepEqual(SENT, []);
         assert.match(text(d), /This profile is “Theirs” now\. Someone renamed it, or it is another profile\. Nothing was saved\. If you replace it, Laptop goes back to Everyone, without limits\./); assert.match(text(d), /servicesTikTok and Xbox/); assert.equal(d.querySelector('#fn').value, 'Mine');
-        assert.deepEqual(words(d).slice(-4, -1), ['Cancel', 'Replace “Theirs”', 'Save as a new profile']); assert.ok(button(d, 'Replace').at.class.includes('main')); assert.ok(!words(d).includes('Delete this profile'));
+        assert.deepEqual(words(d).slice(-3), ['Cancel', 'Replace “Theirs”', 'Save as a new profile']); assert.ok(button(d, 'Replace').at.class.includes('main')); assert.ok(!words(d).includes('Delete this profile'));
         tick('Laptop', true); assert.doesNotMatch(text(d), /back to Everyone/); tick('Laptop', false);
         await save('Replace'); let j = sent()[0]; assert.equal(j.was, 'Theirs'); assert.equal(j.id, 1); assert.equal(j.name, 'Mine'); assert.equal(j.bedtimes.length, 1); assert.deepEqual(j.devices.sort(), ['192.168.1.20', 'aa:bb:cc:dd:ee:12']);
         // Nothing in common: its number was used again. A new one is the first choice.
-        d = open1(); tick('Xbox', true); there(aProfile({name: 'Guests', devices: ['aa:bb:cc:dd:ee:31']})); await save(); assert.deepEqual(words(d).slice(-4, -1), ['Cancel', 'Save as a new profile', 'Replace “Guests”']); assert.ok(button(d, 'Save as').at.class.includes('main'));
+        d = open1(); tick('Xbox', true); there(aProfile({name: 'Guests', devices: ['aa:bb:cc:dd:ee:31']})); await save(); assert.deepEqual(words(d).slice(-3), ['Cancel', 'Save as a new profile', 'Replace “Guests”']); assert.ok(button(d, 'Save as').at.class.includes('main'));
         await save('Save as'); j = sent()[0]; assert.ok(!('id' in j) && !('was' in j)); assert.equal(j.name, 'Kids'); assert.deepEqual(j.devices.sort(), ['192.168.1.20', 'aa:bb:cc:dd:ee:12']); assert.match(said(), /“Kids” is ready/);
         // Deleted: as a new one, and there is nothing to delete.
         d = open1(); there(); await save(); assert.deepEqual(SENT, []); assert.match(text(d), /was deleted elsewhere\. Nothing was saved\. Save again to create it anew/); assert.ok(!words(d).includes('Delete this profile'));
