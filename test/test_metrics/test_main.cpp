@@ -197,6 +197,7 @@ void test_the_longest_answers_fit() {
   e.in.tcp = e.in.local = e.in.rewritten = e.in.byProfile = e.in.invalid = e.in.sendFailed = UINT32_MAX;
   h.heapBlock = 1;
   h.rssi = INT32_MIN;
+  h.wifiWeak = true;
   h.answerMsAvg = h.upstreamMsAvg = 1.2345678e9;
   h.lastSuccessUnix = 1;
   h.fsFreeBytes = 0;
