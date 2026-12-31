@@ -31,6 +31,7 @@
     } catch {} // then for this visit only
   };
 
+  const AWAY = "The blocker doesn’t answer. Are you in the Wi-Fi at home?";
   // Text of the answer; throws what to show.
   const call = async (path, form) => {
     const stop = new AbortController();
@@ -49,7 +50,7 @@
       ok = r.ok;
       text = await r.text();
     } catch {
-      throw "The blocker doesn’t answer. Are you in the Wi-Fi at home?";
+      throw AWAY;
     } finally {
       clearTimeout(timer);
     }
@@ -57,7 +58,11 @@
     return text;
   };
 
+  // After AWAY: whether it got through all the same. Not for a refusal, which has to stay for long
+  // enough to be read out.
+  const late = {};
   const say = (id, text, bad) => {
+    late[id] = null;
     $(id).textContent = text;
     $(id).classList.toggle("er", !!bad);
   };
@@ -131,6 +136,7 @@
     if (!busy && !$("am").classList.contains("er") && !state.asks.some((a) => a.state === "waiting"))
       say("am", "");
     shown = p;
+    for (const id in late) if (late[id] && late[id]()) say(id, "");
     hours = [];
     $("pt").textContent = p === "on" ? "Ad blocking is paused" : "Pause ad blocking";
     $("pb").hidden = p !== "on";
@@ -201,10 +207,9 @@
 
   // One request at a time: the blocker has a single task for all pages. A second press of the same
   // button does nothing; the other button waits for its turn.
-  const act = async (id, button, work) => {
+  const act = async (id, button, work, through) => {
     const b = $(button),
       before = last;
-    let failed = false;
     if (b.getAttribute("aria-disabled")) return;
     b.setAttribute("aria-disabled", "true");
     busy++;
@@ -215,34 +220,43 @@
       say(id, await work());
     } catch (e) {
       say(id, typeof e === "string" ? e : "That didn’t work. Try again.", true);
-      failed = true;
+      if (e === AWAY) late[id] = through;
     }
-    const was = shown;
     until = performance.now() + 600000;
     await load();
-    if (failed && id === "pm" && shown !== was) say(id, ""); // it worked, only the answer was late
     b.removeAttribute("aria-disabled");
     busy--;
     done();
   };
 
-  $("pp").onclick = () =>
-    act("pm", "pp", async () => {
-      const p = state && state.pause;
-      if (p !== "ready" && p !== "on") return "";
-      const text = await call("/help/pause", { on: p === "on" ? "0" : "1" });
-      return text;
-    });
+  $("pp").onclick = () => {
+    let p;
+    act(
+      "pm",
+      "pp",
+      async () => {
+        p = state && state.pause;
+        if (p !== "ready" && p !== "on") return "";
+        return call("/help/pause", { on: p === "on" ? "0" : "1" });
+      },
+      () => shown !== p,
+    );
+  };
   $("f").onsubmit = (e) => {
     e.preventDefault();
     const d = host($("d").value.trim());
     if (!d) return say("am", "Type the address of the site, like example.com.", true);
-    act("am", "ab", async () => {
-      makeKey();
-      const text = await call("/help/ask", { d, k: key });
-      $("d").value = "";
-      return text;
-    });
+    act(
+      "am",
+      "ab",
+      async () => {
+        makeKey();
+        const text = await call("/help/ask", { d, k: key });
+        $("d").value = "";
+        return text;
+      },
+      () => state.asks.some((a) => a.name === d && a.state === "waiting"),
+    );
   };
 
   const seen = () => document.visibilityState === "visible";
@@ -257,7 +271,8 @@
     const over =
       ((state.pause === "on" || state.pause === "used") && !left(state.left)) ||
       hours.some(([, a]) => !left(a.left || 0));
-    if (over && performance.now() >= again) look();
+    // After the 10 minutes only until one fails.
+    if (over && performance.now() >= again && (performance.now() < until || !stale)) look();
   }, 1000);
   setInterval(() => {
     if (

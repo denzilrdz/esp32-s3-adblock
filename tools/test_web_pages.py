@@ -1293,6 +1293,86 @@ class HelpPageTest(unittest.TestCase):
             """.replace("LOOK", str(look)))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_keeps_what_the_blocker_said(self):
+        # A screen reader needs time for it, also when the state has changed with it.
+        for after in ("used", "ready"):
+            self.run_page(r"""
+            let pause = 'ready';
+            state = () => ({ip: '192.168.1.20', pause, ...(pause === 'used' && {left: 1500}), asks: []});
+            post = () => { pause = 'AFTER'; return [429, 'You have paused 4 times.'] };
+            PAGE
+            await run(1000);
+            $('pp').onclick();
+            await run(30000);
+            assert.equal($('pm').textContent, 'You have paused 4 times.');
+            """.replace("AFTER", after))
+        # No answer, and nothing has changed: it stays as well.
+        self.run_page(r"""
+        PAGE
+        await run(1000);
+        post = () => [0, ''];
+        $('pp').onclick();
+        await run(30000);
+        assert.match($('pm').textContent, /doesn’t answer/);
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_when_asking_takes_too_long(self):
+        page = r"""
+        let asks = [], took = true;
+        state = () => ({ip: '192.168.1.20', pause: 'ready', asks});
+        post = () => { if (took) asks = [{name: 'a.example', state: 'waiting'}]; return [0, ''] };
+        PAGE
+        await run(1000);
+        const ask = () => { $('d').value = 'a.example'; $('f').onsubmit({preventDefault() {}}) };
+        """
+        self.run_page(page + r"""
+        ask();
+        await run(1000);
+        assert.match(words($('al')), /Waiting for the owner/);
+        assert.equal($('am').textContent, '');  // the list says it
+        """)
+        self.run_page(page + r"""
+        ask();
+        later(() => { fails = true }, 25);  // the look after it gets nothing either
+        await run(1000);
+        assert.match($('am').textContent, /doesn’t answer/);
+        fails = false;
+        await run(20000);
+        assert.equal($('am').textContent, '');
+        """)
+        self.run_page(page + r"""
+        took = false;
+        ask();
+        await run(1000);
+        assert.match($('am').textContent, /doesn’t answer/);  // it didn't arrive
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_gives_up_on_a_blocker_that_is_away(self):
+        self.run_page(r"""
+        let left = 300;
+        state = () => ({ip: '192.168.1.20', pause: 'on', left, asks: []});
+        PAGE
+        await run(1000);
+        fails = true;
+        await run(1200000);
+        const n = calls.length;
+        assert.ok(n > 5, n);
+        await run(3600000);
+        assert.equal(calls.length, n);
+        // With the blocker there one look is enough, however late it is due.
+        fails = false;
+        state = () => ({ip: '192.168.1.20', pause: 'used', left: 1500, asks: []});
+        show(true);
+        await run(1000);
+        state = () => ({ip: '192.168.1.20', pause: 'ready', asks: []});
+        await run(1502000);
+        assert.equal(calls.length, n + 2);
+        assert.equal($('pp').textContent, 'Pause for 5 minutes');
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_script_after_a_restart_of_the_blocker(self):
         self.run_page(r"""
         let asks = [];
