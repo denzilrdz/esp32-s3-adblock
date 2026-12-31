@@ -634,7 +634,7 @@ async function checkBackup(file) {
   } catch {
     return "This isn’t a backup file, or it is damaged. Nothing changed.";
   }
-  if (!b) return "";
+  if (!b || b.url === undefined) return ""; // the address stays
   if (!(await sure("full"))) return "Nothing changed.";
   const u = b.url && b.url !== OLDLIST ? b.url : urlOf(LISTS[0]);
   return u === S.blocklist.url

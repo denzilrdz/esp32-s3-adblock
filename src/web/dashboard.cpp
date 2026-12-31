@@ -782,7 +782,7 @@ void Dashboard::handleSetConfig() {
     }
   }
   if ((tryIp && !ctx_.ipTrial->prepare(next.ip)) || !config::save(*ctx_.kv, next)) {
-    sendText(500, "could not save settings");
+    sendText(500, "not all settings could be saved");
     return;
   }
   const bool renamed = strcmp(ctx_.config->hostname, next.hostname) != 0;
@@ -1632,10 +1632,11 @@ void Dashboard::handleImportDone() {
   buf.reset();
   const uint32_t checked = millis();
 
-  // Apply. Settings first: if they can't be saved, nothing else changes either.
+  // Apply. Settings first: if they can't all be saved, no other part is touched.
   const config::AppConfig before = *ctx_.config;
   if (b.hasSettings && !config::save(*ctx_.kv, b.settings)) {
-    sendText(500, "could not save settings; nothing changed");
+    // Key by key, so some may be stored already. They count from the next restart.
+    sendText(500, "not all settings could be saved, and the rest of the file was left out");
     return;
   }
   String done, failed;  // what was imported, what could not be saved (and stays as it was)
@@ -1645,13 +1646,10 @@ void Dashboard::handleImportDone() {
     to += (to.length() ? ", " : "") + what;
   };
   if (b.hasSettings) part("settings");
-  if (b.hasBlocklist) {
-    const bool urlSaved = ctx_.blocklist->setUrl(String(b.blocklistUrl.c_str())) ==  // validated
-                          app::BlocklistManager::SetUrl::kSaved;
-    const bool timeSaved = ctx_.blocklist->setTime(b.blocklistHour, b.blocklistMinute);
-    part("blocklist URL", urlSaved);
-    part("blocklist time", timeSaved);
-  }
+  if (b.hasBlocklistUrl)  // validated
+    part("blocklist URL",
+         ctx_.blocklist->setUrl(String(b.blocklistUrl.c_str())) == app::BlocklistManager::SetUrl::kSaved);
+  if (b.hasBlocklistTime) part("blocklist time", ctx_.blocklist->setTime(b.blocklistHour, b.blocklistMinute));
   const auto ruleList = [&](bool allow, const rules::RuleListPtr& list, rules::RuleStatus st) {
     const size_t n = list->count();
     noMemory |= st == rules::RuleStatus::kNoMemory;

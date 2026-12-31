@@ -245,7 +245,6 @@ class Parser {
 
   bool blocklist(Backup& b) {
     if (!r_.beginObject()) return false;
-    b.hasBlocklist = true;
     char key[16];
     static const char* const kFields[] = {"url", "time"};
     uint32_t seen = 0;
@@ -258,12 +257,14 @@ class Parser {
         const char* bad = nullptr;
         if (!validBlocklistUrl(url, n, &bad)) return say("%s", bad);
         b.blocklistUrl.assign(url, n);
+        b.hasBlocklistUrl = true;
       } else if (!strcmp(key, "time")) {
         char t[8];
         if (r_.peek() != util::JsonReader::Type::kString || !r_.readString(t, sizeof(t)))
           return say("blocklist.time must be HH:MM");
         if (!util::parseHhMm(t, b.blocklistHour, b.blocklistMinute))
           return say("blocklist.time must be HH:MM");
+        b.hasBlocklistTime = true;
       } else {
         b.ignoredKeys++;
         if (!r_.skipValue()) return false;

@@ -39,7 +39,7 @@ struct Backup {
   bool hasSettings = false;
   AppConfig settings;
 
-  bool hasBlocklist = false;
+  bool hasBlocklistUrl = false, hasBlocklistTime = false;
   std::string blocklistUrl;  // "" = the built-in default list
   uint8_t blocklistHour = 2;
   uint8_t blocklistMinute = 0;

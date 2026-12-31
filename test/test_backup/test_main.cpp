@@ -260,8 +260,8 @@ static void test_export_import_round_trip() {
   Backup out;
   char why[160] = "";
   TEST_ASSERT_TRUE_MESSAGE(parse(text, out, why, sizeof(why)), why);
-  TEST_ASSERT_TRUE(out.hasSettings && out.hasBlocklist && out.hasBlockRules && out.hasAllowRules &&
-                   out.hasBans);
+  TEST_ASSERT_TRUE(out.hasSettings && out.hasBlocklistUrl && out.hasBlocklistTime && out.hasBlockRules &&
+                   out.hasAllowRules && out.hasBans);
   TEST_ASSERT_EQUAL(0u, out.ignoredKeys);
   TEST_ASSERT_FALSE(config::requiresRestart(in.settings, out.settings));
   TEST_ASSERT_TRUE(in.settings.reboot == out.settings.reboot);
@@ -486,7 +486,8 @@ static void test_missing_sections_leave_the_device_unchanged() {
   char why[160] = "";
   TEST_ASSERT_TRUE_MESSAGE(parse(wrap("\"settings\":{\"log\":0}"), b, why, sizeof(why), current), why);
   TEST_ASSERT_TRUE(b.hasSettings);
-  TEST_ASSERT_FALSE(b.hasBlocklist || b.hasBlockRules || b.hasAllowRules || b.hasBans);
+  TEST_ASSERT_FALSE(b.hasBlocklistUrl || b.hasBlocklistTime || b.hasBlockRules || b.hasAllowRules ||
+                    b.hasBans);
   TEST_ASSERT_EQUAL(0, b.settings.logLevel);
   TEST_ASSERT_EQUAL(static_cast<int>(config::Provider::kQuad9), static_cast<int>(b.settings.primary));
   TEST_ASSERT_TRUE(parse(wrap(""), b));  // nothing at all: valid, changes nothing
@@ -627,12 +628,22 @@ static void test_a_key_that_is_there_twice_is_refused() {
   TEST_ASSERT_EQUAL(6, b.ignoredKeys);
 }
 
+static void test_half_a_blocklist_section_leaves_the_other_half() {
+  Backup b;
+  TEST_ASSERT_TRUE(parse(wrap("\"blocklist\":{\"time\":\"04:30\"}"), b));
+  TEST_ASSERT_TRUE(b.hasBlocklistTime && !b.hasBlocklistUrl);  // "" would mean the default list
+  TEST_ASSERT_TRUE(parse(wrap("\"blocklist\":{\"url\":\"\"}"), b));
+  TEST_ASSERT_TRUE(b.hasBlocklistUrl && !b.hasBlocklistTime);
+  TEST_ASSERT_TRUE(parse(wrap("\"blocklist\":{}"), b));
+  TEST_ASSERT_FALSE(b.hasBlocklistUrl || b.hasBlocklistTime);
+}
+
 static void test_keys_mean_the_same_as_in_the_browser() {
   Backup b;
   // Escapes are decoded first, for the check for two of them as well.
   TEST_ASSERT_TRUE(
       parse(wrap("\"block\\u006cist\":{\"\\u0075rl\":\"https://a.example/l.bin\",\"time\":\"04:30\"}"), b));
-  TEST_ASSERT_TRUE(b.hasBlocklist);
+  TEST_ASSERT_TRUE(b.hasBlocklistUrl && b.hasBlocklistTime);
   TEST_ASSERT_EQUAL_STRING("https://a.example/l.bin", b.blocklistUrl.c_str());
   expectError(wrap("\"blocklist\":{},\"block\\u006cist\":{}"), "\"blocklist\" is in the file twice");
   expectError(wrap("\"blocklist\":{\"url\":\"\",\"\\u0075rl\":\"\"}"),
@@ -641,7 +652,7 @@ static void test_keys_mean_the_same_as_in_the_browser() {
   for (size_t n = 1; n < 80; n++) {
     const std::string x(n, 'x');
     TEST_ASSERT_TRUE(parse(wrap("\"blocklist" + x + "\":{\"url\":\"https://a.example/l.bin\"}"), b));
-    TEST_ASSERT_FALSE(b.hasBlocklist);
+    TEST_ASSERT_FALSE(b.hasBlocklistUrl);
     TEST_ASSERT_TRUE(parse(wrap("\"blocklist\":{\"url" + x + "\":\"https://a.example/l.bin\"}"), b));
     TEST_ASSERT_EQUAL_STRING("", b.blocklistUrl.c_str());
     TEST_ASSERT_EQUAL(1, b.ignoredKeys);
@@ -701,7 +712,8 @@ static void test_an_export_of_0_10_0_still_imports() {
   char why[config::kMaxWhy] = "";
   TEST_ASSERT_TRUE_MESSAGE(parse(kFile, b, why, sizeof(why)), why);
   TEST_ASSERT_EQUAL(0, b.ignoredKeys);
-  TEST_ASSERT_TRUE(b.hasSettings && b.hasBlocklist && b.hasBlockRules && b.hasAllowRules && b.hasBans);
+  TEST_ASSERT_TRUE(b.hasSettings && b.hasBlocklistUrl && b.hasBlocklistTime && b.hasBlockRules &&
+                   b.hasAllowRules && b.hasBans);
   TEST_ASSERT_FALSE(b.hasNames || b.hasRewrites || b.hasProfiles);
   TEST_ASSERT_EQUAL_STRING("CET-1CEST,M3.5.0,M10.5.0/3", b.settings.timezone);
   TEST_ASSERT_EQUAL_STRING("https://example.com/list.bin", b.blocklistUrl.c_str());
@@ -1136,6 +1148,7 @@ int main(int, char**) {
   RUN_TEST(test_rejects_invalid_values_with_the_field_name);
   RUN_TEST(test_failed_parse_leaves_an_empty_result);
   RUN_TEST(test_a_key_that_is_there_twice_is_refused);
+  RUN_TEST(test_half_a_blocklist_section_leaves_the_other_half);
   RUN_TEST(test_keys_mean_the_same_as_in_the_browser);
   RUN_TEST(test_an_export_of_0_10_0_still_imports);
   RUN_TEST(test_an_export_with_every_section_imports);

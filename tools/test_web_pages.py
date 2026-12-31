@@ -972,9 +972,16 @@ class DashboardServerTest(unittest.TestCase):
     def test_import_names_the_url_and_the_time_that_were_not_saved(self):
         body = self.src[self.src.index("void Dashboard::handleImportDone()") :]
         body = body[: body.index("\n}\n")]
-        self.assertIn("app::BlocklistManager::SetUrl::kSaved", body)
-        self.assertIn('part("blocklist URL", urlSaved);', body)
-        self.assertIn('part("blocklist time", timeSaved);', body)
+        self.assertRegex(
+            body,
+            r"if \(b\.hasBlocklistUrl\)[^\n]*\s+part\(\"blocklist URL\",\s+"
+            r"ctx_\.blocklist->setUrl\([^;]* == app::BlocklistManager::SetUrl::kSaved\);",
+        )
+        self.assertRegex(
+            body,
+            r"if \(b\.hasBlocklistTime\)\s+"
+            r"part\(\"blocklist time\", ctx_\.blocklist->setTime\(",
+        )
         # Both lists in one step: the old ones may not fit in memory.
         self.assertIn("replaceRules(b.blockRules, b.allowRules, block, allow)", body)
         self.assertLess(body.index("applyLive("), body.index("saveAndRestart("))

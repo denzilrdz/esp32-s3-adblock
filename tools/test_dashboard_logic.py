@@ -1480,9 +1480,9 @@ class DashboardLogicTest(unittest.TestCase):
           await press(dialog(), verb); await flush(); assert.deepEqual(SENT, sent);
         }
         await back({url: X}, bl(OLDLIST)); assert.ok(text(dialog()).includes('comes from ' + L)); assert.deepEqual(SENT, []);
-        // A backup without an address in it stands for the usual list.
-        await back({url: X}, {blocklist: {time: '02:00'}}); assert.deepEqual(SENT, []); assert.ok(text(dialog()).includes(L));
         await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Choose a backup file/);
+        // A file with only a time leaves the address as it is.
+        await back({url: X}, {blocklist: {time: '02:00'}}); assert.deepEqual(SENT, sent);
         // The same address loads nothing, so an uploaded file stays. The same without the blocklist.
         for (const [o, f] of [[{}, bl(L)], [{}, bl('')], [OWN, bl(L)], [OWN, bl(OLDLIST)], [OWN, {rules: {}}]]) { await back(o, f); assert.deepEqual(SENT, sent) }
         // What came of it is said, and what is left to do stays until it is closed.
