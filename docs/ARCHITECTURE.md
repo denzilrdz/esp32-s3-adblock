@@ -1191,8 +1191,8 @@ itself (§5.5, §5.10).
   | --------------------- | ---------------- | ---------------- |
   | an address, no CNAME  | +7 ns            | +45 ns           |
   | 4 addresses, no CNAME | +18 ns           | +56 ns           |
-  | 2 CNAMEs, 4 addresses | +255 ns (420 ns) | +290 ns (460 ns) |
-  | 5 CNAMEs, an address  | +360 ns (580 ns) | +400 ns (620 ns) |
+  | 2 CNAMEs, 4 addresses | +255 ns (490 ns) | +290 ns (535 ns) |
+  | 5 CNAMEs, an address  | +360 ns (710 ns) | +400 ns (750 ns) |
 
   In brackets: a device with a profile.
 
