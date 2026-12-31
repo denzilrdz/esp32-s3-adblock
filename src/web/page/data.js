@@ -8,9 +8,14 @@ let S = null,
 const st = { ph: "conn", v: "home", flt: "all", dev: "", q: "", open: "", dopen: "", sort: "q", tbl: {} };
 
 // ---- asking
+// For a refusal without a word; plain("") would say that there was no answer at all.
+const mum = (status) =>
+  status === 413
+    ? "that was more than the blocker can take at once"
+    : `the blocker refused this without a reason (error ${status})`;
 class Refused extends Error {
   constructor(status, text) {
-    super(text);
+    super(text || mum(status));
     this.status = status;
   }
 }
@@ -29,6 +34,7 @@ function post(path, data, progress, stop) {
     let idle;
     const end = (status, text) => {
         clearTimeout(idle);
+        if (status && status !== 200) text ||= mum(status);
         done({ status, ok: status === 200, text, retry: +x.getResponseHeader("Retry-After") || 0 });
       },
       // A file has no total limit, but it must keep moving. The list is checked after the last byte.
@@ -106,6 +112,7 @@ const LAT = {}; // provider: its last answer times in ms
 // Every wait is twice as long as the one before.
 const pause = (max) => Math.min(max, 5 * 2 ** fails++) * 1000;
 const LAST = {}; // when each was answered last, 0 or nothing = needed now
+const REFUSED = new Set(); // whose last answer was an error: what the page has of it is older
 const BEAT = 10000;
 // Seconds between two answers of a kind.
 const wants = (v) => ({
@@ -172,6 +179,7 @@ async function stats(path) {
   S = merge(was, now);
   S._at = Date.now();
   LAST.live = S._at;
+  REFUSED.delete("live");
   const q = S.dns && S.dns.queries;
   if (!BASE || q < BASE.q) BASE = { q, at: S._at };
   else if (S._at - BASE.at > 9000) {
@@ -236,6 +244,7 @@ async function round() {
     try {
       LAST[k] = 1; // asked; a change that needs it again sets 0
       await ASK[k]();
+      REFUSED.delete(k);
       if (LAST[k] === 1) LAST[k] = Date.now();
       if (st.lost) {
         st.lost = fails = rest = 0;
@@ -247,6 +256,7 @@ async function round() {
       }
     } catch (e) {
       if (LAST[k] === 1) LAST[k] = 0;
+      if (e.status) REFUSED.add(k);
       if (e.status === 401) return signedOut();
       const long = k === "full" || k === "conf";
       if (e.status && k !== "live" && !long)
@@ -288,20 +298,29 @@ function schedule() {
   );
 }
 // Reads these kinds as soon as the line is free.
-// True: all of it was. A running check gives way, as somebody is doing something else now.
+// True: all of it was, without an error. A running check gives way, as somebody is doing something else now.
 async function fresh(...what) {
   endCheck();
   for (const k of what) LAST[k] = 0;
   rest = 0;
   if (running) await running;
   await refresh();
-  return st.ph === "in" && what.every((k) => LAST[k]);
+  return st.ph === "in" && what.every((k) => LAST[k] && !REFUSED.has(k));
 }
 // The same before something is sent that depends on it: which device has an address, which list is there.
 // False: that isn't known, and it was said.
 async function sure(...what) {
   if (await fresh(...what)) return true;
-  if (st.ph === "in") toast(hold ? "Wait until the file is sent, then try again." : plain(""), null, 1);
+  if (st.ph === "in")
+    toast(
+      hold
+        ? "Wait until the file is sent, then try again."
+        : what.some((k) => REFUSED.has(k))
+          ? "The blocker can’t say right now how things are, so nothing was changed. Try again in a moment."
+          : plain(""),
+      null,
+      1,
+    );
   return false;
 }
 document.addEventListener("visibilitychange", () => {

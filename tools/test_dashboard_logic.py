@@ -891,11 +891,26 @@ class DashboardLogicTest(unittest.TestCase):
         home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); press(dialog(), 'Delete this profile'); assert.match(text(dialog()), /Delete “Kids”\?2 devices go back to Everyone, without limits/); assert.equal(text(document.activeElement), 'Cancel'); assert.deepEqual(SENT, []); reply = () => [200, 'x']; await press(dialog(), 'Delete'); await flush(); assert.deepEqual(SENT, [['/api/profiles/remove', {id: 1, was: 'Kids'}]]);
         """)
 
+    def test_a_list_that_was_refused_is_not_taken_for_a_new_one(self):
+        self.run_page(self.FAMILY + r"""
+        home1(); assert.ok(await sure('live', 'prof')); GET['/api/profiles'] = () => 503; assert.ok(!(await sure('live', 'prof'))); assert.match(said(), /can’t say right now how things are, so nothing was changed/); assert.ok(!st.busy && !st.lost);
+        // Nothing is sent from the old list, and what is typed stays.
+        home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); tick('Laptop', true); GET['/api/profiles'] = () => 503; await save(); assert.deepEqual(sent(), []); assert.ok(dialog());
+        // It is there again.
+        GET['/api/profiles'] = () => someProfiles(); await save(); assert.equal(sent().length, 1); assert.ok(!dialog());
+        // The long answer has the short one in it.
+        home1(); REFUSED.add('live'); assert.ok(await fresh('full', 'live'));
+        """)
+
     def test_a_profile_is_sent_as_json_and_a_form_as_a_form(self):
         self.run_page(r"""
         let H, body; globalThis.XMLHttpRequest = class { open() { H = {}; } setRequestHeader(k, v) { H[k] = v } getResponseHeader() {} send(b) { body = b; this.status = 200; this.responseText = 'ok'; this.onload() } };
         assert.ok((await realPost('/api/profiles', '{"name":"Kids"}')).ok); assert.deepEqual(H, {'X-Requested-With': 'adblock', 'Content-Type': 'application/json'}); assert.equal(body, '{"name":"Kids"}');
         await realPost('/api/profiles/pause', {id: 1}); assert.deepEqual(H, {'X-Requested-With': 'adblock'}); assert.equal(String(body), 'id=1');
+        // A refusal without a word is still an answer.
+        const say = async (status, text = '') => { globalThis.XMLHttpRequest.prototype.send = function () { this.status = status; this.responseText = text; this.onload() }; return plain((await realPost('/x')).text) };
+        assert.match(await say(413), /more than the blocker can take at once\./); assert.match(await say(500), /The blocker refused this without a reason \(error 500\)\./); assert.equal(await say(409, 'no'), 'No.'); assert.match(await say(0), /didn’t answer/);
+        assert.equal((await realPost('/x')).status, 0); assert.match(plain(new Refused(500, '').message), /error 500/);
         """)
 
     def test_a_device_moves_to_a_profile(self):
