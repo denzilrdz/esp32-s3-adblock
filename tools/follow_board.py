@@ -463,6 +463,8 @@ def main(argv=None):
     try:
         Test(args).run()
     except Stopped as e:
+        # They stay ignored: another signal just before the end must not change the exit code.
+        before = {}
         say("stopped; the board is as before")
         return 128 + e.args[0]
     except (Failed, FileExistsError) as e:
