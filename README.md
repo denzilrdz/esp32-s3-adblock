@@ -803,8 +803,8 @@ compute rates on your side. `bootCount` and `crashCount` are kept across restart
 forwarded queries alike) and `upstreamMsAvg` how long the encrypted upstream takes on
 cache misses, each averaged over the last 5 minutes (at most 256 answers; `0.0` with
 none). `udpDropped` counts queries the board discarded (malformed, non-LAN sender);
-queries lost when the network stack's 16-packet receive buffer overflows can't be
-counted with the prebuilt libraries. `rateLimited` counts queries refused because one
+queries lost when the network stack's receive buffer (normally 16 packets) overflows can't
+be counted with the prebuilt libraries. `rateLimited` counts queries refused because one
 client had too many in flight, or from a banned client. `fsUsedPct` (measured every 10
 minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be read,
 `successAgeH` is `null` and `nextUpdateInH` is `-1` until the clock is synced;

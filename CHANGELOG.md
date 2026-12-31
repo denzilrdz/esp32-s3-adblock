@@ -146,8 +146,8 @@ For scripts:
   `false`, `ip` can be empty). Counts per device stay with a device that gets another IP address.
 - `/api/stats` has new fields: where the blocklist came from (`blocklist.source`,
   `blocklist.from`), whether one is being downloaded (`blocklist.downloading`), whether custom
-  rules are not in use (`rulesState`), whether the storage can be read (`storage`) and whether the
-  DNS service runs (`dnsRunning`). `/api/health` has the new issues `rules_off`,
+  rules are not in use (`rulesState`), whether the storage can be read (`storage`), whether the
+  DNS service runs (`dnsRunning`) and how many replies couldn't be sent (`dns.sendFailed`). `/api/health` has the new issues `rules_off`,
   `rules_incomplete`, `storage_unreadable` and `dns_down`.
 - `POST /api/storage/reset` starts with empty storage if the board can't read it any more.
 

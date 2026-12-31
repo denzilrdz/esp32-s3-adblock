@@ -940,6 +940,7 @@
         forwarded: f(n.fwd),
         servfail: f(n.fail),
         rewritten: f(n.rw),
+        sendFailed: 0,
         cacheEntries: f(st.cacheEntries),
       },
       plainFallback: false,

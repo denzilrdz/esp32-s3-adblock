@@ -2147,6 +2147,31 @@ class QueryLogTest(unittest.TestCase):
             swap, body.index("sys_mbox_free(&old);")
         )  # the old one doesn't leak
         self.assertNotIn("return false", body[swap:])
+        # Every part counts: a wrong number would switch the swap off without a failing test.
+        guard = re.search(r"if \((!conn \|\|.*?)\)\s+return false;", body, re.S)
+        self.assertEqual(
+            re.split(r"\s*\|\|\s*", guard[1]),
+            [
+                "!conn",
+                "conn->callback_arg.socket != fd",
+                "NETCONNTYPE_GROUP(netconn_type(conn)) != NETCONN_UDP",
+                "!conn->pcb.udp",
+                "conn->pcb.udp->local_port != 0",
+                "!sys_mbox_valid(&conn->recvmbox)",
+                "uxQueueMessagesWaiting(conn->recvmbox->os_mbox) != 0",
+                "uxQueueSpacesAvailable(conn->recvmbox->os_mbox) != CONFIG_LWIP_UDP_RECVMBOX_SIZE",
+            ],
+        )
+        self.assertLess(guard.end(), new)
+        old = body.index("sys_mbox_t old = conn->recvmbox;")  # not `bigger`
+        self.assertTrue(new < old < swap)
+
+    def test_the_mailbox_leaves_wifi_buffers_for_the_upstreams(self):
+        src = (ROOT / "src/platform/udp_mailbox.cpp").read_text(encoding="utf-8")
+        self.assertRegex(
+            src,
+            r"static_assert\(platform::kUdpMailboxSize <= CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM / 2,",
+        )
 
     def test_every_udp_reply_that_could_not_be_sent_is_counted(self):
         src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
@@ -2166,6 +2191,12 @@ class QueryLogTest(unittest.TestCase):
             self.body(dash, "void Dashboard::handleStats()"),
             r'\\"sendFailed\\":" << d\.sendFailed',
         )
+        self.assertIn(
+            "s.sendFailed = stats_.sendFailed.load();",
+            self.body(src, "DnsService::stats() const {"),
+        )
+        demo = (ROOT / "installer/demo/api.js").read_text(encoding="utf-8")
+        self.assertRegex(demo, r"rewritten: f\(n\.rw\),\s+sendFailed: 0,")
 
     def test_the_time_in_the_queue_counts(self):
         # During an outage lookups failed after up to 14 s: the deadline began at submit().

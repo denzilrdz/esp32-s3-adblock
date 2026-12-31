@@ -255,21 +255,25 @@ Why a hand-off at all: a UDP socket buffers only a few datagrams (6 in the prebu
 receiver (a TLS handshake, a 300 ms upstream RTT) drops bursts. The receiver must only
 ever do microsecond work.
 
-**The receive queue of the DNS port** holds 16 datagrams (`platform::growUdpMailbox()`). With 6, 19 of
-150 bursts of 7 lookups lost one on the board, although `dns_io` was idle, and none of the 19 reached it. The
-likely reason, from the lwIP sources: `select()` needs lwIP's core lock before it returns, and the `tcpip`
-task (priority 18, core 0) takes it again for each packet that is already waiting. So a burst that arrives
-together can fill the queue before `dns_io` reads the first datagram. Neither its priority nor its core
-changes that.
+**The receive queue of the DNS port** holds 16 datagrams (`platform::growUdpMailbox()`).
+With 6, 19 of 150 bursts of 7 lookups lost one on the board, although `dns_io` was idle,
+and none of the 19 reached it. The likely reason, from the lwIP sources: `select()`
+needs lwIP's core lock before it returns, and the `tcpip` task (priority 18, core 0)
+takes it again for each packet that is already waiting. So a burst that arrives together
+can fill the queue before `dns_io` reads the first datagram. Neither its priority nor
+its core changes that.
 
-- lwIP has no option for the size, so the function swaps the mailbox in lwIP's private `netconn`, between
-  `socket()` and `bind()`: an unbound socket can't receive. It frees the old one, and `close()` frees
-  whichever is in place, also when a failed start is tried again. After a start the socket stays open until
-  the next restart, whatever the Wi-Fi does.
+- lwIP has no option for the size, so the function swaps the mailbox in lwIP's private
+  `netconn`, between `socket()` and `bind()`: an unbound socket can't receive. It frees
+  the old one, and `close()` frees whichever is in place, also when a failed start is
+  tried again. After a start the socket stays open until the next restart, whatever the
+  Wi-Fi does.
 - If anything isn't as expected, the socket keeps its 6 and the log says so.
-- A new ESP-IDF version stops the build until the list in `udp_mailbox.cpp` has been checked.
-- 16, not more: a waiting datagram keeps one of the 32 dynamic Wi-Fi receive buffers, which the upstream
-  connections need too. A flood can still push out the lookups of others.
+- A new ESP-IDF version stops the build until the list in `udp_mailbox.cpp` has been
+  checked.
+- 16, not more: a waiting datagram keeps one of the 32 dynamic Wi-Fi receive buffers,
+  which the upstream connections need too. A flood can still push out the lookups of
+  others.
 
 ### 4.2 Task layout
 
@@ -1423,24 +1427,27 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
   compiled into the prebuilt library). A full handshake (ECDHE + certificate chain)
   measured **~1.5 s** on the DevKitC-1 (9.9.9.9, 2026-10-15); a resumed one skips the
   ECDHE and certificate cost _(verify on hardware: resumed handshake time)_.
-- **Deadlines:** a query has 2.5 s from `submit()`, but at most 5 s from its arrival (`maxAgeMs`), and
-  no connect is started for it once it is 4 s old (`maxConnectAgeMs`). `dns_up` connects for one query
-  after the other, and without internet each connect takes 1 s: in an outage at a real home, lookups that
-  waited in the queue failed after up to 14 s, long after their clients had given up. An older one still
-  goes over a connection that is open; without one it gets SERVFAIL at once. That matters after a quiet
-  time with a dead first upstream: the connection to the next one is open after about 4.5 s, and then answers
-  the rest of the burst. Connects that are running can still add 1 s each, or up to 3 s if a handshake
-  hangs. Lookups given up early don't count as failures of an upstream, as nobody was asked. So where only
-  encrypted DNS is blocked, it takes longer until every encrypted upstream is Down and plain DNS (if
-  allowed) takes over. In a simulation: no real change with a steady lookup per second (35 s), but about
-  2 min instead of 1 when lookups come in bursts every 10 s. Probably more common is a network that
-  blocks only port 853: DoH works, but the four DoT connects before it use up the 4 s, so it isn't tried
-  until enough of them are Down. In a simulation the first answer came after 37 s instead of 31 s with a
-  burst every 10 s, and after 143 s instead of 87 s in a quiet home with one a minute. If the active upstream does not answer
-  within 1.2 s, the query is re-sent once to the next healthy upstream. At the
-  deadline the client gets SERVFAIL (upstream sent nothing, W8). A hedge counts as a
-  failure only if the upstream sent no reply at all since the query went out: one
-  that is answering other queries is slow, not down.
+- **Deadlines:** a query has 2.5 s from `submit()`, but at most 5 s from its arrival
+  (`maxAgeMs`), and no connect is started for it once it is 4 s old (`maxConnectAgeMs`).
+  `dns_up` connects for one query after the other, and without internet each connect
+  takes 1 s: in an outage at a real home, lookups that waited in the queue failed after
+  up to 14 s, long after their clients had given up. An older one still goes over a
+  connection that is open; without one it gets SERVFAIL at once. That matters after a
+  quiet time with a dead first upstream: the connection to the next one is open after
+  about 4.5 s, and then answers the rest of the burst. Connects that are running can
+  still add 1 s each, or up to 3 s if a handshake hangs. Lookups given up early don't
+  count as failures of an upstream, as nobody was asked. So where only encrypted DNS is
+  blocked, it takes longer until every encrypted upstream is Down and plain DNS (if
+  allowed) takes over. In a simulation: no real change with a steady lookup per second
+  (35 s), but about 2 min instead of 1 when lookups come in bursts every 10 s. Probably
+  more common is a network that blocks only port 853: DoH works, but the four DoT
+  connects before it use up the 4 s, so it isn't tried until enough of them are Down. In
+  a simulation the first answer came after 37 s instead of 31 s with a burst every 10 s,
+  and after 143 s instead of 87 s in a quiet home with one a minute. If the active
+  upstream does not answer within 1.2 s, the query is re-sent once to the next healthy
+  upstream. At the deadline the client gets SERVFAIL (upstream sent nothing, W8). A
+  hedge counts as a failure only if the upstream sent no reply at all since the query
+  went out: one that is answering other queries is slow, not down.
 - **TLS connection limit:** at most `maxTlsConnections` (2) DoT/DoH connections are open
   at once (internal RAM, §11). A new one first closes the longest-idle one; if every
   open one has queries in flight, the query waits (and a hedge isn't sent). Found after
@@ -2037,10 +2044,10 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     rolled-back image id are written to NVS once in `setup()` (`diag::recordBoot()`,
     `diag::rolledBackThisBoot()`), never on the DNS path.
   - **Not measurable:** datagrams lwIP drops when the UDP receive queue (16, §4.1) is
-    full (`CONFIG_LWIP_STATS` is off in the prebuilt libs); `udpDropped` counts what
-    the board itself discards. Replies lwIP refused to send are `dns.sendFailed` in `/api/stats`. `task_stalled` is mostly a last word: the software
-    watchdog restarts the board soon after (§4.3), and a stalled web task can't
-    answer at all.
+    full (`CONFIG_LWIP_STATS` is off in the prebuilt libs); `udpDropped` counts what the
+    board itself discards. Replies lwIP refused to send are `dns.sendFailed` in
+    `/api/stats`. `task_stalled` is mostly a last word: the software watchdog restarts
+    the board soon after (§4.3), and a stalled web task can't answer at all.
   - It also answers during first-boot setup; that leaks nothing more: the setup state
     itself isn't in it, and the setup code only ever goes to the serial console.
 - **Firmware OTA:**
@@ -2390,9 +2397,9 @@ update it, so bump it by hand: pick a release at least two weeks old, check the
 zip's SHA-256 against the release page, rebuild, and run the hardware checks.
 
 Settings that did not change with the move (checked in the prebuilt `sdkconfig.h`
-for `qio_opi`): 16 lwIP sockets, 6-datagram UDP receive mailbox (the DNS port gets 16, §4.1), mbedTLS buffers in
-internal RAM, no `MBEDTLS_HAVE_TIME_DATE`, TLS 1.3 off, task watchdog at 5 s on
-IDLE0, app rollback enabled. New: lwIP core locking is on.
+for `qio_opi`): 16 lwIP sockets, 6-datagram UDP receive mailbox (the DNS port gets 16,
+§4.1), mbedTLS buffers in internal RAM, no `MBEDTLS_HAVE_TIME_DATE`, TLS 1.3 off, task
+watchdog at 5 s on IDLE0, app rollback enabled. New: lwIP core locking is on.
 
 **Planned (not implemented yet):**
 

@@ -25,6 +25,9 @@ extern "C" {  // it declares lwip_socket_dbg_get_socket() outside its own extern
 static_assert(ESP_IDF_VERSION == ESP_IDF_VERSION_VAL(5, 5, 5),
               "new ESP-IDF: check the list above this line in udp_mailbox.cpp");
 static_assert(CONFIG_LWIP_UDP_RECVMBOX_SIZE < platform::kUdpMailboxSize, "udp_mailbox.cpp isn't needed");
+// Waiting datagrams keep their Wi-Fi receive buffers: at least half stay for the upstreams.
+static_assert(platform::kUdpMailboxSize <= CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM / 2,
+              "too large: a full queue would take most of the Wi-Fi receive buffers");
 
 namespace platform {
 
