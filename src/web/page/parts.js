@@ -587,7 +587,7 @@ addEventListener("beforeunload", (e) => {
 
 // ---- choosing and sending a file
 // o: {label, hint, accept, out: the button that closes the sheet, if check() can ask,
-// check(file) -> "", what is wrong with it or {ask, verb}, send(file, progress, stop) -> error or ""}
+// check(file) -> "", what is wrong with it or {ask, list: more below it or "", verb}, send(file, progress, stop) -> error or ""}
 function drop(o) {
   const L = h("div", { class: "dz", "aria-live": "polite" }),
     pick = async (file) => {
@@ -598,13 +598,14 @@ function drop(o) {
       // The file is fine, but does something that has to be known before.
       L.replaceChildren(
         say(B(file.name), ". ", wrong.ask),
+        wrong.list,
         two(
           "Cancel",
           btn(wrong.verb, () => send(file), { cls: "main" }),
           () => L.closest("dialog").close(),
         ),
       );
-      o.out.style.display = "none"; // one way out is enough
+      if (o.out) o.out.style.display = "none"; // one way out is enough
       $("button", L).focus();
     },
     again = () => {

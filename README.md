@@ -431,7 +431,7 @@ file back, on the same board after an erase or on a second board:
   The dashboard names the address and asks first; a script gets no question.
 - The same goes for a DNS server of its own that the file brings: whoever runs it sees every lookup and can
   change the answers, so only restore files you know. And for new or changed redirects, as one is enough to
-  send a site to a wrong address: the first three are named, those that lead out of your network first.
+  send a site to a wrong address: the dashboard names all of them, those that lead out of your network first.
 - Changing the upstream DNS restarts the device; everything else applies at once.
 - Scripts: `curl -u admin:<password> http://s3adblock.local/api/settings/export -o settings.json`
   and `curl -u admin:<password> -H 'X-Requested-With: adblock' -F f=@settings.json http://s3adblock.local/api/settings/import`.

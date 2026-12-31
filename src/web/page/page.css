@@ -2220,6 +2220,23 @@ main {
   margin-top: 12px;
   align-self: start;
 }
+/* a long list scrolls by itself, and the buttons of a question stay in sight on a small screen */
+.rl {
+  max-height: 26vh;
+  min-height: 60px;
+  overflow: auto;
+  margin-top: 12px;
+}
+.rl div {
+  padding: 6px 0;
+  border-top: 1px solid var(--track);
+}
+.dz .g {
+  position: sticky;
+  bottom: 0;
+  background: var(--card);
+  box-shadow: 0 22px var(--card);
+}
 .dz .ck {
   cursor: default;
 }

@@ -695,13 +695,21 @@ async function checkBackup(file) {
     );
   if (n)
     ask.push(
-      n > 1 ? `${f(n)} redirects are new or different: ` : "This redirect is new or different: ",
-      ...other.slice(0, 3).flatMap(([d, t], i) => [i ? ", " : "", strong(d), " leads to ", strong(t)]),
-      n > 3 ? ` and ${f(n - 3)} more` : "",
-      ". A redirect can lead to a fake copy of a site. Only restore what you know.",
+      `${many(n, "redirect is", "redirects are")} new or different. A redirect can lead to a fake copy of a site. Only restore what you know.`,
     );
   if (!ask.length) return "";
-  return { ask, verb: list && ownFile() ? "Replace my file" : "Restore" };
+  return {
+    ask,
+    // All of them: behind "and 5 more" one could hide.
+    list: n
+      ? h(
+          "div",
+          { class: "rl", tabindex: 0, role: "region", "aria-label": "Redirects" },
+          other.map(([d, t]) => h("div", { class: "brk" }, d, " leads to ", t)),
+        )
+      : "",
+    verb: list && ownFile() ? "Replace my file" : "Restore",
+  };
 }
 const restore = (k) =>
   sheet(

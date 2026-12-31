@@ -1594,7 +1594,7 @@ class DashboardLogicTest(unittest.TestCase):
         // The present one, Cloudflare and Quad9, one that isn't used, or none in the file: nothing new is asked.
         for (const [cfg, file] of [[OWN, {settings: OWN}], [OWN, {settings: {...OWN, up_cname: ' dns.mine.example '}}], [OWN, {settings: {up_pri: 'quad9', up_sec: 'custom'}}], [OWN, {settings: {up_pri: 'cloudflare', up_sec: 'quad9'}}], [{}, {settings: {...EVIL, up_pri: 'quad9', up_sec: 'none'}}], [{}, {settings: {tz: 'UTC0'}}], [{}, {settings: null}]]) { t = await back(cfg, file); assert.deepEqual(SENT, sent, t) }
         // One question for all of it.
-        t = await back({}, {settings: EVIL, blocklist: list, rewrites: [{name: 'a.home', answer: '192.168.1.5'}]}); assert.match(t, asks); assert.match(t, /The blocklist then comes from https:\/\/l\.example\/x\.bin\./); assert.match(t, /This redirect is new or different: a\.home leads to 192\.168\.1\.5\./);
+        t = await back({}, {settings: EVIL, blocklist: list, rewrites: [{name: 'a.home', answer: '192.168.1.5'}]}); assert.match(t, asks); assert.match(t, /The blocklist then comes from https:\/\/l\.example\/x\.bin\./); assert.match(t, /1 redirect is new or different\..*a\.home leads to 192\.168\.1\.5/);
         // An uploaded list that stays isn't called replaced.
         const was = GET['/api/stats'], mine = aStats(); mine.blocklist = {...mine.blocklist, source: 'uploaded', from: ''}; GET['/api/stats'] = () => mine;
         t = await back({}, {settings: EVIL}); assert.match(t, asks); assert.doesNotMatch(t, /own file/); assert.ok(inside(dialog(), 'button').some(b => text(b) === 'Restore')); if (was) GET['/api/stats'] = was; else delete GET['/api/stats'];
@@ -1610,10 +1610,10 @@ class DashboardLogicTest(unittest.TestCase):
           S = with1(now); GET['/api/stats'] = () => there === 503 ? 503 : with1(there); reply = () => [200, 'imported 1 rewrite']; SENT.length = 0; restore('re');
           inside(dialog(), 'input')[0].onchange({target: {files: [new File([JSON.stringify(Array.isArray(file) ? {rewrites: file.map(([name, answer]) => ({name, answer}))} : file)], 'b.json')]}}); await flush(); return text(dialog());
         };
-        const sent = [['/api/settings/import', 'file']], NAS = ['nas.home', '192.168.1.5'], BANK = ['bank.example', '203.0.113.9'], asks = /new or different: (.*?)\. A redirect can lead to a fake copy of a site\. Only restore what you know\./;
-        const named = t => { const m = asks.exec(t); assert.ok(m, t); assert.deepEqual(SENT, []); return m[1] };
+        const sent = [['/api/settings/import', 'file']], NAS = ['nas.home', '192.168.1.5'], BANK = ['bank.example', '203.0.113.9'], asks = /redirects? (is|are) new or different\. A redirect can lead to a fake copy of a site\. Only restore what you know\./;
+        const lines1 = () => inside(dialog(), '.rl div').map(text), named = t => { assert.match(t, asks); assert.deepEqual(SENT, []); return lines1().join(', ') };
         // Only redirects in the file. While it asks there is one way out; before and after it is "Close".
-        let t = await back([], [BANK]); assert.equal(named(t), 'bank.example leads to 203.0.113.9'); assert.match(t, /This redirect is new or/);
+        let t = await back([], [BANK]); assert.equal(named(t), 'bank.example leads to 203.0.113.9'); assert.match(t, /1 redirect is new or/);
         const seen1 = () => inside(dialog(), 'button').filter(b => b.style.display !== 'none').map(text); assert.deepEqual(seen1(), ['Cancel', 'Restore']); assert.equal(text(document.activeElement), 'Cancel');
         await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.ok(!dialog());
         await back([], [BANK]); await press(dialog(), 'Restore'); await flush(); assert.deepEqual(SENT, sent); assert.deepEqual(seen1(), ['Choose another', 'Close']);
@@ -1628,11 +1628,17 @@ class DashboardLogicTest(unittest.TestCase):
         // Twice in the file: the blocker takes the last one.
         assert.equal(named(await back([NAS], [NAS, ['NAS.home', '203.0.113.9']])), 'nas.home leads to 203.0.113.9');
         await back([NAS], [['nas.home', '203.0.113.9'], NAS]); assert.deepEqual(SENT, sent);
-        // What leaves the home network comes first: public addresses and other names. Three are named.
+        // What leaves the home network comes first: public addresses and other names. All are named.
         const home1 = [['a.home', '10.0.0.1'], ['b.home', '172.16.0.1'], ['c.home', '172.31.9.9'], ['d.home', '192.168.0.1'], ['e.home', '169.254.1.1'], ['f.home', '127.0.0.1'], ['g.home', '0.0.0.0'], ['h.home', '::'], ['i.home', '::1'], ['j.home', 'fd12::1'], ['k.home', 'fe80::1']];
         for (const x of [['172.15.0.1'], ['172.32.0.1'], ['11.0.0.1'], ['192.169.0.1'], ['100.64.0.1'], ['0.0.0.1'], ['2001:db8::1'], ['fc::1'], ['fc:a:1::1'], ['fe8::1'], ['::ffff:192.168.1.5', '::ffff:c0a8:105'], ['10.evil.example'], ['192.168.1.5.evil.example'], ['fd12.example']]) {
-          t = named(await back([], [...home1, ['z.example', x[0]]])); assert.equal(t, `z.example leads to ${x[1] || x[0]}, a.home leads to 10.0.0.1, b.home leads to 172.16.0.1 and 9 more`); }
-        assert.match(await back([], [NAS, BANK]), /2 redirects are new or different: bank\.example leads to 203\.0\.113\.9, nas\.home leads to 192\.168\.1\.5\. A/);
+          t = named(await back([], [...home1, ['z.example', x[0]]])); assert.equal(t, `z.example leads to ${x[1] || x[0]}, ${home1.map(y => y.join(' leads to ')).join(', ')}`); }
+        assert.match(await back([], [NAS, BANK]), /2 redirects are new or different\./);
+        // Nothing hides behind a number: neither one after three harmless names, nor any of the 64 a file can have.
+        const ali3 = ['printer.home', 'tv.home', 'music.home'].map(n => [n, 'nas.home']);
+        assert.match(await back([NAS], [...ali3, BANK]), /4 redirects are/); assert.deepEqual(lines1(), [...ali3, BANK].map(x => x.join(' leads to ')));
+        const all64 = [...Array(64)].map((_, i) => [`n${i}.home`, '192.168.1.' + i]); assert.match(await back([], all64), /64 redirects are/); assert.deepEqual(lines1(), all64.map(x => x.join(' leads to ')));
+        // The keyboard can reach and scroll it, before the buttons.
+        const rl = inside(dialog(), '.rl')[0]; assert.deepEqual([rl.tabIndex ?? rl.at.tabindex, rl.at.role, rl.at['aria-label']].map(String), ['0', 'region', 'Redirects']);
         for (const x of home1) assert.equal(named(await back([], [x, BANK])).indexOf('bank.example'), 0);
         // As text only.
         t = named(await back([], [['<img src=x>', '<b>y</b>']])); assert.equal(t, '<img src=x> leads to <b>y</b>'); assert.equal(inside(dialog(), 'img').length, 0);
