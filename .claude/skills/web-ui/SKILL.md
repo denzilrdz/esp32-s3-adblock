@@ -150,6 +150,10 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 - Second blocker (`follow.js`): while `follows()`, what is copied can only be changed on the main blocker. A new part that
   changes something copied goes into `lock()` (switches, choices) or leaves its button out, with `copied()` once in the card;
   a new copied setting also goes into `COPIED`. What stays free: what ends by itself, and what belongs to this blocker.
+- With two blockers (`twin()` names the other one) no text may advise to remove the second DNS server or to leave it
+  empty: that undoes the owner's setup.
+- A setting that holds at once goes through `setNow()`: one at a time, and after a failure the page reads what the
+  blocker has. A new key is shown before anything else is asked for (`newSecret()`).
 - A name can be blocked because of where it leads (`leadsTo`): then `rule` is about that target, and only the allow rule
   of the name itself opens it. With `noAnswer` the blocker can't say where it leads: never call such a name "not blocked".
 - Keys (`showKey()`) are shown once: no key in an address, a log, the storage of the browser or a picture.

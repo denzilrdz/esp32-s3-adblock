@@ -98,6 +98,8 @@ async function askCheck(me) {
 function verdict(r, all, elsewhere, open) {
   const n = r.seen,
     some = `${n} of ${all} test lookups arrived.`,
+    // With two blockers a device may ask either: that is how the owner set it up.
+    two = twin(),
     also = n === all && elsewhere,
     // Why the device at this address has no internet now, "" if it has.
     off = (ip) => {
@@ -115,13 +117,18 @@ function verdict(r, all, elsewhere, open) {
     but = (t, x) => ({
       bad: 1,
       t: "Lookups arrive, but " + t,
-      x: `${x} ${some}${also ? " This browser probably uses another DNS server too." : ""}`,
+      x: `${x} ${some}${also && !two ? " This browser probably uses another DNS server too." : ""}`,
     });
   // The blocker's own trouble, before anything is said about this browser or its network.
   if (mute() || noStore()) {
     const [t, x] = issWords(mute() ? "dns_down" : "storage_unreadable");
     return { bad: 1, t: t.slice(0, -1), x: mute() ? x : x + " " + some };
   }
+  if (!n && two)
+    return {
+      t: "No lookups arrived here",
+      x: `They may all have gone to ${two}. Check there too. If none arrive there either, this browser uses another DNS server. Common causes: secure DNS in the browser, a VPN, or iCloud Private Relay.`,
+    };
   if (!n)
     return {
       bad: 1,
@@ -141,19 +148,20 @@ function verdict(r, all, elsewhere, open) {
   if (!r.blocking) return but("blocking is off", "Ads are not blocked until you turn it on again.");
   if (!S.blocklist.entries)
     return but("there is no blocklist", "Nothing is blocked except by your own rules. Update the blocklist.");
-  if (n < all)
+  const part = two && (n < all || also || open);
+  if (n < all && !two)
     return {
       bad: 1,
       t: "Only some lookups reach the blocker",
       x: `${n} of ${all} arrived. Often a second DNS server is set in the router or on this device: remove it, then check again.`,
     };
-  if (also)
+  if (also && !two)
     return {
       bad: 1,
       t: "Another DNS server probably answers too",
       x: "The lookups arrive, but this browser probably also uses another DNS server, so ads can get through. Look for a second DNS server in the router or on this device. If this computer runs its own web server, that can cause this message too.",
     };
-  if (open)
+  if (open && !two)
     return {
       t: "Couldn’t tell for sure",
       x: `All ${all} lookups arrived, but it isn’t clear whether another DNS server answers too. ${TRY}${limits}`,
@@ -163,8 +171,9 @@ function verdict(r, all, elsewhere, open) {
     t: "Lookups reach the blocker",
     x:
       (r.same
-        ? `All ${all} test lookups from this browser arrived.`
+        ? `${n < all ? `${n} of` : "All"} ${all} test lookups from this browser arrived.`
         : `They came through ${r.via.map(label).join(" and ")}, probably your router. The blocker can’t tell your devices apart then.`) +
+      (part ? ` Some lookups may have gone to ${two}. That is fine.` : "") +
       limits,
   };
 }

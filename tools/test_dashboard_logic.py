@@ -692,6 +692,22 @@ class DashboardLogicTest(unittest.TestCase):
         at('home'); await run({answer: () => new TypeError('x')}); assert.equal(hold, 0);
         // Leaving the page meanwhile loses nothing: no question. An upload would be lost.
         const leave = () => { let asked = 0; listeners.beforeunload({preventDefault: () => asked = 1}); return asked }; hold = 2; assert.equal(leave(), 0); hold = 3; assert.equal(leave(), 1); hold = 0;
+        const six = {seen: 6}, yes = () => true, r = '192.168.1.1';
+        // With two blockers some may go to the other one, as the owner wants it: nothing is to be removed.
+        for (const [role, who] of [['main', 'your second blocker'], ['follower', 'the main blocker']])
+          for (const [name, o, title, words, kind] of [
+            ['all', {answer: () => six}, 'Lookups reach the blocker', /^All 6 test lookups from this browser arrived\.$/, 'ok'],
+            ['some', {answer: () => ({seen: 4}), reach: yes}, 'Lookups reach the blocker', `4 of 6 test lookups from this browser arrived. Some lookups may have gone to ${who}. That is fine.`, 'ok'],
+            ['also elsewhere', {answer: () => six, reach: i => i === 3}, 'Lookups reach the blocker', `All 6 test lookups from this browser arrived. Some lookups may have gone to ${who}. That is fine.`, 'ok'],
+            ['a fetch never ends', {answer: () => six, reach: i => i ? false : null}, 'Lookups reach the blocker', `All 6 test lookups from this browser arrived. Some lookups may have gone to ${who}. That is fine.`, 'ok'],
+            ['some, through a router', {answer: () => ({seen: 2, same: 0, via: [r]})}, 'Lookups reach the blocker', /came through 192\.168\.1\.1.*That is fine\.$/, 'ok'],
+            ['none', {answer: () => ({seen: 0}), reach: yes}, 'No lookups arrived here', new RegExp(`^They may all have gone to ${who}\\. Check there too\\. If none arrive there either`), ''],
+            ['blocking off, also elsewhere', {answer: () => ({...six, blocking: false}), reach: yes}, 'Lookups arrive, but blocking is off', /6 of 6 test lookups arrived\.$/, 'bad'],
+            ['no DNS', {answer: () => ({seen: 0}), stats: {dnsRunning: false}}, 'The blocker isn’t answering lookups', /no internet/, 'bad'],
+          ]) {
+            const id = role + ', ' + name; at('home'); HI = aHist([]); GET['/api/stats'] = () => { const s = aStats({...o.stats, follow: role}); s.blocklist.entries ??= 5; return s };
+            await run(o); assert.equal(TR.t, title, id); typeof words === 'string' ? assert.equal(TR.x, words, id) : assert.match(TR.x, words, id); assert.equal(TR.ok ? 'ok' : TR.bad ? 'bad' : '', kind, id); assert.doesNotMatch(TR.x, /remove|second DNS/i, id);
+          }
         // Older firmware: no button any more. A session that ended leads to the login.
         at('home'); await run({start: [404, 'not found']}); assert.equal(TR, null); draw(); assert.ok(!button(document.querySelector('#app'), 'Check this device')); st.nochk = 0;
         at('home'); await run({start: [401, '']}); assert.equal(st.ph, 'login'); assert.equal(TR, null);
@@ -704,6 +720,12 @@ class DashboardLogicTest(unittest.TestCase):
         const open = () => { at('home'); st.ph = 'check'; CK = {open: 1, a: 1}; TR = null; draw() }, page = () => text(document.body), go = (o, words = 'Check this device') => run(o, () => press(document.body, words));
         GET['/api/stats'] = () => aStats({clients: []}); GET['/api/history'] = today(['192.168.1.31']);
         open(); await go({answer: () => ({seen: 0})}); assert.match(page(), /No lookups arrived/); assert.match(page(), /No other device has asked the blocker yet/); assert.match(page(), /1 of 2 done/);
+        // The steps go by the same verdict, and don't undo what two blockers need.
+        for (const [role, second, some] of [['none', /Leave the second DNS empty/, /Only some lookups/], ['main', /As the second DNS, enter only the address of your second blocker/, /That is fine/], ['follower', /As the second DNS, enter only the address of the main blocker/, /That is fine/]]) {
+          GET['/api/stats'] = () => aStats({clients: [], follow: role, blocklist: {...aStats().blocklist, entries: 5}}); open(); S.follow = role; CK.open = 0; draw(); assert.match(page(), second); if (role !== 'none') assert.doesNotMatch(page(), /Leave the second/);
+          open(); S.follow = role; draw(); await go({answer: () => ({seen: 3})}); assert.match(page(), some); assert.equal(!!CK.b, role !== 'none', role);
+        }
+        GET['/api/stats'] = () => aStats({clients: []});
         // Others do, this browser doesn't: the router is fine, this device isn't.
         GET['/api/history'] = today(['192.168.1.20', '192.168.1.21']); await go({answer: () => ({seen: 0})}, 'Check again'); assert.match(page(), /2 other devices already ask the blocker/); assert.doesNotMatch(page(), /All set/);
         await go({}, 'Check again'); assert.match(page(), /All set/); assert.match(page(), /Lookups reach the blocker/);
@@ -1250,7 +1272,7 @@ class DashboardLogicTest(unittest.TestCase):
         put1('settings', 'main', M); tap('Withdraw the key'); to('none'); await press(dialog(), 'Withdraw the key'); await flush(); assert.equal(key(), 'fw');
         put1('settings', 'main', M); tap('Withdraw the key'); press(dialog(), 'Cancel'); assert.equal(key(), 'fk2');
         fol('settings'); tap('Stop following'); to('none'); await press(dialog(), 'Stop following'); await flush(); assert.equal(key(), 'fw');
-        put1('settings', 'none', {follow: F({connecting: true, state: 'no_answer', text: 'x'})}); to('none'); await press(cardOf('Second blocker'), 'Cancel'); await flush(); assert.equal(key(), 'fw');
+        put1('settings', 'none', {follow: F({connecting: true, state: 'no_answer', text: 'x'})}); to('none'); button(cardOf('Second blocker'), 'Cancel').focus(); await press(cardOf('Second blocker'), 'Cancel'); await flush(); assert.equal(key(), 'fw');
         """)
 
     def test_the_first_steps_on_a_follower(self):

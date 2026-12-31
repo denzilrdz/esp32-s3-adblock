@@ -47,6 +47,8 @@ const givesUp = () =>
   S.follow === "main"
     ? " A second blocker may still have the full list. Save a backup there before you go on. It gets nothing more from here until you make a new key."
     : "";
+// What the other one of two blockers is called on this one, "" without one.
+const twin = () => (S.follow === "main" ? "your second blocker" : follows() ? "the main blocker" : "");
 // Devices may use either of two blockers, and a pause isn't copied.
 const onBoth = (t) => (S.follow === "main" || follows() ? " " + t : "");
 
