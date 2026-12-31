@@ -142,8 +142,8 @@ skipping your network's DNS.
 - **Android:** Settings → Network → **Private DNS** must be **Off** or **Automatic**.
   A hostname there (e.g. `dns.google`) bypasses the blocker.
 - **Apple devices:** iCloud Private Relay bypasses local DNS for Safari. The
-  dashboard setting _Disable iCloud Private Relay on this network_ answers Apple's
-  opt-out domains so devices fall back to normal DNS (off by default).
+  dashboard can turn it off in your network (_Settings → Technical details → Devices that
+  go around the blocker → iCloud Private Relay_): the blocker then answers Apple's opt-out domains so devices fall back to normal DNS (off by default).
 
 ## 5. Devices with hard-coded DNS
 

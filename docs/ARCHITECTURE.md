@@ -5,7 +5,7 @@ sinkhole for the ESP32-S3 (WROOM-1-N16R8: 16 MB flash, 8 MB octal PSRAM). It is 
 fork of [M-Abozaid/esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock)
 (MIT). Read it before changing anything in `lib/core/` or `src/tasks/`.
 
-Status: **implemented in v0.6.1, running on an ESP32-S3-DevKitC-1 (N16R8).** Items
+Status: **implemented and running on an ESP32-S3-DevKitC-1 (N16R8).** Items
 marked _(verify on hardware)_ are confirmed against the toolchain and SDK sources but
 not yet measured on the board.
 
@@ -60,7 +60,7 @@ not yet measured on the board.
 | W8  | Upstream timeout → client gets **no reply**.                                                                                                                          | SERVFAIL after the deadline so clients retry promptly.                                        |
 | W9  | No query validation (QR/opcode/QDCOUNT/class); EDNS dropped from blocked replies; non-A types get an empty answer; no TCP.                                            | Full validation, EDNS0, AAAA → `::`, NODATA+SOA for other types, TC + TCP/53 (§5).            |
 | W10 | Plain UDP to hard-coded 9.9.9.9:53.                                                                                                                                   | Configurable DoT/DoH/UDP chain with health tracking (§4).                                     |
-| W11 | Firmware OTA has no signature check.                                                                                                                                  | Optional ECDSA-P256 signed images + app rollback (§9).                                        |
+| W11 | Firmware OTA has no signature check.                                                                                                                                  | App rollback (§9). Signed images are planned, not implemented (§15).                          |
 
 ### Borrowed as _ideas only_ from s60sc/ESP32_AdBlocker (AGPL-3.0 — no code copied)
 
@@ -1246,12 +1246,11 @@ stateDiagram-v2
   today. A reboot at 02:05 therefore runs once, and a reboot at 02:30 after a
   successful run does not run again.
 - **ETag:** we store the `ETag` from the last 200 response and send
-  `If-None-Match`. GitHub release downloads redirect (302, with a ~900-character
-  signed URL) to `release-assets.githubusercontent.com`, which returns an ETag and
-  answers `304` to a matching `If-None-Match` (checked 2026-10-15). If it ever does
-  not, the CRC in the
-  downloaded header is compared with the live list's, so an identical list is still
-  not swapped.
+  `If-None-Match`; a matching one gets a `304`. GitHub Pages, where the default list is, gives a
+  file a new ETag with every deploy (next point). So the CRC in the downloaded header is also compared
+  with the live list's, and an identical list is not swapped. A URL of a GitHub release download
+  works too: it redirects (302, with a ~900-character signed URL) to
+  `release-assets.githubusercontent.com`, which has ETags as well (checked 2026-10-15).
 - **Published lists** (`tools/site_lists.py`): the daily CI run builds three, `blocklist.bin`
   (the default), `blocklist-balanced.bin` and `blocklist-strong.bin`, plus `lists.json` (schema,
   and per list id, file, count, size, build time). To the firmware each is just a list URL. A
@@ -1380,12 +1379,12 @@ stateDiagram-v2
 `ITransport` is the strategy interface: `connect()`, `send(query)`, `poll(reply,
 timeout)`, `close()`, plus `pipelined()`. Implementations:
 
-| Transport      | Endpoint (hard-coded IPs, no bootstrap DNS) | Verify name          | Notes                                                                                            |
-| -------------- | ------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------ |
-| DoT (RFC 7858) | 1.1.1.1:853, then 1.0.0.1:853               | `cloudflare-dns.com` | primary; pipelined                                                                               |
-| DoT            | 9.9.9.9:853, then 149.112.112.112:853       | `dns.quad9.net`      | backup; pipelined                                                                                |
-| DoH (RFC 8484) | 1.1.1.1:443, then 1.0.0.1:443               | `cloudflare-dns.com` | fallback if port 853 is blocked; HTTP/1.1 POST `application/dns-message`, keep-alive; sequential |
-| Plain UDP      | 9.9.9.9:53, 1.1.1.1:53                      | —                    | last resort, only if `allow_plain_fallback`                                                      |
+| Transport      | Endpoint (hard-coded IPs, no bootstrap DNS) | Verify name          | Notes                                                                                                      |
+| -------------- | ------------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| DoT (RFC 7858) | 1.1.1.1:853, then 1.0.0.1:853               | `cloudflare-dns.com` | primary; pipelined                                                                                         |
+| DoT            | 9.9.9.9:853, then 149.112.112.112:853       | `dns.quad9.net`      | backup; pipelined                                                                                          |
+| DoH (RFC 8484) | 1.1.1.1:443, then 1.0.0.1:443               | `cloudflare-dns.com` | fallback if port 853 is blocked; HTTP/1.1 POST `application/dns-message`, keep-alive; sequential           |
+| Plain UDP      | 1.1.1.1:53, then 9.9.9.9:53                 | —                    | last resort (first address of the primary provider, then of the secondary), only if `allow_plain_fallback` |
 
 - **Quad9 is not offered over DoH.** Live testing showed that Quad9's DoH
   endpoint answers HTTP/1.1 with `505 HTTP Version Not Supported` (it requires
@@ -1420,9 +1419,10 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
   - `CONFIG_MBEDTLS_HAVE_TIME_DATE` is not set in the prebuilt libraries, so
     mbedTLS never checks certificate validity dates. That is what lets DoT work
     before NTP has synced (no RTC). Once the clock is synced, `TlsStream` checks
-    every certificate the server sent against it after the handshake
+    the server's own certificate against it after the handshake
     (`util::certValidity`, ±1 h slack) and refuses an expired or not-yet-valid
-    chain (`-0x2700`, logged). The blocklist download (`esp_http_client`) still
+    one (`-0x2700`, logged). The dates of the other certificates are not checked: a server may
+    send extra or old ones that aren't on the verified path. The blocklist download (`esp_http_client`) still
     relies on the CA bundle alone.
 - **Pipelining:** each DoT query gets a fresh random ID and an entry in the
   in-flight table (32 slots). Replies are matched by ID and question, and may
@@ -1714,7 +1714,7 @@ metadata only and never imported):
   unsigned integers only, strings longer than their field are errors (never
   truncated), `\u0000` and lone surrogates rejected, values decoded before validation.
 - **Apply order:** settings are saved to NVS first; if that fails nothing else changes.
-  Then blocklist URL/time, rules, bans, device names, rewrites. A rule list, the bans, the device names or the rewrites that can't be saved stay
+  Then blocklist URL/time, rules, bans, device names, rewrites, profiles. A rule list, the bans, the device names, the rewrites or the profiles that can't be saved stay
   as they were and the reply names them (`not saved: … (3 allow rules); imported …`; 507 if
   nothing at all was imported, else 200). An upstream change restarts the device.
 
@@ -1884,8 +1884,9 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   (two independent failures; a dead `esp_timer` also stops Wi-Fi and lwIP timers).
 - Open items from the 2026-11 audit, each a decision rather than a quick fix:
   - **Unsigned firmware** (W11): anyone with a session (sniffable on plain HTTP) can
-    install any image, older ones included; the dashboard checks only size and the
-    image's own SHA-256. Fix: signed app images (`CONFIG_SECURE_SIGNED_APPS_*`) or an
+    install any image, older ones included. The page compares a download with `update.json`
+    (below), but a file chosen by hand has nothing to be compared with, and the board checks only
+    that the image is one for it and undamaged. Fix: signed app images (`CONFIG_SECURE_SIGNED_APPS_*`) or an
     Ed25519 check before `Update.end()`, plus refusing downgrades.
   - **Toolchain not hash-checked:** the pioarduino platform and its packages come
     from mutable GitHub release URLs; the SHA-256 in `platformio.ini` is a comment.
@@ -1909,8 +1910,8 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   - All state-changing endpoints are **POST-only**.
   - The password is stored as a PBKDF2-HMAC-SHA256 hash with a salt in NVS
     (`mbedtls_pkcs5_pbkdf2_hmac`). It is never stored or logged in plain text.
-  - While the default password is in use, the dashboard is read-only, apart from
-    the password-change form.
+  - Until a password has been chosen (first start, or after a reset with BOOT), a login with the setup code can
+    only read and set the password; every other change gets a 403.
   - After 5 failed logins, the client IP is locked out with backoff (30 s doubling to
     5 min). There is deliberately no global lockout (any LAN client could use it to
     lock the owner out). Locked entries are never evicted from the 32-entry table;
@@ -1987,9 +1988,9 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   "Is it working?" (§5.10) for its 6 to 8 s; any action ends that check at once. What is sent for a device
   or the list depends on an answer from that moment (`sure()`): without one nothing is sent. Without
   `/api/history` (404, or 503: no memory for the counters) the page leaves the charts out.
-- **Dashboard page:** three files without data, so without a login: `/` (about 10 KB
-  gzipped, fetched on every visit), its script (`/a-<hash>.js`, about 53 KB, at most 60) and the font
-  (`/f-<hash>.woff2`, about 13 KB). The names of the last two change with the content and
+- **Dashboard page:** three files without data, so without a login: `/` (gzipped,
+  fetched on every visit), its script (`/a-<hash>.js`) and the font (`/f-<hash>.woff2`). How large each may
+  get is checked in `tools/test_web_pages.py` (`PAGE_GZ_BUDGET`, `SCRIPT_GZ_BUDGET`, `RAW_BUDGET` and the font's test). The names of the last two change with the content and
   browsers keep them for a year, so an ordinary visit transfers only the first. They
   are loaded one after the other or over at most two connections (§11). The CSP allows
   the two inline scripts by hash and what they load (`'strict-dynamic'`); markup that got
@@ -2069,15 +2070,15 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     release binaries come with `SHA256SUMS`.
   - **Update check from the dashboard:** when it opens, the page reads `update.json` from
     `UPDATE_BASE_URL` (GitHub Pages, published by `release.yml`), compares versions,
-    downloads the firmware into browser memory, checks size and the `0xE9` image
-    magic, and uploads it to `/api/firmware` (password required, same health check
+    downloads the firmware into browser memory, checks its size and SHA-256 against
+    `update.json`, and uploads it to `/api/firmware` (password required, same health check
     and rollback). It goes through the browser because GitHub release downloads send
     no CORS headers while Pages does; the device itself never contacts the update
     site. The page's CSP allows `connect-src` to the device, that one origin and the names of §5.10 only
     (`auth::urlOrigin()` builds it and refuses anything but `http(s)://host[:port]`).
-    The browser can't hash the file on a plain-HTTP page (WebCrypto needs a secure
-    context); the device rejects a corrupted image when it verifies the image hash
-    before switching slots. Trust is the same as the web installer: GitHub + TLS.
+    The page brings its own SHA-256, because WebCrypto needs a secure context and the page is plain
+    HTTP. A file chosen by hand has nothing to be compared with; the device rejects a damaged image
+    when it verifies the image's own hash before switching slots. Trust is the same as the web installer: GitHub + TLS.
   - **What an upload is checked for:** before the first byte is written, the image magic, the chip and the
     app descriptor (`update::FirmwareHead`): a factory image starts with the bootloader, which has the
     same magic, and Arduino's `Update` checks nothing else. The image hash is checked, and the slot switched, only when
@@ -2268,21 +2269,21 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 
 ### PSRAM (8 MB)
 
-| Item                                                                        | Default                                                                                                                                                                                                               |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                                         |
-| Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                                       |
-| Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                               |
-| DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                 |
-| Profiles (§5.11): 8 profiles, 96 devices                                    | 36 KB; an edit briefly needs 75 KB more, an export up to 96 KB                                                                                                                                                        |
-| Help page (§5.12): 16 requests, 2 × 32 devices                              | 9 KB                                                                                                                                                                                                                  |
-| Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                                  |
-| Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)           |
-| Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                         |
-| Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                |
-| Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                |
-| Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                            |
-| **Free**                                                                    | about 0.43 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
+| Item                                                                        | Default                                                                                                                                                                                                                              |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                                                        |
+| Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                                                      |
+| Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                                              |
+| DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                                |
+| Profiles (§5.11): 8 profiles, 96 devices                                    | 36 KB; an edit briefly needs 75 KB more, an export up to 96 KB                                                                                                                                                                       |
+| Help page (§5.12): 16 requests, 2 × 32 devices                              | 9 KB                                                                                                                                                                                                                                 |
+| Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                                                 |
+| Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)                          |
+| Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                                        |
+| Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                               |
+| Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                               |
+| Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                                           |
+| **Free**                                                                    | about 0.8 MB at the largest list, 900k names (3.68 MiB list + 2.56 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two such lists never fit: the update swaps through the file-backed bridge (§6) |
 
 ### Sockets (lwIP: `CONFIG_LWIP_MAX_SOCKETS = 16`, fixed in the prebuilt libs)
 
@@ -2320,7 +2321,7 @@ spiffs,    data, spiffs,   0x810000,  0x7E0000  ~7.9 MB  LittleFS: blocklists, c
 coredump,  data, coredump, 0xFF0000,  0x10000    64 KB   crash dumps
 ```
 
-- **App slots:** the current firmware is about 1.35 MB, so a 4 MB slot is
+- **App slots:** the current firmware is about 1.7 MB, so a 4 MB slot is
   comfortable.
 - **Filesystem partition:** it keeps the label `spiffs` and subtype `spiffs`.
   Arduino's `LittleFS.begin()` looks for the `spiffs` label by default, and changing
