@@ -1,5 +1,5 @@
 #pragma once
-// The main board's side (ARCHITECTURE.md §8.6): the pairing key, and the answers to a follower. It
+// The main board's side (ARCHITECTURE.md §8.7): the pairing key, and the answers to a follower. It
 // only answers, and changes nothing on this board. Web task only.
 
 #include <cstddef>

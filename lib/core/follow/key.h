@@ -1,5 +1,5 @@
 #pragma once
-// The pairing key of two blockers (ARCHITECTURE.md §8.6): 128 random bits, made on the main
+// The pairing key of two blockers (ARCHITECTURE.md §8.7): 128 random bits, made on the main
 // board and typed in on the follower. It never travels: both sides derive one AES key per
 // direction from it.
 

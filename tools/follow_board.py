@@ -1,4 +1,4 @@
-"""One real board and a simulated second one (tools/sim_board) follow each other (ARCHITECTURE.md §8.6).
+"""One real board and a simulated second one (tools/sim_board) follow each other (ARCHITECTURE.md §8.7).
 
 usage: python3 tools/follow_board.py <host> <netrc-file> <new-folder> main|follower [options]
 

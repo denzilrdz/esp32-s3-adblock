@@ -1,5 +1,5 @@
 #pragma once
-// The follower's side (ARCHITECTURE.md §8.6). Two tasks: the maintenance task asks the main board
+// The follower's side (ARCHITECTURE.md §8.7). Two tasks: the maintenance task asks the main board
 // (poll()), the web task, which makes every other edit too, takes over what came (tick()). A lock
 // guards what they share, never held during network, flash or logging.
 

@@ -1,5 +1,5 @@
 #pragma once
-// What the dashboard's /api/follow routes decide and say (ARCHITECTURE.md §8.6), for the device
+// What the dashboard's /api/follow routes decide and say (ARCHITECTURE.md §8.7), for the device
 // (src/web/dashboard_follow.cpp) and the simulated board (tools/sim_board). A board has one role: with
 // a key it is a main board and only answers, with a main board it follows and only asks. So there are
 // no chains and no circles. Web task only.

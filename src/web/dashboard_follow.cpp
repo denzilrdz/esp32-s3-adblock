@@ -1,4 +1,4 @@
-// A second blocker that follows the first (ARCHITECTURE.md §8.6): HTTP and this board's lists only. The
+// A second blocker that follows the first (ARCHITECTURE.md §8.7): HTTP and this board's lists only. The
 // key, the sealed messages, what is copied and when, and the words are in lib/core/follow, which
 // tools/sim_board runs too.
 

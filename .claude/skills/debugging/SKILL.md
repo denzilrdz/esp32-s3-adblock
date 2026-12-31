@@ -141,6 +141,14 @@ reason ...): retry N` (our own retries: 10 s, 20 s, then every 30 s; a due retry
   end clear of metal.
 - `WiFi.setSleep(false)` is set; power save adds DNS latency.
 
+## The second blocker copies nothing
+
+`GET /api/follow` on both boards (ARCHITECTURE.md §8.7). On the follower `follow.state` and `text` say why, and
+`okAgo` when the last good copy came; on the main board `main.seen` is the last question with the right key.
+`no_answer` and `no_name`: mDNS or a guest network that separates devices, so try the IP address. `foreign`: another
+device answers at that address. `main_reset` needs a new key. The log lines have the tag `follow`; a key
+is never in them.
+
 ## DNS problems
 
 ```bash

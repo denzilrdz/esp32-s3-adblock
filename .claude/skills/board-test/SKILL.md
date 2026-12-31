@@ -186,6 +186,21 @@ the pause (`POST /api/blocking/resume`), before other tests.
 
 A script can't check phones' setup windows, a real finger on the button, or an open twin network.
 
+## Two blockers
+
+`tools/follow_board.py` runs a simulated second blocker (`tools/sim_board`) on this computer against the
+board, first with the board as the main one, then as the follower:
+
+```bash
+python3 tools/follow_board.py <host> <netrc> <new-folder-1> main
+python3 tools/follow_board.py <host> <netrc> <new-folder-2> follower
+```
+
+It saves the board's settings in the folder first and compares them at the end. `follower` needs port 80 of
+this computer to be reachable (macOS asks for the firewall), and it replaces the board's settings with the
+simulated board's copy of them, then imports the file again. It may restart the board. If it
+stops in the middle: `POST /api/follow/stop` and `/api/follow/key/remove`, then step 5 above.
+
 ## The last release and back
 
 For every change to stored data, after the backup and only if no Wi-Fi or password comes from

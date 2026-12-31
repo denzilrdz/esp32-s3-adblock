@@ -1,5 +1,5 @@
 #pragma once
-// The two messages between a follower and its main board (ARCHITECTURE.md §8.6), sealed with
+// The two messages between a follower and its main board (ARCHITECTURE.md §8.7), sealed with
 // AES-256-GCM. All numbers little-endian, all lengths fixed but for the settings file.
 //
 //   request  "ABF" 1 | nonce 12 | sealed: Request (120 bytes) | tag 16       as hex in a form field

@@ -1,6 +1,6 @@
 #pragma once
 // What a second blocker copies from the main one, how it is told apart from what is there, and
-// the shift of its two times (ARCHITECTURE.md §8.6). The parser, its checks and its limits are
+// the shift of its two times (ARCHITECTURE.md §8.7). The parser, its checks and its limits are
 // those of the settings file (config/backup.h).
 
 #include <cstdint>

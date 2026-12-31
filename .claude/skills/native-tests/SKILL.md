@@ -58,6 +58,8 @@ test/
                                  swap, repeater, old and damaged files, random networks vs a model
   test_family/                   profiles: bedtimes over clock changes, services, safe search, the
                                  file, the JSON, devices on a simulated network (a file each)
+  test_follow/test_main.cpp      a second blocker: key, sealed messages, copy, restarts, power cuts,
+                                 with two boards from tools/sim_board/board.h
   test_help/                     the help page: pauses, requests, floods, refusals, JSON; with real
                                  devices, profiles and rules: what an answer may open, also after a
                                  failed start (service_tests.cpp)

@@ -123,6 +123,8 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               list_origin.{h,cpp} which URL the loaded list was downloaded from (§6.3)
   config/     config.{h,cpp}      settings, validation, NVS, upstream chain builder
               backup.{h,cpp}      settings file export/import and validation (§8.1)
+  follow/     key, wire, exchange, source, follower, copy, service: a second blocker copies
+                                  this one's rules and settings (§8.7)
   auth/       auth.{h,cpp}        password hashing, setup code, lockout, Host/Origin,
                                   login sessions
               read_key.{h,cpp}    the read-only key for /metrics and /api/summary (§9)
@@ -159,7 +161,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               html.{h,cpp}        HTML in pieces, escaping of network names
               search_gate.h       when "Search again" may use the radio
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
-              lock.h, logger.h    hardware-abstraction interfaces
+              lock.h, logger.h, aead.h, link.h  hardware-abstraction interfaces
   util/       crc32, sha256 (+HMAC, PBKDF2), civil_time (+weekday, HH:MM), bytes,
               json (settings-file reader/writer), write_pacer (rests between flash writes),
               fixed_writer.h (text into a fixed buffer),
@@ -176,6 +178,7 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               boot_button.h, status_light.* (§8.6),
               signature_check.* (public keys and ECDSA, §9),
               tls_stream.* (mbedTLS + lwIP), transports.* (DoT, DoH, UDP)
+              aes_gcm.h, lan_link.* (following another blocker, §8.7)
   tasks/      dns_service.*       dns_io, dns_tcp and dns_up tasks
   app/        blocklist_manager.* list install/update, rules, status
               rewrites.h          rules::RewriteStore in PSRAM with its locks (§5.7)
@@ -189,6 +192,7 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               dashboard_check.cpp POST /api/check/start, GET /api/check
               dashboard_history.cpp  GET /api/history
               dashboard_metrics.cpp  GET /metrics, GET /api/summary, the read-only key
+              dashboard_follow.cpp  /api/follow and what is copied (§8.7)
               page/               dashboard page, its script and font (design rules: skill
                                   web-ui); the build joins and gzips them
                                   (tools/embed_page.py), see §9 "Dashboard page"
@@ -200,6 +204,7 @@ test/                         Unity tests, one folder per area (test_dns, ...)
                               MemFileSystem, MemKvStore, packet/list builders
 tools/                        build_blocklist.py, site_lists.py (+ tests), make_factory.sh,
                               setup-dev.sh, format.sh, lint.sh, coverage.sh
+  sim_board/                  a second blocker as a program for the computer (§8.7)
 installer/                    browser installer page (deployed by release CI)
 ```
 
@@ -300,7 +305,7 @@ its core changes that.
 | `dns_tcp`                        | 0    | 5        | 6 KB  | yes            | TCP/53, ≤ 2 connections, 10 s idle (PSRAM boards only)                                                                                      |
 | `web`                            | 0    | 0 (idle) | 10 KB | no (heartbeat) | dashboard, REST API, ArduinoOTA (see §4.3)                                                                                                  |
 | `wifi_supervisor`                | 1    | 2        | 4 KB  | yes            | Wi-Fi recovery, resolver re-pointing, software watchdog checker supervision, start and end of timed allow rules (§6.1), status light (§8.6) |
-| maintenance (Arduino `loopTask`) | 1    | 1        | 16 KB | yes            | DNS startup retry, scheduler, blocklist update (HTTPS), MAC lookups, OTA health mark, BOOT button                                           |
+| maintenance (Arduino `loopTask`) | 1    | 1        | 16 KB | yes            | DNS startup retry, scheduler, blocklist update (HTTPS), MAC lookups, OTA health mark, BOOT button, asking the main blocker (§8.7)           |
 
 The DNS tasks are named `dns_io`, `dns_up` and `dns_tcp` in code (`src/tasks/dns_service.*`).
 They wait for a startup notification until their shared queues, memory and sockets
@@ -2017,6 +2022,94 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
 - The LED keeps its colour while it has power, also over a restart. So the first look after a start always
   writes. Firmware that doesn't know the light (up to v0.10.0) leaves it as it was until the board is unplugged.
 
+### 8.7 A second blocker that follows the first
+
+Two boards in one home, so that DNS survives a restart of one, should block the same. One is the
+**main** board, the other **follows** it: every 5 minutes it asks for the main board's settings file
+(§8.1) and takes over what differs. One direction only. The logic is in `lib/core/follow/`; the
+routes and this board's lists are in `src/web/dashboard_follow.cpp`, the connection in `platform/lan_link.*`, the
+cipher in `platform/aes_gcm.h`.
+
+**Roles.** A board with a key is a main board and only answers; one with an address and a key follows
+and only asks. `follow::Service` refuses each while the other is there, so there are no chains and no
+circles. Several boards may follow one main board with the same key.
+
+**What is copied** (`follow/copy.cpp`): custom rules, bans, device names, permanent rewrites, profiles,
+the blocklist's address and the settings in `kCopied`: DNS provider, privacy, time zone, scheduled
+reboot, help page. **Never:** Wi-Fi, passwords, keys, hostname, static IP, log detail, pauses, rules and
+rewrites with an end, help requests, the query log, counts, the follow settings themselves, and an
+uploaded list file (the reply says that there is one, `mainUploaded`). A new settings key must go into
+`kCopied` or `kOwn`: until then `test_follow` fails, and a main board doesn't send it.
+
+**Times are shifted** (`adapt()`), so that the two boards never download, load or restart together: the
+daily list and a scheduled reboot run 90 minutes later than on the main board (150 or 210 if one would
+meet the other's), past midnight on the next weekday.
+
+**Pairing.** `POST /api/follow/key` on the main board makes 128 random bits, shown once as 28 characters
+with 12 check bits. NVS keeps them (`fm_key`) with a mark that is also in the file `/follow.id`: when
+the storage was formatted, the mark is gone, and the main board refuses until its owner makes a new key.
+Otherwise an empty main board would empty the other one too. `POST /api/follow/start` on the second board
+takes address and key; both are stored (`ff_addr`, `ff_key`) with the first answer that opens, and until
+then nothing is locked or changed.
+
+**One question** is `POST /api/follow/pull` on port 80, without a login. Both messages are sealed with
+AES-256-GCM, with one key per direction (HMAC-SHA256 of the pairing key) and random nonces
+(`follow/wire.h`):
+
+- The request has a random challenge, the revision that the follower has, and the main board's token and
+  counter. The token is new with each start of the main board and the counter only rises, so a
+  replayed request costs one small decryption, and gets a short greeting instead of a copy.
+- The reply authenticates that challenge: a recorded or swapped one doesn't open. It says _unchanged_,
+  _data_ (the settings file), or _refused_ with a reason: storage or a list can't be read completely, the
+  storage was started again, no memory, an alias that loops, or asked again within 5 s of a copy.
+- The revision is the SHA-256 of the file. The main board remembers it until a request with a login has
+  changed something (`Dashboard::check()`, one place for all routes) or an hour is over.
+- A wrong key, no key and a damaged request get the same 403; five of them in a row from one address, and
+  it waits (429). That count is not the one of the dashboard login.
+
+HTTP codes and a missing answer are not authenticated. They change the text on the follower, never data.
+
+**Taking a copy over.** `Follower::poll()` runs in the maintenance task: one socket, 30 s in all, the
+result in PSRAM. `Follower::tick()` runs in the web task between two requests, like every other edit. It
+checks the whole file, compares each part with what the board has, and saves only what differs: no
+flash write while nothing changes. Learned addresses don't count as a difference. It keeps what it has and says why if:
+
+- the file has entries that this firmware doesn't know and the main board runs another version
+  (`newer_main`);
+- the main board has no entries at all and this one does (`main_empty`), until the owner says _copy
+  anyway_ (`POST /api/follow/now` with `empty=1`);
+- a setting needs a restart, but new firmware is still on trial here or the main board started less than
+  10 minutes ago. This is asked before the first part is saved.
+
+A restart comes after all parts are saved, and never twice for the same settings (`ff_restart`): an NVS
+that forgets them would restart the board for ever. The revision is only in RAM, so the first copy after
+each start is complete and compared again: a power cut in the middle repairs itself. When something can't be
+saved, the pause between attempts doubles up to 4 hours.
+
+**On the follower** what is copied can't be edited: 409 with `follow::kLocked`. A test sorts every route that
+changes something into locked or free. Free are pauses, timed allow rules and rewrites, list and firmware
+uploads, and the board's own settings. Stopping keeps everything that was copied. A BOOT reset (§8.4)
+keeps the pairing on both sides, so a board that is given away must stop following or drop its key first.
+Without a good copy for 24 hours `/api/health` lists `follow_stale`; blocking goes on.
+
+| Route                       | Access | Does                                                                        |
+| --------------------------- | ------ | --------------------------------------------------------------------------- |
+| `GET /api/follow`           | login  | role, last question of a follower, state of the copy                        |
+| `POST …/key`                | login  | makes a key (`{"key":"…"}`, never shown again); the old one stops working   |
+| `POST …/key/remove`         | login  | withdraws it                                                                |
+| `POST …/start`              | login  | `address`, `key`: asks the main board for the first time                    |
+| `POST …/stop`, `POST …/now` | login  | stops following; asks now (`empty=1`: also takes a copy without entries)    |
+| `POST …/pull`               | key    | the sealed request of a follower, at most 1 KB, only from private addresses |
+
+`role` is also in `/api/stats` (`"follow"`). An address must be a private IPv4 address or a `.local` name
+that leads to one; the port is always 80, and redirects aren't followed.
+
+**Tests.** `test/test_follow` has two boards in one process with the real stores of `lib/core`.
+`tools/sim_board/` is a second blocker as a program for the computer: the same `lib/core` code,
+real sockets and files, and a small software AES-GCM checked against the NIST vectors.
+`tools/test_sim_board.py` runs two of them against each other (also in CI), with changed and replayed answers and power
+cuts; `tools/follow_board.py` runs one against a real board, in both roles.
+
 ## 9. Security model
 
 **Threats considered:**
@@ -2358,6 +2451,17 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
     on the board). Half, not less, because a router relaying DNS is one client.
   - After 16 datagrams in a row `dns_io` yields one tick, so a UDP flood can't starve
     `dns_up` and the maintenance task on core 1 into a watchdog reset.
+- **Two blockers** (§8.7):
+  - The copy is encrypted and authenticated in both directions, with a key that never travels. Somebody
+    on the network who pretends to be the main board, changes or replays answers can only stop the
+    copying (`follow_stale` after a day).
+  - What can be seen: that one blocker follows another, when it asks, and the **length** of the answers,
+    so also when something was changed and about how many entries there are.
+  - The follower's key is in its flash, unencrypted like the Wi-Fi password. Whoever holds that board, or
+    knows its dashboard password, can read the copied settings: rules, device names, profiles.
+    Withdrawing the key on the main board ends that for later changes only.
+  - The follower never gets a login of the main board, and nothing it sends changes anything there.
+    Whoever has the main board's password decides about both.
 - **Secrets:**
   - `secrets.h` is gitignored, and CI uses `secrets.example.h`.
   - Passwords are never logged or returned by the API.
@@ -2448,6 +2552,7 @@ BOOT button that is a press of it (§8.4).
 | **Flash full or failing** (rules, bans)                          | The change is refused (507 "not saved: storage is full or failing"); the previous list stays in memory and on flash (§8). A rewrite still applies, says it is not saved yet, and is retried every minute. A timed allow rule ends on time whatever flash does (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **Start hangs before Wi-Fi runs**                                | After 2 min one restart without the custom rules (§4.3), which stay on flash; the dashboard and `/api/health` say so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **No memory for a rule edit, import or export**                  | Refused (507 "… not enough free memory"); the lists stay as they were.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **Main blocker gone, empty or not readable** (§8.7)              | The follower keeps what it has and goes on blocking; the dashboard says why, `follow_stale` after 24 h.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | **Storage can't be mounted**                                     | Tried three times, never formatted unasked (§8.5): DNS without lists, `storage_unreadable`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **Rule, ban, name, rewrite or profile file unreadable at boot**  | Logged; the lines that were read apply. The file is not overwritten: edits read it again first and are refused (507) while that fails; a settings import replaces it, for rewrites also `POST /api/rewrites/reset` (§8.1), for bans `POST /api/bans/reset`, for device names `POST /api/devices/reset` (§5.9), for profiles `POST /api/profiles/reset` (§5.11). The timed allow rules are in no export: _Try again_ on the allowlist card gives up what can't be read of them (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **Hourly totals unreadable, damaged or not saved** (§4.5)        | Logged; counting starts from zero, or is tried again an hour later. Nothing else depends on them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -2511,6 +2616,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                               |
 | Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                               |
 | `GET /metrics`, `GET /api/summary` (§4.6), only during the answer           | 12 KB, 1.3 KB                                                                                                                                                                                                                        |
+| Following (§8.7), only while a copy is made or taken over                   | as an export or an import; nothing in between                                                                                                                                                                                        |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                                           |
 | **Free**                                                                    | about 0.8 MB at the largest list, 900k names (3.68 MiB list + 2.56 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two such lists never fit: the update swaps through the file-backed bridge (§6) |
 
@@ -2522,7 +2628,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Upstream: active DoT/DoH (+1 transient on failover), plain UDP when used            | 1–3       |
 | Web server: listener + client + up to 2 queued connections (backlog 2, was 4)       | 2–4       |
 | ArduinoOTA (+1 TCP connection while an OTA upload runs)                             | 1–2       |
-| Blocklist download (esp_http_client)                                                | 1         |
+| Blocklist download (esp_http_client), or asking the main blocker (§8.7): one task   | 1         |
 | **Total**                                                                           | **12–18** |
 
 Steady state is about 11. The 17–18 worst case needs everything at once (both TCP/53

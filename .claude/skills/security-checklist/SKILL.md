@@ -42,6 +42,7 @@ network as hostile.
       `PasswordStore::verify()`/`change()` on user input without it.
 - [ ] Data GET routes call `guard(Access::kRead)` (login + Host check). Public
       (`Access::kPublic`, Host check only) are the page `/`, its script and font, `/api/health`, 404,
+      `POST /api/follow/pull` (sealed with the pairing key, §8.7),
       and login and logout, which also run `postChecks()`. A new route goes into the table of
       `RouteAccessTest` (`tools/test_web_pages.py`), which fails for an unlisted one or another
       level. Never send `WWW-Authenticate` (it pops up the browser's login box over the page's own).
@@ -55,6 +56,10 @@ network as hostile.
 - [ ] What such a route decides is in `lib/core/help`, not in `src/web/`, so that a native test fails when a check
       is gone. Whatever looks at the own block rules on behalf of somebody else calls `completeRules()` first: after a
       failed start `rules(false)` is empty, not true.
+- [ ] A new route that changes something: does a second blocker copy it (ARCHITECTURE.md §8.7)? Then it calls
+      `mayEdit()` right after the login check and goes into `LOCKED`, else into `FREE`
+      (`test_a_follower_changes_nothing_that_is_copied`). A new settings key goes into `kCopied` or `kOwn` in
+      `lib/core/follow/copy.cpp`; a key or password is never copied.
 - [ ] The page still names the SHA-256 of its script (`integrity` in `load.js`), and the
       script and font routes use `sendVersionedHeaders()`.
 - [ ] The page's CSP (`pageCsp()` in `dashboard.cpp`) keeps `connect-src` to

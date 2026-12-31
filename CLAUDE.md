@@ -48,6 +48,8 @@ python3 tools/site_lists.py out/ --rebuild   # the three published lists + lists
 python3 tools/make_update_json.py fw.bin vX.Y.Z update.json   # dashboard update manifest
 python3 tools/build_demo.py out/demo 0.5.0   # Pages dashboard demo (src/web/page/ + installer/demo/api.js)
 gh workflow run pages.yml                # redeploy the Pages site (installer/ on main + latest release)
+python3 tools/sim_board/build.py          # a simulated second blocker for this computer (--state <folder>)
+python3 tools/follow_board.py <host> <netrc> <new-folder> main|follower   # it against a real board
 python3 -m unittest discover -s tools -p 'test_*.py'   # tool + web page tests
 ```
 
@@ -58,7 +60,7 @@ on. Flashing and ports: skill `build-flash`; tests on a real board: skill `board
 
 ```
 lib/core/      portable C++17 logic, NO Arduino/IDF headers (tested natively)
-  dns/ blocklist/ rules/ cache/ upstream/ sched/ update/ config/ auth/ help/ clients/ family/ diag/ portal/
+  dns/ blocklist/ rules/ cache/ upstream/ sched/ update/ config/ follow/ auth/ help/ clients/ family/ diag/ portal/
   hal/ util/     (portal/ = the Wi-Fi setup pages, ARCHITECTURE.md §9.1)
 src/           ESP32-only: main.cpp (composition root), platform/ (HAL impls: TLS,
                transports, LittleFS, NVS, HTTP), tasks/ (DNS service tasks),
@@ -284,6 +286,10 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **Answer check** (ARCHITECTURE.md §5.13): the cache holds the upstream's answer for everybody, and
   `policy_.refuses()` decides for each reply. Never cache or flush because of a decision. Test
   `rebind` from a LAN host (`dig @<board-ip> 10.0.0.1.nip.io`): the board's own lookups skip it.
+- **A second blocker copies settings** (ARCHITECTURE.md §8.7): sort a new settings key into `kCopied` or
+  `kOwn` (`lib/core/follow/copy.cpp`), and a new route that changes something into `LOCKED` (with
+  `mayEdit()`) or `FREE` (`tools/test_web_pages.py`); tests fail until then. Keys, passwords and what makes
+  a board itself (name, address, button, light) are never copied.
 - **DNS rewrites** (ARCHITECTURE.md §5.7) run before the blocklist and skip the
   device's own lookups (127.0.0.1): test them from another LAN host. Replies they build must
   keep AD clear and answer the client's question, not the alias target's.

@@ -889,7 +889,7 @@ void setup() {
   startDnsService();
   startTimeSync();
 
-  // A second blocker that follows this one, or this one another (ARCHITECTURE.md §8.6). Its keys are
+  // A second blocker that follows this one, or this one another (ARCHITECTURE.md §8.7). Its keys are
   // made later, when the radio gives true random numbers.
   static platform::HalLock followLock;
   static platform::AesGcm aes;
