@@ -7,6 +7,7 @@ import json
 import pathlib
 import struct
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -18,7 +19,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGES = "https://denzilrdz.github.io/esp32-s3-adblock/"
 LEGACY = "https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin"
 STEVENBLACK, LIGHT = build_blocklist.DEFAULT_SOURCES
-HAGEZI = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/"
+HAGEZI = "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/"
+HAGEZI_2 = (
+    "https://codeberg.org/hagezi/mirror2/raw/branch/main/dns-blocklists/wildcard/"
+)
 PRO = HAGEZI + "pro-onlydomains.txt"
 STRONGER = HAGEZI + "pro.plus-onlydomains.txt"
 THREATS = HAGEZI + "tif.mini-onlydomains.txt"
@@ -37,9 +41,14 @@ def hosts(domains):
     return "\n".join("0.0.0.0 " + d for d in sorted(domains)).encode()
 
 
+def second(url):
+    return url.replace(HAGEZI, HAGEZI_2)
+
+
 class FakeWeb:
     """URL -> body, or an HTTP status, or a list of those: one per request. Everything else
-    is a 404. Counts the requests."""
+    is a 404. Counts the requests. Hagezi's lists get today's date, unless `made` says another day.
+    His second address answers only if a test gives it a page."""
 
     def __init__(self):
         self.pages = {
@@ -54,6 +63,8 @@ class FakeWeb:
         self.slow = {}  # URL -> seconds until it answers
         self.clock = 0.0
         self.cached = {}  # Pages' CDN: what it serves without a query string
+        self.now = lambda: 0  # the time of the run
+        self.made = {}  # URL -> age in days, None: no date
 
     def __call__(self, url, seconds):
         plain = url.split("?")[0]
@@ -67,7 +78,14 @@ class FakeWeb:
         page = self.pages.get(plain, 404)
         if isinstance(page, list):
             page = page.pop(0)
-        return (page, b"") if isinstance(page, int) else (200, page)
+        if isinstance(page, int):
+            return page, b""
+        days = self.made.get(plain, 0)
+        if plain.startswith((HAGEZI, HAGEZI_2)) and days is not None:
+            made = time.gmtime(self.now() - days * 86400)
+            date = time.strftime("# Last modified: %d %b %Y %H:%M UTC\n", made)
+            page = b"# Title: a list\n" + date.encode() + page
+        return 200, page
 
     def publish(self, site):
         """What a Pages deploy does: the whole site is replaced."""
@@ -81,6 +99,7 @@ class SiteListsTest(unittest.TestCase):
     def setUp(self):
         self.web = FakeWeb()
         self.now = 1_800_000_000
+        self.web.now = lambda: self.now
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.tmp = pathlib.Path(folder.name)
@@ -465,6 +484,74 @@ class SiteListsTest(unittest.TestCase):
                 with self.assertRaises(build_blocklist.BuildError):
                     build_blocklist.check_count(count, 100)
 
+    # ---- the second address ----
+
+    def test_the_second_address_is_not_asked_on_a_normal_day(self):
+        self.web.pages[second(LIGHT)] = text(names("other", 60))
+        _, _, said = self.run_tool()
+        self.assertNotIn(second(LIGHT), self.web.asked)
+        self.assertNotIn("::warning::", said)
+
+    def test_the_second_address_helps_if_the_first_is_gone_broken_or_old(self):
+        good = self.web.pages[LIGHT]
+        for broken, days, why in (
+            (404, 0, "HTTP 404"),
+            (503, 0, "HTTP 503"),
+            (0, 0, "HTTP 0"),
+            (b"<html>moved</html>", 0, "only 0 names"),
+            (text(names("old", 60)), 8, "old copy"),
+            (text(names("old", 60)), 150, "old copy"),
+            (text(names("old", 60)), None, "no date"),
+        ):
+            with self.subTest(why=why, days=days):
+                self.setUp()
+                self.web.pages[LIGHT] = broken
+                self.web.made[LIGHT] = days
+                self.web.pages[second(LIGHT)] = good
+                site, _, said = self.run_tool()
+                want = encode_v2(names("sb", 40) | names("light", 60), self.now)
+                self.assertEqual((site / FILES[0]).read_bytes(), want)
+                self.assertIn("::warning::used " + second(LIGHT), said)
+                self.assertIn(why, said)
+
+    def test_two_bad_copies_fail_and_nothing_is_deployed(self):
+        # An old list must not be published as a new one, day after day.
+        self.publish()
+        for first, days in ((404, 8), (503, None), (text(names("old", 60)), 8)):
+            self.web.pages[LIGHT] = first
+            self.web.pages[second(LIGHT)] = text(names("old", 60))
+            self.web.made = {LIGHT: 8, second(LIGHT): days}
+            said = self.run_tool(fails=True)[2]
+            self.assertIn(LIGHT, said)
+            self.assertIn(second(LIGHT), said)
+
+    def test_the_second_address_needs_enough_names_too(self):
+        self.web.pages[LIGHT] = 404
+        self.web.pages[second(LIGHT)] = text(names("light", 29))
+        self.assertIn("only 29 names", self.run_tool(fails=True)[2])
+
+    def test_a_copy_may_be_seven_days_old(self):
+        self.web.made = {LIGHT: 6.99}
+        self.run_tool()
+        self.web.made = {LIGHT: 7.01}
+        self.run_tool(fails=True)
+
+    def test_a_first_address_that_hangs_leaves_time_for_the_second(self):
+        for url in (LIGHT, PRO, STRONGER, THREATS):
+            self.web.pages[second(url)] = self.web.pages[url]
+            self.web.slow[url] = 1e9
+            self.web.slow[second(url)] = 40
+        site, _, _ = self.run_tool()
+        # 30 + 40 s each: the default list, then three extras in their 240 s.
+        self.assertEqual(len(self.index(site)["lists"]), 3)
+        self.assertEqual(self.web.clock, 4 * 70)
+        # Both hang: together no longer than one address before.
+        for url in (LIGHT, PRO, STRONGER, THREATS):
+            self.web.slow[second(url)] = 1e9
+        self.web.clock = 0
+        self.run_tool(fails=True)
+        self.assertEqual(self.web.clock, site_lists.MAX_SECONDS)
+
     def test_allow_rules_of_a_source_count(self):
         self.web.pages[PRO] += b"\n@@||light1.example^\n"
         site, _, _ = self.run_tool()
@@ -492,6 +579,8 @@ class SiteListsTest(unittest.TestCase):
         self.run_tool(fails=True)
         for url in (STEVENBLACK, LIGHT, *(PAGES + f for f in FILES)):
             self.web.slow[url] = site_lists.MAX_SECONDS
+        self.web.slow[LIGHT] = site_lists.FIRST_SECONDS
+        self.web.slow[second(LIGHT)] = 1e9
         self.web.clock = 0
         self.run_tool()
         self.assertLess(self.web.clock, 17 * 60)
@@ -499,7 +588,8 @@ class SiteListsTest(unittest.TestCase):
     def test_slow_sources_that_answer_use_up_the_time_of_the_extras(self):
         # 90 s each: two fit into the 240 s, the third gets only the 60 s that are left.
         for source in (PRO, STRONGER, THREATS):
-            self.web.slow[source] = 90
+            self.web.pages[second(source)] = self.web.pages.pop(source)
+            self.web.slow[second(source)] = 90
         site, _, _ = self.run_tool()
         self.assertEqual(
             [x["id"] for x in self.index(site)["lists"]], ["light", "balanced"]
@@ -659,7 +749,8 @@ class SiteListsTest(unittest.TestCase):
         self.assertIn("needs.blocklist.outputs.stale != ''", pages)
         notice = (ROOT / "installer/lists-license.txt").read_text(encoding="utf-8")
         for source in {s for x in site_lists.LISTS for s in x.sources}:
-            self.assertIn(source, notice)
+            for address in build_blocklist.addresses(source):
+                self.assertIn(address, notice)
         for needed in (
             "GPL-3.0",
             "MIT",

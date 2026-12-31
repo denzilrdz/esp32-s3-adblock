@@ -225,6 +225,8 @@ For scripts:
 
 ### Fixed
 
+- The daily blocklists are built from Hagezi's mirrors at GitLab and Codeberg, as those lists can't be reached at GitHub
+  since 31 December 2026. If one address fails or has an old copy, the other is used. Boards don't need an update for this.
 - If the storage can't be read at a start, nothing on it is erased any more unless you ask for it.
   The board answers DNS without lists and says so, on the dashboard too (`storage_unreadable` in
   `/api/health`). See _Troubleshooting_ in the README. An uploaded blocklist is kept as well: a different

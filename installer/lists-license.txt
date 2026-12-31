@@ -11,14 +11,19 @@ adds, is under the GNU General Public License, version 3 (GPL-3.0). Its full tex
 this file: gpl-3.0.txt
 
 HaGeZi's DNS blocklists, GPL-3.0
-https://github.com/hagezi/dns-blocklists
-  https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt
+https://gitlab.com/hagezi/mirror
+  https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/light-onlydomains.txt
     in all three
-  https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt
+  https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/pro-onlydomains.txt
     in blocklist-balanced.bin and blocklist-strong.bin
-  https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro.plus-onlydomains.txt
-  https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt
+  https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/pro.plus-onlydomains.txt
+  https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/tif.mini-onlydomains.txt
     in blocklist-strong.bin
+If that address fails, the same files come from the second mirror, https://codeberg.org/hagezi/mirror2
+  https://codeberg.org/hagezi/mirror2/raw/branch/main/dns-blocklists/wildcard/light-onlydomains.txt
+  https://codeberg.org/hagezi/mirror2/raw/branch/main/dns-blocklists/wildcard/pro-onlydomains.txt
+  https://codeberg.org/hagezi/mirror2/raw/branch/main/dns-blocklists/wildcard/pro.plus-onlydomains.txt
+  https://codeberg.org/hagezi/mirror2/raw/branch/main/dns-blocklists/wildcard/tif.mini-onlydomains.txt
 
 StevenBlack/hosts, MIT licence, in all three
 https://github.com/StevenBlack/hosts

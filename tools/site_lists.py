@@ -18,7 +18,8 @@ and there is no new one to replace it. A damaged one
 that can't be replaced is left out by the daily run (boards refuse it anyway), but only if Pages
 sends the same damaged file twice; without --rebuild it fails the run.
 
-A source with far fewer names than usual (MIN_NAMES) counts as failed. So does a list with less
+A source with far fewer names than usual (MIN_NAMES) counts as failed, and so does an old copy of
+Hagezi's lists. Those have a second address, for when the first fails (build_blocklist.py). So does a list with less
 than half or more than double the names of its published version. If such a jump is right:
 Actions -> blocklist -> Run workflow, with that list as "accept-size-jump" (here: ACCEPT_SIZE_JUMP=<id>).
 
@@ -43,9 +44,7 @@ import zlib
 from typing import NamedTuple
 
 import build_blocklist
-from build_blocklist import BuildError, warn
-
-HAGEZI = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/"
+from build_blocklist import HAGEZI, BuildError, warn
 
 
 class SiteList(NamedTuple):
@@ -91,7 +90,8 @@ MIN_NAMES = {
 
 # Seconds. The job has 20 minutes, and the default list must not wait for the others' sources.
 TRY_SECONDS = 30  # without any data
-MAX_SECONDS = 100  # for one file, all tries together
+MAX_SECONDS = 100  # for one file, all tries and addresses together
+FIRST_SECONDS = 30  # of these for the first address, if there is a second one
 EXTRA_SECONDS = 240  # for all sources that only the other lists need
 
 STALE_DAYS = (
@@ -260,8 +260,9 @@ def without_covered(domains: set) -> set:
 class Sources:
     """Parsed sources. Each one is downloaded once per run, also if that fails."""
 
-    def __init__(self, web, clock):
+    def __init__(self, web, clock, now):
         self.web = web
+        self.now = now
         self.clock = clock
         self.done = {}  # URL -> parse_source()'s result, or why there is none
         self.deadline = None  # of all further downloads together
@@ -280,15 +281,37 @@ class Sources:
         seconds = MAX_SECONDS
         if self.deadline is not None:
             seconds = min(seconds, self.deadline - self.clock())
+        end = self.clock() + seconds
+        addresses = build_blocklist.addresses(url)
+        failed = []
+        for address in addresses:
+            left = end - self.clock()
+            if address != addresses[-1]:
+                left = min(left, FIRST_SECONDS)
+            try:
+                parsed = self.load_from(address, left, MIN_NAMES[url])
+            except BuildError as e:
+                failed.append(str(e))
+                continue
+            if failed:
+                warn(f"used {address}, because: {failed[0]}")
+            return parsed
+        return "; ".join(failed)
+
+    def load_from(self, url: str, seconds: float, min_names: int):
         if seconds <= 0:
-            return f"no time left to download {url}"
+            raise BuildError(f"no time left to download {url}")
         print(f"  downloading {url} ...", file=sys.stderr)
         status, body = self.web(url, seconds)
         if status != 200:
-            return f"cannot download {url} (HTTP {status})"
-        parsed = build_blocklist.parse_source(body.decode("utf-8", "ignore"))
-        if len(parsed[0]) < MIN_NAMES[url]:
-            return f"only {len(parsed[0]):,} names in {url}: a broken or moved source"
+            raise BuildError(f"cannot download {url} (HTTP {status})")
+        text = body.decode("utf-8", "ignore")
+        parsed = build_blocklist.parse_source(text)
+        if len(parsed[0]) < min_names:
+            raise BuildError(
+                f"only {len(parsed[0]):,} names in {url}: a broken or moved source"
+            )
+        build_blocklist.check_age(url, text, self.now)
         return parsed
 
 
@@ -371,7 +394,7 @@ def make_site(repo: str, rebuild: bool, web, now: int, clock, accept_jump: str):
             "good list"
         )
 
-    sources = Sources(web, clock)
+    sources = Sources(web, clock, now)
     files, stale = {}, []
 
     # The default list, before anything that only the others need.

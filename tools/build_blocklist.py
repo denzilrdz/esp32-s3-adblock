@@ -14,7 +14,7 @@ Usage: build_blocklist.py [--allow-missing] [--previous old.bin] [out.bin] [src 
   For the aggressive "test the limits" build (also blocks social/messaging):
     build_blocklist.py blocklist.bin \\
       https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews-gambling-porn-social/hosts \\
-      https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/ultimate-onlydomains.txt
+      https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/ultimate-onlydomains.txt
 
 Safety checks (audit 2026-11: the daily build trusted its third-party sources
 completely, and the firmware blocks every subdomain of a listed name):
@@ -26,6 +26,7 @@ completely, and the firmware blocks every subdomain of a listed name):
     truncated or bloated source can't replace a good list.
 """
 
+import datetime
 import re
 import struct
 import sys, os, time, urllib.request, zlib
@@ -43,9 +44,20 @@ V2_BUCKETS = 1 << V2_PREFIX_BITS
 # Default daily-driver list: ads + trackers + malware, WhatsApp/social keep working.
 # ~180k entries (~1 MB in format v2). Hagezi's wildcard lists drop subdomains the
 # firmware's parent matching already covers. The stricter published lists: site_lists.py.
+# Hagezi's lists from the project's own mirrors: its GitHub account answers 404 since 31 Dec 2026. Never go
+# back to that address: whoever gets the free name could put a list of their own there. And not
+# jsDelivr, whose copy stopped in July 2026.
+HAGEZI = "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/"
+HAGEZI_2 = (
+    "https://codeberg.org/hagezi/mirror2/raw/branch/main/dns-blocklists/wildcard/"
+)
+# Days. The lists are made every day, so a copy this old comes from a mirror that has stopped. Less
+# would fail a source during a few days off. StevenBlack has no such limit: that is no copy, and
+# its pauses last up to 11 days.
+MAX_AGE_DAYS = 7
 DEFAULT_SOURCES = [
     "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",  # base: ads + malware
-    "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt",  # Hagezi Light (wildcard = domain + subdomains)
+    HAGEZI + "light-onlydomains.txt",  # Hagezi Light (wildcard = domain + subdomains)
 ]
 
 # ||domain^  or  @@||domain^  optionally followed by $modifiers
@@ -228,15 +240,47 @@ def encode_v2(domains, build_time=None) -> bytes:
     return header + payload
 
 
+class BuildError(Exception):
+    """A list that must not be published. The text says why."""
+
+
+def addresses(src: str) -> list:
+    """Where to get a source: the second address only if the first fails or has an old copy."""
+    if src.startswith(HAGEZI):
+        return [src, HAGEZI_2 + src[len(HAGEZI) :]]
+    return [src]
+
+
+def check_age(src: str, text: str, now: float) -> None:
+    """Raises BuildError if a mirror's copy is too old, or doesn't say how old it is."""
+    if not src.startswith((HAGEZI, HAGEZI_2)):
+        return
+    m = re.search(
+        r"^# Last modified: (\d+ [A-Z][a-z]{2} \d{4} \d\d:\d\d) UTC\s*$",
+        text[:4096],
+        re.M,
+    )
+    if not m:
+        raise BuildError(f"no date in {src}")
+    made = datetime.datetime.strptime(m[1] + " +0000", "%d %b %Y %H:%M %z")
+    if now - made.timestamp() > MAX_AGE_DAYS * 86400:
+        raise BuildError(f"{src} is an old copy, of {m[1]}")
+
+
 def read_source(src: str) -> str:
     if os.path.exists(src):
         return open(src, errors="ignore").read()
-    print(f"  downloading {src} ...", file=sys.stderr)
-    return urllib.request.urlopen(src, timeout=180).read().decode("utf-8", "ignore")
-
-
-class BuildError(Exception):
-    """A list that must not be published. The text says why."""
+    failed = []
+    for url in addresses(src):
+        print(f"  downloading {url} ...", file=sys.stderr)
+        try:
+            with urllib.request.urlopen(url, timeout=180) as answer:
+                text = answer.read().decode("utf-8", "ignore")
+            check_age(url, text, time.time())
+            return text
+        except Exception as e:
+            failed.append(f"{url}: {e}")
+    raise BuildError("; ".join(failed))
 
 
 def parse_source(text: str):

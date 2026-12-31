@@ -1136,7 +1136,7 @@ checks.
 - [s60sc/ESP32_AdBlocker](https://github.com/s60sc/ESP32_AdBlocker): the original
   "answer 0.0.0.0 on an ESP32" idea (ideas only; no code used).
 - Blocklists: [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) and
-  [Hagezi DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0). The published
+  [Hagezi DNS blocklists](https://gitlab.com/hagezi/mirror) (GPL-3.0). The published
   lists are made from them and carry [their licences](installer/lists-license.txt);
   some parts of StevenBlack's list are for non-commercial use only.
 - [ESP Web Tools](https://github.com/esphome/esp-web-tools) for the browser installer.

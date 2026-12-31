@@ -1,10 +1,14 @@
+import contextlib
+import io
 import pathlib
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
+from unittest import mock
 
 import build_blocklist
 from build_blocklist import hash48
@@ -205,6 +209,47 @@ class BuildBlocklistTests(unittest.TestCase):
         ][0]
         fmt = (root / "lib/core/blocklist/format.h").read_text()
         self.assertIn("kListPartitionBytes = %s;" % size, fmt)
+
+    def test_a_source_is_read_from_its_second_address(self):
+        first = build_blocklist.HAGEZI + "light-onlydomains.txt"
+        other = build_blocklist.HAGEZI_2 + "light-onlydomains.txt"
+        fresh = time.strftime("# Last modified: %d %b %Y %H:%M UTC\n", time.gmtime())
+        old = "# Last modified: 30 Jul 2026 05:00 UTC\n"
+
+        def read(pages):
+            def urlopen(url, timeout):
+                if url not in pages:
+                    raise OSError("HTTP Error 404")
+                return io.BytesIO(pages[url].encode())
+
+            with (
+                mock.patch("urllib.request.urlopen", urlopen),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                return build_blocklist.read_source(first)
+
+        self.assertEqual(
+            read({first: fresh + "a.example", other: fresh}), fresh + "a.example"
+        )
+        self.assertEqual(read({other: fresh + "b.example"}), fresh + "b.example")
+        self.assertEqual(read({first: old, other: fresh}), fresh)
+        for pages in ({}, {first: old}, {first: old, other: old}, {other: "a.example"}):
+            with self.assertRaises(build_blocklist.BuildError):
+                read(pages)
+
+    def test_addresses_that_must_not_come_back(self):
+        # The free GitHub name could get another owner, and jsDelivr's copy stopped.
+        tools = pathlib.Path(build_blocklist.__file__).parent
+        for path in (tools / "build_blocklist.py", tools / "site_lists.py"):
+            self.assertNotRegex(
+                path.read_text(encoding="utf-8"),
+                r"githubusercontent\.com/hagezi|github\.com/hagezi|cdn\.jsdelivr",
+            )
+        # Another project's list has no date line that we know: it is taken as it is.
+        self.assertEqual(
+            build_blocklist.addresses("https://x.example/a"), ["https://x.example/a"]
+        )
+        build_blocklist.check_age(build_blocklist.DEFAULT_SOURCES[0], "", time.time())
 
     def test_a_large_change_against_the_previous_list_fails(self):
         names = "\n".join("0.0.0.0 d%d.example.com" % i for i in range(200))
