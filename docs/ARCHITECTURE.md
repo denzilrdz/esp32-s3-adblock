@@ -285,7 +285,7 @@ its core changes that.
 | `dns_io`                         | 1    | 10       | 6 KB  | yes            | UDP/53 receive, policy, cache, replies                                                                                 |
 | `dns_up`                         | 1    | 8        | 12 KB | yes            | transports, chain, health, cache insert                                                                                |
 | `dns_tcp`                        | 0    | 5        | 6 KB  | yes            | TCP/53, ≤ 2 connections, 10 s idle (PSRAM boards only)                                                                 |
-| `web`                            | 0    | 0 (idle) | 8 KB  | no (heartbeat) | dashboard, REST API, ArduinoOTA (see §4.3)                                                                             |
+| `web`                            | 0    | 0 (idle) | 10 KB | no (heartbeat) | dashboard, REST API, ArduinoOTA (see §4.3)                                                                             |
 | `wifi_supervisor`                | 1    | 2        | 4 KB  | yes            | Wi-Fi recovery, resolver re-pointing, software watchdog checker supervision, start and end of timed allow rules (§6.1) |
 | maintenance (Arduino `loopTask`) | 1    | 1        | 16 KB | yes            | DNS startup retry, scheduler, blocklist update (HTTPS), MAC lookups, OTA health mark                                   |
 
@@ -2234,7 +2234,7 @@ stays: lowering it would move small driver and hot-path objects to slow memory.
 | Wi-Fi + lwIP buffers (part offloaded to PSRAM by `SPIRAM_TRY_ALLOCATE_WIFI_LWIP`)                           | 60–90 KB    |
 | Active TLS session (mbedTLS buffers are internal-only in the prebuilt libs, 16 KB in + 16 KB out + context) | ≈ 45 KB     |
 | Transient second TLS session (failover, or the HTTPS blocklist download)                                    | ≈ 45 KB     |
-| Task stacks (dns_io 6 + dns_up 12 + dns_tcp 6 + web 8 + Wi-Fi supervisor 4 + loopTask 16 KB)                | 52 KB       |
+| Task stacks (dns_io 6 + dns_up 12 + dns_tcp 6 + web 10 + Wi-Fi supervisor 4 + loopTask 16 KB)               | 54 KB       |
 | Query pool (32 × 512 B) + queues + in-flight table                                                          | ≈ 20 KB     |
 | Web server, mDNS, ArduinoOTA, misc                                                                          | ≈ 30 KB     |
 | **Headroom**                                                                                                | ≈ 60–100 KB |
@@ -2242,6 +2242,8 @@ stays: lowering it would move small driver and hot-path objects to slow memory.
 Lowest free stack measured (before an ended timed rule was taken out of the published set
 instead of building a new one), with 2 × 1000 long rules imported and timed rules ending: Wi-Fi
 supervisor 2,120 of 4,096 bytes, `web` 3,040 of 8,192, `dns_io` 3,300 of 6,144.
+Later `web` had 2,888 left. The deepest path since then, a help page answer that explains a name, needs
+about 6 KB by its frames, and 1 KB more if the list is read from flash (§6.3), so `web` has 10 KB now.
 
 The forwarder keeps at most two TLS sessions open (`maxTlsConnections`). The daily
 blocklist download adds a third for its duration. A TLS session needs two 16 KB

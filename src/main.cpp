@@ -852,7 +852,9 @@ void setup() {
   if (!platform::setListenBacklog(80, 2))
     gLog.log(hal::LogLevel::kWarn, "web", "could not shrink the HTTP accept queue");
   startOta();
-  xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, tskIDLE_PRIORITY, nullptr, 0);
+  // 2,888 bytes of 8 KB were left at least on the board. By its frames, the help page's answer that
+  // explains a name needs about 6 KB, and 1 KB more when the list is read from flash.
+  xTaskCreatePinnedToCore(webTask, "web", 10240, nullptr, tskIDLE_PRIORITY, nullptr, 0);
   startLivenessChecks();
   startWifiSupervisor();
   disarmBootRollbackGuard();

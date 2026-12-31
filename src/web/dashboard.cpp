@@ -691,7 +691,7 @@ void Dashboard::handleHealth() {
     in.livenessOk = !h->liveness || h->liveness->stuckNow() == nullptr;
   }
 
-  // Static, not on the 8 KB web-task stack (only the web task runs route handlers).
+  // Static, not on the 10 KB web-task stack (only the web task runs route handlers).
   static char body[diag::kHealthJsonCap];
   const size_t len = diag::writeHealthJson(in, diag::evaluateHealth(in), ctx_.version,
                                            ctx_.health ? ctx_.health->build : "", body, sizeof(body));
