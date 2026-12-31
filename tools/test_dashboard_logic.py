@@ -801,7 +801,7 @@ class DashboardLogicTest(unittest.TestCase):
         st.dopen = '192.168.1.12'; draw(); assert.ok(!inside(document.querySelector('#app'), 'select').some(s => /^Profile of/.test(s.at['aria-label']))); st.dopen = '';
         press(document.body, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /What can’t be read is lost\. Check the limits and devices afterwards/); assert.equal(text(document.activeElement), 'Cancel');
         await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT[0], ['/api/profiles/reset', {}]);
-        home1({incomplete: true, profiles: []}); assert.doesNotMatch(page(), /Limits for some devices/);
+        home1({incomplete: true, profiles: []}); assert.doesNotMatch(page(), /Limits for some devices|ones below|with these/); assert.match(page(), /The saved profiles couldn’t be read, so no limits apply/); press(document.body, 'Start again'); assert.match(text(dialog()), /Start again without profiles\?All saved profiles are lost/);
         // Without storage only the notice about it, and no "none yet".
         home1({incomplete: true, profiles: []}, {storage: 'unreadable'}); assert.match(page(), /any limits and bedtimes of profiles/); assert.doesNotMatch(page(), /Limits for some devices|Some profiles|New profile/);
         // No answer yet, no memory, and firmware without profiles.
@@ -1146,8 +1146,8 @@ class DashboardLogicTest(unittest.TestCase):
     def test_a_backup_that_changes_the_list_says_so_first(self):
         self.run_page(self.LISTS + r"""
         const OWN = {source: 'uploaded', from: ''};
-        const back = async (o, file) => {
-          await pick(o); dialog().close(); at('settings'); S = aStats({blocklist: list(o)}); restore('re');
+        const back = async (o, file, r) => {
+          await pick(o); dialog().close(); at('settings'); if (r) reply = r; S = aStats({blocklist: list(o)}); restore('re');
           const t = typeof file === 'string' ? file : JSON.stringify(file);
           inside(dialog(), 'input')[0].onchange({target: {files: [new File([t], 'b.json')]}}); await flush();
         };
@@ -1164,6 +1164,11 @@ class DashboardLogicTest(unittest.TestCase):
         await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Choose a backup file/);
         // The same address loads nothing, so an uploaded file stays. The same without the blocklist.
         for (const [o, f] of [[{}, bl(L)], [{}, bl('')], [OWN, bl(L)], [OWN, bl(OLDLIST)], [OWN, {rules: {}}]]) { await back(o, f); assert.deepEqual(SENT, sent) }
+        // What came of it is said, and what is left to do stays until it is closed.
+        for (const [t, said1, stays] of [['imported settings', /^$/, 0], ['imported settings (2 unknown entries skipped)', /2 unknown entries skipped/, 0], ['imported 1 profile; aa:bb:cc:dd:ee:01 shares its hardware address with others: give it a profile on the Devices page', /aa:bb:cc:dd:ee:01 shares its hardware address/, 1],
+          ['imported 1 profile; aa:bb:cc:dd:ee:01 and 2 more share their hardware address with others: give them a profile on the Devices page', /and 2 more share their hardware address/, 1]]) {
+          quiet(); await back({}, {rules: {}}, () => [200, t]); assert.match(said(), said1); assert.equal(!!document.querySelector('.tst[role=alert]'), !!stays); quiet();
+        }
         // Uploaded in another browser since; and if that can't be read, nothing is sent.
         await pick({}); dialog().close(); GET['/api/stats'] = () => aStats({blocklist: list(OWN)}); at('settings'); S = aStats({blocklist: list({})}); assert.match(text((await checkBackup(new File([JSON.stringify(bl(X))], 'b'))).ask), /replaces your own file/);
         GET['/api/stats'] = () => 503; at('settings'); assert.equal(await checkBackup(new File([JSON.stringify(bl(X))], 'b')), 'Nothing changed.');

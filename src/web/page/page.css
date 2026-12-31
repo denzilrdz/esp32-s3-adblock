@@ -681,6 +681,11 @@ main {
   min-height: 46px;
   margin: -8px -8px 0 0;
 }
+.hd h2,
+dialog h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .hd h2 {
   font-size: 17px;
   color: var(--sub);

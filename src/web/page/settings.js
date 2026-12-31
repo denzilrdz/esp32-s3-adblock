@@ -673,7 +673,9 @@ const restore = (k) =>
               if (err) toast(err, null, 1);
             } else if (r.ok) fresh("full", "conf", "hist");
             // Something went that wasn't in the file, or something in the file was left out.
-            if (r.ok && !err && /ended|skipped/.test(r.text)) toast(plain(r.text));
+            // The last of these is for the owner to do, so it stays.
+            const todo = /shares? (its|their)/.test(r.text);
+            if (r.ok && !err && (todo || /ended|skipped/.test(r.text))) toast(plain(r.text), null, todo);
             return err;
           },
         }),

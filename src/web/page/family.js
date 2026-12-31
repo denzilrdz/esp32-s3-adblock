@@ -322,13 +322,21 @@ function profiles() {
   ];
 }
 const damagedP = () =>
-  broken1(
-    "profiles",
-    "Some profiles or limits",
-    "so limits may be missing. The ones below apply. Restart the blocker first, under Settings. If this stays, start again with these.",
-    "Start again with these profiles?",
-    "What can’t be read is lost. Check the limits and devices afterwards.",
-  );
+  !profs().length
+    ? broken1(
+        "profiles",
+        "The saved profiles",
+        "so no limits apply, and no bedtimes. Restart the blocker first, under Settings. If this stays, start again without profiles.",
+        "Start again without profiles?",
+        "All saved profiles are lost. Make them anew afterwards.",
+      )
+    : broken1(
+        "profiles",
+        "Some profiles or limits",
+        "so limits may be missing. The ones below apply. Restart the blocker first, under Settings. If this stays, start again with these.",
+        "Start again with these profiles?",
+        "What can’t be read is lost. Check the limits and devices afterwards.",
+      );
 
 // ---- making and changing one. e: what is chosen; only what differs from p is sent, and only if nobody
 // changed the same meanwhile: a limit must not disappear without a word.
