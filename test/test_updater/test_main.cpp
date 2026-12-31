@@ -33,6 +33,10 @@ class RecordingInstaller final : public update::IListInstaller {
     calls++;
     lastPath = path;
     lastCount = h.count;
+    if (failNext > 0) {
+      failNext--;
+      return false;
+    }
     if (succeed) serving = true;
     return succeed;
   }
@@ -46,6 +50,7 @@ class RecordingInstaller final : public update::IListInstaller {
   std::string lastPath;
   uint32_t lastCount = 0;
   bool succeed = true;
+  int failNext = 0;  // that many installs fail, then `succeed` counts again
 };
 
 static const char* kUrl = "https://example.com/blocklist.bin";
@@ -679,6 +684,47 @@ static void test_reclaim_serves_the_backup_if_nothing_else_does() {
   TEST_ASSERT_EQUAL_UINT32(1000, installer.lastCount);
 }
 
+static void test_failed_swap_serves_the_backup_if_nothing_else_does() {
+  // Only .old is left and nothing can be renamed. A file-backed index was dropped for the swap.
+  for (bool fileBacked : {true, false}) {
+    installer = RecordingInstaller{};
+    installer.fileBacked = fileBacked;
+    putBoth(oldList, oldList);
+    fs->remove("/blocklist.bin");
+    fs->failRename = true;
+    http.next.body = newList;
+    TEST_ASSERT_EQUAL_STRING("filesystem error", update::updateStatusName(run().status));
+    TEST_ASSERT_TRUE(installer.serving);
+    TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+    // A list in memory goes on: it can be newer than the backup.
+    TEST_ASSERT_EQUAL(fileBacked ? 1 : 0, installer.calls);
+    if (fileBacked) TEST_ASSERT_EQUAL_STRING("/blocklist.old", installer.lastPath.c_str());
+  }
+}
+
+static void test_failed_rollback_serves_what_is_on_flash() {
+  // The new list can't be loaded, and putting the old one back fails as well.
+  for (bool fileBacked : {true, false}) {
+    for (bool removeFails : {true, false}) {
+      installer = RecordingInstaller{};
+      installer.fileBacked = fileBacked;
+      installer.failNext = 1;
+      putBoth(oldList, oldList);
+      if (removeFails)
+        fs->failRemovePath = "/blocklist.bin";
+      else
+        fs->failRenameFrom = {"/blocklist.old"};
+      http.next.body = newList;
+      TEST_ASSERT_EQUAL_STRING("install failed", update::updateStatusName(run().status));
+      TEST_ASSERT_TRUE(installer.serving);
+      TEST_ASSERT_EQUAL(fileBacked ? 2 : 1, installer.calls);
+      if (fileBacked)
+        TEST_ASSERT_EQUAL_STRING(removeFails ? "/blocklist.bin" : "/blocklist.old", installer.lastPath.c_str());
+      TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
+    }
+  }
+}
+
 static void test_live_file_that_cannot_be_removed_keeps_the_backup() {
   putBoth(corrupted(newList), oldList);
   fs->failRemovePath = "/blocklist.bin";
@@ -938,6 +984,8 @@ int main(int, char**) {
   RUN_TEST(test_every_power_cut_leaves_a_recoverable_list);
   RUN_TEST(test_reclaim_drops_the_validator_with_the_live_file);
   RUN_TEST(test_reclaim_serves_the_backup_if_nothing_else_does);
+  RUN_TEST(test_failed_swap_serves_the_backup_if_nothing_else_does);
+  RUN_TEST(test_failed_rollback_serves_what_is_on_flash);
   RUN_TEST(test_live_file_that_cannot_be_removed_keeps_the_backup);
   RUN_TEST(test_boot_keeps_a_backup_it_could_not_read);
   RUN_TEST(test_boot_recovery_paths);

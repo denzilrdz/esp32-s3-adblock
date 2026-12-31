@@ -209,7 +209,8 @@ For scripts:
 - Updates and uploads no longer fail with "not enough flash" after an earlier one went wrong
   (#34). An upload during a running update is refused with a message.
 - The previous list is kept until the new one is installed and checked, and a read error on
-  flash is no longer taken for a damaged list.
+  flash is no longer taken for a damaged list. If an install fails while the list is read
+  straight from flash, whichever valid list is left goes on blocking (idea from #37).
 - A very large list (from about 550,000 names) that has to be read from flash after an update is no
   longer reported as "No blocklist loaded". It blocks, only slower, and the dashboard offers the restart
   that loads it into memory. In `/api/health` this is `blocklist_on_flash` instead of `blocklist_empty`.

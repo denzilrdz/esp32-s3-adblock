@@ -362,6 +362,8 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
       reinstallLive();
       snprintf(r.detail, sizeof(r.detail), "could not load new list; restored previous file");
     } else {
+      // Whichever file is left answers until the next update. A list in memory goes on.
+      if (!installer_.hasActiveList()) reinstallLive();
       snprintf(r.detail, sizeof(r.detail), "could not load new list; check filesystem");
     }
     log_.log(LogLevel::kError, kTag, "%s", r.detail);
@@ -378,6 +380,11 @@ void BlocklistUpdater::reinstallLive() {
   blocklist::Header h;
   if (blocklist::validateFile(fs_, paths_.live, limits_.stored(), &h, tick_) == FormatError::kNone &&
       installer_.install(paths_.live, h))
+    return;
+  // Only if nothing answers: a list in memory can be newer than the backup.
+  if (!installer_.hasActiveList() &&
+      blocklist::validateFile(fs_, paths_.old, limits_.stored(), &h, tick_) == FormatError::kNone &&
+      installer_.install(paths_.old, h))
     return;
   log_.log(LogLevel::kError, kTag, "could not reload the previous list after a failed swap");
 }
