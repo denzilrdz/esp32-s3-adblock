@@ -408,6 +408,21 @@ void test_always_while_the_hour_runs_keeps_the_own_rules() {
   TEST_ASSERT_EQUAL(409, h.answer("open.example", "always").code);
 }
 
+// One for the name and one above it: nobody sees what holds after both.
+void test_two_hours_for_one_name() {
+  House h;
+  bool thisRunOnly;
+  for (const char* n : {"www.ads.example", "ads.example"})
+    TEST_ASSERT_TRUE(h.store.addTimed({n, strlen(n)}, 3600, thisRunOnly) == RuleStatus::kOk);
+  h.ask(h.lookup(20, 1), "www.ads.example");
+  for (const char* how : {"hour", "always"}) {
+    const Reply r = h.answer("www.ads.example", how);
+    TEST_ASSERT_EQUAL(409, r.code);
+    TEST_ASSERT_EQUAL_STRING("This site is open for 60 more minutes. Answer when they are over.", r.text);
+  }
+  TEST_ASSERT_EQUAL(0, h.allowed);
+}
+
 void test_only_pauses_that_hold_are_listed() {
   House h;
   const auto paused = [&h] {
@@ -545,6 +560,7 @@ void runServiceTests() {
   RUN_TEST(test_the_list_for_the_owner);
   RUN_TEST(test_always_while_the_hour_runs);
   RUN_TEST(test_always_while_the_hour_runs_keeps_the_own_rules);
+  RUN_TEST(test_two_hours_for_one_name);
   RUN_TEST(test_only_pauses_that_hold_are_listed);
   RUN_TEST(test_a_device_that_was_named_since_is_known);
   RUN_TEST(test_a_device_without_its_name_is_unknown);

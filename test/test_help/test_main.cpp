@@ -350,6 +350,18 @@ static void test_clearing_also_frees_the_places_of_unknown_devices() {
   }
 }
 
+// Its count is gone, but its place isn't free.
+static void test_a_pause_keeps_its_place_after_clearing() {
+  Desk d;
+  const Visitor guest = visitor(ip(20));
+  d.pause(guest);
+  d.desk.clear(true);
+  for (unsigned i = 1; i < HelpDesk::kMaxVisitors; i++)
+    same(PauseResult::kOk, d.pause(visitor(ip(i, 7), 0, true)));
+  TEST_ASSERT_TRUE(d.paused(guest));
+  same(PauseResult::kBusy, d.pause(visitor(ip(99, 7), 0, true)));
+}
+
 static void test_open_requests_are_forgotten() {
   Desk d;
   d.ask(visitor(ip(20)), "a.example", kAnna);
@@ -738,6 +750,7 @@ int main(int, char**) {
   RUN_TEST(test_asking_again_after_an_answer_replaces_it);
   RUN_TEST(test_a_flood_pushes_out_nothing_that_waits);
   RUN_TEST(test_clearing_also_frees_the_places_of_unknown_devices);
+  RUN_TEST(test_a_pause_keeps_its_place_after_clearing);
   RUN_TEST(test_open_requests_are_forgotten);
   RUN_TEST(test_random_use);
   RUN_TEST(test_dns_tasks_ask_while_pages_change_things);
