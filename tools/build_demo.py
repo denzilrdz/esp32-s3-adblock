@@ -38,8 +38,8 @@ BANNER_CSS = (
 BANNER = (
     "<div class=demo role=note><b>Demo</b> · simulated data, "
     "no device behind it. Any user name and password logs in. "
-    "See: <a href=#devices>family</a> · <a href=#activity>why a site was blocked</a> · "
-    "<a href=#settings>colours</a>. "
+    "See: <a href='?see=family#devices'>family</a> · <a href=#activity>why a site was blocked</a> · "
+    "<a href='?see=colours#settings'>colours</a>. "
     '<a href="../">Install S3 AdBlock →</a> · '
     '<a href="https://denzilrodrigues.dev/projects/esp32-s3-adblock?ref=gh-esp32-s3-adblock">'
     "About the project</a></div>"

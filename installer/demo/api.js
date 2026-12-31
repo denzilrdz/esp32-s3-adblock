@@ -1674,4 +1674,24 @@
       if (this.onload) this.onload();
     }
   };
+
+  // demo/?see=family#devices, as in the banner and the README: brings the card with that title into view. On a
+  // phone it is further down. Not before the page stands still, and not once the visitor has moved it.
+  const CARDS = {
+    family: ["#devices", "Kids"],
+    colours: ["#settings", "Appearance"],
+    privacy: ["#settings", "Privacy"],
+  };
+  const [page, title] = CARDS[new URLSearchParams(location.search).get("see")] || [];
+  if (page && page === location.hash) {
+    let last = NaN,
+      looks = 0;
+    const timer = setInterval(() => {
+      const h2 = [...document.querySelectorAll("main .card h2")].find((e) => e.textContent === title),
+        y = h2 && h2.getBoundingClientRect().top + scrollY;
+      if (y === last) h2.closest(".card").scrollIntoView();
+      if (y === last || ++looks > 40 || scrollY > 0) clearInterval(timer);
+      last = y || NaN;
+    }, 200);
+  }
 })();

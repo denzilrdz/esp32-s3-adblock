@@ -3541,10 +3541,12 @@ class DemoSiteTest(unittest.TestCase):
         pages = set(re.findall(r'\["(\w+)", "', nav))
         html = (self.out / "index.html").read_text(encoding="utf-8")
         banner = re.search(r"<div class=demo .*?</div>", html, re.S).group(0)
-        links = re.findall(r"href=[\"']?#(\w+)", banner)
+        links = re.findall(r"href=[\"']?(?:\?see=\w+)?#(\w+)", banner)
         self.assertEqual(links, ["devices", "activity", "settings"])
         for path in ("README.md", "installer/index.html"):
-            found = re.findall(r"demo/#(\w+)", (ROOT / path).read_text("utf-8"))
+            found = re.findall(
+                r"demo/(?:\?see=\w+)?#(\w+)", (ROOT / path).read_text("utf-8")
+            )
             self.assertTrue(found, path)
             links += found
         self.assertEqual(set(links) - pages, set())
@@ -3553,6 +3555,14 @@ class DemoSiteTest(unittest.TestCase):
         self.assertIn('name: "Kids"', api)
         settings = (ROOT / "src/web/page/settings.js").read_text(encoding="utf-8")
         self.assertIn('head("Appearance")', settings)
+        self.assertIn('head("Privacy")', settings)
+        # ?see= names a card that api.js knows, on the page after the #.
+        cards = dict(re.findall(r'(\w+): \["#(\w+)", "\w+"\]', api))
+        texts = [banner] + [
+            (ROOT / p).read_text("utf-8") for p in ("README.md", "installer/index.html")
+        ]
+        for see, page in re.findall(r"\?see=(\w+)#(\w+)", " ".join(texts)):
+            self.assertEqual(cards.get(see), page)
 
     def test_deployed_and_linked(self):
         script = (ROOT / "tools/build_site.sh").read_text(encoding="utf-8")

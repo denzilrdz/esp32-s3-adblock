@@ -29,6 +29,9 @@ trackers and known malware sites then lead nowhere, on every device at home and 
 install on them. It is for people who want what a Pi-hole does, without a computer that has to be
 looked after.
 
+**What it can't do:** remove ads from YouTube videos, or stop a device that uses its own encrypted DNS. If the
+blocker is unplugged, websites stop loading until it is back. [All limits](#limitations)
+
 <a href="https://denzilrdz.github.io/esp32-s3-adblock/demo/">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/dashboard-dark.png" />
@@ -38,19 +41,16 @@ looked after.
 
 - **Limits for the children's devices.** Bedtimes, no TikTok or Roblox, safe search, or a pause right
   now. They hold in your Wi-Fi; mobile data or a VPN gets around them.
-  [Family devices in the demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/#devices)
+  [Family devices in the demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/?see=family#devices)
 - **Your provider can't read along.** Lookups leave your home encrypted. If that ever fails, plain DNS keeps
   the internet working, unless you switch that off. Who looked up what stays on the board until it
-  restarts, or isn't kept at all if you prefer. [Privacy settings in the demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/#settings)
+  restarts, or isn't kept at all if you prefer. [Privacy settings in the demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/?see=privacy#settings)
 - **No server to run.** No Raspberry Pi, no SD card, no operating system to update.
 - **When a site breaks, you can fix it.** The dashboard shows what was blocked and why, and allows it
   for an hour or for good. If you like, the family gets a page to ask you.
   [What was blocked, in the demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/#activity)
 - **It keeps itself up to date.** A new blocklist arrives every night. New firmware is one click, and a
   version that doesn't start properly is undone by itself.
-
-**What it can't do:** remove ads from YouTube videos, or stop a device that uses its own encrypted DNS. If the
-blocker is unplugged, websites stop loading until it is back. [All limits](#limitations)
 
 ## Contents
 
@@ -225,7 +225,8 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 - **One list for the whole home.** The default list has about 180,000 names and rarely gets in the way. Two
   [stricter ones](#stricter-blocklists) have about 261,000 and 398,000, and
   [your own](#your-own-blocklist) can have up to 900,000. A listed domain also blocks its subdomains.
-- **Your own allowed and blocked sites.** An allowed one can end by itself after 1 minute to 24 hours.
+- **Your own allowed and blocked sites.** You allow a site for an hour or for good; scripts can choose
+  1 minute to 24 hours.
 - **A new list every night** at 02:00 local time (you can change that). An unchanged list isn't
   downloaded again (ETag), and a bad download never replaces the working one. A list you upload yourself
   stays until you go back to the URL.
@@ -288,22 +289,22 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 
 From the projects' own pages and code, read on 31 December 2026:
 
-|                              | **esp32-s3-adblock**                            | [Pi-hole](https://docs.pi-hole.net/)                                                                                       | [esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock), the original |
-| ---------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Runs on                      | an ESP32-S3 board (N16R8)                       | [a computer with Linux](https://docs.pi-hole.net/main/prerequisites/), such as a Raspberry Pi: 512 MB of RAM, 2 GB of disk | an ESP32-C3 board, without PSRAM                                                |
-| To keep up to date           | the firmware, one click                         | the operating system and Pi-hole                                                                                           | the firmware, by upload                                                         |
-| Encrypted lookups            | built in (DNS-over-TLS, DNS-over-HTTPS)         | with a second program, such as [dnscrypt-proxy](https://docs.pi-hole.net/guides/dns/dnscrypt-proxy/)                       | no                                                                              |
-| Size of the blocklist        | up to 900,000 names                             | no limit named                                                                                                             | about 250,000; 537,000 without firmware updates over Wi-Fi                      |
-| Rules by device              | profiles, with bedtimes and services to block   | [groups](https://docs.pi-hole.net/group_management/) with their own lists and rules; times aren't mentioned                | ban a device                                                                    |
-| Names for things at home     | redirects, for good or for a time               | [yes, for good](https://docs.pi-hole.net/ftldns/configfile/)                                                               | not named                                                                       |
-| History                      | names until a restart, hourly totals for 8 days | names, [91 days](https://docs.pi-hole.net/ftldns/configfile/) unless you change it                                         | counts per device                                                               |
-| Answer cache                 | yes                                             | yes                                                                                                                        | planned                                                                         |
-| DHCP server                  | no                                              | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | an idea for later                                                               |
-| Devices can ask it over IPv6 | no                                              | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | no                                                                              |
+|                              | **esp32-s3-adblock**                            | [Pi-hole](https://docs.pi-hole.net/)                                                                                       | [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome)                                                                                              | [esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock), the original |
+| ---------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Runs on                      | an ESP32-S3 board (N16R8)                       | [a computer with Linux](https://docs.pi-hole.net/main/prerequisites/), such as a Raspberry Pi: 512 MB of RAM, 2 GB of disk | a computer with Linux, macOS, FreeBSD or [Windows](https://adguard-dns.io/kb/adguard-home/getting-started/), such as a Raspberry Pi, or in Docker       | an ESP32-C3 board, without PSRAM                                                |
+| To keep up to date           | the firmware, one click                         | the operating system and Pi-hole                                                                                           | the operating system, and AdGuard Home with [one click](https://adguard-dns.io/kb/adguard-home/getting-started/#update)                                 | the firmware, by upload                                                         |
+| Encrypted lookups            | built in (DNS-over-TLS, DNS-over-HTTPS)         | with a second program, such as [dnscrypt-proxy](https://docs.pi-hole.net/guides/dns/dnscrypt-proxy/)                       | [built in](https://github.com/AdguardTeam/AdGuardHome#comparison-pi-hole) (DNS-over-TLS, DNS-over-HTTPS, DNSCrypt)                                      | no                                                                              |
+| Size of the blocklist        | up to 900,000 names                             | no limit named                                                                                                             | no limit named                                                                                                                                          | about 250,000; 537,000 without firmware updates over Wi-Fi                      |
+| Rules by device              | profiles, with bedtimes and services to block   | [groups](https://docs.pi-hole.net/group_management/) with their own lists and rules; times aren't mentioned                | [settings for each device](https://github.com/AdguardTeam/AdGuardHome/wiki/Configuration): services to block, with a schedule, safe search, adult sites | ban a device                                                                    |
+| Names for things at home     | redirects, for good or for a time               | [yes, for good](https://docs.pi-hole.net/ftldns/configfile/)                                                               | [yes, for good](https://github.com/AdguardTeam/AdGuardHome/wiki/Configuration)                                                                          | not named                                                                       |
+| History                      | names until a restart, hourly totals for 8 days | names, [91 days](https://docs.pi-hole.net/ftldns/configfile/) unless you change it                                         | names, from [an hour to a year](https://github.com/AdguardTeam/AdGuardHome/wiki/Configuration)                                                          | counts per device                                                               |
+| Answer cache                 | yes                                             | yes                                                                                                                        | [yes](https://github.com/AdguardTeam/AdGuardHome/wiki/Configuration)                                                                                    | planned                                                                         |
+| DHCP server                  | no                                              | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | [yes](https://github.com/AdguardTeam/AdGuardHome#comparison-pi-hole)                                                                                    | an idea for later                                                               |
+| Devices can ask it over IPv6 | no                                              | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | [yes](https://github.com/AdguardTeam/AdGuardHome/wiki/Configuration)                                                                                    | no                                                                              |
 
-Pi-hole can do more and remembers more: a good choice if a server runs at home anyway. Encrypted lookups
-without a second program are [in its development version](https://github.com/pi-hole/FTL/pull/2940), not yet in
-v6.9.1.
+Pi-hole and AdGuard Home can do more and remember more: good choices if a server runs at home anyway. This project
+is for homes without one. For Pi-hole, encrypted lookups without a second program are [in its development
+version](https://github.com/pi-hole/FTL/pull/2940), not yet in v6.9.1.
 
 <a id="hardware"></a>
 
@@ -323,7 +324,8 @@ randomly, try another cable or charger. Keep the PCB antenna away from metal.
 
 Everything else you need is in the [quick start](#quick-start).
 
-**What was tested** for 1.0, on a real ESP32-S3-DevKitC-1 (N16R8):
+**What was tested** for 1.0, on a real ESP32-S3-DevKitC-1 (N16R8). The outage and the damaged storage were
+simulated with test versions of the firmware, and a computer pressed **BOOT** over USB:
 
 - An internet outage of 60 seconds: no lookup waited longer than about 4 seconds for its answer.
 - Profiles: a bedtime that starts and ends on time, and a pause.
@@ -437,7 +439,7 @@ The page needs Safari 16.4, Chrome 111, Firefox 113 or newer.
 | Scheduled reboot                                                                | never (or every day / every week at a set time)            |
 | Query log: full, without client addresses, or off                               | full (memory only, gone after a restart)                   |
 | Custom block / allow rules, banned clients, pause                               |                                                            |
-| Allow rules for 1 min to 24 h (up to 32)                                        | none                                                       |
+| Allow rules for 1 hour, or 1 min to 24 h by script (up to 32)                   | none                                                       |
 | DNS rewrites (up to 64, for good or 15 min to 24 h)                             | none                                                       |
 
 A device keeps a blocked answer for the _Blocked answer TTL_: a site that you allow, or a pause, works on it only after
