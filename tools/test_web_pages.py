@@ -3836,6 +3836,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   const lb = await get('/api/log?outcome=blocked&q=DoubleClick');
   out.logFilter = lb.records.length > 0 &&
     lb.records.every(r => r.outcome === 'blocked' && r.name.includes('doubleclick'));
+  const led = (await get('/api/log?q=data.shop.example&outcome=blocked')).records[0]; out.ledTo = [led.by, led.leadsTo];
   out.logSince = (await get('/api/log?since=' + l0.newest)).records.length < 10;
   out.logBad = [await get('/api/log?limit=0'), await get('/api/log?client=x'), await get('/api/log?nope=1')];
   const h0 = await get('/api/history');
@@ -3861,6 +3862,22 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await post('/api/log/clear');
   out.logClear = (await get('/api/log')).reset !== lc.reset;
   out.firmware = (await post('/api/firmware'))[0];
+  // What a tab of an older visit doesn't have, and what the dashboard reads for its newer parts.
+  const cfg = await get('/api/config'), s9 = await get('/api/stats?view=live');
+  out.newer = [cfg.btn_pause, cfg.led, cfg.led_pin, cfg.cname, cfg.rebind, cfg.key, cfg.key_used, s9.signedUpdates, s9.follow, s9.wifi.weak, s9.wifi.bssid.startsWith('02:00:5e'), s9.dns.disguised > 0, s9.dns.rebind];
+  out.settingTexts = [await post('/api/config', {led: 'x'}), await post('/api/config', {led_pin: 5}), (await post('/api/config', {led_pin: 38, led: 'always', btn_pause: 1}))[0]];
+  const cfg2 = await get('/api/config'); out.settingsKept = [cfg2.btn_pause, cfg2.led, cfg2.led_pin];
+  const lead = async n => { const w = await get('/api/why?name=' + n); return [w.outcome, w.by, w.leadsTo || ''] };
+  out.leads = [await lead('data.shop.example'), await lead('camera.example')];
+  await post('/api/config', {cname: 0, rebind: 1}); out.leads.push(await lead('data.shop.example'), await lead('camera.example')); await post('/api/config', {cname: 1, rebind: 0});
+  await add({d: 'data.shop.example'}); out.leads.push(await lead('data.shop.example')); await post('/api/rules/remove', {list: 'allow', d: 'data.shop.example'});
+  const k1 = await post('/api/key/new'); out.key = [k1, (await post('/api/key/new'))[0], (await post('/api/key/new', {replace: 1}))[0], (await get('/api/config')).key, 'key' in (await get('/api/settings/export')).settings, (await post('/api/key/remove'))[0], (await get('/api/config')).key];
+  const role = async () => { const x = await get('/api/follow'); return [x.role, (await get('/api/stats')).follow, x.main ? x.main.seen : x.follow ? x.follow.state : ''] };
+  out.pair = [await role(), (await post('/api/follow/key'))[0], await role(), (await post('/api/follow/start', {address: '192.168.1.5', key: 'A'.repeat(28)}))[0], (await post('/api/follow/key/remove'))[0], await role()];
+  const start = async (address, key = 'DEM0-2K7X-9QRT-4HNV-6WPB-3CJM-8YZA') => (await post('/api/follow/start', {address, key}))[0];
+  out.pairBad = [await start('8.8.8.8'), await start('192.168.1.53'), await start('192.168.1.5', 'x'), (await post('/api/follow/now'))[0]];
+  out.pairOn = [await start('192.168.1.5'), await role(), (await post('/api/follow/key'))[0]];
+  const real = Date.now; Date.now = () => real() + 5000; out.pairOn.push(await role(), (await post('/api/follow/now'))[0], (await post('/api/follow/stop'))[0], await role()); Date.now = real;
   await post('/api/reboot');
   out.rebootReset = (await get('/api/stats')).dns.queries < s0.dns.queries;
   const c1 = JSON.parse((await post('/api/check/start'))[1]);
@@ -4061,6 +4078,45 @@ class DemoSiteTest(unittest.TestCase):
         self.assertTrue(0.1 < res["blockedShare"] < 0.4, res)
         self.assertTrue(res["sumOk"])
         self.assertGreater(res["config"], 15)
+        self.assertEqual(
+            res["newer"],
+            [False, "off", 48, True, False, False, -1, True, "none", False, True]
+            + [True, 0],
+        )
+        self.assertEqual(
+            res["settingTexts"],
+            [
+                [400, "Status light: choose off, problems or always."],
+                [400, "Status light: its pin can only be 48 or 38."],
+                200,
+            ],
+        )
+        self.assertEqual(res["settingsKept"], [True, "always", 38])
+        target = "eu.collect.adtech.example"
+        self.assertEqual(
+            res["leads"],
+            [
+                ["blocked", "blocklist", target],
+                ["forwarded", "none", ""],
+                ["forwarded", "none", ""],
+                ["blocked", "rebind", "192.168.1.47"],
+                ["forwarded", "allow", ""],
+            ],
+        )
+        self.assertEqual(res["ledTo"], ["cname", target])
+        self.assertEqual(
+            res["key"][0],
+            [200, '{"key":"ab_0123456789abcdef0123456789abcdef01234567"}'],
+        )
+        self.assertEqual(res["key"][1:], [409, 200, True, False, 200, False])
+        none, main = ["none", "none", ""], ["main", "main", None]
+        self.assertEqual(res["pair"], [none, 200, main, 409, 200, none])
+        self.assertEqual(res["pairBad"], [400, 400, 400, 409])
+        self.assertEqual(
+            res["pairOn"],
+            [200, ["none", "none", "connecting"], 409]
+            + [["follower", "follower", "ok"], 200, 200, none],
+        )
         self.assertEqual(res["pause"], 200)
         self.assertTrue(res["paused"])
         self.assertTrue(res["monotonic"])

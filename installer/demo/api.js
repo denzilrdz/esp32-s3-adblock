@@ -89,7 +89,11 @@
     ["api.weather.com", 0],
     ["23.1.168.192.in-addr.arpa", 0],
     ["device-metrics-us-2.amazon.com", 1],
+    ["data.shop.example", 0],
+    ["camera.example", 0],
   ];
+  // Where a name leads, if that can decide: a tracker behind a name of the site, and an address at home.
+  const LEADS = { "data.shop.example": "eu.collect.adtech.example", "camera.example": "192.168.1.47" };
   const LOG_MAX = 4800;
 
   // Profiles for some devices: ids and names as in lib/core/family/services.cpp, and the few names
@@ -149,6 +153,8 @@
     }));
   }
 
+  // Settings that an older visit in this tab doesn't have yet.
+  const LATER = { btn_pause: false, led: "off", led_pin: 48, cname: true, rebind: false };
   function fresh(now) {
     const cfg = {
       hostname: "s3adblock",
@@ -177,6 +183,7 @@
       rb_time: "04:00",
       qlog: "full",
       help: true,
+      ...LATER,
     };
     const day = new Date(now);
     day.setHours(2, 4, 0, 0);
@@ -495,6 +502,8 @@
   if (st && st.cfg && !st.cfg.qlog) st.cfg.qlog = "full";
   if (st && !st.allowUntil) st.allowUntil = [];
   if (st && !st.profiles) st.profiles = [];
+  if (st && st.cfg) st.cfg = { ...LATER, ...st.cfg };
+  if (st && !st.pair) st.pair = {};
   if (st && !st.logReset) Object.assign(st, { logReset: 1, logFrom: 0 });
   if (st && !st.listsFrom) st.listsFrom = st.boot;
   if (!st || !st.n) {
@@ -502,6 +511,7 @@
     st = fresh(now);
     advance(st, now);
   }
+  if (!st.pair) st.pair = {};
   const save = () => {
     try {
       sessionStorage.setItem(KEY, JSON.stringify(st));
@@ -526,6 +536,8 @@
     let by = "";
     let outcome = x < 0.6 ? "cached" : x < 0.995 ? "forwarded" : "failed";
     const fam = c.banned || ptr ? null : familyVerdict(name, profileOf(c), at);
+    const lead = leading(name);
+    let leadsTo = "";
     if (c.banned) outcome = "banned";
     else if (ptr) outcome = "local";
     else if (fam && fam.outcome === "blocked") {
@@ -535,9 +547,14 @@
     else if (
       !st.paused &&
       !has(st.rules.allow.concat(st.allowUntil.map((r) => r.d))) &&
-      (listed || has(st.rules.block))
-    )
+      (listed || has(st.rules.block) || lead)
+    ) {
       outcome = "blocked";
+      if (lead) {
+        by = lead.by === "rebind" ? "rebind" : "cname";
+        leadsTo = lead.leadsTo;
+      }
+    }
     const ms =
       outcome === "forwarded" ? 14 + f(40 * hash(seq * 5.9)) : outcome === "failed" ? 2500 : f(1.2 * x);
     return {
@@ -550,7 +567,18 @@
       rcode: outcome === "failed" ? 2 : outcome === "local" ? 3 : 0,
       ms,
       ...(by ? { by } : {}),
+      ...(leadsTo ? { leadsTo } : {}),
     };
+  }
+  // What blocks this name because of where it leads, or null.
+  function leading(name) {
+    const to = LEADS[name],
+      own = to && inZone(to, st.rules.block);
+    if (!to) return null;
+    if (/^[\d.]+$/.test(to)) return st.cfg.rebind ? { outcome: "blocked", by: "rebind", leadsTo: to } : null;
+    if (!st.cfg.cname) return null;
+    if (own) return { outcome: "blocked", by: "block", rule: own, leadsTo: to };
+    return { outcome: "blocked", by: "blocklist", rule: "adtech.example", leadsTo: to };
   }
   function fillLog(now) {
     const newest = f(st.n.q);
@@ -772,7 +800,7 @@
       else if (listed) return v("blocked", "blocklist", listed);
     }
     if (st.cfg.priv_rev && inZone(name, ["lan", "internal", "home.arpa"])) return v("local", "private");
-    return out;
+    return (out.by === "none" && leading(name)) || out;
   }
   function why(typed, client, now) {
     if (st.paused && st.pauseUntil && now >= st.pauseUntil) st.paused = false;
@@ -914,6 +942,9 @@
       updateUrl: SITE,
       ip: "192.168.1.53",
       rssi: jitter(-61, -55),
+      wifi: { bssid: "02:00:5e:10:00:01", channel: 6, weak: false }, // invented
+      signedUpdates: true,
+      follow: pairing(now).role,
       uptime: uptime(now - st.boot),
       heap: jitter(141000, 146500),
       heapMin: 97312,
@@ -941,6 +972,8 @@
         servfail: f(n.fail),
         rewritten: f(n.rw),
         sendFailed: 0,
+        disguised: st.cfg.cname ? f(n.b * 0.04) : 0,
+        rebind: st.cfg.rebind ? f(n.b * 0.002) : 0,
         cacheEntries: f(st.cacheEntries),
       },
       plainFallback: false,
@@ -1013,6 +1046,47 @@
       bansIncomplete: false,
       family: { profiles: st.profiles.length, incomplete: damaged() },
       help: { on: st.cfg.help, waiting: st.asks.filter((q) => q.state === "waiting").length },
+    };
+  }
+
+  // GET /api/follow. Nothing is asked for: the other blocker is invented.
+  function pairing(now) {
+    const { key, to, at } = st.pair,
+      s = f((now - at) / 1000);
+    if (key)
+      return {
+        role: "main",
+        main: {
+          storageReset: false,
+          seen:
+            s < 20
+              ? null
+              : {
+                  ago: (s - 20) % 300,
+                  ip: "192.168.1.54",
+                  host: "s3adblock-2",
+                  version: VERSION,
+                  upToDate: true,
+                  refused: false,
+                },
+        },
+      };
+    if (!to) return { role: "none" };
+    const first = s < 4;
+    return {
+      role: first ? "none" : "follower",
+      follow: {
+        address: to,
+        connecting: first,
+        state: first ? "connecting" : "ok",
+        text: first ? "asking the main blocker for the first time" : "up to date",
+        okAgo: first ? null : (s - 4) % 300,
+        changedAgo: first ? null : s - 4,
+        next: first ? 0 : 300 - ((s - 4) % 300),
+        stale: false,
+        mainVersion: first ? "" : VERSION,
+        mainUploaded: false,
+      },
     };
   }
 
@@ -1165,7 +1239,8 @@
       }
       if (path === "/api/profiles") return json(profilesAnswer(now));
       if (path === "/api/help") return json(helpAnswer(now));
-      if (path === "/api/config") return json(st.cfg);
+      if (path === "/api/config") return json({ ...st.cfg, key: !!st.key, key_used: -1 });
+      if (path === "/api/follow") return json(pairing(now));
       if (path === "/api/settings/export") {
         const { hostname, ...settings } = st.cfg;
         const out = {
@@ -1504,6 +1579,63 @@
         code = 400;
         msg = "demo: firmware installs are off here. Get the real thing from the installer page.";
         break;
+      // The keys are invented: the first one is that of docs/HOME_ASSISTANT.md.
+      case "/api/key/new":
+        if (st.key && a.get("replace") !== "1") {
+          code = 409;
+          msg = "there is a key already; a new one replaces it";
+          break;
+        }
+        st.key = true;
+        msg = JSON.stringify({ key: "ab_0123456789abcdef0123456789abcdef01234567" });
+        break;
+      case "/api/key/remove":
+        st.key = false;
+        msg = "key removed";
+        break;
+      case "/api/follow/key":
+        if (st.pair.to) {
+          code = 409;
+          msg = "this blocker follows another one, so none can follow it; stop following first";
+          break;
+        }
+        st.pair = { key: 1, at: now };
+        msg = JSON.stringify({ key: "DEM0-2K7X-9QRT-4HNV-6WPB-3CJM-8YZA" });
+        break;
+      case "/api/follow/key/remove":
+        msg = st.pair.key ? "key withdrawn; no blocker can follow this one any more" : "there is no key";
+        if (st.pair.key) st.pair = {};
+        break;
+      case "/api/follow/start": {
+        const to = (a.get("address") || "").trim().toLowerCase();
+        code = 400;
+        if (!lanIp(to) && !/^[a-z0-9-]+\.local$/.test(to))
+          msg =
+            "enter the IP address of the main blocker (like 192.168.1.5) or its name (like s3adblock.local)";
+        else if (to === "192.168.1.53" || to === st.cfg.hostname + ".local")
+          msg = "that is the address of this blocker; enter the one of the main blocker";
+        else if ((a.get("key") || "").replace(/[^a-z0-9]/gi, "").length !== 28)
+          msg = "that is not a key of a main blocker; check it for a typing mistake (28 letters and digits)";
+        else if (st.pair.key || st.pair.to) {
+          code = 409;
+          msg = "this blocker follows another one already; stop following first";
+        } else {
+          code = 200;
+          st.pair = { to, at: now };
+          msg = "asking the main blocker";
+        }
+        break;
+      }
+      case "/api/follow/stop":
+        msg = st.pair.to
+          ? "stopped; everything that was copied stays and can be changed here"
+          : "this blocker follows no other";
+        if (st.pair.to) st.pair = {};
+        break;
+      case "/api/follow/now":
+        code = st.pair.to ? 200 : 409;
+        msg = st.pair.to ? "asking the main blocker" : "this blocker follows no other";
+        break;
       case "/api/config": {
         const next = Object.assign({}, st.cfg);
         for (const [k, v] of a) {
@@ -1514,6 +1646,16 @@
         if (!/^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/.test(next.hostname)) {
           code = 400;
           msg = "Device name: use 1 to 31 letters, digits or hyphens, with no hyphen at either end.";
+          break;
+        }
+        if (!["off", "problems", "always"].includes(next.led)) {
+          code = 400;
+          msg = "Status light: choose off, problems or always.";
+          break;
+        }
+        if (![48, 38].includes(next.led_pin)) {
+          code = 400;
+          msg = "Status light: its pin can only be 48 or 38.";
           break;
         }
         if (!LEVELS.includes(next.qlog)) {

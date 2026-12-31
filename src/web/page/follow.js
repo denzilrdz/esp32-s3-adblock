@@ -134,7 +134,7 @@ function followForm(k) {
     const r = await post("/api/follow/start", { address, key });
     if (r.status === 401) return signedOut();
     if (!r.ok) {
-      wrong = /key|typing/.test(r.text) ? "fk" : "fa";
+      wrong = /^that is not a key/.test(r.text) ? "fk" : "fa";
       return void bad($("form", d).elements[wrong], saidF(r.text));
     }
     on = 1;
@@ -150,7 +150,7 @@ function followForm(k) {
         (el) => {
           const a = el.fa.value.trim(),
             key = el.fk.value.trim();
-          if (!a) return bad(el.fa, "Enter its address, like 192.168.1.53.");
+          if (!a) return bad(el.fa, "Enter its address, like 192.168.1.5.");
           if (!key) return bad(el.fk, "Enter the key that the main blocker has shown.");
           ask(
             "Replace what is on this blocker?",
@@ -167,7 +167,14 @@ function followForm(k) {
           );
         },
         on && pairing() && !wait ? tip("bad", "warn", saidF(pair().text)) : null,
-        fld({ id: "fa", label: "Address of the main blocker", ph: "192.168.1.53", max: 64, clear: 1 }),
+        fld({
+          id: "fa",
+          label: "Address of the main blocker",
+          ph: "192.168.1.5",
+          max: 64,
+          clear: 1,
+          hint: "Or its name, like s3adblock.local, if the two have different names.",
+        }),
         fld({ id: "fk", label: "Its key", ph: "XXXX-XXXX-…", max: 80, clear: 1 }),
         h(
           "p",
@@ -211,8 +218,8 @@ function followPart(p) {
     ok || first
       ? null
       : tip(
-          "bad",
-          "warn",
+          // These pass by themselves.
+          ...(/^wait_|busy|memory/.test(p.state) ? ["inf", "info"] : ["bad", "warn"]),
           saidF(p.text),
           /^(wrong_key|main_reset)$/.test(p.state)
             ? " To enter it, stop following, then set it up again with the new key."

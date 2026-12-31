@@ -1156,9 +1156,9 @@ class DashboardLogicTest(unittest.TestCase):
     def test_a_pairing_that_fails(self):
         self.run_page(self.FOLLOW + r"""
         const start = async () => { put1('settings', 'none', {}); tap('Follow another blocker'); await submit1('Follow', {fa: 'main.local', fk: 'K'}) };
-        await start(); reply = () => [400, 'that is not a key; check it for typing errors']; await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove();
-        assert.match(text(dialog()), /not a key; check it/); assert.equal(document.activeElement.id, 'fk'); assert.equal(inside(dialog(), 'input')[0].value, 'main.local');
-        reply = () => [400, 'that is the address of this blocker']; await submit1('Follow', {}); await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove(); assert.equal(document.activeElement.id, 'fa');
+        await start(); reply = () => [400, 'that is not a key of a main blocker; check it for a typing mistake (28 letters and digits)']; await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove();
+        assert.match(text(dialog()), /not a key of a main blocker; check it/); assert.equal(document.activeElement.id, 'fk'); assert.equal(inside(dialog(), 'input')[0].value, 'main.local');
+        reply = () => [400, 'that is the address of this blocker; enter the one of the main blocker']; await submit1('Follow', {}); await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove(); assert.equal(document.activeElement.id, 'fa');
         // It asks, and gets a no: the form stays, with the reason. Closing it ends the attempt on the blocker.
         await start(); reply = () => [200, 'ok']; GET['/api/follow'] = () => ({role: 'none', follow: F({connecting: true, state: 'wrong_key', text: "the main blocker doesn't accept this key; make a new one there and enter it here"})});
         await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove();
@@ -1179,6 +1179,8 @@ class DashboardLogicTest(unittest.TestCase):
         for (const [state, was, words] of [['newer_main', "the main blocker has a newer firmware with settings that this one doesn't know, so nothing was copied; update this blocker", /The main blocker has a newer version with settings/], ['main_loop', 'a rewrite on the main blocker loops, so nothing was copied; change or remove it there', /A redirect on the main blocker loops/],
           ['a_new_one', 'something else', /Something else\./], ['other_format', "the two blockers don't understand each other; install the same firmware on both", /install the same version on both/]]) { t = text(c1({state, text: was})); assert.match(t, words); assert.doesNotMatch(t, /Up to date|firmware|rewrite/) }
         assert.match(text(c1({state: 'no_answer', text: 'x', stale: true, okAgo: 90000})), /Last copy 25 hours ago/);
+        // What passes by itself isn't an error.
+        for (const [state, cls] of [['wait_main', 'inf'], ['wait_trial', 'inf'], ['main_busy', 'inf'], ['memory', 'inf'], ['no_answer', 'bad']]) assert.ok(inside(c1({state, text: 'x'}), '.note')[0].classList.has(cls), state);
         await press(c1(), 'Copy now'); await flush(); assert.deepEqual(SENT, [['/api/follow/now', {}]]);
         // An empty main blocker: only after a question.
         const c = c1({state: 'main_empty', text: 'the main blocker has no rules, devices, rewrites or profiles, and this one does, so nothing was copied'}); press(c, 'Copy anyway'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /removes all sites, paused devices, names, lasting redirects and profiles on this blocker/); assert.equal(text(document.activeElement), 'Cancel');
