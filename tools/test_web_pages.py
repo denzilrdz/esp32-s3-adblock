@@ -3882,7 +3882,8 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   const lb = await get('/api/log?outcome=blocked&q=DoubleClick');
   out.logFilter = lb.records.length > 0 &&
     lb.records.every(r => r.outcome === 'blocked' && r.name.includes('doubleclick'));
-  const led = (await get('/api/log?q=data.shop.example&outcome=blocked')).records[0]; out.ledTo = [led.by, led.leadsTo];
+  // Not simply the newest: at night that may be one of a device whose bedtime it is.
+  const led = (await get('/api/log?q=data.shop.example&outcome=blocked')).records.find(r => r.by === 'cname') || {}; out.ledTo = [led.by, led.leadsTo];
   out.logSince = (await get('/api/log?since=' + l0.newest)).records.length < 10;
   out.logBad = [await get('/api/log?limit=0'), await get('/api/log?client=x'), await get('/api/log?nope=1')];
   const h0 = await get('/api/history');
