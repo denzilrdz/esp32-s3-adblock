@@ -1038,6 +1038,13 @@ dialog h2 {
   font-weight: 400;
   font-size: 17px;
 }
+/* the rest has no arc of its own, so it has the grey behind them */
+.arc .s-in {
+  background: var(--track);
+}
+.arc + .sub {
+  margin-top: 8px;
+}
 /* heat */
 .heat {
   display: grid;

@@ -1,8 +1,6 @@
 // Home. Every card is made from data that is there; what is unknown is left out, never drawn as zero.
 let M = null; // days() of this drawing: hours, today, the last 24
 const pc = (a, b) => (b ? Math.round((100 * a) / b) : 0),
-  // Something is never "0%".
-  pct = (a, b) => (a && !pc(a, b) ? "<1" : pc(a, b)) + "%",
   frac = (n) =>
     n >= 45 && n <= 55
       ? "About half"
@@ -381,13 +379,51 @@ function bars() {
         ],
   );
 }
+// Whole percents that add up to 100; something is never "0%". The first is rounded as everywhere else, the others share what is left.
+function shares(q, [b, ...L]) {
+  const left = q ? 100 - pc(b, q) : 0,
+    all = L.reduce((r, n) => r + n, 0) || 1,
+    x = L.map((n) => (n * left) / all),
+    v = x.map(Math.floor),
+    most = x.map((n, i) => i).sort((i, j) => x[j] - v[j] - (x[i] - v[i]));
+  for (let i = 0, n = left - v.reduce((r, a) => r + a, 0); L.some(Boolean) && i < n; i++) v[most[i]]++;
+  return [pc(b, q), ...v].map((n, i) => ([b, ...L][i] && !n ? "<1" : n) + "%");
+}
+// Are most of these `o` others lookups without an answer? The board counts those since its start, not by the
+// hour, so all others of the hours before are taken off: they may have been some of them.
+function unanswered(o) {
+  let n = S.dns.servfail;
+  if (M) {
+    if (S.uptimeSec > 7.9 * 86400) return false; // the hours don't go back that far
+    const day = HI.now - 86400;
+    for (const [t, q, b, m, s] of HI.hours)
+      if (t <= day && t + 3600 > HI.now - S.uptimeSec) n -= q - b - m - s;
+  }
+  return n > o / 2;
+}
 function arcs() {
-  const T = M ? M.D : { q: S.dns.queries, b: S.dns.blocked, m: S.dns.cacheHits, s: S.dns.forwarded },
+  const d = S.dns,
+    // Since the start: what was sent on and got no answer is in both numbers.
+    T = M
+      ? M.D
+      : {
+          q: d.queries,
+          b: d.blocked,
+          m: d.cacheHits,
+          s: Math.max(0, Math.min(d.forwarded, d.queries - d.blocked - d.cacheHits - d.local - d.servfail)),
+        },
+    o = Math.max(0, T.q - T.b - T.m - T.s),
+    other = o && (o >= T.q / 100 || !(T.s + T.m)),
     v = [
       ["Blocked", T.b, "var(--a1)", "s-or"],
       ["Sent on", T.s, "var(--a2)", "s-ye"],
       ["From memory", T.m, "url(#ast)", "s-st"],
     ],
+    rows = other ? [...v, ["Other", o, "", "s-in"]] : v,
+    P = shares(
+      T.q,
+      rows.map((a) => a[1]),
+    ),
     p = pc(T.b, T.q),
     arc = (r, c, share, cls) =>
       s("circle", {
@@ -421,8 +457,8 @@ function arcs() {
       h(
         "ul",
         {},
-        v.map(([l, n, , c]) =>
-          h("li", {}, h("i", { class: "sw " + c }), l, h("b", { class: "tn" }, pct(n, T.q))),
+        rows.map(([l, , , c], i) =>
+          h("li", {}, h("i", { class: "sw " + c }), l, h("b", { class: "tn" }, P[i])),
         ),
       ),
       s(
@@ -449,6 +485,13 @@ function arcs() {
         ]),
       ),
     ),
+    other
+      ? sub(
+          unanswered(o)
+            ? `Other: mostly lookups that got no answer. The rest are names the blocker answers itself${M ? ", redirects and devices you paused" : " and redirects"}.`
+            : `Other: names the blocker answers itself, redirects${M ? ", devices you paused" : ""} and lookups without an answer.`,
+        )
+      : null,
   );
 }
 function speed() {
@@ -469,7 +512,9 @@ function speed() {
     n ? big(Math.max(1, Math.round(av)), h("small", {}, "ms on average")) : big("–"),
     say(
       !n
-        ? "Nothing has been asked yet."
+        ? T.q
+          ? "Nothing got an answer that could be timed."
+          : "Nothing has been asked yet."
         : !T.s
           ? [B("Nothing is sent on"), " right now."]
           : av < 60

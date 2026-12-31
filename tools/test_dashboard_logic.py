@@ -105,7 +105,7 @@ class DashboardLogicTest(unittest.TestCase):
     def test_shares_are_never_zero_for_something(self):
         self.run_page(r"""
         at('home');
-        assert.deepEqual([[1, 1000], [0, 5], [5, 1000], [10, 100]].map(a => pct(...a)), ['<1%', '0%', '1%', '10%']);
+        assert.deepEqual([[1, 1000], [0, 5], [5, 1000], [10, 100]].map(([n, q]) => shares(q, [n, q - n])[0]), ['<1%', '0%', '1%', '10%']);
         HI = aHist([[0, 1000, 2]]); M = days(HI, zoneMs());
         assert.match(text(arcs()), /<1%Less than 1% blocked so far.*Blocked<1%/);
         HI = aHist([[0, 1000, 100]]); M = days(HI, zoneMs());
@@ -113,6 +113,44 @@ class DashboardLogicTest(unittest.TestCase):
         for (const [n, words] of [[0, 'Less than 1%'], [1, '1%'], [8, '8%'], [9, 'One in ten'], [11, 'One in ten'], [12, '12%'],
           [17, '17%'], [18, 'One in five'], [22, 'One in five'], [25, 'One in four'], [28, '28%'], [33, 'One in three'], [38, '38%'],
           [44, '44%'], [45, 'About half'], [55, 'About half'], [56, '56%']]) assert.equal(frac(n), words);
+        """)
+
+    def test_where_answers_come_from_adds_up(self):
+        self.run_page(r"""
+        const h0 = Math.floor(NOW / 36e5) * 3600, read = () => { const c = arcs(), L = inside(c, 'li').map(l => { const n = text(l.querySelector('b')); return [text(l).slice(0, -n.length), n] }); return {c, L, all: L.reduce((s, [, n]) => s + (n === '<1%' ? 0 : parseInt(n)), 0), why: inside(c, '.sub').map(text).join()} };
+        // hours: [hours ago, asked, blocked, from memory, sent on]
+        const hours1 = (rows, dns = {}, o = {}) => { at('home'); Object.assign(S, o); S.dns = {...S.dns, ...dns}; HI = aHist([]); HI.hours = rows.map(([ago, q, b, m, s]) => [h0 - ago * 3600, q, b, m, s, 0, 0, 0]); M = days(HI, zoneMs()); return read() };
+        const start1 = dns => { at('home'); HI = {now: 0, hours: []}; M = null; S.dns = {...S.dns, ...dns}; return read() };
+        // The picture this came from: 25 + 29 + 43 was 97.
+        let r = hours1([[0, 1000, 251, 432, 287]]); assert.deepEqual(r.L, [['Blocked', '25%'], ['Sent on', '29%'], ['From memory', '43%'], ['Other', '3%']]);
+        assert.equal(r.why, 'Other: names the blocker answers itself, redirects, devices you paused and lookups without an answer.');
+        // Whatever the numbers are, the shares add up, "Blocked" is the big number, and each is less than one off.
+        let x = 7; const rnd1 = n => (x = (x * 16807) % 2147483647) % n;
+        for (let i = 0; i < 3000; i++) {
+          const b = rnd1(3) ? rnd1(400) : 0, m = rnd1(4) ? rnd1(900) : 0, s = rnd1(4) ? rnd1(700) : 0, o = rnd1(3) ? rnd1(90) : 0, q = b + m + s + o; if (!q) continue;
+          const {c, L, all} = hours1([[0, q, b, m, s]]), say1 = JSON.stringify([[b, s, m, o], L]); assert.equal(all, 100, say1);
+          assert.equal(text(c.querySelector('.big')), b && !pc(b, q) ? '<1%' : pc(b, q) + '%', say1); assert.equal(L[0][1], text(c.querySelector('.big')), say1);
+          assert.equal(L.length === 4, o >= q / 100 || (!!o && !s && !m), say1);
+          for (const [k, n] of [[1, s], [2, m], ...(L[3] ? [[3, o]] : [])]) { const v = L[k][1]; if (v === '<1%') assert.ok(n && (100 * n) / q < 1.01, say1); else { assert.equal(v === '0%', !n, say1); assert.ok(Math.abs(parseInt(v) - (100 * n) / q) < 2, say1) } }
+        }
+        // Nothing asked: nothing to add up.
+        assert.deepEqual(hours1([[0, 0, 0, 0, 0]]).L.map(l => l[1]), ['0%', '0%', '0%']); assert.equal(read().why, '');
+        r = hours1([[0, 1000, 200, 400, 393]]); assert.equal(r.L.length, 3); assert.equal(r.all, 100); assert.equal(r.why, '');
+        // Mostly without an answer: only said if the numbers prove it. The board counts them since its start, not by the hour.
+        const mostly = /^Other: mostly lookups that got no answer\. The rest are names the blocker answers itself, redirects and devices you paused\.$/, out1 = [2, 500, 50, 50, 100];
+        for (const [rows, servfail, uptimeSec, yes] of [
+          [[out1], 290, 90000, 1], [[out1], 150, 90000, 0], [[out1], 151, 90000, 1], [[out1], 0, 90000, 0],
+          // The day before had others too. They may have been the ones without an answer.
+          [[[30, 900, 100, 300, 300], out1], 290, 4 * 86400, 0], [[[30, 900, 100, 300, 300], out1], 351, 4 * 86400, 1], [[[30, 900, 100, 300, 300], out1], 290, 5 * 3600, 1],
+          // Older than what the charts know.
+          [[out1], 290, 8 * 86400, 0],
+        ]) assert.equal(mostly.test(hours1(rows, {servfail}, {uptimeSec}).why), !!yes, JSON.stringify([rows, servfail, uptimeSec]));
+        // Without hours, since the start. A lookup that was sent on and got no answer is in both of the board's numbers; a paused device's is a blocked one.
+        r = start1({queries: 1000, blocked: 100, cacheHits: 300, forwarded: 560, local: 40, servfail: 400}); assert.deepEqual(r.L, [['Blocked', '10%'], ['Sent on', '16%'], ['From memory', '30%'], ['Other', '44%']]); assert.equal(r.why, 'Other: mostly lookups that got no answer. The rest are names the blocker answers itself and redirects.');
+        r = start1({queries: 1000, blocked: 100, cacheHits: 300, forwarded: 560, local: 40, servfail: 0}); assert.deepEqual(r.L.at(-1), ['Other', '4%']); assert.equal(r.why, 'Other: names the blocker answers itself, redirects and lookups without an answer.');
+        r = start1({queries: 100, blocked: 50, cacheHits: 60, forwarded: 9, local: 5, servfail: 9}); assert.equal(r.L.length, 3); assert.equal(r.L[1][1], '0%');
+        // Everything failed: the waiting time doesn't say that nothing was asked.
+        hours1([[0, 50, 0, 0, 0]]); assert.match(text(speed()), /Nothing got an answer that could be timed\./); hours1([[0, 0, 0, 0, 0]]); assert.match(text(speed()), /Nothing has been asked yet\./);
         """)
 
     def test_the_chart_waits_for_enough_hours(self):
