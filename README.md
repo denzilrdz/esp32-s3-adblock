@@ -1056,7 +1056,7 @@ who can see it:
 - **On the blocker, also after a restart:** settings, rules, banned devices, the names you
   gave devices (both with MAC and last IP address), DNS rewrites and the Wi-Fi password. Somebody who has the blocker in hand could read out the Wi-Fi password; of the dashboard password it keeps only a hash.
   [Erase the blocker](#stop-using-the-blocker) before you give it away.
-  Also the [names it found](#names-the-blocker-finds) of up to 96 devices, with their MAC addresses, unless you switch that off.
+  Also the [names it found](#names-the-blocker-finds) of up to 88 devices, with their MAC addresses, unless you switch that off.
 - **After a crash:** a technical crash record, which also survives a restart. It can contain a
   few names looked up at that moment, which only somebody with the blocker in hand can read.
 - **For whoever has the read-only key,** if you made one: [totals](docs/HOME_ASSISTANT.md) without names or devices. They

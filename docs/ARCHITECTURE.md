@@ -976,19 +976,21 @@ none. They are **claims**: anybody at home can send them in the name of another 
 - **From lwIP's thread** a packet is copied into a queue in PSRAM (`PacketQueue`): 8 of each kind, 16 per second, dropped when
   full, too large or during a list download. What can't be a DHCP request, or has not the id of our question, takes no place. `loop()` takes at most 4 of each kind per round. No DNS task ever takes the
   lock of the table.
-- **Which name:** each source has a fixed rank, DHCP the lowest, so two sources never take turns. A name loses the
+- **Which name:** each source has a fixed rank, DHCP the lowest, so two sources never take turns. Two printers of one
+  computer can, at one write per hour. A name loses the
   usual domain of a home network (`.local`, `.lan`, `.fritz.box`, …), and of a host name "Acme-Nova-5" becomes "Acme Nova 5". It passes the rules for saved names; words such as
   "localhost", "SpotifyConnect" or "android-1a2b3c4d" are no name. A name is never guessed.
 - **Which type** is often a guess, by two small tables (`kWords`, `kClasses`): service or model > word in the name, or a DHCP
   program that only computers have > "plays Spotify" (speaker) > Android (phone) > embedded Linux and known makes (`smart`).
-  Only a surer one replaces another. If the same source gives another name, its type counts anew. "switch" is no word for a
+  Only a surer one replaces another. If the same source gives another name, its type counts anew, and a type
+  that a word in the old name told goes. "switch" is no word for a
   console, as most of them switch a light.
 - **The table** has 96 entries by MAC. 8 places are kept for strangers, MACs that haven't asked us for a name: a new device
   sends its name before its first lookup. A stranger only pushes out strangers, so a flood of made-up MACs only pushes out its
-  like. A device that did ask pushes out the one of these not heard for longest, if there are 88. Whoever also makes lookups with
+  like. A device that did ask pushes out the one of these not heard for longest, if there are 88: that can be one that is always on, as it is only heard when it joins or answers mDNS. Whoever also makes lookups with
   made-up MACs and addresses can push out real names. Several devices behind one MAC (`shared`) get nothing from mDNS, and nothing is shown.
 - **`/found.txt`** (`util::SafeFile`): MAC, rank of the name, how sure the type is, type, name. Only devices that asked us for a name, written
-  5 min after the start at the earliest and at most once per hour, if something changed; also before a planned restart, and once soon after switching off and on. What can't be read is left out.
+  5 min after the start at the earliest and at most once per hour, if something changed; also before a planned restart. What can't be read is left out.
 - **Switched off,** no packet is taken from that moment, and table and file are deleted at once. The next round of `loop()` closes the
   ports, and tries again every minute if the file couldn't be deleted.
 
