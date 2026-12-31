@@ -176,7 +176,8 @@ serve the page with the policy of `pageCsp()`.
 
 **README / link-preview images** (`docs/img/*.png`, `installer/social-preview.png`): capture
 the demo with headless Chrome at 1280 px, then compress to a 256-colour palette with Pillow's
-`FASTOCTREE` quantizer (`MEDIANCUT` shifts the colours).
+`FASTOCTREE` quantizer (`MEDIANCUT` shifts the colours). Where that draws steps into soft shadows (light theme),
+keep the most frequent colours as they are, median-cut the rest and map each pixel to the nearest one.
 
 Headless gotchas: the viewport is never narrower than **500 px** whatever
 `--window-size` says, so set a phone's width with
@@ -202,8 +203,14 @@ only, dark first, light with the phone, system font. The dashboard's tokens don'
 
 # Installer
 
-It follows the OS theme only (`@media (prefers-color-scheme:dark)`), with its own tokens in
-`index.html` and `404.html`: `--page`, `--surface`, `--raised`, `--line`, `--axis`, `--ink`, `--ink2`, `--muted`,
-`--accent`, `--good`/`--warn`/`--bad`. Font: the `system-ui` stack. Tap targets ≥ 44 px,
-one column on phones, `inputmode`/`autocomplete`/`autocapitalize=off` on technical fields.
-`[hidden]{display:none!important}` is required: component classes set `display`.
+`index.html` and `404.html` look like the dashboard: Ocean only, dark first, light with the OS
+(`@media (prefers-color-scheme: light)`). They have their own copy of the setup pages' colours, so change
+both files together: `--a` (accent; `--oa` text on it), `--err`, `--card`, `--in` (inset), `--sub` (quiet text), `--pg`, `--ink`,
+`--ln` (outline of a control), `--e` (edge of a card). Font: the `system-ui` stack.
+
+- Blue `.panel` with the board and the headline, `.card` beside and below it, `.btn` / `.btn.quiet`, `.note` (red
+  outline) for a browser that can't install, `.steps`, `details` for help. `.two` and `.three` are grids from 900 px,
+  one column below. Buttons are at least 50 px high.
+- The install button comes first. Few words, the same as in the README; what installing removes stays beside the button.
+- Links into the demo (`demo/#devices`) must name a page of the dashboard: `test_links_into_the_demo_lead_somewhere`.
+- The author's link and the link to the project page keep their `ref`.
