@@ -36,12 +36,12 @@ class MemFileSystem final : public hal::IFileSystem {
   }
   bool exists(const char* path) const override { return unmounted || files_.count(path) > 0; }
   bool remove(const char* path) override {
-    if (unmounted || failRemovePath == path || files_.erase(path) == 0) return false;
+    if (unmounted || failRemovePath == path || openPath == path || files_.erase(path) == 0) return false;
     changed();
     return true;
   }
   bool rename(const char* from, const char* to) override {
-    if (unmounted || failRename || failRenameFrom.count(from)) return false;
+    if (unmounted || failRename || failRenameFrom.count(from) || openPath == from) return false;
     auto it = files_.find(from);
     if (it == files_.end() || files_.count(to)) return false;
     files_[to] = std::move(it->second);
@@ -68,6 +68,7 @@ class MemFileSystem final : public hal::IFileSystem {
 
   std::string failReadPath;    // open for reading fails (the file still exists())
   std::string failRemovePath;  // remove fails
+  std::string openPath;        // held open by an index: LittleFS won't remove or rename it
   std::string shortReadPath;   // opens, but reads stop at byte shortReadAt (a flash read error)
   size_t shortReadAt = 0;
   std::string corruptWritePath;          // writes succeed, but one stored bit is wrong

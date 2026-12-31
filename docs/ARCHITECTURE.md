@@ -1262,13 +1262,13 @@ stateDiagram-v2
   space before downloading. A failed install can leave the live file and `.old` behind,
   and a third large list doesn't fit, so `BlocklistUpdater::reclaimSpace()` runs before
   every download and before an upload writes `/upload.tmp`. It deletes stale temp files,
-  then one of the two copies, only after fully validating the other:
+  then one of the two copies, only after fully validating the other (or finding both damaged):
 
   | Live file              | `.old`     | Removed                                   |
   | ---------------------- | ---------- | ----------------------------------------- |
   | valid                  | any        | `.old`                                    |
   | invalid (format error) | valid      | live, and its ETag; `.old` stays in place |
-  | invalid                | invalid    | nothing                                   |
+  | invalid                | invalid    | `.old`                                    |
   | read error             | any        | nothing                                   |
   | invalid                | read error | nothing                                   |
 
@@ -1276,7 +1276,8 @@ stateDiagram-v2
   not as corruption. If the download or upload then fails, `.old` is the only copy: the
   list in memory keeps blocking, boot recovery restores the file, and the next update
   downloads without an ETag. (If the removed file was serving lookups itself, `.old` is
-  loaded at once.)
+  loaded at once. If a swap or its rollback fails and nothing serves lookups any more, whichever
+  valid file is left is loaded, live first.)
 
 - **Uploads and updates exclude each other:** `beginUpload()` takes the update lock
   before the first byte is written and waits 1 s at most; during an update the upload is

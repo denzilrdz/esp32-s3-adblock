@@ -105,10 +105,13 @@ class BlocklistUpdater {
   // Makes room for one more list: call it, with updates locked out, before writing one.
   // Removes stale temp files, then whichever of the live file and .old isn't needed
   // (a failed install can leave both, and flash holds only two large lists). A copy only
-  // goes after the other one was fully validated; after a read error both stay.
+  // goes after the other one was fully validated, or if both are damaged (then .old);
+  // after a read error both stay.
   // If the live file was the broken one, .old is left as the only copy: recover() or
   // the next successful install puts a list back at the live path.
-  void reclaimSpace();
+  // False: the live file is still there but known to be damaged, so it must be replaced
+  // even by the same list.
+  bool reclaimSpace();
 
   // Optional callback during long validations (on the device: feeds the task watchdog and
   // blocks briefly, so that other tasks run).
@@ -138,7 +141,7 @@ class BlocklistUpdater {
   UpdateReport swapAndInstall(const char* from, const blocklist::Header& h, const char* etag);
   bool liveCrc(uint32_t& crc);
   void saveEtag(const char* url, const char* etag);
-  void reinstallLive();  // after a failed swap: make the live file serve lookups again
+  void reinstallLive();  // if nothing serves lookups: load the live file, else the backup
 
   blocklist::Limits limits_;
   hal::IFileSystem& fs_;

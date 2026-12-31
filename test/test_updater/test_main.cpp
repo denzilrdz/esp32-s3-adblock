@@ -23,11 +23,15 @@ using testbl::Bytes;
 using update::BlocklistUpdater;
 using update::UpdateStatus;
 
+static MemFileSystem* fs;
+
 class RecordingInstaller final : public update::IListInstaller {
  public:
   void prepareSwap() override {
     prepared++;
-    if (fileBacked) serving = false;
+    if (!fileBacked) return;
+    serving = false;
+    fs->openPath.clear();
   }
   bool install(const char* path, const blocklist::Header& h) override {
     calls++;
@@ -38,6 +42,7 @@ class RecordingInstaller final : public update::IListInstaller {
       return false;
     }
     if (succeed) serving = true;
+    if (succeed && fileBacked) fs->openPath = path;
     return succeed;
   }
   bool hasActiveList() override { return serving; }
@@ -54,7 +59,6 @@ class RecordingInstaller final : public update::IListInstaller {
 };
 
 static const char* kUrl = "https://example.com/blocklist.bin";
-static MemFileSystem* fs;
 static FakeHttpClient http;
 static MemKvStore kv;
 static RecordingInstaller installer;
@@ -273,6 +277,7 @@ static void test_identical_content_without_etag_support_is_unchanged() {
 }
 
 static void test_rename_failure_restores_old_list_and_reloads_it() {
+  installer.fileBacked = true;
   http.next.body = newList;
   fs->failRename = true;
   const auto r = run();
@@ -294,7 +299,7 @@ static void test_install_failure_is_reported() {
   char etag[8];
   TEST_ASSERT_FALSE(kv.getString(BlocklistUpdater::kEtagKey, etag, sizeof(etag)));  // retry downloads again
   TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);
-  TEST_ASSERT_EQUAL(2, installer.calls);  // also attempts to reload the old index
+  TEST_ASSERT_EQUAL(1, installer.calls);  // the list in memory goes on, nothing to reload
   installer.succeed = true;
   TEST_ASSERT_EQUAL(static_cast<int>(UpdateStatus::kUpdated), static_cast<int>(run().status));
   TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
@@ -570,9 +575,14 @@ static void test_reclaim_removes_only_the_unneeded_copy() {
   TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
   TEST_ASSERT_EQUAL(0, installer.calls);  // the list in memory keeps serving
 
-  putBoth(corrupted(newList), corrupted(oldList));  // neither valid: nothing goes
+  // Neither is a list: .old goes, or no download would ever have room again.
+  putBoth(corrupted(newList), corrupted(oldList));
   reclaim();
-  TEST_ASSERT_EQUAL(2, fs->files().size());
+  TEST_ASSERT_EQUAL(1, fs->files().size());
+  TEST_ASSERT_TRUE(fs->exists("/blocklist.bin"));
+  putBoth(corrupted(newList), corrupted(oldList));
+  http.next.body = newList;
+  TEST_ASSERT_EQUAL_STRING("updated", update::updateStatusName(run().status));
 
   delete fs;  // a single copy is never touched, valid or not
   fs = new MemFileSystem();
@@ -719,9 +729,41 @@ static void test_failed_rollback_serves_what_is_on_flash() {
       TEST_ASSERT_TRUE(installer.serving);
       TEST_ASSERT_EQUAL(fileBacked ? 2 : 1, installer.calls);
       if (fileBacked)
-        TEST_ASSERT_EQUAL_STRING(removeFails ? "/blocklist.bin" : "/blocklist.old", installer.lastPath.c_str());
+        TEST_ASSERT_EQUAL_STRING(removeFails ? "/blocklist.bin" : "/blocklist.old",
+                                 installer.lastPath.c_str());
       TEST_ASSERT_TRUE(*fs->get("/blocklist.old") == oldList);
     }
+  }
+}
+
+static void test_backup_that_serves_lookups_does_not_block_updates() {
+  // The new list can't be loaded, twice, nor removed: .old answers, straight from flash.
+  installer.fileBacked = true;
+  installer.failNext = 2;
+  putBoth(oldList, oldList);
+  fs->failRemovePath = "/blocklist.bin";
+  http.next.body = newList;
+  TEST_ASSERT_EQUAL_STRING("install failed", update::updateStatusName(run().status));
+  TEST_ASSERT_EQUAL_STRING("/blocklist.old", fs->openPath.c_str());
+  // The next night nothing is wrong any more. The open .old must not keep its space.
+  fs->failRemovePath.clear();
+  TEST_ASSERT_TRUE(run().success());
+  TEST_ASSERT_TRUE(installer.serving);
+  TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+  TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
+}
+
+static void test_a_newer_list_in_memory_is_not_replaced_by_the_backup() {
+  for (bool installFails : {true, false}) {
+    installer = RecordingInstaller{};
+    installer.failNext = installFails ? 1 : 0;
+    putBoth(corrupted(newList), oldList);
+    fs->remove("/blocklist.bin");
+    if (!installFails) fs->failRenameFrom = {"/blocklist.tmp"};
+    http.next.body = newList;
+    TEST_ASSERT_FALSE(run().success());
+    TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == oldList);  // for the next boot
+    TEST_ASSERT_EQUAL(installFails ? 1 : 0, installer.calls);
   }
 }
 
@@ -986,6 +1028,8 @@ int main(int, char**) {
   RUN_TEST(test_reclaim_serves_the_backup_if_nothing_else_does);
   RUN_TEST(test_failed_swap_serves_the_backup_if_nothing_else_does);
   RUN_TEST(test_failed_rollback_serves_what_is_on_flash);
+  RUN_TEST(test_backup_that_serves_lookups_does_not_block_updates);
+  RUN_TEST(test_a_newer_list_in_memory_is_not_replaced_by_the_backup);
   RUN_TEST(test_live_file_that_cannot_be_removed_keeps_the_backup);
   RUN_TEST(test_boot_keeps_a_backup_it_could_not_read);
   RUN_TEST(test_boot_recovery_paths);
