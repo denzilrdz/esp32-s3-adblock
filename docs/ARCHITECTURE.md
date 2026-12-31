@@ -2066,7 +2066,8 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     (§4.6). `RouteAccessTest` fails for a third. Everywhere else `Authorization: Bearer` is no login (401).
     It doesn't count as a login of the owner either, so it can't confirm new firmware or a static IP.
   - **Only as a header,** never in the address, where it would end up in logs and histories.
-  - **Wrong keys** cost 1 s and lock the address out like wrong passwords, but in a `LoginGuard` of
+  - **Wrong keys** lock the address out like wrong passwords, but without the 1 s delay (nobody can
+    guess 160 random bits, and it would only let any LAN host hold up the web task) and in a `LoginGuard` of
     their own (`keyLogins`): an old key in Home Assistant must not lock the owner out on the same
     computer, and a right key must not reset the count of wrong passwords. The right key works during a
     lockout, so that a corrected one works at once.

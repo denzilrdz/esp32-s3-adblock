@@ -290,10 +290,10 @@ Dashboard::Check Dashboard::verifyPassword(const String& user, const String& pas
   return {true, 200, ""};
 }
 
-// Wrong keys have a lockout of their own, with the same limits and the same second of delay: a
-// program that goes on with an old key would otherwise lock out the owner at that computer. The
-// right key works during a lockout: 160 random bits can't be found by trying, and whoever puts the
-// new key into Home Assistant shouldn't have to wait.
+// Wrong keys have a lockout of their own, with the same limits: a program that goes on
+// with an old key would otherwise lock out the owner at that computer. No delay as for a wrong
+// password: 160 random bits can't be found by trying, and it would only hold up the web task. For the
+// same reason the right key works during a lockout, so that a new one in Home Assistant needn't wait.
 Dashboard::Check Dashboard::verifyReadKey(const char* key) {
   WebServer& s = *ctx_.server;
   const uint32_t client = static_cast<uint32_t>(s.client().remoteIP());
@@ -306,7 +306,6 @@ Dashboard::Check Dashboard::verifyReadKey(const char* key) {
   ctx_.keyLogins->onFailure(client);
   ctx_.log->log(LogLevel::kWarn, kTag, "wrong read-only key from %s",
                 s.client().remoteIP().toString().c_str());
-  delay(1000);
   return {false, 401, "wrong key"};
 }
 

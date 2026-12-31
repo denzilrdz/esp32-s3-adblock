@@ -14,7 +14,8 @@ starts with `ab_`.
 
 - The key opens two addresses, `/api/summary` and `/metrics`. Everything else still needs your password.
 - There is one key. A new one replaces it, and programs with the old one stop getting numbers.
-- It stays when you change the password or update the blocker. Holding **BOOT** for 10 seconds removes it, and
+- It stays when you change the password or update the blocker. If you change the password because somebody knows it,
+  replace the key too. Holding **BOOT** for 10 seconds removes it, and
   it isn't part of a backup.
 - Like the dashboard, it travels unencrypted (`http`): use it only in your own network.
 
@@ -118,6 +119,8 @@ rest:
 | `encrypted`                                                          | Whether lookups go out encrypted                                                |
 | `blocklist.names`, `blocklist.updated`, `blocklist.updateOk`         | Size, last update (Unix time, `null` if not known), whether the last try worked |
 | `wifiDbm`, `tempC`                                                   | Wi-Fi signal and temperature of the chip                                        |
+
+`today.blocked` leaves out paused devices, as on _Home_; the counters since the start include them.
 
 ## 3. Prometheus
 

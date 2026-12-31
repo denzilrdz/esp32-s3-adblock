@@ -1790,8 +1790,11 @@ class RouteAccessTest(unittest.TestCase):
         wrong = self.src[self.src.index("Dashboard::verifyReadKey(") :]
         wrong = wrong[: wrong.index("\n}\n")]
         self.assertNotIn("logins->", wrong.replace("keyLogins->", ""))
-        for part in ("keyLogins->allowed(", "keyLogins->onFailure(", "delay(1000)"):
+        for part in ("keyLogins->allowed(", "keyLogins->onFailure("):
             self.assertIn(part, wrong)
+        self.assertNotIn(
+            "delay(", wrong
+        )  # any LAN host could hold up the dashboard with it
 
     def test_the_key_leaves_the_board_once(self):
         """In the answer to the request that made it: not in the settings file, a log line or stats."""
