@@ -1113,6 +1113,25 @@ static void test_skipping_a_connect_leaves_a_down_upstream_down() {
   TEST_ASSERT_TRUE(fwd->upstreamStatus(0).state == HealthState::kDown);
 }
 
+static void test_an_old_query_still_goes_to_plain_dns() {
+  // Plain UDP has no connect that could block, so the limit isn't for it.
+  downAll(*dot1);
+  downAll(*dot2);
+  downAll(*doh);
+  for (uint32_t i = 0; i < 3; i++) fwd->submit(i, query("f" + std::to_string(i) + ".example"));
+  for (int i = 0; i < 3; i++) fwd->poll(0);
+  for (size_t i = 0; i < 3; i++) TEST_ASSERT_TRUE(fwd->upstreamStatus(i).state == HealthState::kDown);
+  TEST_ASSERT_FALSE(plain->connected());  // closed once idle: the next one needs a new socket
+  sink.results.clear();
+  const int connects = plain->connects;
+  fwd->submit(9, query("old.example"), 4500);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results[0].ok);
+  TEST_ASSERT_FALSE(sink.results[0].authenticated);
+  TEST_ASSERT_EQUAL(connects + 1, plain->connects);
+}
+
 static void test_a_query_that_waited_has_the_rest_of_its_time() {
   fwd->submit(1, query("open.example"));
   fwd->poll(0);
@@ -1967,6 +1986,7 @@ int main(int, char**) {
   RUN_TEST(test_an_old_query_does_not_leave_its_connection_for_a_new_one);
   RUN_TEST(test_skipping_a_connect_leaves_a_down_upstream_down);
   RUN_TEST(test_a_burst_is_answered_although_the_first_upstream_is_dead);
+  RUN_TEST(test_an_old_query_still_goes_to_plain_dns);
   RUN_TEST(test_a_query_that_waited_has_the_rest_of_its_time);
   RUN_TEST(test_a_query_that_did_not_wait_has_the_whole_deadline);
   RUN_TEST(test_queued_queries_fail_in_time_while_no_upstream_can_be_reached);
