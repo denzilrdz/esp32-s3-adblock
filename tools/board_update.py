@@ -95,7 +95,7 @@ def how_to_send(image, options):
     doesn't cover a file without a signature.
     """
     try:
-        firmware_signature.split(image)
+        target = firmware_signature.split(image)[1]
         problem = ""
     except firmware_signature.Refused as e:
         problem = str(e)
@@ -111,6 +111,11 @@ def how_to_send(image, options):
             "or 0.10.0 and older: --unsigned"
         )
     if "--other-key" in options:
+        # allow=unsigned skips the board's own check of the target.
+        ini = (firmware_signature.ROOT / "platformio.ini").read_text(encoding="utf-8")
+        mine = firmware_signature.target(ini)
+        if target != mine:
+            return None, f"not sent: this file is for {target}, not for {mine}"
         return "?allow=unsigned", ""
     return "?allow=older" if "--older" in options else "", ""
 

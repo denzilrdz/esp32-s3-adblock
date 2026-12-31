@@ -81,12 +81,12 @@ mkdir -p "$folder"
 folder="$(cd "$folder" && pwd -P)"
 outside_git "$folder"
 
-# Whatever stops this script: say in which state things are.
+# Whatever stops this script before the end: say in which state things are, whatever $? is. The
+# trap is taken away when signing/ is complete.
 writing=""
 new_files=()
 on_exit() {
-  local code=$?
-  if [ "$code" -eq 0 ]; then return; fi
+  trap '' INT TERM HUP # Ctrl-C twice must not cut this off
   if [ -n "$writing" ]; then
     echo "Stopped while writing signing/. Undo it with: git checkout signing" >&2
   else

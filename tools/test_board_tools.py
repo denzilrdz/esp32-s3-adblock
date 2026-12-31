@@ -137,6 +137,15 @@ class BoardUpdate(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(uploads[0][0], "/api/firmware?allow=unsigned")
         self.assertIn("the signature isn't checked (--other-key)", out)
+        # The board wouldn't check the target any more.
+        other = SIGNED.replace(
+            b"esp32s3".ljust(16, b"\0"), b"esp32s3-stick".ljust(16, b"\0")
+        )
+        rc, out, uploads = self.run_with(
+            [health(7)], image=other, options=["--other-key"]
+        )
+        self.assertEqual((rc, uploads), (1, []))
+        self.assertIn("this file is for esp32s3-stick, not for esp32s3", out)
 
     def test_other_options_are_refused(self):
         for options in (

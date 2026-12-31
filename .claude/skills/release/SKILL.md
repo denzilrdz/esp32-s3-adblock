@@ -164,7 +164,8 @@ neither key, so the check in `release` stops the workflow. Then:
 **A third rotation** and later ones make that a chain, as each release is only known to boards with the one before. Say the
 second rotation was released as 1.6.0: `min-update-from` is `1.6.0`, and the notes say "From before 1.3.0: install 1.3.0
 from its file, then 1.6.0 from its file, then update as usual. From 1.3.0 up to 1.6.0: only 1.6.0 first." Which releases accept
-a file: `python3 tools/firmware_signature.py check <file> <vX.Y.Z>`.
+a file: `python3 tools/firmware_signature.py check <file> <vX.Y.Z> --older 0.0.0`, in a checkout of that file's tag (`<vX.Y.Z>`)
+with all tags fetched. If one doesn't, it names the first; go up with `--older` from there.
 
 **Rotate only once per release.** A key that no release has had is unknown to all boards. The script compares with the last tag
 and asks for a "yes" if the new main key isn't in it.
