@@ -9,7 +9,7 @@ numbers are totals for the whole home: no devices, no names of websites, no addr
 
 ## 1. Make a read-only key
 
-In the dashboard, make a _read-only key_ under _Settings_ and copy it at once: it is shown only this one time. It
+In the dashboard, make a key under _Settings → Access and setup → Read-only key_ and copy it at once: it is shown only this one time. It
 starts with `ab_`.
 
 - The key opens two addresses, `/api/summary` and `/metrics`. Everything else still needs your password.

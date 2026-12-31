@@ -125,16 +125,13 @@ Needs [PlatformIO](https://platformio.org/) (CLI or the VS Code extension) and P
 4. **Choose a password for the blocker** (10 or more characters, not your Wi-Fi password). The
    blocker restarts and joins your Wi-Fi.
 
-The setup network has no password and its pages aren't encrypted. Somebody nearby with
-special software can read your Wi-Fi password and the blocker's password as you send them, so
-do the setup at home. The network closes when the blocker restarts to join your Wi-Fi. If it
-couldn't join, for example because of a typing mistake, the setup network comes back after
-about a minute. Join it again: the page says what went wrong, as far as the blocker can tell,
-and you can try again.
+The setup network has no password and its pages aren't encrypted: somebody nearby with
+special software can read both passwords as you send them, so
+do the setup at home. If the blocker can't join your Wi-Fi, for example because of a typing mistake, the setup network
+comes back after about a minute. Join it again: the page says what went wrong, as far as the blocker can tell.
 
-Saved a password for a network that really has none? Hold **BOOT** for 10 seconds while the
-blocker runs, let go, and set it up again. That also removes the password you chose for the
-blocker.
+Saved a password for a network that really has none? [Reset it with **BOOT**](#forgot-the-dashboard-password) and set it up
+again.
 
 ### 3. Log in to the dashboard
 
@@ -190,9 +187,8 @@ back everything from a backup file.
 ### 5. Check it works
 
 On the dashboard, _Home → Check this device_ tests the browser you are using. For a phone,
-open the dashboard there. Or watch it from here: open _Devices_. Then, on your phone, open a website you haven't
-visited today. The phone's address should appear within about a minute.
-(You find that address in the phone's Wi-Fi settings.) If it doesn't appear, the phone
+open the dashboard there. Or open _Devices_ here, and on the phone a website you haven't
+visited today: the phone's address (see its Wi-Fi settings) should appear within about a minute. If it doesn't, the phone
 still uses another DNS: turn its Wi-Fi off and on, then go through
 [the router guide](docs/ROUTER_SETUP.md#3-ipv6-the-most-common-bypass). (Did you set only
 the router's _WAN_ or _Internet_ DNS? Then only the router appears there.) _Settings →
@@ -224,15 +220,12 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 
 - **One list for the whole home.** The default list has about 180,000 names and rarely gets in the way. Two
   [stricter ones](#stricter-blocklists) have about 261,000 and 398,000, and
-  [your own](#your-own-blocklist) can have up to 900,000 (above about 550,000, [a new list may be slower until a
-  restart](#your-own-blocklist)). A listed domain also blocks its subdomains.
+  [your own](#your-own-blocklist) can have up to 900,000. A listed domain also blocks its subdomains.
 - **Trackers behind another name.** Some sites hide a tracker behind a name of their own. The blocker looks
   [where a name leads](#names-that-lead-somewhere-else) and blocks it too.
-- **Your own allowed and blocked sites.** You allow a site for an hour or for good; scripts can choose
-  1 minute to 24 hours.
+- **Your own allowed and blocked sites,** for an hour or for good.
 - **A new list every night** at 02:00 local time (you can change that). An unchanged list isn't
-  downloaded again (ETag), and a bad download never replaces the working one. A list you upload yourself
-  stays until you go back to the URL.
+  downloaded again, and a bad download never replaces the working one.
 - **Pause** blocking for everyone, from the dashboard or, if you like, with the [button on the
   board](#button-and-light).
 
@@ -249,10 +242,9 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 - **Encrypted.** DNS-over-TLS to Cloudflare (1.1.1.1) and Quad9 (9.9.9.9) by fixed IP, with certificates
   checked and TLS sessions resumed. DNS-over-HTTPS if that is blocked. Plain DNS only as a last resort,
   and you can switch that off.
-- **Fast.** Blocklist and answer cache are in RAM: names asked for before are answered in milliseconds. Only a
-  [very large list](#your-own-blocklist) may be read from flash for a while.
+- **Fast.** Blocklist and answer cache are in RAM: names asked for before are answered in milliseconds.
 - **[Redirects](#dns-rewrites)** (DNS rewrites): give a name, or every subdomain with `*.example.com`, an IPv4 or
-  IPv6 address or another domain (CNAME), for good or for 15 minutes to 24 hours. Handy for reaching a
+  IPv6 address or another domain (CNAME), for good or for a time. Handy for reaching a
   device at home by name, or for testing a server before its DNS changes.
 - **For privacy:** query padding, DNSSEC "validated" flag pass-through, local answers for private names, and
   Firefox's DoH canary so Firefox keeps using the blocker.
@@ -264,15 +256,14 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 - **It stays up.** Several DNS servers with their health tracked, an answer within a few seconds or a clean
   SERVFAIL, a watchdog on every task, Wi-Fi supervision, and automatic rollback of bad firmware. The
   dashboard tests every DNS server with one click.
-- **[Backup](#backup-and-restore)**: settings, rules, lasting redirects, devices and profiles in one JSON file, for the same
-  or a new board. A file with an error changes nothing.
+- **[Backup](#backup-and-restore)**: settings, rules, lasting redirects, devices and profiles in one file, for the same
+  or a new board.
 - **[A second blocker](#a-second-blocker)** can copy the first one, so that the internet goes on when one is
   unplugged.
 - **[Home Assistant and Prometheus](docs/HOME_ASSISTANT.md)** can show its numbers, with a key that only reads
   totals.
 - **[A light](#button-and-light)** on the board can show whether all is well.
-- **[Scheduled reboot](#scheduled-reboot)**, if you want one: every day or once a week, never twice in a day and
-  never right after a start.
+- **[Scheduled reboot](#scheduled-reboot)**, if you want one: every day or once a week.
 - **Secure by default:** password chosen during the Wi-Fi setup and stored as a hash, login lockout, CSRF
   and DNS-rebinding checks, list downloads over HTTPS only, [signed updates](#updating-firmware), DNS answers for your own network only.
   If you switch it on, websites can't use a public name to [reach devices in your
@@ -357,8 +348,7 @@ simulated with test versions of the firmware, and a computer pressed **BOOT** ov
      1. the long run (how long, restarts, memory);
      2. the update from 0.10.0 (what was kept);
      3. on the board: the button, the light, several access points, signed updates (also 0.10.0 taking the
-        signed file), names that lead somewhere else, the read-only key, a second blocker.
-     Also check the menu names (Settings → ...) of these features against the finished dashboard. -->
+        signed file), names that lead somewhere else, the read-only key, a second blocker. -->
 
 Earlier versions were also tested there with hidden networks and a wrong Wi-Fi password, failover to Quad9, plain DNS
 as a last resort on and off, the daily list update, and the automatic rollback of a bad update.
@@ -397,36 +387,31 @@ browsers ask for) gets an empty answer, never NXDOMAIN. An answer from the DNS p
 as well: if a CNAME in it leads to a blocked name, the name you asked for is blocked.
 
 **Rewrites.** A rewrite answers a name with your own address before the blocklist is
-consulted (it also works while blocking is paused; banned devices stay blocked). An IP
+consulted, also while blocking is paused; banned devices stay blocked. An IP
 rewrite answers `A` or `AAAA` and leaves the other types empty, so a real IPv6 or
 `HTTPS` answer can't slip past it. A domain rewrite answers with a CNAME and resolves
-that domain for the client, following other rewrites on the way. Answers carry a TTL
-of at most 30 seconds, so devices let go of a rewrite soon after it ends or you remove it.
+that domain for the client. Devices keep such answers for at most 30 seconds.
 
 **Encrypted DNS.** Allowed queries go to Cloudflare or Quad9 over DNS-over-TLS (port
 853), connecting by IP and verifying the provider's certificate name, so no plaintext
-lookup is needed to find the resolver. Your ISP then sees only an encrypted connection
-to 1.1.1.1 or 9.9.9.9, not the names you look up. You do trust Cloudflare or Quad9 with
-those names instead (pick the order on the dashboard). If port 853 is blocked the
-device uses DNS-over-HTTPS (port 443). Only when every encrypted upstream is down does
-it fall back to plain DNS, and it says so loudly in the log and on the dashboard.
-Why not run a full recursive resolver like Unbound on the chip? See
-[ARCHITECTURE.md §13](docs/ARCHITECTURE.md#13-is-an-unbound-style-recursive-resolver-feasible-here):
-it's slow on this CPU and would actually show the ISP _more_.
+lookup is needed to find the resolver. Your ISP sees only an encrypted connection
+to 1.1.1.1 or 9.9.9.9; you trust Cloudflare or Quad9 with the names instead (pick the order on the dashboard). If port 853
+is blocked, the device uses DNS-over-HTTPS (port 443). Only when every encrypted upstream is down does
+it fall back to plain DNS, and it says so in the log and on the dashboard.
+A full recursive resolver like Unbound would be slow on this CPU and [show the ISP
+_more_](docs/ARCHITECTURE.md#13-is-an-unbound-style-recursive-resolver-feasible-here).
 
 **Cache.** Answers are cached in PSRAM with their real TTLs, so repeat lookups are
 answered locally in milliseconds.
 
 **Daily update.** At 02:00 local time (plus a few random minutes), once the clock is
 synced over NTP, the device fetches the list over verified HTTPS. A list is only installed
-after its header, size, checksum and ordering check out; otherwise the current list
-stays and it retries hourly. The default list (StevenBlack + Hagezi Light, about
-180k domains, social and messaging apps keep working) is rebuilt daily by this
-repository's CI and published on the project's GitHub Pages site at
+after its header, size, checksum and ordering check out; otherwise the current one
+stays and it retries hourly. The default list (StevenBlack + Hagezi Light; social and messaging apps keep working) is
+rebuilt daily by this repository's CI and published at
 `https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin`, with
 [two stricter ones](#stricter-blocklists) next to it. If no source
-changed, the site isn't redeployed and boards skip the download. (It used to be a
-release asset, `…/releases/download/blocklist/blocklist.bin`, which stopped updating on
+changed, boards skip the download. (The former address, a release asset, stopped updating on
 2026-12-07; boards on that default move to the new one when they update their firmware.)
 
 Design details, memory budget and threading: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -478,11 +463,9 @@ network OTA password). It is gitignored.
 
 Set _Settings → Network → Name_ to give each blocker a unique name (for
 example, `adblock-01`). Use 1–31 ASCII letters, digits or hyphens, starting and ending
-with a letter or digit. The name is stored in lowercase; omit the `.local` suffix.
-Saving a changed hostname restarts the board. Reconnect at the new `.local` address
-or its IP address. Existing devices retain the default `s3adblock` until renamed.
-The hostname is used for DHCP, mDNS and ArduinoOTA, and is not restored from backups
-to avoid name collisions when copying settings to a second board.
+with a letter or digit, without `.local`; it is stored in lowercase.
+Saving a new one restarts the board, which is then at the new `.local` address.
+The name is used for DHCP, mDNS and ArduinoOTA. It is not restored from backups, so that two boards don't end up with the same one.
 
 ### Backup and restore
 
@@ -497,10 +480,10 @@ file back, on the same board after an erase or on a second board:
 - Each section in the file replaces that part of the device (rules, bans, device names, rewrites and profiles as whole
   lists); a section you delete from the file leaves that part as it is. You can edit
   the file by hand.
-- **Only restore files you trust.** A file can bring its own DNS server: whoever runs it sees every lookup and can
-  change the answers. One redirect is enough to send a site to a wrong address. And another blocklist
-  address is loaded at once and replaces a list you uploaded yourself. The dashboard names all of them and asks
-  first, redirects that lead out of your network at the top; a script gets no question.
+- **Only restore files you trust.** A file can bring its own DNS server, whose owner sees every lookup and can
+  change the answers, redirects that send a site to a wrong address, and another blocklist
+  address, which is loaded at once and replaces a list you uploaded. The dashboard names all of them and asks
+  first; a script gets no question.
 - If the power goes during a restore, a part may be restored and a part not. Restore the same file again.
 - Changing the upstream DNS restarts the device; everything else applies at once.
 - Scripts: `curl -u admin:<password> http://s3adblock.local/api/settings/export -o settings.json`
@@ -509,35 +492,40 @@ file back, on the same board after an erase or on a second board:
 ### A second blocker
 
 With one blocker, no internet works while it is unplugged. A second one can take over, and it copies the
-first, so you change things in one place.
+first, so you change things in one place. You set it up under _Settings → Second blocker_:
 
-1. Install the second board like the first, and give it [another name](#device-hostname).
-2. On the first one, the main blocker, make a key for a second blocker. It is shown once.
-3. On the second one, enter the main blocker's address and the key. Its own rules, devices, profiles and
-   most settings are **replaced**: there is no undo, so make a backup first if you need them.
+1. Install the second board like the first, and give it [another name](#device-hostname). Both have to be in the same
+   home network, with version 1.0.0 or newer. The first one, the main blocker, needs a
+   [fixed address](docs/ROUTER_SETUP.md#1-give-the-blocker-a-fixed-address).
+2. On the main blocker, make a key. It is shown once.
+3. On the second one, select _Follow_ and enter the main blocker's address and the key. Its own rules, devices, profiles and
+   most settings are **replaced**. There is no undo, so save a backup first if you need them.
 4. Give your router **both** addresses as DNS servers ([router guide](docs/ROUTER_SETUP.md)).
 
 - **It asks every 5 minutes.** Until then a change may not work yet, as devices use either blocker. Its
   daily list update and planned restart run at least 90 minutes later, so that the two don't restart together.
 - **Is the main blocker gone?** The second goes on with what it has, and warns after 24 hours.
-- **Changes are made on the main blocker only.** The second still lets you pause blocking, or allow a site for a time.
-- **Not copied:** Wi-Fi, passwords, keys, name and address of the blocker, pauses, rules that end by
-  themselves, the log, and a list file you uploaded (upload it there too).
-- **The copy is encrypted**, but whoever has the key can read your rules, device names and profiles. Is the
-  second blocker lost or given away? Withdraw the key on the main one. The reset with **BOOT** doesn't end the pairing.
-- Several can follow one, but not in a chain. All need version 1.0.0 or newer.
+- **Changes are made on the main blocker only,** also when you remove the last entry of a list there. Pausing a profile
+  or blocking, and allowing a site for a time, count on one blocker: **to take a child offline, pause on both.**
+- **Not copied:** Wi-Fi, passwords, keys, name and address of the blocker, the button and the light, pauses, rules that
+  end by themselves, the log, and a list file you uploaded (upload it there too).
+- **Keep the key to yourself.** Whoever has it can read your rules, device names and profiles, and can change the
+  settings of every blocker that follows, also its DNS server. The copies are encrypted; the key itself crosses your
+  network unencrypted when you enter it, like the dashboard password.
+- **A blocker is lost or given away?** Withdraw the key on the main one, press _Stop following_ on every other one, and pair
+  those again with a new key. The reset with **BOOT** doesn't end the pairing.
+- Several can follow one, but not in a chain.
 
 So far this was tested with a [simulated second board](#hardware), not with two real ones over weeks.
 
 ### Scheduled reboot
 
-The device doesn't need regular restarts, but if you want one (for example after a
-router that misbehaves until clients reconnect), set _Settings → Technical
+The device doesn't need regular restarts. If you want one, for example because your
+router misbehaves until clients reconnect, set _Settings → Technical
 details → Planned restart_ to _Every day_ or _Every week_ and pick the day and time (device time zone).
 The dashboard shows the next one. It waits for the clock to be set, never reboots
 twice in one day (also when daylight saving time repeats an hour), skips a day if the
-device started less than 10 minutes before, and if it was off or busy (installing
-firmware) at that time it tries for an hour and then waits for the next one. The
+device started less than 10 minutes before, and tries for an hour if it was off or busy at that time. The
 reason shows under _Settings → Technical details → Last restart_.
 
 ### DNS rewrites
@@ -577,12 +565,11 @@ The same works for a printer or any other device. Good endings are `.home`, `.la
 - Rewrites survive a restart. Permanent ones work right away; those with an end come back
   once the clock is synced (NTP), minus the time the board was off.
 - Permanent ones are in the [settings file](#backup-and-restore), the others are not.
-- Firmware up to v0.10.0 doesn't know permanent rewrites. If you go back to it, they don't
-  work there and can be lost there at any time: export your settings first.
-- If the saved rewrites can't be read (a flash error), those that could be read work, but nothing
-  can be changed, and a settings file is exported without them. Restart the board first: that may
-  be enough. To start again with what could be read: `POST /api/rewrites/reset` (same `curl` as
-  below, without fields). Or import a settings file that has rewrites. Both lose what could not be read, rewrites with an end included.
+- Firmware up to v0.10.0 doesn't know permanent rewrites and can lose them: export your settings before you go back to it.
+- If some saved rewrites can't be read (a flash error), the others work, but nothing
+  can be changed, and a settings file is exported without them. Restart the board first. If that doesn't help,
+  `POST /api/rewrites/reset` (same `curl` as below, without fields) starts again with what could be read, or import a
+  settings file that has rewrites. Both lose the rest, rewrites with an end included.
 - Scripts: `curl -u admin:<password> -H 'X-Requested-With: adblock' -d d=nas.home -d t=192.168.1.20 -d m=60 http://s3adblock.local/api/rewrites/add`
   (`m` = minutes, 1 to 1440, or 0 for good; `/api/rewrites/remove` takes `d` and `t`).
 
@@ -601,50 +588,37 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
   `tablet`, `laptop`, `tv`, `speaker`, `console`, `camera`, `printer`, `watch` or `other`. Up to
   96 devices.
 - Names and bans belong to the device's hardware (MAC) address, so they stay when your router
-  gives it another IP address. A banned device is normally blocked there from its first lookup.
-  If the board doesn't know its hardware address yet, the first lookups pass: usually for 0.2 s, in
-  bad cases for 2 s or more. A device that gets the old address is free within 2 seconds.
+  gives it another IP address. A device that gets the old address is free within 2 seconds. If the board doesn't know
+  the hardware address of a banned device yet, its first lookups pass: usually for 0.2 s, in bad cases for 2 s or more.
+- A ban isn't a lock: who changes the hardware address of a device escapes it. Phones can do that
+  in their Wi-Fi settings (_private address_). They normally keep one address per network; if yours changes it
+  regularly ("rotating" or "non-persistent"), it appears as a new device, without its name or ban. Turn that off
+  for your home network.
 - **Repeaters and second routers** can show all devices behind them with one hardware address. The
   board notices this once they have asked in turn a few times, normally within minutes. From then
   on a ban or name counts for the IP address you made it for, whichever device has it: give the
-  banned device a fixed address in your router, or another one that gets its address is blocked.
+  banned device a fixed address in your router. Behind a router with its own network it is always so.
 - **Until the board notices**, the wrong device behind a repeater can be blocked: for days while the
-  banned one is switched off. In these cases the board may not notice for days, or never:
+  banned one is switched off. In these cases it may take days, or never happen:
   - The banned device has moved to your main Wi-Fi, and only one other is left behind the repeater.
-    Unban the wrongly blocked device, and ban the right one at the address it has now.
-  - The blocked device asks less than about twice a day while the banned one is in use.
-  - No device behind the repeater asks again within 10 minutes of another one's lookup, such as ten
-    devices that each ask every 15 to 45 minutes.
-
-  In the last two cases, open a few websites on the banned device and on another one behind the
-  repeater, in turn, twice each within 10 minutes. Then the board notices. It forgets that after a
-  day in which only the banned device was used behind the repeater: then the other one can be blocked
-  again, and you have to repeat this.
-
+    Unban that one, and ban the right one at the address it has now.
+  - The blocked device asks less than about twice a day while the banned one is in use, or no device behind the
+    repeater asks within 10 minutes of another one's lookup. Then open a few websites on the banned device and on
+    another one there, in turn, twice each within 10 minutes. The board forgets what it noticed after a day in which only the
+    banned device was used behind the repeater; then repeat this.
 - **A single device that switches to another address and back** within 10 minutes, twice in a day,
-  looks like a repeater too, also when somebody does it on purpose. Its ban then counts only for the
-  address you made it for: at another one the device is free until it uses the old one again, or
-  until you ban it there. After a day in which only the old address was used, the ban follows the
-  device again.
+  looks like a repeater too, also when somebody does it on purpose. At another address it is then free until it uses
+  the old one again, or until you ban it there. After a day with only the old address, the ban follows the device again.
 - **A banned device that moves** from your main Wi-Fi to a repeater that puts in its own hardware
-  address is free there: it looks like another device. Ban it there too. Once the board knows that
-  the repeater stands for several devices, a ban made there also holds for that IP address when the
-  device comes back to the main Wi-Fi.
-- Behind a router with its own network, devices go by IP address too.
-- **Phones** use a private hardware address per Wi-Fi network and normally keep it. If yours is
-  set to change it regularly ("rotating" or "non-persistent"), it appears as a new device, without
-  its name or ban. Turn that off for your home network.
-- A ban isn't a lock: who changes the hardware address of a device escapes it. Phones can do that
-  in their Wi-Fi settings (_private address_).
-- If you go back to v0.10.0, names are ignored and bans apply to the last known IP address. A
-  banned device whose address has gone to another one is not banned there. Behind a repeater the
-  ban can be on the wrong device at that moment, and v0.10.0 keeps it there if you change any ban.
+  address looks like another device and is free: ban it there too. Once the board knows the repeater as one, that ban
+  also holds for this IP address when the device comes back to the main Wi-Fi.
+- If you go back to v0.10.0, names are ignored and bans apply to the last known IP address, whichever device has it
+  now. Behind a repeater that can be the wrong one, and v0.10.0 keeps it if you change any ban.
   Check your bans, also after coming back.
 - If the saved bans can't be read completely, those that could be read still apply. The others don't:
   **a banned device may be online again.** `bansIncomplete` in `/api/stats` and `bans_incomplete` in
   `/api/health` say so, and bans can't be changed or exported meanwhile. A ban can also be on the **wrong
-  device**: if the board no longer knows which device it was made for, it stays at the last IP address,
-  whoever has that now. Restart the board first. If that
+  device**, whoever has the last known IP address now. Restart the board first. If that
   doesn't help, import a settings file, or start again with those that could be read; the others are lost:
   `curl -u admin:<password> -X POST -H "X-Requested-With: adblock" http://s3adblock.local/api/bans/reset`.
   Then look through your bans, both for devices that are missing and for wrong ones.
@@ -653,13 +627,11 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
 
 ### Is it working?
 
-_Home → Check this device_ tells whether the lookups of the browser in front of you arrive, and
-what else is in the way: a pause or bedtime of this device, no blocklist, or a second DNS server. It is the last of the first
-steps too. It says what arrived just now, for this browser only, and nothing about why.
+_Home → Check this device_ tells whether the lookups of the browser in front of you arrive just now, and
+what else is in the way: a pause or bedtime of this device, no blocklist, or a second DNS server.
 (Scripts: `POST /api/check/start`, then `GET /api/check?id=…`.) The browser asks for six names that
-are used only once. If its lookups bypass the blocker, it asks GitHub Pages for these random
-names instead. The names contain nothing about you or your network; as with any request, GitHub sees your public
-address and the type of browser.
+are used only once. If its lookups bypass the blocker, GitHub Pages gets these random
+names instead, and with them, as with any request, your public address and the type of browser.
 
 ### Profiles for some devices
 
@@ -686,8 +658,8 @@ A profile can have:
 Pausing ad blocking doesn't lift these limits. A change applies to new lookups at once, but devices with a
 profile keep answers for up to a minute, and films, games and calls that are running can go on for a while.
 
-**What this can't do.** It makes breaking the rules harder, not impossible. Use it together with the
-parental controls of the phone or tablet.
+**What this can't do.** It makes breaking the rules harder, not impossible: use the parental controls of the phone or
+tablet too.
 
 - **Mobile data**: the limits hold in your Wi-Fi only. During a bedtime a phone may switch to mobile data
   by itself. Limit that on the phone or with the operator.
@@ -703,9 +675,9 @@ parental controls of the phone or tablet.
 - **Alarms and messages**: in a bedtime or pause apps get no messages, and alarm or health apps that need
   the internet stop too. Leave such devices at _Everyone_.
 - **School**: blocking Xbox also stops signing in to Minecraft and Minecraft Education. Blocking YouTube
-  also stops school videos that come from there. Blocking Facebook stops "Log in with Facebook".
-- **Power**: unplugging the blocker stops the internet for everyone; after it is back, bedtimes only
-  start again once it knows the time.
+  also stops school videos that come from there. Blocking Facebook stops "Log in with Facebook" and
+  Meta's sites for the Quest.
+- **Power**: unplugging the blocker stops the internet for everyone.
 
 If the saved profiles can't be read (`"family":{"incomplete":true}` in `/api/stats`), limits may be
 missing. Restart the board first. `POST /api/profiles/reset` starts again with those that could be read;
@@ -718,8 +690,7 @@ that reset is refused (507): see `storage_unreadable` under [Troubleshooting](#t
 
 - **pause ad blocking for their own device** for 5 minutes, 4 times an hour. Your own block rules and the
   limits of a profile stay on;
-- **ask you to unblock a site**. The request waits for you, with the device and the site. You allow the site for
-  1 hour or for good, or say no. "Allow" opens it for all devices, as every allow rule, and only works if
+- **ask you to unblock a site**. You allow it for 1 hour or for good, for all devices, or say no. Allowing only works if
   the block list blocks that site. While "1 hour" runs you can still choose "always".
 
 <img src="docs/img/help-dark.png" alt="The help page on a phone: a button to pause ad blocking for 5 minutes, a field to ask for a site, one request that was allowed for an hour and one that waits for the owner" width="260" />
@@ -732,25 +703,24 @@ people at home is shown there. Requests that wait are counted in the menu of the
   <img src="docs/img/requests-light.png" alt="The Requests card: one site with the buttons Allow for 1 hour, Always allow and No, and one that the limits of the Kids profile block" width="100%" />
 </picture>
 
-A device with a profile can only ask, unless you allow the pause in that profile: _Devices → Edit_ on the
-profile _→ Help page → May pause ad blocking for 5 minutes_. All other devices can pause.
+A device with a profile can only ask, unless you allow the pause in that profile: _Devices → Edit → Help page → May pause ad
+blocking for 5 minutes_.
 
 The page needs no login, so everybody in your network can use it. Know this before you switch it on:
 
 - **Programs can press the button too.** Malware on a device could pause the block list for that device, up to 20 minutes
   an hour.
-- **Devices behind a second router share one address.** The blocker can't tell them apart: a pause
-  by one holds for all of them, and so does the limit of 4.
+- **Devices behind a second router share one address,** and so one pause and one limit of 4.
 - **A new hardware address is a new device**, without a profile and with new pauses. See _Private Wi-Fi
   address_ [above](#profiles-for-some-devices).
 - **Never forward the blocker's port in your router.** The page only answers private addresses and refuses the
   router's own one, but the blocker isn't made to be reached from the internet.
 - **Name your devices.** Half of the places are kept for devices with a name or a profile. A strange device can take
-  all the others: then devices without a name or profile can't ask, for 2 hours at a time, and can't pause, for an
-  hour at a time, and it can start again. Switching the page off and on clears everything, and so does
-  _Clear_ under _Devices → Requests_ (shown when two or more wait), apart from pauses that run.
-- **A request can name more than one site.** A rule for `example.com` opens everything below it. The page refuses
-  names that many owners share, such as `github.io` or `s3.amazonaws.com`, but knows only the better-known ones: look at the
+  all the others, again and again: then devices without either can't ask for 2 hours, or pause for an hour. _Clear_ under
+  _Devices → Requests_ (shown when two or more wait) frees them, and so does switching the page off and on, which also
+  ends pauses.
+- **A request can name more than one site.** A rule for `example.com` opens everything below it. The page refuses only the
+  better-known names that many owners share, such as `github.io` or `s3.amazonaws.com`: look at the
   name before you allow it.
 
 Requests are kept in memory only: a restart removes them, and they are never in the log or in a settings file. A request that nobody
@@ -785,7 +755,7 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
 - `by` names what decides: `local` (names the board always answers itself), `ban`,
   `rewrite`, `paused`, `allow`, `allow_until`, `block` (your own rules), `blocklist`,
   `private` (`.lan` and the like), `own` (the board's own lookups), `rebind` (a public name that points into your
-  home) or `none`. `rule` is the
+  home), `no_address` (the DNS provider answered `0.0.0.0`; it may block the name itself) or `none`. `rule` is the
   domain that matched, and `next` what would decide without it: a name can be in your own
   block rules and on the blocklist. Add `client=192.168.1.20` to include that device's ban.
 - `leadsTo`: the name itself isn't blocked, but it [leads](#names-that-lead-somewhere-else) to this name, which `by` and `rule`
@@ -793,11 +763,9 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
   can't say where it leads. It sends no lookup to find out.
 - `s` is the time in seconds, 60 to 86400; without it the rule stays for good. It covers
   subdomains, like every rule. Up to 32 at a time; `/api/rules/remove` (`list=allow`, `d`)
-  ends one early. The answer says what now applies, also when a rewrite or a ban (with
-  `client`) is stronger.
-- Blocking resumes by itself within a few seconds. A restart doesn't extend the time: the
-  rule comes back once the clock is synced. If the clock wasn't synced when you added
-  it, a restart ends it. Not in backups.
+  ends one early. The answer says what now applies, also when something else is stronger.
+- A restart doesn't extend the time: the rule comes back once the clock is synced, or ends if the clock wasn't synced
+  when you added it. Not in backups.
 - `"rulesOff":true` in the answer: the device left your rules off after a failed start (the
   dashboard has a button that loads them). Rules with an end are off with them.
 - `"profilesIncomplete":true`: the saved profiles couldn't be read completely, so a limit may be missing.
@@ -805,7 +773,7 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
 
 ### Names that lead somewhere else
 
-Two checks look at where a name leads, not only at the name. Both are under _Settings → Technical details_.
+Two checks look at where a name leads, not only at the name. Both are under _Settings → Protection_.
 
 **Disguised trackers** (on). A site can give a tracker a name of its own, such as `metrics.shop.example`, that only
 leads to `tracker.example`. If that is blocked, by the list, your own rules or a profile, the site's name is blocked too, and
@@ -817,15 +785,16 @@ your router or other devices through your browser ("DNS rebinding"). The blocker
 
 - **Before you switch it on:** a public name of your own for a device at home, such as a home server or
   `fritz.box`, stops working until you allow it. The same goes for Tailscale names (`ts.net`), if this blocker looks them up.
-- Your redirects, names such as `nas.home` or `nas.lan`, and Plex go on working.
-- It stays on while blocking is paused. It doesn't recognise the public IPv6 addresses of your own devices.
+  So do programs that find themselves through one, such as Dropbox (`dropboxlocalhost.com`).
+- Your redirects, names such as `nas.home` or `nas.lan`, Plex and Synology's direct QuickConnect go on working.
+- It stays on while blocking is paused. It doesn't recognise your home's own public addresses.
 
 ### Button and light
 
-Both are off until you switch them on.
+Both are off until you switch them on under _Settings → Button and light_.
 
 **A short press of BOOT pauses ad blocking** for everybody at home for 5 minutes; another one ends any pause.
-Bedtimes, profiles and paused devices stay as they are. Keep it short, up to a second: holding it for 10 seconds is the
+Sites you blocked yourself open too; bedtimes, profiles and paused devices stay as they are. Keep it short, up to a second: holding it for 10 seconds is the
 [reset](#forgot-the-dashboard-password). Anyone who can touch the blocker can do this. It does nothing in the first 10 seconds after
 a start, while the blocklist is updated, and after 6 pauses in 10 minutes.
 
@@ -838,8 +807,8 @@ a start, while the blocklist is updated, and after 6 pauses in 10 minutes.
 | Quick red blinking   | A problem: no Wi-Fi, no DNS provider, no blocklist, or its storage or DNS doesn't work |
 
 You can also have it light up for problems only. **It may stay dark although all is well:** not every board has this
-light, some need a solder bridge marked _RGB_, and on newer DevKitC-1 boards it is on pin 38 instead of 48 (you can
-choose). On some boards red and green are swapped.
+light, some need a solder bridge marked _RGB_, and on newer DevKitC-1 boards it is on pin 38 instead of 48 (choose
+it under _Technical details_). On some boards red and green are swapped.
 
 ### Stricter blocklists
 
@@ -871,20 +840,17 @@ set it as the address of the list (_Change_). Up to 900,000 names fit. Above abo
 550,000, an updated list may not fit into memory beside everything else: it is then read from flash,
 which is slower, until the next restart. The dashboard says so and offers the restart.
 
-An uploaded list stays, also across restarts: daily updates are off, and the blocklist card
-says so. _Update now_, or saving a different list URL (also by importing settings), goes
-back to the URL and downloads its list. Saving only the update time keeps the uploaded list.
-An uploaded file isn't part of a settings export. A list uploaded with v0.10.0 or older doesn't count as
-uploaded after the update to a newer version: upload it again, or a daily update replaces it.
+An uploaded list stays, also across restarts, and daily updates are off. _Update now_, or saving a different list URL
+(also by importing settings), goes back to the URL and downloads its list.
+An uploaded file isn't part of a backup. A list uploaded with v0.10.0 or older has to be uploaded again after the update,
+or a daily update replaces it.
 
 ## For scripts and monitoring
 
-Most of this is on the dashboard too; you need it only for tools of your own.
-
 ### Home Assistant and Prometheus
 
-Both can show how much is blocked, whether lookups are encrypted and whether something is wrong. Make a read-only key in
-the dashboard and follow **[the guide](docs/HOME_ASSISTANT.md)**, which has everything to copy. The key opens
+Both can show how much is blocked, whether lookups are encrypted and whether something is wrong. Make a read-only key
+under _Settings → Access and setup_ and follow **[the guide](docs/HOME_ASSISTANT.md)**, which has everything to copy. The key opens
 `/api/summary` and `/metrics`, nothing else: totals only, no devices or names. You can't pause blocking from there.
 
 ### Counters for the charts
@@ -901,11 +867,9 @@ curl -u admin:<password> http://s3adblock.local/api/history
 - `today`: `devices` and `top` (most blocked names), counted since `since`: midnight, or later if
   the board started, the log was cleared or its setting changed after that. Up to 256
   different blocked names a day the counts in `top` are exact. With more they can be too low, but
-  never too high, and a name that is asked for rarely may be missing. A device that asks for
-  thousands of made-up names doesn't push the usual ones out, unless it asks for each of them
-  more than once; the counts are lower on such a day, though.
-- The hourly totals are numbers only. They are saved once an hour and survive a restart.
-  Names and devices are kept in memory only and follow the query log setting below.
+  never too high, and a rare name may be missing.
+- The hourly totals are saved once an hour and survive a restart. Names and devices are kept in memory only and
+  follow the query log setting below.
 
 ### Query log
 
@@ -935,8 +899,7 @@ changes, the log was cleared or the board restarted: start again without `since`
 To keep less, choose _No devices_ or _Nothing_ under _Settings → Privacy_ (`qlog` = `anon` or
 `off` for scripts). This erases what was
 recorded so far and needs no restart; _Clear_ there (`/api/log/clear`) only erases. Both also apply to today's
-devices and most blocked names (`/api/history`); the hourly totals stay. Blocking works the same
-at every setting:
+devices and most blocked names; the hourly totals stay:
 
 ```bash
 curl -u admin:<password> -H 'X-Requested-With: adblock' -d qlog=anon http://s3adblock.local/api/config
@@ -947,7 +910,7 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -X POST http://s3adblock
 
 `GET /api/health` needs no password, so an uptime monitor can poll it every few
 minutes without holding the admin login. It returns a small JSON object and changes
-nothing (other methods get `405`):
+nothing (`GET` only):
 
 ```json
 {
@@ -1001,9 +964,8 @@ compute rates on your side. `bootCount` and `crashCount` are kept across restart
 `answerMsAvg` is how long the board takes to answer (cache hits, blocked names and
 forwarded queries alike) and `upstreamMsAvg` how long the encrypted upstream takes on
 cache misses, each averaged over the last 5 minutes (at most 256 answers; `0.0` with
-none). `udpDropped` counts queries the board discarded (malformed, non-LAN sender);
-queries lost when the network stack's receive buffer (normally 16 packets) overflows can't
-be counted with the prebuilt libraries. `rateLimited` counts queries refused because one
+none). `udpDropped` counts queries the board discarded (malformed, non-LAN sender), not those
+lost when the network stack's receive buffer (normally 16 packets) overflows. `rateLimited` counts queries refused because one
 client had too many in flight, or from a banned client. `fsUsedPct` (measured every 10
 minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be read,
 `successAgeH` is `null` and `nextUpdateInH` is `-1` until the clock is synced;
@@ -1060,15 +1022,12 @@ who can see it:
   addresses, its MAC address and how many lookups were allowed and blocked. Reading this needs the dashboard password. You can leave the
   device addresses out of the log or turn the log off under _Settings → Privacy_. That covers the most blocked names and today's lookups per device too.
 - **On the blocker for 8 days, also after a restart:** how many lookups there were in each hour,
-  how many were blocked, and how long answers took. These are numbers without names or devices,
-  and they are kept whatever you choose for the log.
+  how many were blocked, and how long answers took. No names or devices; kept whatever you choose for the log.
 - **On the blocker, also after a restart:** settings, rules, banned devices, the names you
-  gave devices (both with MAC and last IP address), DNS rewrites and the Wi-Fi password. The Wi-Fi password isn't encrypted there, so somebody who has the
-  blocker in hand could read it out. Of the dashboard password it keeps only a hash.
+  gave devices (both with MAC and last IP address), DNS rewrites and the Wi-Fi password. Somebody who has the blocker in hand could read out the Wi-Fi password; of the dashboard password it keeps only a hash.
   [Erase the blocker](#stop-using-the-blocker) before you give it away.
 - **After a crash:** a technical crash record, which also survives a restart. It can contain a
-  few of the names being looked up at that moment. The dashboard shows only its technical
-  summary, without names; reading the rest takes the blocker in hand.
+  few names looked up at that moment, which only somebody with the blocker in hand can read.
 - **For whoever has the read-only key,** if you made one: [totals](docs/HOME_ASSISTANT.md) without names or devices. They
   still show when much is looked up, so roughly when somebody is at home.
 - **On a second blocker,** if you set one up: a copy of your rules, devices, profiles and most settings.
@@ -1090,18 +1049,15 @@ Tell the people in your home that lookups are logged.
 
 ## Updating firmware
 
-- **From the dashboard (v0.1.2 and later):** the dashboard checks for a newer release
-  when it opens (since v0.2.0; older versions: _Device → Check for
+- **From the dashboard:** it checks for a newer release when it opens (versions before 0.2.0: _Device → Check for
   updates_). _Settings → Update → Install_ fetches it into the
-  browser from this project's GitHub Pages site, checks it against its
-  published SHA-256 and installs it through the normal upload. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`, and with `-DDEFAULT_BLOCKLIST_URL=\"https://<you>.github.io/<repo>/blocklist.bin\"`, or _Light_ still comes from this project. With a domain of your own, also add a DNS record for `*.check.<your domain>` that points at a web server of your own, not at GitHub, where others could take over such names ([why](docs/ARCHITECTURE.md#510-is-it-working-post-apicheckstart-get-apicheck)).
+  browser from this project's GitHub Pages site, checks its SHA-256 and installs it. Settings, Wi-Fi and the blocklist are kept. Forks: build with `-DUPDATE_BASE_URL=\"https://<you>.github.io/<repo>/\"`, and with `-DDEFAULT_BLOCKLIST_URL=\"https://<you>.github.io/<repo>/blocklist.bin\"`, or _Light_ still comes from this project. With a domain of your own, also add a DNS record for `*.check.<your domain>` that points at a web server of your own, not at GitHub, where others could take over such names ([why](docs/ARCHITECTURE.md#510-is-it-working-post-apicheckstart-get-apicheck)).
 - **Manual file:** _Settings → Update → Use a file_ with
   **`firmware-esp32s3-vX.Y.Z.bin`** from a [release](https://github.com/denzilrdz/esp32-s3-adblock/releases) (not the larger
-  `factory-…` image, which is for first installs; the board rejects it). Settings, Wi-Fi
-  and the blocklist are kept. v0.1.0 can't update itself this way: install v0.1.1 or
+  `factory-…` image, which is for first installs; the board rejects it). v0.1.0 can't update itself this way: install v0.1.1 or
   later over USB once (see the [changelog](CHANGELOG.md)).
 - **A file without this project's signature,** such as your own build or version 0.10.0 and older: _Use a file_ takes it after a
-  question. Did you get it from somebody else? Then don't install it.
+  question. Did you get it from somebody else, or should it be a release from 1.0.0 on? Then don't install it: it was changed.
 - **Over the network:** set `OTA_PASS` (10+ characters) in `secrets.h`, then
   `pio run -e esp32s3 -t upload --upload-port s3adblock.local --upload-protocol espota --upload-flags="--auth=<OTA_PASS>"`.
 
@@ -1165,8 +1121,8 @@ other settings stay.
 4. The page then asks for one short press of **BOOT**. Check that it shows your Wi-Fi, then press.
    You have 2 minutes. This keeps somebody nearby from taking over the blocker. Don't press if the
    seconds on the page don't count down, or if it says that someone else is already finishing the
-   setup: wait 2 minutes and try again. Somebody who is nearby at that very moment could still show
-   you a faked setup network, so look for a second one with the same name first.
+   setup: wait 2 minutes and try again. Look for a second setup network with the same name first: somebody nearby could
+   fake one.
 5. Check that the blocker still has the address your router uses as DNS, as in
    [step 4](#4-point-your-network-at-it). With a new router, also check your
    [bans](#device-names-and-bans): some count for an IP address, which may belong to another device
@@ -1182,28 +1138,27 @@ the reset, as at the [first start](#3-log-in-to-the-dashboard).
 
 ### Other problems
 
-| Symptom                                                | Fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ads still show on some devices                         | They use another DNS (IPv6, private DNS, hard-coded). Check _Devices_ and [ROUTER_SETUP.md §6](docs/ROUTER_SETUP.md#6-check-that-it-works).                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Router set, but nothing is blocked                     | Devices keep their old DNS setting until they reconnect: turn Wi-Fi off and on on each one (wired: unplug the cable for a moment), or restart the router.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| The setup page doesn't open                            | Stay on the `S3-AdBlock-XXXX` Wi-Fi, even if the phone says it has no internet, and open `http://192.168.4.1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| New router or new Wi-Fi password                       | While the blocker is running, hold **BOOT** for 10 seconds, then let go. The setup network opens again, and you choose a new dashboard password there and press **BOOT** once at the end. Rules and other settings stay, but a static IP is removed. Still get into the dashboard? _Settings → Network → Wi-Fi → Change_ does the same and keeps the password. Afterwards, check that the blocker still has the address your router uses as DNS. With a new router, do [step 4](#4-point-your-network-at-it) again and check your [bans](#device-names-and-bans): some count for an IP address. |
-| A site stopped working                                 | Look for its name under _Activity → Blocked_ and allow it. It can be one that [leads to a tracker](#names-that-lead-somewhere-else).                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| No internet, and you have a repeater or a mesh         | With several access points of one name the blocker joins the strongest when it starts, and stays there while the connection works. A repeater without internet can be the strongest: switch it off, then restart the blocker.                                                                                                                                                                                                                                                                                                                                                                   |
-| Weak Wi-Fi signal                                      | Move the blocker closer to the router or an access point, then restart it, so that it chooses again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| No setup network after a power cut                     | That is intended. Once the blocker has joined a network, it waits for that one and tries again every 5 to 30 seconds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Dashboard says **Lookups are not encrypted right now** | Ports 853 and 443 to 1.1.1.1/9.9.9.9 fail from your network. Check with `kdig @1.1.1.1 +tls example.com` from a computer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| A standby upstream shows **down**                      | Usually left over from a short outage: standbys are only used when the active one fails. Select _Settings → DNS provider → Connections → Show_, then _Test all_.                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| "clock not synced" stays                               | NTP (UDP 123) to 162.159.200.1 / pool.ntp.org is blocked; the daily update waits for the clock.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Blocklist "invalid list"                               | The URL isn't a format-v2 file (`tools/build_blocklist.py` output), or the download was cut off. The old list stays active.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Dashboard asks to log in again                         | Normal after 24 h, 30 min after closing the tab, or after a password change. Right after updating from v0.2.5, reload the tab once.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Can't log in, "too many failed logins"                 | Wait (30 s to 5 min) or use another device.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Forgot the dashboard password                          | See [above](#forgot-the-dashboard-password).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| The board isn't in the installer's list                | Use a USB cable that carries data. If the board's LED stays off, turn the USB-C plug over (some boards work one way round only). **Windows:** if Device Manager shows a device with a yellow mark, install the driver for the USB chip on your board (often CP2102 or CH343); close the installer's list without picking anything and it shows the links. **Linux:** add yourself to the `dialout` group, then log out and in again.                                                                                                                                                            |
-| Installer can't connect or fails                       | Hold **BOOT**, tap **RST**, release **BOOT**, try again. Close other programs using the port (serial monitors, the Arduino IDE). Does this computer use the blocker for DNS? Connect it to a phone hotspot: the installer needs the internet while the blocker is off.                                                                                                                                                                                                                                                                                                                          |
-| Board boot-loops after flashing                        | Wrong memory type: N16R8 must use `qio_opi` (the `esp32s3` env does).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `storage_unreadable` in `/api/health`                  | The board answers DNS but blocks nothing, because it can't read its storage (blocklist, custom rules, redirects, profiles, history). It erases nothing by itself. Unplug it for a few seconds first: if the storage can be read again, everything is back. If not, start with empty storage: `curl -u admin:<password> -X POST -H "X-Requested-With: adblock" http://s3adblock.local/api/storage/reset`. The blocklist downloads again; custom rules come back from a settings file, if you exported one.                                                                                       |
-| It restarts at random                                  | Usually power: try another USB cable or charger. The dashboard shows the reason under _Settings → Technical details → Last restart_.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Symptom                                                | Fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ads still show on some devices                         | They use another DNS (IPv6, private DNS, hard-coded). Check _Devices_ and [ROUTER_SETUP.md §6](docs/ROUTER_SETUP.md#6-check-that-it-works).                                                                                                                                                                                                                                                                                                                                                               |
+| Router set, but nothing is blocked                     | Devices keep their old DNS setting until they reconnect: turn Wi-Fi off and on on each one (wired: unplug the cable for a moment), or restart the router.                                                                                                                                                                                                                                                                                                                                                 |
+| The setup page doesn't open                            | Stay on the `S3-AdBlock-XXXX` Wi-Fi, even if the phone says it has no internet, and open `http://192.168.4.1`.                                                                                                                                                                                                                                                                                                                                                                                            |
+| New router or new Wi-Fi password                       | [Reset it with **BOOT**](#forgot-the-dashboard-password). Still get into the dashboard? _Settings → Network → Wi-Fi → Change_ keeps the password. With a new router, also do [step 4](#4-point-your-network-at-it) again.                                                                                                                                                                                                                                                                                 |
+| A site stopped working                                 | Look for its name under _Activity → Blocked_ and allow it. It can be one that [leads to a tracker](#names-that-lead-somewhere-else).                                                                                                                                                                                                                                                                                                                                                                      |
+| No internet, and you have a repeater or a mesh         | With several access points of one name the blocker joins the strongest when it starts, and stays there while the connection works. A repeater without internet can be the strongest: switch it off, then restart the blocker.                                                                                                                                                                                                                                                                             |
+| Weak Wi-Fi signal                                      | Move the blocker closer to the router or an access point, then restart it, so that it chooses again.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| No setup network after a power cut                     | That is intended. Once the blocker has joined a network, it waits for that one and tries again every 5 to 30 seconds.                                                                                                                                                                                                                                                                                                                                                                                     |
+| Dashboard says **Lookups are not encrypted right now** | Ports 853 and 443 to 1.1.1.1/9.9.9.9 fail from your network. Check with `kdig @1.1.1.1 +tls example.com` from a computer.                                                                                                                                                                                                                                                                                                                                                                                 |
+| A standby upstream shows **down**                      | Usually left over from a short outage: standbys are only used when the active one fails. Select _Settings → DNS provider → Connections → Show_, then _Test all_.                                                                                                                                                                                                                                                                                                                                          |
+| "clock not synced" stays                               | NTP (UDP 123) to 162.159.200.1 / pool.ntp.org is blocked; the daily update waits for the clock.                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Blocklist "invalid list"                               | The URL isn't a format-v2 file (`tools/build_blocklist.py` output), or the download was cut off. The old list stays active.                                                                                                                                                                                                                                                                                                                                                                               |
+| Dashboard asks to log in again                         | Normal after 24 h, 30 min after closing the tab, or after a password change. Right after updating from v0.2.5, reload the tab once.                                                                                                                                                                                                                                                                                                                                                                       |
+| Can't log in, "too many failed logins"                 | Wait (30 s to 5 min) or use another device.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| The board isn't in the installer's list                | Use a USB cable that carries data. If the board's LED stays off, turn the USB-C plug over (some boards work one way round only). **Windows:** if Device Manager shows a device with a yellow mark, install the driver for the USB chip on your board (often CP2102 or CH343); close the installer's list without picking anything and it shows the links. **Linux:** add yourself to the `dialout` group, then log out and in again.                                                                      |
+| Installer can't connect or fails                       | Hold **BOOT**, tap **RST**, release **BOOT**, try again. Close other programs using the port (serial monitors, the Arduino IDE). Does this computer use the blocker for DNS? Connect it to a phone hotspot: the installer needs the internet while the blocker is off.                                                                                                                                                                                                                                    |
+| Board boot-loops after flashing                        | Wrong memory type: N16R8 must use `qio_opi` (the `esp32s3` env does).                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `storage_unreadable` in `/api/health`                  | The board answers DNS but blocks nothing, because it can't read its storage (blocklist, custom rules, redirects, profiles, history). It erases nothing by itself. Unplug it for a few seconds first: if the storage can be read again, everything is back. If not, start with empty storage: `curl -u admin:<password> -X POST -H "X-Requested-With: adblock" http://s3adblock.local/api/storage/reset`. The blocklist downloads again; custom rules come back from a settings file, if you exported one. |
+| It restarts at random                                  | Usually power: try another USB cable or charger. The dashboard shows the reason under _Settings → Technical details → Last restart_.                                                                                                                                                                                                                                                                                                                                                                      |
 
 Still stuck? [Ask a question or report a problem](#support).
 
