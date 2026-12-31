@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format follows
   corrected binary memory units, and non-breaking measurement spacing.
 - Share dashboard rendering helpers and styles, remove redundant field wrappers, and avoid
   rebuilding unchanged client rows.
+- Consolidate dashboard actions, forms, chart rendering, and styles further. PlatformIO
+  builds compact the embedded HTML, CSS, and JavaScript using a dependency-free Python
+  pre-build script. The Arduino IDE can still compile the readable dashboard directly.
 
 ### Fixed
 

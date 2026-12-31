@@ -61,10 +61,10 @@ body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-
 a{color:var(--accent)}a:hover{text-decoration:none}code{background:var(--raised);padding:1px 5px;border-radius:4px;font-size:12.5px}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .top{position:sticky;top:0;z-index:5;background:var(--surface);border-bottom:1px solid var(--line)}
-.bar,nav.tabs,main{max-width:1180px;margin:auto}.bar{padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.bar,nav.tabs,main{max-width:1180px;margin:auto}.bar,.hero,.banner,.row{display:flex;flex-wrap:wrap;align-items:center}.bar{padding:10px 16px;gap:8px 12px}
 .brand{display:flex;align-items:center;gap:8px;font-weight:650;font-size:17px;margin-right:auto}.brand svg{color:var(--good)}
 .pills,.chips{display:flex;flex-wrap:wrap;gap:6px}
-.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:3px 10px;font-size:12px;color:var(--ink2);background:var(--surface);text-decoration:none;white-space:nowrap}
+.pill,.key,.badge,.chip,.tp{display:inline-flex;align-items:center}.pill{gap:6px;border:1px solid var(--line);border-radius:99px;padding:3px 10px;font-size:12px;color:var(--ink2);background:var(--surface);text-decoration:none;white-space:nowrap}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
 .is-good .dot{background:var(--good)}.is-warn .dot{background:var(--warn)}.is-bad .dot{background:var(--bad)}
 a.pill.is-info{border-color:var(--accent);color:var(--accent)}
@@ -76,15 +76,15 @@ section{padding-top:8px}
 h2{font-size:15px;margin:22px 0 10px;font-weight:650}h3,legend{font-size:13px;margin:0 0 8px;font-weight:600;color:var(--ink2)}
 .card,fieldset{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--shadow);min-width:0}
 .grid,.tiles{display:grid;gap:12px}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
-#cfg{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr))}
+.full{grid-column:1/-1}#cfg{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr))}
 .tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:12px}
 .tile .l{color:var(--ink2);font-size:12.5px}.tile .v{font-size:22px;font-weight:620;margin-top:2px}.tile .s{color:var(--muted);font-size:12px}
-.tile svg{display:block;margin-top:6px;width:100%;height:28px}
-.hero{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center;justify-content:space-between}
+.tile svg,.chart svg{display:block;width:100%}.tile svg{margin-top:6px;height:28px}
+.hero{gap:16px 28px;justify-content:space-between}
 .hero .big{font-size:48px;font-weight:650;line-height:1}.hero .sub{color:var(--ink2);margin-top:6px}
 .ctl{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
 .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
-.banner{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:var(--r);padding:10px 14px;margin:0 0 10px;background:var(--surface)}
+.banner{gap:8px 14px;border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:var(--r);padding:10px 14px;margin:0 0 10px;background:var(--surface)}
 .banner.bad{border-left-color:var(--bad);background:var(--bad-wash)}.banner.warn{border-left-color:var(--warn);background:var(--warn-wash)}.banner.info{border-left-color:var(--accent);background:var(--info-wash)}
 .banner p{margin:0;flex:1 1 320px}
 button,input,select{font:inherit;color:var(--ink);border-radius:8px;min-height:34px}
@@ -95,12 +95,12 @@ button.danger{color:var(--bad-ink)}button.ghost{background:none;border-color:tra
 button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
 input,select{background:var(--surface);border:1px solid var(--axis);padding:7px 10px;min-width:0}
 input[type=checkbox]{min-height:0;width:16px;height:16px;accent-color:var(--accent)}input[type=file]{border-style:dashed;max-width:100%}
-.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.row>input:not([type=checkbox]){flex:1 1 160px}
-.hint{color:var(--muted);font-size:12.5px}.ink2{color:var(--ink2)}
+.row{gap:8px;margin:8px 0}.row>input:not([type=checkbox]){flex:1 1 160px}.row>#cFilter{flex:0 1 260px}
+.hint{color:var(--muted);font-size:12.5px}.mt0{margin-top:0}.mt6{margin-top:6px}.allowed{background:var(--s-allowed)}.blocked{background:var(--s-blocked)}.ink2{color:var(--ink2)}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--ink2);margin:0 0 6px}
-.key{display:inline-flex;align-items:center;gap:6px}.sw{width:10px;height:10px;border-radius:3px;flex:none}.ln{width:14px;height:2px;border-radius:1px;flex:none}
+.key{gap:6px}.sw{width:10px;height:10px;border-radius:3px;flex:none}.ln{width:14px;height:2px;border-radius:1px;flex:none}
 .key b{color:var(--ink);font-weight:600}
-.chart{position:relative}.chart svg{display:block;width:100%;overflow:visible}.chart:focus-visible{outline-offset:4px}
+.chart{position:relative}.chart svg{overflow:visible}.chart:focus-visible{outline-offset:4px}
 .empty{color:var(--muted);text-align:center;padding:52px 8px}
 #tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.18);white-space:nowrap;display:none;z-index:2}
 #tip .t{color:var(--muted);margin-bottom:2px}
@@ -108,18 +108,18 @@ input[type=checkbox]{min-height:0;width:16px;height:16px;accent-color:var(--acce
 .blist{display:grid;grid-template-columns:auto 1fr auto auto;gap:6px 10px;align-items:center;font-size:13px}.blist .p{color:var(--muted);min-width:3.2em}
 table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
 th{color:var(--muted);font-weight:500;font-size:12px}tr:last-child td{border-bottom:0}.n,.blist .p{text-align:right;font-variant-numeric:tabular-nums}
-.tw{overflow-x:auto}#rwT td:nth-child(3){white-space:nowrap}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.tw{overflow-x:auto}#rwForm>button{align-self:flex-end}#rwT td:nth-child(3){white-space:nowrap}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 .mini{display:flex;gap:2px;height:8px;min-width:60px}.mini i{display:block;border-radius:2px}
-.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink2);white-space:nowrap}
+.badge{gap:5px;font-size:12px;color:var(--ink2);white-space:nowrap}
 .tag{font-size:11px;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--ink2);white-space:nowrap}
 .chips{max-height:220px;overflow:auto;padding:2px}
-.chip{display:inline-flex;align-items:center;gap:2px;background:var(--raised);border:1px solid var(--line);border-radius:99px;padding:2px 4px 2px 10px;font-size:12.5px;max-width:100%}
+.chip{gap:2px;background:var(--raised);border:1px solid var(--line);border-radius:99px;padding:2px 4px 2px 10px;font-size:12.5px;max-width:100%}
 .chip span{overflow:hidden;text-overflow:ellipsis}.chip button{min-height:0;padding:0 7px;border:0;background:none;color:var(--muted);font-size:16px;line-height:1.3}.chip button:hover{color:var(--bad-ink)}
 fieldset{margin:0}legend{float:left;width:100%;padding:0}legend+*{clear:both}
 dialog{color:var(--ink);width:min(400px,90%)}dialog::backdrop{background:#0008}dialog .row{justify-content:flex-end}
 .chk{display:flex;gap:9px;align-items:flex-start;margin:9px 0}.chk input{margin-top:2px}.chk small{display:block;color:var(--muted)}
 .solo{margin:8px 0}.w130{flex:0 1 130px!important}.fld{display:flex;flex-direction:column;gap:4px;flex:1 1 140px;font-size:12.5px;color:var(--ink2)}
-.tp{display:inline-flex;align-items:center;gap:4px}.tp select{padding-right:4px}
+.tp{gap:4px}.tp select{padding-right:4px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}.kv dt{color:var(--muted)}.kv dd{margin:0;overflow-wrap:anywhere}
 .meter{height:8px;border-radius:4px;background:var(--raised);overflow:hidden;margin:4px 0 10px}.meter i{display:block;height:100%;border-radius:4px;background:var(--accent)}
 .status{display:flex;gap:10px;align-items:flex-start}.status .ic{font-size:18px;line-height:1.2}
@@ -156,7 +156,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input,#loginForm 
 <div class=card><h3>How queries were answered</h3><div class=hint>Since boot</div><div class=stack id=ansBar></div><div class=blist id=ansList></div></div></div>
 <h2>Upstream DNS</h2><div class=card><div class=tw><table id=ups><thead><tr><th>Upstream</th><th>Transport</th><th>State</th><th class=n>OK</th><th class=n>Failed</th><th class=n>Latency</th><th>Trend</th><th>Last test</th></tr></thead><tbody></tbody></table></div>
 <details id=upsMore hidden><summary></summary><div class=tw><table id=ups2><tbody></tbody></table></div></details>
-<div class=hint style=margin-top:6px>Standby upstreams take over automatically when the active one fails.</div>
+<div class="hint mt6">Standby upstreams take over automatically when the active one fails.</div>
 <div class=row style=margin-top:10px><button id=upTest>Test all upstreams</button><span class=hint>Tests example.com on every upstream, including standby and plain DNS. Passing standby servers return to standby.</span></div></div></section>
 
 <section id=lists><h2>Blocklist &amp; rules</h2><div class=grid>
@@ -166,20 +166,20 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input,#loginForm 
 <div class=row><button id=blSave>Save</button><button id=blNow>Update now</button></div>
 <div class=row><input type=file id=blFile accept=.bin aria-label="Blocklist file"><button id=blUpload>Upload list</button></div>
 <div class=hint>Use v2 lists from <code>tools/build_blocklist.py</code>. Invalid lists never replace the current one.</div></div>
-<div class=card><h3>Custom block</h3><form class=row data-add=block><input id=addBlock placeholder="ads.example.com" aria-label="Domain to block" autocapitalize=off spellcheck=false><button>Block</button></form><div class=chips id=ruleBlock></div>
+<div class=card><h3>Custom block</h3><form class=row data-add=block><input placeholder="ads.example.com" aria-label="Domain to block" autocapitalize=off spellcheck=false><button>Block</button></form><div class=chips id=ruleBlock></div>
 <div class=hint>Blocks the domain and its subdomains.</div></div>
-<div class=card><h3>Allowlist</h3><form class=row data-add=allow><input id=addAllow placeholder="cdn.example.com" aria-label="Domain to allow" autocapitalize=off spellcheck=false><button>Allow</button></form><div class=chips id=ruleAllow></div>
+<div class=card><h3>Allowlist</h3><form class=row data-add=allow><input placeholder="cdn.example.com" aria-label="Domain to allow" autocapitalize=off spellcheck=false><button>Allow</button></form><div class=chips id=ruleAllow></div>
 <div class=hint>Always resolves, even if the blocklist has it.</div></div></div></section>
 <section id=rewrites><h2>Rewrites</h2><div class=card>
-<p class=hint style=margin-top:0>Temporarily override a domain’s DNS response with a different IP address or hostname. Useful for testing websites, accessing local devices, or preparing DNS changes. The override expires automatically.</p><form id=rwForm class=row><label class=fld>Domain<input name=d placeholder="nas.home or *.example.com" autocapitalize=off autocomplete=off spellcheck=false required maxlength=260></label>
+<p class="hint mt0">Temporarily override a domain’s DNS response with a different IP address or hostname. Useful for testing websites, accessing local devices, or preparing DNS changes. The override expires automatically.</p><form id=rwForm class=row><label class=fld>Domain<input name=d placeholder="nas.home or *.example.com" autocapitalize=off autocomplete=off spellcheck=false required maxlength=260></label>
 <label class=fld>Answer with<input name=t placeholder="IP address or other domain" autocapitalize=off autocomplete=off spellcheck=false required maxlength=260></label>
-<label class="fld w130">For<select name=m><option value=15>15 minutes<option value=30>30 minutes<option value=60 selected>1 hour<option value=120>2 hours<option value=240>4 hours<option value=480>8 hours<option value=720>12 hours<option value=1440>24 hours</select></label><button class=primary style=align-self:flex-end>Add rewrite</button></form>
+<label class="fld w130">For<select name=m><option value=15>15 minutes<option value=30>30 minutes<option value=60 selected>1 hour<option value=120>2 hours<option value=240>4 hours<option value=480>8 hours<option value=720>12 hours<option value=1440>24 hours</select></label><button class=primary>Add rewrite</button></form>
 <div class=tw><table id=rwT><thead><tr><th>Domain</th><th>Answer</th><th>Ends</th><th></th></tr></thead><tbody></tbody></table></div>
 <div class=hint id=rwCount></div>
 <details><summary>How rewrites work</summary><ul class=hint style="margin:6px 0 0;padding-left:18px">
 <li><code>*.example.com</code> covers every subdomain, not <code>example.com</code> itself. Exact names beat wildcards.</li>
 <li>An IPv4 answer leaves IPv6 (AAAA) lookups empty, and vice versa; a name can have both. A CNAME is resolved by the device.</li><li>Adding the same name replaces its answer and time. Rewrites override block and allow lists, even when paused; banned clients stay blocked.</li><li>Answers have a TTL of at most 30 s; clients may retain older answers for a few minutes. Rewrites survive reboots and resume when the clock is set.</li></ul></details></div></section>
-<section id=clients><h2>Clients</h2><div class=card><div class=row style=margin-top:0><input id=cFilter type=search placeholder="Filter by IP or MAC" aria-label="Filter clients" style="flex:0 1 260px"><span class=legend style=margin:0><span class=key><i class=sw style=background:var(--s-allowed)></i>allowed</span><span class=key><i class=sw style=background:var(--s-blocked)></i>blocked</span></span></div>
+<section id=clients><h2>Clients</h2><div class=card><div class="row mt0"><input id=cFilter type=search placeholder="Filter by IP or MAC" aria-label="Filter clients"><span class=legend style=margin:0><span class=key><i class="sw allowed"></i>allowed</span><span class=key><i class="sw blocked"></i>blocked</span></span></div>
 <div class=tw><table id=clientT><thead><tr><th>Device</th><th>MAC</th><th class=n>Allowed</th><th class=n>Blocked</th><th style=width:22%>Share</th><th></th></tr></thead><tbody></tbody></table></div></div></section>
 <section id=settings><h2>Settings</h2><form id=cfg class=grid>
 <fieldset><legend>Device name</legend>
@@ -192,7 +192,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input,#loginForm 
 <div class=row><label class=fld>Primary<select name=up_pri><option value=cloudflare>Cloudflare<option value=quad9>Quad9<option value=custom>Custom (below)</select></label><label class=fld>Secondary<select name=up_sec><option value=quad9>Quad9<option value=cloudflare>Cloudflare<option value=custom>Custom (below)<option value=none>None</select></label></div>
 <label class=chk><input type=checkbox name=up_doh><span>DoH fallback<small>Use DNS-over-HTTPS if port 853 is blocked</small></span></label>
 <label class=chk><input type=checkbox name=up_plain><span>Plain DNS as last resort<small>When all encrypted upstreams are down</small></span></label>
-<div class=row><label class=fld>Custom DoT IP<input name=up_cip placeholder="IP"></label><label class=fld>Second IP<input name=up_cip2 placeholder="IP 2"></label></div>
+<div class=row><label class=fld>Custom DoT IP<input name=up_cip></label><label class=fld>Second IP<input name=up_cip2></label></div>
 <label class="fld solo">TLS name<input name=up_cname placeholder="dns.example.com" autocapitalize=off></label>
 <label class=chk><input type=checkbox name=up_cdoh><span>Custom provider also serves DoH</span></label></fieldset>
 <fieldset><legend>Privacy &amp; blocking</legend><label class=chk><input type=checkbox name=pad><span>Pad encrypted queries<small>Adds padding to encrypted DNS messages to make their size less revealing, improving privacy.  <a href="https://www.rfc-editor.org/rfc/rfc8467" target=_blank rel=noopener>RFC 8467</a>.</small></span></label><label class=chk><input type=checkbox name=ad><span>Pass DNSSEC ‘validated’ (AD) flag</span></label><label class=chk><input type=checkbox name=ff_canary><span>Stop Firefox bypassing via its own DoH</span></label>
@@ -203,7 +203,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input,#loginForm 
 <label class="fld solo">Time zone<select id=tzSel></select></label><div class=row id=tzRow><label class=fld>POSIX TZ string<input name=tz placeholder=UTC0 autocapitalize=off spellcheck=false maxlength=47></label></div><div class=hint id=tzHint>Daylight saving is automatic. Custom: <code>&lt;+03&gt;-3</code> is UTC+3, <code>&lt;-05&gt;5</code> is UTC−5 (the sign is inverted).</div><div class=row><button type=button id=tzUse class=ghost hidden></button></div>
 <div class=row><label class="fld w130">Reboot<select name=rb_mode><option value=off>Never<option value=daily>Every day<option value=weekly>Every week</select></label><label class="fld w130" id=rbDayF>On<select name=rb_day><option value=1>Monday<option value=2>Tuesday<option value=3>Wednesday<option value=4>Thursday<option value=5>Friday<option value=6>Saturday<option value=0>Sunday</select></label><div class=fld style="flex:0 1 auto" id=rbTimeF>At<span class=tp id=rbTime role=group aria-label="Reboot time"></span><input type=hidden name=rb_time></div></div>
 <div class=hint id=rbNext></div></fieldset>
-<div class=row style=grid-column:1/-1><button class=primary>Save settings</button><span class=hint>Upstream, hostname, or IP changes restart the device.</span></div>
+<div class="row full"><button class=primary>Save settings</button><span class=hint>Upstream, hostname, or IP changes restart the device.</span></div>
 </form></section>
 <section id=device><h2>Device</h2><div class=grid>
 <div class=card><h3>Firmware</h3><div class=status id=upd><span class=ic aria-hidden=true>&#8635;</span><div><b>Checking for updates…</b></div></div>
@@ -218,7 +218,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input,#loginForm 
 <div class=card><h3>Backup &amp; restore</h3><b>Backup</b><p class=hint>Includes settings, reboot schedule, blocklist URL and time, custom rules, and banned clients. Excludes passwords, Wi-Fi credentials, hostname, static IP, rewrites, and statistics.</p>
 <div class=row><button id=exp class=primary>Download backup</button></div><hr style="border:0;border-top:1px solid var(--line);margin:14px 0"><b>Restore</b><p class=hint>Choose a JSON backup. Only included data is replaced. Invalid files change nothing.</p>
 <div class=row><input type=file id=imFile accept=".json,application/json" aria-label="Backup file"><button id=imp>Restore backup</button></div></div></div></section></main>
-<dialog id=pDialog class=card aria-labelledby=pTitle><form id=pConfirmForm><h3 id=pTitle>Confirm new password</h3><label class=fld>Repeat new password<input id=pRepeat type=password autocomplete=new-password required maxlength=64></label><p id=pError class=err role=alert hidden></p><div class=row><button type=button id=pCancel>Cancel</button><button class=primary id=pConfirm>Confirm change</button></div></form></dialog><div id=toast role=status aria-live=polite></div>
+<dialog id=pDialog class=card aria-labelledby=pTitle><form id=pConfirmForm><h3 id=pTitle>Confirm new password</h3><label class=fld>Repeat new password<input id=pRepeat type=password autocomplete=new-password required maxlength=64></label><p id=pError class=err role=alert hidden></p><div class=row><button type=button id=pCancel>Cancel</button><button class=primary id=pConfirm>Confirm change</button></div></form></dialog><div id=toast role=status></div>
 <script>
 const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
 function toast(t,bad){const e=$('toast');e.textContent=t;e.className=bad?'bad':'';e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',4500)}
@@ -229,13 +229,14 @@ function post(path,data,body){
 async function api(path,data,body,onSuccess){
  try{const r=await post(path,data,body);const t=await r.text();if(r.status===401){setAuth('out');toast('Session ended. Log in again.',true);return false}
  toast(t||r.statusText,!r.ok);if(r.ok){if(onSuccess)onSuccess(t);requestFullStats();load()}return r.ok}catch(e){toast('request failed: '+e.message,true);return false}}
+function submit(fn){return e=>{e.preventDefault();return fn(e.target)}}
 // Login:
 function setAuth(a){if(document.body.dataset.auth===a)return;document.body.dataset.auth=a;if(a==='out'){const d=$('pDialog');if(d&&d.open)d.close();requestFullStats();last=null;$('loginForm').user.focus()}}
-$('loginForm').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button'),err=$('loginErr');b.disabled=true;err.hidden=true;
+$('loginForm').onsubmit=submit(async f=>{const b=f.querySelector('button'),err=$('loginErr');b.disabled=true;err.hidden=true;
  try{const r=await post('/api/login',{user:f.user.value.trim(),pass:f.pass.value});
   if(r.ok){f.pass.value='';requestFullStats();await load()}
 else{err.textContent=r.status===429?'Too many failed attempts. Try again in '+(r.headers.get('Retry-After')||'a few')+' seconds.':(await r.text()||'Login failed.');err.hidden=false;f.pass.select()}}
-catch(x){err.textContent='Can’t reach the device.';err.hidden=false}finally{b.disabled=false}};
+catch(x){err.textContent='Can’t reach the device.';err.hidden=false}finally{b.disabled=false}});
 $('logout').onclick=async()=>{try{await post('/api/logout')}catch(e){}try{sessionStorage.removeItem('ab.hist')}catch(e){}location.reload()};
 function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 function option(label,value=label){const o=el('option',label);o.value=value;return o}
@@ -246,12 +247,12 @@ function pairs(dl,items){for(const [k,v,plain] of items)dl.append(el('dt',k),pla
 function badge(state,text,tag='span'){return wrap(tag,'badge '+state,el('i',null,'dot'),rich('span',text))}
 function fillBar(n,color){const i=el('i');i.style.flexGrow=n;i.style.background='var('+color+')';return i}
 function sv(tag,a,p){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(p)p.append(e);return e}
-const terms=Object.fromEntries('MB:megabytes|Mb:megabits|KiB:kibibytes|B:bytes|MiB:mebibytes|MHz:megahertz|ms:milliseconds|s:seconds|min:minutes|h:hours|d:days|°C:degrees Celsius|dBm:decibels relative to one milliwatt|%:percent|DNS:Domain Name System|DHCP:Dynamic Host Configuration Protocol|IP:Internet Protocol|IPv4:Internet Protocol version 4|IPv6:Internet Protocol version 6|MAC:Media Access Control|PSRAM:Pseudo-static random-access memory|CPU:Central processing unit|TTL:Time to live|DoH:DNS over HTTPS|DoT:DNS over TLS|TLS:Transport Layer Security|HTTPS:Hypertext Transfer Protocol Secure|UDP:User Datagram Protocol|DNSSEC:DNS Security Extensions|AD:Authenticated Data|AAAA:IPv6 address record|CNAME:Canonical name|ISP:Internet service provider|URL:Uniform Resource Locator|RFC:Request for Comments|JSON:JavaScript Object Notation|POSIX:Portable Operating System Interface|TZ:Time zone|UTC:Coordinated Universal Time|USB:Universal Serial Bus|SERVFAIL:Server failure'.split('|').map(t=>t.split(':')));
+const terms=Object.assign(Object.create(null),Object.fromEntries('MB:megabytes|Mb:megabits|KiB:kibibytes|B:bytes|MiB:mebibytes|MHz:megahertz|ms:milliseconds|s:seconds|min:minutes|h:hours|d:days|°C:degrees Celsius|dBm:decibels relative to one milliwatt|%:percent|DNS:Domain Name System|DHCP:Dynamic Host Configuration Protocol|IP:Internet Protocol|IPv4:Internet Protocol version 4|IPv6:Internet Protocol version 6|MAC:Media Access Control|PSRAM:Pseudo-static random-access memory|CPU:Central processing unit|TTL:Time to live|DoH:DNS over HTTPS|DoT:DNS over TLS|TLS:Transport Layer Security|HTTPS:Hypertext Transfer Protocol Secure|UDP:User Datagram Protocol|DNSSEC:DNS Security Extensions|AD:Authenticated Data|AAAA:IPv6 address record|CNAME:Canonical name|ISP:Internet service provider|URL:Uniform Resource Locator|RFC:Request for Comments|JSON:JavaScript Object Notation|POSIX:Portable Operating System Interface|TZ:Time zone|UTC:Coordinated Universal Time|USB:Universal Serial Bus|SERVFAIL:Server failure'.split('|').map(t=>t.split(':'))));
 const termsRe=/(\d[\d.,]*)[  ]?(°C|dBm|MiB|KiB|MB|Mb|MHz|ms|min|[Bshd]|%|minutes?|seconds?|hours?)(?!\w)|\b([A-Z][A-Za-z0-9]+|min)\b/g;
-function annotated(text){const f=document.createDocumentFragment();let i=0;text=String(text);for(const m of text.matchAll(termsRe)){f.append(text.slice(i,m.index));if(m[1])f.append(m[1]+' ');const k=m[2]||m[3];if(Object.prototype.hasOwnProperty.call(terms,k)){const a=el('abbr',k);a.title=terms[k];f.append(a)}else f.append(k);i=m.index+m[0].length}f.append(text.slice(i));return f}
+function annotated(text){const f=document.createDocumentFragment();let i=0;text=String(text);for(const m of text.matchAll(termsRe)){const k=m[2]||m[3],title=terms[k];f.append(text.slice(i,m.index)+(m[1]?m[1]+' ':''));if(title){const a=el('abbr',k);a.title=title;f.append(a)}else f.append(k);i=m.index+m[0].length}f.append(text.slice(i));return f}
 function rich(tag,text,cls){const e=el(tag,null,cls);e.append(annotated(text));return e}
 function annotateStatic(){const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),nodes=[];while(w.nextNode()){const n=w.currentNode;if(!n.parentElement.closest('script,style,code,option,abbr,textarea'))nodes.push(n)}
-for(const n of nodes)if(n.nodeValue.match(termsRe))n.replaceWith(rich('span',n.nodeValue))}
+for(const n of nodes)if([...n.nodeValue.matchAll(termsRe)].some(m=>m[1]||terms[m[3]]))n.replaceWith(rich('span',n.nodeValue))}
 function fmt(n){return Number(n).toLocaleString()}
 function compact(n){n=Number(n);return n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+'M':n>=1e4?(n/1e3).toFixed(n>=1e5?0:1)+'K':fmt(n)}
 function mib(b){return (b/1048576).toFixed(b>=104857600?0:1)+' MiB'}
@@ -261,7 +262,6 @@ function pct(a,b){return b?Math.round(100*a/b):0}
 function setRich(e,text){if(e._rich!==text){e.replaceChildren(annotated(text));e._rich=text}}
 function setPill(id,text,state){const p=$(id);p.className='pill is-'+state;setRich(p.lastChild,text)}
 function key(color,label,val,line){const k=el('span',null,'key');k.append(el('i',null,line?'ln':'sw'));k.firstChild.style.background=color;k.append(rich('span',label));if(val!==undefined){k.append(' ',rich('b',val))}return k}
-function cssVar(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()}
 const themes=['auto','light','dark'];let theme='auto';try{theme=localStorage.getItem('ab.theme')||'auto'}catch(e){}
 const darkMode=matchMedia('(prefers-color-scheme:dark)');
 function applyTheme(){document.documentElement.dataset.theme=theme==='auto'?(darkMode.matches?'dark':'light'):theme;$('theme').title='Theme: '+theme}
@@ -291,7 +291,10 @@ function spark(svg,vals,color){svg.replaceChildren();if(vals.length<2)return;con
  const pts=vals.map((v,i)=>[i*w/(vals.length-1),h-2-(h-4)*(v-mn)/((mx-mn)||1)]);
  sv('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'var(--axis)','stroke-width':1.5,'vector-effect':'non-scaling-stroke','stroke-linejoin':'round'},svg);
  const l=pts[pts.length-1];sv('circle',{cx:l[0],cy:l[1],r:2.5,fill:color},svg)}
-const chartSeries=[['a','var(--s-allowed)'],['b','var(--s-blocked)']];
+const chartSeries=[['a','var(--s-allowed)','allowed'],['b','var(--s-blocked)','blocked']];
+function rateKeys(p,line){return chartSeries.map(([k,c,label])=>key(c,label,p?Math.round(p[k])+' /min':'–',line))}
+function axisText(svg,x,y,anchor,label){sv('text',{x,y,'text-anchor':anchor,'font-size':11,fill:'var(--muted)'},svg).textContent=label}
+function chartLine(svg,x1,x2,y1,y2,stroke='var(--axis)'){sv('line',{x1,x2,y1,y2,stroke,'stroke-width':1},svg)}
 function marker(svg,c,cx,cy){sv('circle',{cx,cy,r:4,fill:c,stroke:'var(--surface)','stroke-width':2},svg)}
 let chartPts=[],hover=-1;
 function drawChart(){const box=$('qChart'),tip=$('tip');[...box.children].forEach(c=>{if(c!==tip)c.remove()});
@@ -300,18 +303,17 @@ const pts=chartPts;if(pts.length<2){box.prepend(el('div','Collecting data while 
  const t0=pts[0].t,t1=pts[pts.length-1].t,span=Math.max(t1-t0,1),ymax=niceMax(Math.max(...pts.map(p=>Math.max(p.a,p.b))));
  const x=t=>L+iw*(t-t0)/span,y=v=>T+ih-ih*v/ymax;
  const svg=sv('svg',{viewBox:'0 0 '+W+' '+H,height:H});
- for(let i=0;i<=4;i++){const v=ymax*i/4,yy=y(v);sv('line',{x1:L,x2:W-R,y1:yy,y2:yy,stroke:i?'var(--line)':'var(--axis)','stroke-width':1},svg);
-  const tx=sv('text',{x:L-6,y:yy+4,'text-anchor':'end','font-size':11,fill:'var(--muted)'},svg);tx.textContent=compact(Math.round(v*10)/10)}
- const tk=timeTicks(t0,t1,Math.min(6,Math.max(2,Math.floor(iw/80))));for(const t of tk.ticks){const xx=x(t),tx=sv('text',{x:xx,y:H-5,'text-anchor':xx<L+30?'start':xx>W-R-30?'end':'middle','font-size':11,fill:'var(--muted)'},svg);tx.textContent=hhmm(t,tk.step<60000)}
+ for(let i=0;i<=4;i++){const v=ymax*i/4,yy=y(v);chartLine(svg,L,W-R,yy,yy,i?'var(--line)':'var(--axis)');axisText(svg,L-6,yy+4,'end',compact(Math.round(v*10)/10))}
+ const tk=timeTicks(t0,t1,Math.min(6,Math.max(2,Math.floor(iw/80))));for(const t of tk.ticks){const xx=x(t);axisText(svg,xx,H-5,xx<L+30?'start':xx>W-R-30?'end':'middle',hhmm(t,tk.step<60000))}
  const path=k=>pts.map((p,i)=>(i?'L':'M')+x(p.t).toFixed(1)+' '+y(p[k]).toFixed(1)).join('');
  sv('path',{d:path('a')+'L'+x(t1)+' '+y(0)+'L'+x(t0)+' '+y(0)+'Z',fill:'var(--s-allowed)','fill-opacity':.1},svg);
  for(const [k,c] of chartSeries){sv('path',{d:path(k),fill:'none',stroke:c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'},svg);
   const p=pts[pts.length-1];marker(svg,c,x(p.t),y(p[k]))}
  const g=sv('g',{},svg),hit=sv('rect',{x:L,y:T,width:iw,height:ih,fill:'transparent'},svg);
  function show(i){g.replaceChildren();if(i<0||i>=pts.length){tip.style.display='none';return}const p=pts[i],xx=x(p.t);
-  sv('line',{x1:xx,x2:xx,y1:T,y2:T+ih,stroke:'var(--axis)','stroke-width':1},g);
+  chartLine(g,xx,xx,T,T+ih);
   for(const [k,c] of chartSeries)marker(g,c,xx,y(p[k]));
-tip.replaceChildren(el('div',hhmm(p.t,1),'t'),key('var(--s-allowed)','allowed',Math.round(p.a)+' /min'),el('br'),key('var(--s-blocked)','blocked',Math.round(p.b)+' /min'));
+const [a,b]=rateKeys(p);tip.replaceChildren(el('div',hhmm(p.t,1),'t'),a,el('br'),b);
   tip.style.display='block';const sx=box.clientWidth/W,left=xx*sx;tip.style.top='4px';tip.style.left=(left>box.clientWidth/2?left-tip.offsetWidth-12:left+12)+'px'}
  function at(ev){const r=svg.getBoundingClientRect(),px=(ev.clientX-r.left)*W/r.width;let best=0;for(let i=1;i<pts.length;i++)if(Math.abs(x(pts[i].t)-px)<Math.abs(x(pts[best].t)-px))best=i;return best}
  hit.onpointermove=ev=>{hover=at(ev);show(hover)};hit.onpointerdown=hit.onpointermove;hit.onpointerleave=()=>{hover=-1;show(-1)};
@@ -464,7 +466,7 @@ const bs=$('blkState');bs.className='badge is-'+(s.blocking?'good':'warn');setRi
   tile('Blocklist',compact(bl.entries),'domains '+(bl.inMemory?'in PSRAM':'from flash')),
   tile('Clients',fmt(s.clients.length),s.clients.filter(c=>c.banned).length+' banned'));
  // Chart legend + chart
-const lp=r[r.length-1];$('qLegend').replaceChildren(key('var(--s-allowed)','allowed',lp?Math.round(lp.a)+' /min':'–',1),key('var(--s-blocked)','blocked',lp?Math.round(lp.b)+' /min':'–',1));drawChart();
+$('qLegend').replaceChildren(...rateKeys(r[r.length-1],1));drawChart();
  // Answer breakdown (part of whole). Forwarded lookups that later failed also count as SERVFAIL.
  const parts=[['Blocked',d.blocked,'--s-blocked'],['Cache',d.cacheHits,'--s-cache'],['Forwarded',d.forwarded,'--s-fwd'],['Local',d.local,'--s-local']];
  parts.push(['Other (errors, dropped)',Math.max(0,d.queries-parts.reduce((a,p)=>a+p[1],0)),'--s-other']);
@@ -521,24 +523,24 @@ function renderRewrites(s){const rw=s.rewrites||{items:[],max:64};
   b.setAttribute('aria-label','Remove rewrite '+r.d+' to '+r.t);b.onclick=()=>api('/api/rewrites/remove',{d:r.d,t:r.t});
  return row(dm,an,rich('td',ends,r.wait?'hint':undefined),cell(b))}),'No rewrites yet.',4);
  $('rwCount').textContent=rw.items.length+' of '+rw.max+' in use · '+fmt(s.dns.rewritten||0)+' lookups answered since boot'}
-$('rwForm').onsubmit=async e=>{e.preventDefault();const f=e.target,d=f.d.value.trim(),t=f.t.value.trim();if(!d||!t)return;
- const b=f.querySelector('button');b.disabled=true;try{if(await api('/api/rewrites/add',{d,t,m:f.m.value})){f.d.value='';f.t.value='';f.d.focus()}}finally{b.disabled=false}};
+$('rwForm').onsubmit=submit(async f=>{const d=f.d.value.trim(),t=f.t.value.trim();if(!d||!t)return;
+ const b=f.querySelector('button');b.disabled=true;try{if(await api('/api/rewrites/add',{d,t,m:f.m.value})){f.d.value='';f.t.value='';f.d.focus()}}finally{b.disabled=false}});
 document.querySelectorAll('[data-pause]').forEach(b=>b.onclick=()=>api('/api/blocking/pause',{s:b.dataset.pause}));
-$('resume').onclick=()=>api('/api/blocking/resume');
-document.querySelectorAll('form[data-add]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const list=f.dataset.add,i=f.querySelector('input');if(i.value.trim()&&await api('/api/rules/add',{list,d:i.value.trim()}))i.value=''});
+
+document.querySelectorAll('form[data-add]').forEach(f=>f.onsubmit=submit(async f=>{const d=f.querySelector('input'),v=d.value.trim();if(v&&await api('/api/rules/add',{list:f.dataset.add,d:v}))d.value=''}));
 $('blUrl').oninput=()=>{$('blUrl').dataset.dirty=1};
 function clearBlocklistEdits(){delete $('blTime').dataset.dirty;delete $('blUrl').dataset.dirty}
 $('blSave').onclick=()=>api('/api/blocklist/settings',{u:$('blUrl').value.trim(),t:tpGet('blTime')},null,clearBlocklistEdits);
-$('blNow').onclick=()=>api('/api/blocklist/update');
+$('blNow').onclick=action('/api/blocklist/update');
 function upload(path,input){const f=$(input).files[0];if(!f)return toast('choose a file first',true);toast('uploading '+(f.size/1048576).toFixed(2)+' MiB…');api(path,null,fileBody(f))}
-$('blUpload').onclick=()=>upload('/api/blocklist/upload','blFile');
+
 let upd=null;
 function verCmp(a,b){const p=v=>String(v).replace(/^v/,'').split(/[-+]/)[0].split('.').map(n=>parseInt(n,10)||0);const x=p(a),y=p(b);for(let i=0;i<3;i++){const d=(x[i]||0)-(y[i]||0);if(d)return d}return 0}
 function updState(icon,title,detail,link){const box=$('upd'),txt=el('div');txt.append(el('b',title));if(detail)txt.append(rich('div',detail,'hint'));
  if(link&&/^https:\/\//.test(link)){const a=el('a','Release notes');a.href=link;a.target='_blank';a.rel='noopener';txt.append(a)}
  box.replaceChildren(el('span',icon,'ic'),txt);box.firstChild.setAttribute('aria-hidden','true')}
-function updNotice(text){$('pUpd').hidden=!text;$('updBanner').hidden=!text;if(text){$('pUpd').textContent=text;$('updBannerText').textContent='Firmware '+text.replace('update ','')+'. Settings are kept.'}}
-async function checkUpdate(){upd=null;$('upFlash').hidden=true;$('upCheck').hidden=true;updState('↻','Checking for updates…');
+function updNotice(text){$('pUpd').hidden=$('updBanner').hidden=!text;if(text){$('pUpd').textContent=text;$('updBannerText').textContent='Firmware '+text.replace('update ','')+'. Settings are kept.'}}
+async function checkUpdate(){upd=null;$('upFlash').hidden=$('upCheck').hidden=true;updState('↻','Checking for updates…');
  try{const s=last;const r=await fetch(s.updateUrl+'update.json',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();
  if(!j.version||!j.firmware||!(j.size>0))throw Error('bad update.json');
 if(verCmp(j.version,s.version)<=0){updState('✓','Up to date','v'+s.version+' is current.',j.release);updNotice('');$('upCheck').hidden=false;return}
@@ -566,12 +568,12 @@ if(!confirm('Download v'+upd.version+' ('+(upd.size/1048576).toFixed(2)+' MiB) 
  const fd=new FormData();fd.append('f',new Blob([buf],{type:'application/octet-stream'}),'firmware-esp32s3-v'+upd.version+'.bin');
  updState('↑','Uploading v'+upd.version+' to the device…','Keep this page open.');if(await api('/api/firmware',null,fd)){updState('↻','v'+upd.version+' installed, rebooting…');btn.hidden=true;waitForVersion(upd.version)}else checkUpdate()}
  catch(e){toast('update failed: '+e.message,true);checkUpdate()}finally{btn.disabled=false}};
-$('fwUpload').onclick=()=>{if(confirm('Flash this firmware? Reboots and rolls back if the update fails.'))upload('/api/firmware','fwFile')};
-$('flush').onclick=()=>api('/api/cache/flush');
+for(const [id,path,input,message] of [['blUpload','/api/blocklist/upload','blFile'],['fwUpload','/api/firmware','fwFile','Flash this firmware? Reboots and rolls back if the update fails.']])$(id).onclick=()=>{if(!message||confirm(message))upload(path,input)};
+
 $('upTest').onclick=async()=>{$('upsMore').open=true;$('upTest').disabled=true;await api('/api/upstreams/test')};
-$('reboot').onclick=()=>{if(confirm('Reboot the device?'))api('/api/reboot')};
-$('forget').onclick=()=>{if(confirm('Forget Wi-Fi and reboot into the setup access point?'))api('/api/wifi/forget')};
-$('cfg').onsubmit=async e=>{e.preventDefault();$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData(),null,t=>{const u=/ at (http\S+) within/.exec(t);if(u)setTimeout(()=>location.href=u[1],20000)})){hostSeen=h;ipEdited=false}};
+function action(path,message){return ()=>{if(!message||confirm(message))return api(path)}}
+for(const [id,path,message] of [['resume','/api/blocking/resume'],['flush','/api/cache/flush'],['reboot','/api/reboot','Reboot the device?'],['forget','/api/wifi/forget','Forget Wi-Fi and reboot into the setup access point?']])$(id).onclick=action(path,message);
+$('cfg').onsubmit=submit(async()=>{$('cfg').elements.rb_time.value=tpGet('rbTime');const h=hostTyped();if(await api('/api/config',cfgData(),null,t=>{const u=/ at (http\S+) within/.exec(t);if(u)setTimeout(()=>location.href=u[1],20000)})){hostSeen=h;ipEdited=false}});
 $('sSave').onclick=()=>api('/api/password',{current:$('sCode').value.trim(),next:$('sNew').value});
 const pDialog=$('pDialog'),pRepeat=$('pRepeat'),pError=$('pError'),pConfirm=$('pConfirm');
 function clearPassword(){for(const id of ['pCur','pNew','pRepeat'])$(id).value='';pError.hidden=true}
@@ -580,11 +582,11 @@ pDialog.oncancel=e=>{if(pConfirm.disabled)e.preventDefault()};
 $('pCancel').onclick=()=>pDialog.close();
 $('pSave').onclick=()=>{if(!$('pCur').value||$('pNew').value.length<10||$('pNew').value.length>64)return toast('Enter current and new passwords (10–64 characters).',true);
 pRepeat.value='';pError.hidden=true;pDialog.showModal();pRepeat.focus()};
-$('pConfirmForm').onsubmit=async e=>{e.preventDefault();if(pConfirm.disabled)return;
+$('pConfirmForm').onsubmit=submit(async()=>{if(pConfirm.disabled)return;
 if(pRepeat.value!==$('pNew').value){pError.textContent='Passwords do not match.';pError.hidden=false;pRepeat.select();return}
 pError.hidden=true;pConfirm.disabled=$('pCancel').disabled=true;
 try{if(await api('/api/password',{current:$('pCur').value,next:$('pNew').value}))pDialog.close();else if(pDialog.open){pError.textContent=$('toast').textContent;pError.hidden=false}}
-finally{pConfirm.disabled=$('pCancel').disabled=false}};
+finally{pConfirm.disabled=$('pCancel').disabled=false}});
 annotateStatic();
 if(document.hidden)schedulePoll();else load();
 </script></body></html>)HTML";

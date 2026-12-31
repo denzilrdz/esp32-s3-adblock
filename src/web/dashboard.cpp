@@ -18,10 +18,15 @@
 #include "util/compact_json.h"
 #include "util/send_deadline.h"
 #include "web/bounded_route.h"
+#ifdef ADBLOCK_MINIFIED_PAGE
+#include "page_min.h"
+#else
 #include "web/page.h"
+#endif
 #include "web/portal.h"
 
 namespace web {
+static_assert(sizeof(kPage) <= 64 * 1024, "Dashboard exceeds 64 KiB");
 
 using hal::LogLevel;
 

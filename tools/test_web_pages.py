@@ -17,6 +17,7 @@ import tempfile
 import unittest
 
 from build_demo import inline_scripts
+from minify_dashboard import minify_page, minify_js, minify_css, generate
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGE_BUDGET = 64 * 1024  # bytes of flash for the dashboard page
@@ -55,6 +56,48 @@ class DashboardPageTest(unittest.TestCase):
     def test_fits_budget(self):
         self.assertLess(len(self.html.encode()), PAGE_BUDGET)
 
+    def test_compacted_dashboard(self):
+        compact = minify_page(self.html)
+        self.assertLess(len(compact.encode()), len(self.html.encode()))
+        self.assertLess(len(compact.encode()), PAGE_BUDGET)
+        self.assertEqual(minify_page(compact), compact)
+        self.assertEqual(external_loads(compact), [])
+        for literal in (
+            "<dialog",
+            "aria-labelledby=pTitle",
+            "role=status",
+            "autocomplete=new-password",
+        ):
+            self.assertIn(literal, compact)
+        self.assertNotIn("innerHTML", compact)
+
+    def test_compactor_preserves_literals(self):
+        js = "  const TZ=`first\n second`;\n  // comment\n  const x=/a b/;\n  return\n  x;"
+        self.assertIn("first\n second", minify_js(js))
+        self.assertIn("return\nx;", minify_js(js))
+        self.assertIn("/a b/", minify_js(js))
+        unknown = "  const msg=`a\n b`;"
+        self.assertEqual(minify_js(unknown), unknown)
+        self.assertIn('"a  b"', minify_css('p { content: "a  b"; }'))
+        self.assertIn("calc(1px + 2px)", minify_css("p { width: calc(1px + 2px); }"))
+        self.assertIn("<pre>  a\n b</pre>", minify_page("<pre>  a\n b</pre>"))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_compact_script_parses(self):
+        script = inline_scripts(minify_page(self.html))[0]
+        result = subprocess.run(
+            ["node", "--check"], input=script, text=True, capture_output=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_generated_header_matches_compacted_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            header = pathlib.Path(tmp) / "page_min.h"
+            generate(header)
+            self.assertIn(
+                'R"HTML(' + minify_page(self.html) + ')HTML"', header.read_text()
+            )
+
     def test_polished_settings_layout_and_copy(self):
         settings = self.html.split("<form id=cfg class=grid>", 1)[1].split(
             "</form>", 1
@@ -90,6 +133,8 @@ class DashboardPageTest(unittest.TestCase):
         let success=true;
         const api=async (path,data)=>{calls.push({path,data});return success};
         """
+            + re.search(r"^function submit\(.*$", self.html, re.M).group(0)
+            + "\n"
             + handler
             + r"""
         (async()=>{
@@ -191,7 +236,7 @@ class DashboardPageTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_shared_rendering_helpers_preserve_text_and_stable_nodes(self):
         helpers = self.html[
-            self.html.index("function el(") : self.html.index("function cssVar(")
+            self.html.index("function el(") : self.html.index("const themes=")
         ]
         clients = self.html[
             self.html.index("const ipNum=") : self.html.index("function left(")
@@ -634,6 +679,8 @@ class DashboardPageTest(unittest.TestCase):
         """
             + self.html[start:end]
             + "\n"
+            + re.search(r"^function submit\(.*$", self.html, re.M).group(0)
+            + "\n"
             + submit
             + r"""
         const save = async () => { await form.onsubmit({preventDefault() {}}); return posted; };
@@ -916,7 +963,7 @@ class DemoSiteTest(unittest.TestCase):
             html.index("<script src=api.js>"), html.index("<script src=app.js>")
         )
         self.assertEqual(external_loads(html), [])
-        page_script = inline_scripts(dashboard())[0]
+        page_script = inline_scripts(minify_page(dashboard()))[0]
         app = (self.out / "app.js").read_text(encoding="utf-8")
         self.assertEqual(app.strip(), page_script.strip())
 
