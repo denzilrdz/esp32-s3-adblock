@@ -118,6 +118,7 @@ struct UpstreamStatus {
   bool connected = false;
   HealthState state = HealthState::kUnknown;
   uint32_t backoffMs = 0;  // current retry delay while Down
+  bool retryDue = false;   // Down, but the delay is over: the next query that needs it tries it
   HealthStats stats;
   ProbeStatus probe;
 };

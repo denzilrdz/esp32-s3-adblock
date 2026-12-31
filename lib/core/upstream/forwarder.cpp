@@ -54,6 +54,7 @@ UpstreamStatus Forwarder::upstreamStatus(size_t i) const {
   st.connected = transports_[i]->connected();
   st.state = health_[i].state();
   st.backoffMs = health_[i].backoffMs();
+  st.retryDue = st.state == HealthState::kDown && health_[i].available(clock_.monotonicMs());
   st.stats = health_[i].stats();
   st.probe = probe_[i];
   return st;

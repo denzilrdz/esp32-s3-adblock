@@ -992,6 +992,31 @@ static void test_successful_connect_after_deadline_does_not_send_expired_query()
   TEST_ASSERT_TRUE(sink.results.back().ok);
 }
 
+static void test_a_down_upstream_says_when_it_will_be_tried_again() {
+  // After an outage the first upstream answers, and the others stay down until somebody needs them.
+  TEST_ASSERT_FALSE(fwd->upstreamStatus(0).retryDue);  // unknown, nothing to try again
+  downAll(*dot1);
+  for (uint32_t i = 0; i < 3; i++) {
+    fwd->submit(i, query("f" + std::to_string(i) + ".example"));
+    fwd->poll(0);
+  }
+  upstream::UpstreamStatus st = fwd->upstreamStatus(0);
+  TEST_ASSERT_TRUE(st.state == HealthState::kDown);
+  TEST_ASSERT_FALSE(st.retryDue);
+  fakeClock.advanceMs(st.backoffMs / 2);
+  TEST_ASSERT_FALSE(fwd->upstreamStatus(0).retryDue);
+  fakeClock.advanceMs(st.backoffMs);  // with the jitter
+  st = fwd->upstreamStatus(0);
+  TEST_ASSERT_TRUE(st.state == HealthState::kDown);  // only shown: the health logic is the same
+  TEST_ASSERT_TRUE(st.retryDue);
+  TEST_ASSERT_FALSE(fwd->upstreamStatus(1).retryDue);
+  dot1->mode = FakeTransport::Mode::kAnswer;
+  fwd->submit(9, query("back.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(fwd->upstreamStatus(0).state == HealthState::kUp);
+  TEST_ASSERT_FALSE(fwd->upstreamStatus(0).retryDue);
+}
+
 static void test_a_query_that_waited_too_long_is_not_tried() {
   const upstream::ForwarderConfig cfg;
   for (const uint32_t age : {cfg.maxAgeMs, cfg.maxAgeMs + 10000}) {
@@ -1837,6 +1862,7 @@ int main(int, char**) {
   RUN_TEST(test_reply_flood_cannot_trap_poll);
   RUN_TEST(test_slow_failing_connects_respect_the_blocking_budget);
   RUN_TEST(test_successful_connect_after_deadline_does_not_send_expired_query);
+  RUN_TEST(test_a_down_upstream_says_when_it_will_be_tried_again);
   RUN_TEST(test_a_query_that_waited_too_long_is_not_tried);
   RUN_TEST(test_a_query_that_waited_has_the_rest_of_its_time);
   RUN_TEST(test_a_query_that_did_not_wait_has_the_whole_deadline);

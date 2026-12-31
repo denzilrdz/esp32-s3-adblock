@@ -1429,7 +1429,10 @@ client query after its backoff), so recovery to the preferred upstream happens
 automatically. This is a circuit-breaker with exponential backoff.
 
 A standby upstream gets client queries only when the ones before it fail, so after a
-short outage its `Down`/`Degraded` state can stay on the dashboard for days. The
+short outage its `Down`/`Degraded` state can stay on the dashboard for days. `retryDue` in `/api/stats`
+is true once the backoff is over: the state is only the last result, and the next query that needs the
+upstream tries it. With plain fallback on this is usual after an outage of a minute or two, as the others are only
+reset if the plain upstreams were Down too. Such an upstream is Down again after one failure, not three. The
 **upstream test** (dashboard _Settings → DNS provider → Connections → Test all_, `POST /api/upstreams/test`,
 `Forwarder::startProbe`) checks them on demand: `dns_up` sends one `example.com` A
 query to each upstream in chain order, one at a time, in a slot reserved for it, so

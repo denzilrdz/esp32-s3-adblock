@@ -501,8 +501,9 @@ void Dashboard::handleStats() {
     const upstream::UpstreamStatus& u = us.status[i];
     if (i) j << ",";
     j << "{\"name\":" << q(u.name) << ",\"encrypted\":" << b(u.authenticated)
-      << ",\"state\":" << q(upstream::healthStateName(u.state)) << ",\"ok\":" << u.stats.ok
-      << ",\"failed\":" << u.stats.failed << ",\"latencyMs\":" << u.stats.lastLatencyMs;
+      << ",\"state\":" << q(upstream::healthStateName(u.state)) << ",\"retryDue\":" << b(u.retryDue)
+      << ",\"ok\":" << u.stats.ok << ",\"failed\":" << u.stats.failed
+      << ",\"latencyMs\":" << u.stats.lastLatencyMs;
     if (u.probe.result != upstream::ProbeResult::kNone) {
       j << ",\"test\":{\"result\":" << q(upstream::probeResultName(u.probe.result))
         << ",\"ms\":" << u.probe.latencyMs << ",\"rcode\":" << u.probe.rcode

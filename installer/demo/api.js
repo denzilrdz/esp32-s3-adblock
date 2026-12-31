@@ -831,7 +831,14 @@
       plainFallback: false,
       upstreamTest: !!st.testUntil,
       upstreams: st.ups.map((u) => {
-        const o = { name: u.name, encrypted: u.encrypted, state: u.state, ok: f(u.ok), failed: f(u.failed) };
+        const o = {
+          name: u.name,
+          encrypted: u.encrypted,
+          state: u.state,
+          retryDue: false,
+          ok: f(u.ok),
+          failed: f(u.failed),
+        };
         o.latencyMs = u.latencyMs;
         if (st.testUntil) o.test = { result: "pending", ms: 0, rcode: 0, tlsError: 0 };
         else if (u.test) o.test = u.test;

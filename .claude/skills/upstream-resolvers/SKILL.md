@@ -76,7 +76,8 @@ created at boot in `startDnsService()`).
 - 3 consecutive failures → Down.
 - Probe backoff: 1 s, 2 s, 4 s … max 300 s, ±20 % jitter.
 - The forwarder uses the first encrypted upstream that is not Down (or Down with its
-  backoff elapsed: that query is the probe).
+  backoff elapsed: that query is the probe). `UpstreamStatus::retryDue` (also in `/api/stats`)
+  tells such a leftover Down from one that is still waiting; it changes no decision.
 - Plain UDP is chosen only when every encrypted upstream is Down. A query whose
   encrypted upstreams merely failed gets SERVFAIL, never a plain-text retry.
 - Tests: `test/test_upstream/`, using `FakeTransport` + `FakeClock`. Assert every
