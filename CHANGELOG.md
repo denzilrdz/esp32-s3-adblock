@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
 - Consistent dashboard settings headings, clearer backup and restore, password change
   confirmation, device MAC address for DHCP reservations, and accessible abbreviations,
   corrected binary memory units, and non-breaking measurement spacing.
+- Share dashboard rendering helpers and styles, remove redundant field wrappers, and avoid
+  rebuilding unchanged client rows.
 
 ### Fixed
 

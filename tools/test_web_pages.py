@@ -188,6 +188,53 @@ class DashboardPageTest(unittest.TestCase):
         self.assertIn("guard(Access::kRead)", stats)
         self.assertIn("q(WiFi.macAddress())", stats)
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_shared_rendering_helpers_preserve_text_and_stable_nodes(self):
+        helpers = self.html[
+            self.html.index("function el(") : self.html.index("function cssVar(")
+        ]
+        clients = self.html[
+            self.html.index("const ipNum=") : self.html.index("function left(")
+        ]
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        const node = tag => ({
+          tag, children: [], style:{}, replacements:0,
+          append(...items){this.children.push(...items)},
+          replaceChildren(...items){this.children=items;this.replacements++}
+        });
+        const tb=node('tbody'), fields={clientT:{tBodies:[tb]},cFilter:{value:''}};
+        const $ = id=>fields[id];
+        const document={createElement:node,createDocumentFragment:()=>node('fragment')};
+        let last={clients:[]};
+        """
+            + helpers
+            + clients
+            + r"""
+        const e=node('span');
+        setRich(e,'32 °C');const first=e.children[0];
+        setRich(e,'32 °C');assert.equal(e.children[0],first);
+        setRich(e,'33 °C');assert.equal(e.replacements,2);
+        const unsafe='<img src=x>';
+        const b=badge('is-good',unsafe);
+        assert.equal(b.children[1].children[0].children.join(''),unsafe);
+        const op=option('03');assert.equal(op.value,'03');
+        assert.equal(option('Custom','').value,'');
+        renderClients();assert.equal(tb.children[0].children[0].colSpan,6);
+        last.clients=[{ip:'192.168.1.2',mac:'aa:bb:cc:dd:ee:ff',allowed:2,blocked:1,banned:false}];
+        renderClients();const tr=tb.children[0];assert.equal(tr.children.length,6);
+        last.clients=last.clients.map(c=>({...c}));
+        renderClients();assert.equal(tb.children[0],tr);
+        last.clients=[{...last.clients[0],blocked:2}];renderClients();
+        assert.notEqual(tb.children[0],tr);
+        fields.cFilter.value='no match';renderClients();
+        assert.equal(tb.children[0].children[0].textContent,'No matching clients');
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_no_innerhtml_or_external_resources(self):
         self.assertNotIn("innerHTML", self.html)
         self.assertNotIn("outerHTML", self.html)
@@ -235,7 +282,7 @@ class DashboardPageTest(unittest.TestCase):
             self.html.index("async function api(") : self.html.index("// Login:")
         ]
         imp = self.html[
-            self.html.index("$('imp').onclick=") : self.html.index("let cfgLoaded=")
+            self.html.index("function fileBody(") : self.html.index("let cfgLoaded=")
         ]
         save = self.html[
             self.html.index("function clearBlocklistEdits(") : self.html.index(

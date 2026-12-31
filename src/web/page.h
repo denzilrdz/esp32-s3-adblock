@@ -39,6 +39,7 @@ namespace web {
 // and the firmware from the update site (GitHub Pages: release downloads send no CORS
 // headers), keeps it in memory and sends it through the normal upload, so the same
 // health check and rollback apply.
+// Crash records may be older than the last restart; for a watchdog show the culprits.
 // After an update: poll until the device is back and report what it runs. A fresh
 // boot shows as an unreachable device or an uptime under a minute.
 const char kPage[] PROGMEM =
@@ -60,23 +61,23 @@ body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-
 a{color:var(--accent)}a:hover{text-decoration:none}code{background:var(--raised);padding:1px 5px;border-radius:4px;font-size:12.5px}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .top{position:sticky;top:0;z-index:5;background:var(--surface);border-bottom:1px solid var(--line)}
-.bar{max-width:1180px;margin:auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.bar,nav.tabs,main{max-width:1180px;margin:auto}.bar{padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 .brand{display:flex;align-items:center;gap:8px;font-weight:650;font-size:17px;margin-right:auto}.brand svg{color:var(--good)}
-.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pills,.chips{display:flex;flex-wrap:wrap;gap:6px}
 .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:3px 10px;font-size:12px;color:var(--ink2);background:var(--surface);text-decoration:none;white-space:nowrap}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
 .is-good .dot{background:var(--good)}.is-warn .dot{background:var(--warn)}.is-bad .dot{background:var(--bad)}
 a.pill.is-info{border-color:var(--accent);color:var(--accent)}
-nav.tabs{max-width:1180px;margin:auto;padding:0 10px;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
+nav.tabs{padding:0 10px;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
 nav.tabs a{padding:8px 10px;color:var(--ink2);text-decoration:none;border-bottom:2px solid transparent;font-weight:500;white-space:nowrap}
 nav.tabs a:hover{color:var(--ink)}nav.tabs a.on{color:var(--ink);border-bottom-color:var(--accent)}
-main{max-width:1180px;margin:auto;padding:12px 16px 72px}
+main{padding:12px 16px 72px}
 section{padding-top:8px}
 h2{font-size:15px;margin:22px 0 10px;font-weight:650}h3,legend{font-size:13px;margin:0 0 8px;font-weight:600;color:var(--ink2)}
 .card,fieldset{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--shadow);min-width:0}
-.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.grid,.tiles{display:grid;gap:12px}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
 #cfg{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr))}
-.tiles{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:12px}
+.tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:12px}
 .tile .l{color:var(--ink2);font-size:12.5px}.tile .v{font-size:22px;font-weight:620;margin-top:2px}.tile .s{color:var(--muted);font-size:12px}
 .tile svg{display:block;margin-top:6px;width:100%;height:28px}
 .hero{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center;justify-content:space-between}
@@ -86,13 +87,13 @@ h2{font-size:15px;margin:22px 0 10px;font-weight:650}h3,legend{font-size:13px;ma
 .banner{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:var(--r);padding:10px 14px;margin:0 0 10px;background:var(--surface)}
 .banner.bad{border-left-color:var(--bad);background:var(--bad-wash)}.banner.warn{border-left-color:var(--warn);background:var(--warn-wash)}.banner.info{border-left-color:var(--accent);background:var(--info-wash)}
 .banner p{margin:0;flex:1 1 320px}
-button,input,select{font:inherit;color:var(--ink)}
-button{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;min-height:34px}
+button,input,select{font:inherit;color:var(--ink);border-radius:8px;min-height:34px}
+button{background:var(--raised);border:1px solid var(--line);padding:7px 12px;cursor:pointer}
 button:hover{border-color:var(--axis)}button:disabled{opacity:.55;cursor:default}
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
 button.danger{color:var(--bad-ink)}button.ghost{background:none;border-color:transparent;color:var(--accent);padding:4px 6px;min-height:0}
 button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
-input,select{background:var(--surface);border:1px solid var(--axis);border-radius:8px;padding:7px 10px;min-height:34px;min-width:0}
+input,select{background:var(--surface);border:1px solid var(--axis);padding:7px 10px;min-width:0}
 input[type=checkbox]{min-height:0;width:16px;height:16px;accent-color:var(--accent)}input[type=file]{border-style:dashed;max-width:100%}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.row>input:not([type=checkbox]){flex:1 1 160px}
 .hint{color:var(--muted);font-size:12.5px}.ink2{color:var(--ink2)}
@@ -104,20 +105,20 @@ input[type=checkbox]{min-height:0;width:16px;height:16px;accent-color:var(--acce
 #tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.18);white-space:nowrap;display:none;z-index:2}
 #tip .t{color:var(--muted);margin-bottom:2px}
 .stack{display:flex;gap:2px;height:14px;margin:6px 0 12px}.stack>i{display:block;min-width:2px}.stack>i:first-child{border-radius:4px 0 0 4px}.stack>i:last-child{border-radius:0 4px 4px 0}.stack>i:only-child{border-radius:4px}
-.blist{display:grid;grid-template-columns:auto 1fr auto auto;gap:6px 10px;align-items:center;font-size:13px}.blist .n{text-align:right;font-variant-numeric:tabular-nums}.blist .p{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums;min-width:3.2em}
-table{width:100%;border-collapse:collapse}th,td{padding:8px 8px;text-align:left;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
-th{color:var(--muted);font-weight:500;font-size:12px}tr:last-child td{border-bottom:0}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.blist{display:grid;grid-template-columns:auto 1fr auto auto;gap:6px 10px;align-items:center;font-size:13px}.blist .p{color:var(--muted);min-width:3.2em}
+table{width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
+th{color:var(--muted);font-weight:500;font-size:12px}tr:last-child td{border-bottom:0}.n,.blist .p{text-align:right;font-variant-numeric:tabular-nums}
 .tw{overflow-x:auto}#rwT td:nth-child(3){white-space:nowrap}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 .mini{display:flex;gap:2px;height:8px;min-width:60px}.mini i{display:block;border-radius:2px}
 .badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink2);white-space:nowrap}
 .tag{font-size:11px;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--ink2);white-space:nowrap}
-.chips{display:flex;flex-wrap:wrap;gap:6px;max-height:220px;overflow:auto;padding:2px}
+.chips{max-height:220px;overflow:auto;padding:2px}
 .chip{display:inline-flex;align-items:center;gap:2px;background:var(--raised);border:1px solid var(--line);border-radius:99px;padding:2px 4px 2px 10px;font-size:12.5px;max-width:100%}
 .chip span{overflow:hidden;text-overflow:ellipsis}.chip button{min-height:0;padding:0 7px;border:0;background:none;color:var(--muted);font-size:16px;line-height:1.3}.chip button:hover{color:var(--bad-ink)}
 fieldset{margin:0}legend{float:left;width:100%;padding:0}legend+*{clear:both}
 dialog{color:var(--ink);width:min(400px,90%)}dialog::backdrop{background:#0008}dialog .row{justify-content:flex-end}
 .chk{display:flex;gap:9px;align-items:flex-start;margin:9px 0}.chk input{margin-top:2px}.chk small{display:block;color:var(--muted)}
-.w130{flex:0 1 130px!important}.fld{display:flex;flex-direction:column;gap:4px;flex:1 1 140px;font-size:12.5px;color:var(--ink2)}
+.solo{margin:8px 0}.w130{flex:0 1 130px!important}.fld{display:flex;flex-direction:column;gap:4px;flex:1 1 140px;font-size:12.5px;color:var(--ink2)}
 .tp{display:inline-flex;align-items:center;gap:4px}.tp select{padding-right:4px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}.kv dt{color:var(--muted)}.kv dd{margin:0;overflow-wrap:anywhere}
 .meter{height:8px;border-radius:4px;background:var(--raised);overflow:hidden;margin:4px 0 10px}.meter i{display:block;height:100%;border-radius:4px;background:var(--accent)}
@@ -125,9 +126,9 @@ dialog{color:var(--ink);width:min(400px,90%)}dialog::backdrop{background:#0008}d
 details summary{cursor:pointer;color:var(--accent);font-size:12.5px;margin-top:8px}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:calc(100% - 32px);background:var(--ink);color:var(--page);border-radius:10px;padding:10px 16px;box-shadow:0 6px 20px rgba(0,0,0,.25);display:none;z-index:9}
 #toast.bad{background:var(--bad);color:#fff}
-[data-auth=wait] .top,[data-auth=wait] main,[data-auth=wait] #login,[data-auth=out] .top,[data-auth=out] main,[data-auth=in] #login{display:none}
+[data-auth=wait] :is(.top,main,#login),[data-auth=out] :is(.top,main),[data-auth=in] #login{display:none}
 #login{min-height:100vh;display:grid;place-items:center;padding:16px}#loginForm{width:min(100%,360px);display:flex;flex-direction:column;gap:12px;padding:24px}
-input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:44px}#loginForm button{min-height:44px}#loginForm p{margin:0}.err{color:var(--bad-ink)}
+input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input,#loginForm button{min-height:44px}#loginForm p{margin:0}.err{color:var(--bad-ink)}
 @media (max-width:560px){.hero .big{font-size:40px}.bar{padding:8px 12px}main{padding:10px 12px 72px}.blist{grid-template-columns:auto 1fr auto}.blist .p{display:none}}
 @media (max-width:700px){#theme,#logout{order:2}.pills{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}#pClock{display:none}html{scroll-padding-top:124px}}
 @media (prefers-reduced-motion:no-preference){.meter i,.stack>i{transition:flex-grow .4s,width .4s}}
@@ -147,7 +148,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <div id=plainBanner class="banner bad" hidden><p><b>Plain DNS in use.</b> All encrypted upstreams are down; lookups are unencrypted (visible to your ISP). DNS-over-TLS resumes automatically.</p></div><div id=updBanner class="banner info" hidden><p id=updBannerText></p><a href=#device>Review &amp; install</a></div>
 <section id=overview aria-labelledby=hOv><h2 id=hOv class=sr>Overview</h2>
 <div class="card hero"><div><div class=big id=heroPct>–</div><div class=sub id=heroSub>of queries blocked</div></div>
-<div class=ctl><div class=badge id=blkState></div><div class=seg role=group aria-label="Pause blocking"><button data-pause=300>Pause 5 min</button><button data-pause=3600>Pause 1 h</button><button data-pause=0>Pause</button><button id=resume class=primary hidden>Resume blocking</button></div></div></div>
+<div class=ctl><div class=badge id=blkState><i class=dot></i><span></span></div><div class=seg role=group aria-label="Pause blocking"><button data-pause=300>Pause 5 min</button><button data-pause=3600>Pause 1 h</button><button data-pause=0>Pause</button><button id=resume class=primary hidden>Resume blocking</button></div></div></div>
 <div class=tiles id=tiles></div>
 <div class=grid style=margin-top:12px>
 <div class=card><h3>Queries per minute</h3><div class=legend id=qLegend></div><div class=chart id=qChart tabindex=0 role=img aria-label="Queries per minute, allowed and blocked"><div id=tip></div></div>
@@ -160,8 +161,8 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 
 <section id=lists><h2>Blocklist &amp; rules</h2><div class=grid>
 <div class=card><h3>Blocklist</h3><div id=blInfo></div>
-<div class=row><label class=fld style=flex-basis:100%>List URL<input id=blUrl placeholder="https://.../blocklist.bin"></label></div>
-<div class=row><div class=fld>Daily update at<span class=tp id=blTime role=group aria-label="Daily update time"></span><small class=hint>Check for blocklist updates daily at this time, using the device’s configured time zone.  A random delay of up to 10 minutes reduces the likelihood of multiple devices downloading updates simultaneously.</small></div></div>
+<label class="fld solo">List URL<input id=blUrl placeholder="https://.../blocklist.bin"></label>
+<div class="fld solo">Daily update at<span class=tp id=blTime role=group aria-label="Daily update time"></span><small class=hint>Check for blocklist updates daily at this time, using the device’s configured time zone.  A random delay of up to 10 minutes reduces the likelihood of multiple devices downloading updates simultaneously.</small></div>
 <div class=row><button id=blSave>Save</button><button id=blNow>Update now</button></div>
 <div class=row><input type=file id=blFile accept=.bin aria-label="Blocklist file"><button id=blUpload>Upload list</button></div>
 <div class=hint>Use v2 lists from <code>tools/build_blocklist.py</code>. Invalid lists never replace the current one.</div></div>
@@ -182,7 +183,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <div class=tw><table id=clientT><thead><tr><th>Device</th><th>MAC</th><th class=n>Allowed</th><th class=n>Blocked</th><th style=width:22%>Share</th><th></th></tr></thead><tbody></tbody></table></div></div></section>
 <section id=settings><h2>Settings</h2><form id=cfg class=grid>
 <fieldset><legend>Device name</legend>
-<div class=row><label class=fld>Hostname<input name=hostname placeholder=s3adblock maxlength=31 required pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,29}[A-Za-z0-9])?" autocapitalize=off spellcheck=false></label></div>
+<label class="fld solo">Hostname<input name=hostname placeholder=s3adblock maxlength=31 required pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,29}[A-Za-z0-9])?" autocapitalize=off spellcheck=false></label>
 <small class=hint>Use 1–31 letters, digits, or hyphens (no .local). Reconnect at hostname.local or the device IP.</small></fieldset>
 <fieldset id=ipf><legend>IP address</legend>
 <div class=row><label class=fld>Mode<select name=ip_mode><option value=dhcp>DHCP (automatic)<option value=static>Static</select></label><label class=fld>Address<input name=ip_addr maxlength=15 inputmode=decimal></label><label class=fld>Subnet mask<input name=ip_mask maxlength=15 inputmode=decimal></label><label class=fld>Gateway<input name=ip_gw maxlength=15 inputmode=decimal></label></div>
@@ -192,17 +193,17 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <label class=chk><input type=checkbox name=up_doh><span>DoH fallback<small>Use DNS-over-HTTPS if port 853 is blocked</small></span></label>
 <label class=chk><input type=checkbox name=up_plain><span>Plain DNS as last resort<small>When all encrypted upstreams are down</small></span></label>
 <div class=row><label class=fld>Custom DoT IP<input name=up_cip placeholder="IP"></label><label class=fld>Second IP<input name=up_cip2 placeholder="IP 2"></label></div>
-<div class=row><label class=fld>TLS name<input name=up_cname placeholder="dns.example.com" autocapitalize=off></label></div>
+<label class="fld solo">TLS name<input name=up_cname placeholder="dns.example.com" autocapitalize=off></label>
 <label class=chk><input type=checkbox name=up_cdoh><span>Custom provider also serves DoH</span></label></fieldset>
 <fieldset><legend>Privacy &amp; blocking</legend><label class=chk><input type=checkbox name=pad><span>Pad encrypted queries<small>Adds padding to encrypted DNS messages to make their size less revealing, improving privacy.  <a href="https://www.rfc-editor.org/rfc/rfc8467" target=_blank rel=noopener>RFC 8467</a>.</small></span></label><label class=chk><input type=checkbox name=ad><span>Pass DNSSEC ‘validated’ (AD) flag</span></label><label class=chk><input type=checkbox name=ff_canary><span>Stop Firefox bypassing via its own DoH</span></label>
 <label class=chk><input type=checkbox name=icloud><span>Disable iCloud Private Relay on this network</span></label>
 <label class=chk><input type=checkbox name=priv_rev><span>Answer private reverse lookups locally</span></label>
 <div class=row><label class=fld style="flex:0 1 160px">Blocked answer TTL<select name=blk_ttl><option value=0>0 seconds (not cached)<option value=5>5 seconds<option value=10>10 seconds (default)<option value=30>30 seconds<option value=60>1 minute<option value=300>5 minutes<option value=900>15 minutes<option value=3600>1 hour</select></label><label class=fld style="flex:0 1 110px">Log level<select name=log><option value=0>Errors<option value=1>Warnings<option value=2>Info<option value=3>Debug</select></label></div><small class=hint>How long devices cache blocked answers. Shorter times apply allowlist changes sooner.</small></fieldset>
 <fieldset><legend>Time &amp; scheduled reboot</legend>
-<div class=row><label class=fld>Time zone<select id=tzSel></select></label></div><div class=row id=tzRow><label class=fld>POSIX TZ string<input name=tz placeholder=UTC0 autocapitalize=off spellcheck=false maxlength=47></label></div><div class=hint id=tzHint>Daylight saving is automatic. Custom: <code>&lt;+03&gt;-3</code> is UTC+3, <code>&lt;-05&gt;5</code> is UTC−5 (the sign is inverted).</div><div class=row><button type=button id=tzUse class=ghost hidden></button></div>
+<label class="fld solo">Time zone<select id=tzSel></select></label><div class=row id=tzRow><label class=fld>POSIX TZ string<input name=tz placeholder=UTC0 autocapitalize=off spellcheck=false maxlength=47></label></div><div class=hint id=tzHint>Daylight saving is automatic. Custom: <code>&lt;+03&gt;-3</code> is UTC+3, <code>&lt;-05&gt;5</code> is UTC−5 (the sign is inverted).</div><div class=row><button type=button id=tzUse class=ghost hidden></button></div>
 <div class=row><label class="fld w130">Reboot<select name=rb_mode><option value=off>Never<option value=daily>Every day<option value=weekly>Every week</select></label><label class="fld w130" id=rbDayF>On<select name=rb_day><option value=1>Monday<option value=2>Tuesday<option value=3>Wednesday<option value=4>Thursday<option value=5>Friday<option value=6>Saturday<option value=0>Sunday</select></label><div class=fld style="flex:0 1 auto" id=rbTimeF>At<span class=tp id=rbTime role=group aria-label="Reboot time"></span><input type=hidden name=rb_time></div></div>
 <div class=hint id=rbNext></div></fieldset>
-<div class="row" style="grid-column:1/-1"><button class=primary>Save settings</button><span class=hint>Upstream, hostname, or IP changes restart the device.</span></div>
+<div class=row style=grid-column:1/-1><button class=primary>Save settings</button><span class=hint>Upstream, hostname, or IP changes restart the device.</span></div>
 </form></section>
 <section id=device><h2>Device</h2><div class=grid>
 <div class=card><h3>Firmware</h3><div class=status id=upd><span class=ic aria-hidden=true>&#8635;</span><div><b>Checking for updates…</b></div></div>
@@ -236,12 +237,19 @@ $('loginForm').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.queryS
 else{err.textContent=r.status===429?'Too many failed attempts. Try again in '+(r.headers.get('Retry-After')||'a few')+' seconds.':(await r.text()||'Login failed.');err.hidden=false;f.pass.select()}}
 catch(x){err.textContent='Can’t reach the device.';err.hidden=false}finally{b.disabled=false}};
 $('logout').onclick=async()=>{try{await post('/api/logout')}catch(e){}try{sessionStorage.removeItem('ab.hist')}catch(e){}location.reload()};
-function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined&&text!==null)e.textContent=text;if(cls)e.className=cls;return e}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function option(label,value=label){const o=el('option',label);o.value=value;return o}
+function wrap(tag,cls,...children){const e=el(tag,null,cls);e.append(...children);return e}
+const row=(...cells)=>wrap('tr',null,...cells),cell=(...children)=>wrap('td',null,...children);
+function tableRows(id,rows,empty,cols){if(!rows.length){const td=el('td',empty,'hint');td.colSpan=cols;rows.push(row(td))}$(id).tBodies[0].replaceChildren(...rows)}
+function pairs(dl,items){for(const [k,v,plain] of items)dl.append(el('dt',k),plain?el('dd',v):rich('dd',v));return dl}
+function badge(state,text,tag='span'){return wrap(tag,'badge '+state,el('i',null,'dot'),rich('span',text))}
+function fillBar(n,color){const i=el('i');i.style.flexGrow=n;i.style.background='var('+color+')';return i}
 function sv(tag,a,p){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(p)p.append(e);return e}
 const terms=Object.fromEntries('MB:megabytes|Mb:megabits|KiB:kibibytes|B:bytes|MiB:mebibytes|MHz:megahertz|ms:milliseconds|s:seconds|min:minutes|h:hours|d:days|°C:degrees Celsius|dBm:decibels relative to one milliwatt|%:percent|DNS:Domain Name System|DHCP:Dynamic Host Configuration Protocol|IP:Internet Protocol|IPv4:Internet Protocol version 4|IPv6:Internet Protocol version 6|MAC:Media Access Control|PSRAM:Pseudo-static random-access memory|CPU:Central processing unit|TTL:Time to live|DoH:DNS over HTTPS|DoT:DNS over TLS|TLS:Transport Layer Security|HTTPS:Hypertext Transfer Protocol Secure|UDP:User Datagram Protocol|DNSSEC:DNS Security Extensions|AD:Authenticated Data|AAAA:IPv6 address record|CNAME:Canonical name|ISP:Internet service provider|URL:Uniform Resource Locator|RFC:Request for Comments|JSON:JavaScript Object Notation|POSIX:Portable Operating System Interface|TZ:Time zone|UTC:Coordinated Universal Time|USB:Universal Serial Bus|SERVFAIL:Server failure'.split('|').map(t=>t.split(':')));
 const termsRe=/(\d[\d.,]*)[  ]?(°C|dBm|MiB|KiB|MB|Mb|MHz|ms|min|[Bshd]|%|minutes?|seconds?|hours?)(?!\w)|\b([A-Z][A-Za-z0-9]+|min)\b/g;
 function annotated(text){const f=document.createDocumentFragment();let i=0;text=String(text);for(const m of text.matchAll(termsRe)){f.append(text.slice(i,m.index));if(m[1])f.append(m[1]+' ');const k=m[2]||m[3];if(Object.prototype.hasOwnProperty.call(terms,k)){const a=el('abbr',k);a.title=terms[k];f.append(a)}else f.append(k);i=m.index+m[0].length}f.append(text.slice(i));return f}
-function rich(tag,text,cls){const e=el(tag,undefined,cls);e.append(annotated(text));return e}
+function rich(tag,text,cls){const e=el(tag,null,cls);e.append(annotated(text));return e}
 function annotateStatic(){const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),nodes=[];while(w.nextNode()){const n=w.currentNode;if(!n.parentElement.closest('script,style,code,option,abbr,textarea'))nodes.push(n)}
 for(const n of nodes)if(n.nodeValue.match(termsRe))n.replaceWith(rich('span',n.nodeValue))}
 function fmt(n){return Number(n).toLocaleString()}
@@ -249,8 +257,10 @@ function compact(n){n=Number(n);return n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+'M':n>
 function mib(b){return (b/1048576).toFixed(b>=104857600?0:1)+' MiB'}
 function uptimeText(s){return s.replace(/(\d+)m\b/g,'$1 min')}
 function pct(a,b){return b?Math.round(100*a/b):0}
-function setPill(id,text,state){const p=$(id);p.className='pill is-'+state;p.lastChild.replaceChildren(annotated(text))}
-function key(color,label,val,line){const k=el('span',undefined,'key');k.append(el('i',undefined,line?'ln':'sw'));k.firstChild.style.background=color;k.append(rich('span',label));if(val!==undefined){k.append(' ',rich('b',val))}return k}
+// Avoid rebuilding annotated text that has not changed since the previous poll.
+function setRich(e,text){if(e._rich!==text){e.replaceChildren(annotated(text));e._rich=text}}
+function setPill(id,text,state){const p=$(id);p.className='pill is-'+state;setRich(p.lastChild,text)}
+function key(color,label,val,line){const k=el('span',null,'key');k.append(el('i',null,line?'ln':'sw'));k.firstChild.style.background=color;k.append(rich('span',label));if(val!==undefined){k.append(' ',rich('b',val))}return k}
 function cssVar(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()}
 const themes=['auto','light','dark'];let theme='auto';try{theme=localStorage.getItem('ab.theme')||'auto'}catch(e){}
 const darkMode=matchMedia('(prefers-color-scheme:dark)');
@@ -281,6 +291,8 @@ function spark(svg,vals,color){svg.replaceChildren();if(vals.length<2)return;con
  const pts=vals.map((v,i)=>[i*w/(vals.length-1),h-2-(h-4)*(v-mn)/((mx-mn)||1)]);
  sv('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'var(--axis)','stroke-width':1.5,'vector-effect':'non-scaling-stroke','stroke-linejoin':'round'},svg);
  const l=pts[pts.length-1];sv('circle',{cx:l[0],cy:l[1],r:2.5,fill:color},svg)}
+const chartSeries=[['a','var(--s-allowed)'],['b','var(--s-blocked)']];
+function marker(svg,c,cx,cy){sv('circle',{cx,cy,r:4,fill:c,stroke:'var(--surface)','stroke-width':2},svg)}
 let chartPts=[],hover=-1;
 function drawChart(){const box=$('qChart'),tip=$('tip');[...box.children].forEach(c=>{if(c!==tip)c.remove()});
 const pts=chartPts;if(pts.length<2){box.prepend(el('div','Collecting data while the browser allows polling…','empty'));tip.style.display='none';return}
@@ -293,12 +305,12 @@ const pts=chartPts;if(pts.length<2){box.prepend(el('div','Collecting data while 
  const tk=timeTicks(t0,t1,Math.min(6,Math.max(2,Math.floor(iw/80))));for(const t of tk.ticks){const xx=x(t),tx=sv('text',{x:xx,y:H-5,'text-anchor':xx<L+30?'start':xx>W-R-30?'end':'middle','font-size':11,fill:'var(--muted)'},svg);tx.textContent=hhmm(t,tk.step<60000)}
  const path=k=>pts.map((p,i)=>(i?'L':'M')+x(p.t).toFixed(1)+' '+y(p[k]).toFixed(1)).join('');
  sv('path',{d:path('a')+'L'+x(t1)+' '+y(0)+'L'+x(t0)+' '+y(0)+'Z',fill:'var(--s-allowed)','fill-opacity':.1},svg);
- for(const [k,c] of [['a','var(--s-allowed)'],['b','var(--s-blocked)']]){sv('path',{d:path(k),fill:'none',stroke:c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'},svg);
-  const p=pts[pts.length-1];sv('circle',{cx:x(p.t),cy:y(p[k]),r:4,fill:c,stroke:'var(--surface)','stroke-width':2},svg)}
+ for(const [k,c] of chartSeries){sv('path',{d:path(k),fill:'none',stroke:c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'},svg);
+  const p=pts[pts.length-1];marker(svg,c,x(p.t),y(p[k]))}
  const g=sv('g',{},svg),hit=sv('rect',{x:L,y:T,width:iw,height:ih,fill:'transparent'},svg);
  function show(i){g.replaceChildren();if(i<0||i>=pts.length){tip.style.display='none';return}const p=pts[i],xx=x(p.t);
   sv('line',{x1:xx,x2:xx,y1:T,y2:T+ih,stroke:'var(--axis)','stroke-width':1},g);
-  for(const [k,c] of [['a','var(--s-allowed)'],['b','var(--s-blocked)']])sv('circle',{cx:xx,cy:y(p[k]),r:4,fill:c,stroke:'var(--surface)','stroke-width':2},g);
+  for(const [k,c] of chartSeries)marker(g,c,xx,y(p[k]));
 tip.replaceChildren(el('div',hhmm(p.t,1),'t'),key('var(--s-allowed)','allowed',Math.round(p.a)+' /min'),el('br'),key('var(--s-blocked)','blocked',Math.round(p.b)+' /min'));
   tip.style.display='block';const sx=box.clientWidth/W,left=xx*sx;tip.style.top='4px';tip.style.left=(left>box.clientWidth/2?left-tip.offsetWidth-12:left+12)+'px'}
  function at(ev){const r=svg.getBoundingClientRect(),px=(ev.clientX-r.left)*W/r.width;let best=0;for(let i=1;i<pts.length;i++)if(Math.abs(x(pts[i].t)-px)<Math.abs(x(pts[best].t)-px))best=i;return best}
@@ -307,16 +319,15 @@ tip.replaceChildren(el('div',hhmm(p.t,1),'t'),key('var(--s-allowed)','allowed',M
 $('qChart').onkeydown=e=>{if(!chartPts.length)return;if(e.key==='ArrowLeft')hover=Math.max(0,(hover<0?chartPts.length:hover)-1);else if(e.key==='ArrowRight')hover=Math.min(chartPts.length-1,hover+1);else if(e.key==='Escape')hover=-1;else return;e.preventDefault();$('qChart')._show&&$('qChart')._show(hover)};
 $('qChart').onblur=()=>{hover=-1;$('qChart')._show&&$('qChart')._show(-1)};
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(drawChart,150)});
-function tile(label,value,sub,trend,color){const c=el('div',undefined,'card tile');c.append(rich('div',label,'l'),rich('div',value,'v'));if(sub)c.append(rich('div',sub,'s'));
+function tile(label,value,sub,trend,color){const c=el('div',null,'card tile');c.append(rich('div',label,'l'),rich('div',value,'v'));if(sub)c.append(rich('div',sub,'s'));
  if(trend){const s=sv('svg',{'aria-hidden':'true'});spark(s,trend,color);c.append(s)}return c}
 function transport(n,enc){return /doh/.test(n)?'DoH':/udp/.test(n)||!enc?'UDP (plain)':'DoT'}
 function testBadge(t){if(!t)return el('span','–','hint');const ok=t.result==='ok',wait=t.result==='pending';
- const b=el('span',undefined,'badge '+(ok?'is-good':wait?'':'is-bad'));
-b.append(el('i',undefined,'dot'),rich('span',ok?'ok · '+t.ms+' ms'+(t.rcode?' (rcode '+t.rcode+')':''):wait?'testing…':t.result+(t.tlsError?' (TLS −0x'+(-t.tlsError).toString(16)+')':'')));return b}
-function stateBadge(st){const m={up:['is-good','up'],down:['is-bad','down'],unknown:['','standby']}[st]||['',st];const b=el('span',undefined,'badge '+m[0]);b.append(el('i',undefined,'dot'),m[1]);return b}
-function setVal(i,v){v=String(v);if(i.tagName==='SELECT'&&![...i.options].some(o=>o.value===v)){const o=el('option',v);o.value=v;i.append(o)}i.value=v}
+ return badge(ok?'is-good':wait?'':'is-bad',ok?'ok · '+t.ms+' ms'+(t.rcode?' (rcode '+t.rcode+')':''):wait?'testing…':t.result+(t.tlsError?' (TLS −0x'+(-t.tlsError).toString(16)+')':''))}
+function stateBadge(st){const m={up:['is-good','up'],down:['is-bad','down'],unknown:['','standby']}[st]||['',st];return badge(...m)}
+function setVal(i,v){v=String(v);if(i.tagName==='SELECT'&&![...i.options].some(o=>o.value===v))i.append(option(v));i.value=v}
 function tpInit(id){const w=$(id),h=el('select'),m=el('select');h.setAttribute('aria-label','Hour');m.setAttribute('aria-label','Minute');
- for(let i=0;i<24;i++){const o=el('option',p2(i));o.value=p2(i);h.append(o)}for(let i=0;i<60;i+=5){const o=el('option',p2(i));o.value=p2(i);m.append(o)}
+ for(let i=0;i<24;i++)h.append(option(p2(i)));for(let i=0;i<60;i+=5)m.append(option(p2(i)));
  w.append(h,el('span',':'),m);w.onchange=()=>{w.dataset.dirty=1}}
 function tpSet(id,t){const m=/^(\d{1,2}):(\d{2})$/.exec(t||'');if(!m)return;const s=$(id).querySelectorAll('select');setVal(s[0],p2(+m[1]));setVal(s[1],m[2])}
 function tpGet(id){const s=$(id).querySelectorAll('select');return s[0].value+':'+s[1].value}
@@ -377,8 +388,7 @@ const TZ=`(UTC) Coordinated Universal Time|UTC0|UTC Etc/UTC
 (UTC+12) Auckland|NZST-12NZDT,M9.5.0,M4.1.0/3|P/Auckland`.split('\n').map(l=>{const z=l.split('|');z[2]=z[2].replace(/\b([AESFUP])\//g,(_,p)=>({A:'America',E:'Europe',S:'Asia',F:'Africa',U:'Australia',P:'Pacific'}[p])+'/');return z});
 let myTz='';try{myTz=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){}
 const myZone=TZ.find(z=>z[2].split(' ').includes(myTz));
-for(const z of TZ){const o=el('option',z[0]);o.value=z[1];$('tzSel').append(o)}
-{const o=el('option','Custom POSIX TZ string…');o.value='';$('tzSel').append(o)}
+$('tzSel').append(...TZ.map(z=>option(z[0],z[1])),option('Custom POSIX TZ string…',''));
 function syncTz(){const v=$('cfg').elements.tz.value,known=TZ.some(z=>z[1]===v)&&v;$('tzSel').value=known?v:'';$('tzRow').hidden=!!known;$('tzHint').hidden=!!known;
 const u=$('tzUse');u.hidden=!myZone||myZone[1]===v;if(myZone)u.textContent='Use this browser’s time zone: '+myZone[0]}
 $('tzSel').onchange=()=>{const v=$('tzSel').value;if(v)$('cfg').elements.tz.value=v;syncTz();if(!v){$('tzRow').hidden=false;$('tzHint').hidden=false;$('cfg').elements.tz.focus()}};
@@ -386,9 +396,10 @@ $('tzUse').onclick=()=>{$('cfg').elements.tz.value=myZone[1];syncTz();toast('Tim
 $('exp').onclick=async()=>{try{const r=await fetch('/api/settings/export',{cache:'no-store'});if(r.status===401){setAuth('out');return}if(!r.ok)throw Error(await r.text()||r.statusText);
  const blob=await r.blob(),a=el('a'),m=/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition')||'');a.href=URL.createObjectURL(blob);a.download=m?m[1]:'adblock-settings.json';
 document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('Backup downloaded: '+a.download)}catch(e){toast('export failed: '+e.message,true)}};
+function fileBody(f){const fd=new FormData();fd.append('f',f);return fd}
 $('imp').onclick=async()=>{const f=$('imFile').files[0];if(!f)return toast('choose a settings file first',true);
 if(!confirm('Restore backup from '+f.name+'?\n\nOnly the settings and rules included in the file will be replaced. DNS upstream changes restart the device.'))return;
- const fd=new FormData();fd.append('f',f);await api('/api/settings/import',null,fd,()=>{$('imFile').value='';cfgLoaded=false;clearBlocklistEdits()})};
+ await api('/api/settings/import',null,fileBody(f),()=>{$('imFile').value='';cfgLoaded=false;clearBlocklistEdits()})};
 let cfgLoaded=false,last=null,updChecked=false;
 let ipEdited=false;$('ipf').oninput=()=>{ipEdited=true;syncIp()};
 function syncIp(){const f=$('cfg').elements;for(const k of ['ip_addr','ip_mask','ip_gw'])f[k].disabled=f.ip_mode.value==='dhcp'}
@@ -438,9 +449,9 @@ if($('deviceMac').value!==mac)$('deviceMac').value=mac;$('copyMac').disabled=!ma
  setPill('pClock',s.timeSynced?s.now:'clock not synced',s.timeSynced?'good':'warn');
  $('setup').hidden=!s.setupRequired;$('plainBanner').hidden=!s.plainFallback;
  // Hero + blocking control
-$('heroPct').replaceChildren(annotated(pct(d.blocked,d.queries)+'%'));
-$('heroSub').replaceChildren(annotated(fmt(d.blocked)+' of '+fmt(d.queries)+' queries blocked since boot ('+uptimeText(s.uptime)+')'));
-const bs=$('blkState');bs.className='badge is-'+(s.blocking?'good':'warn');bs.replaceChildren(el('i',undefined,'dot'),rich('span',s.blocking?'Blocking is on':(s.resumeIn?'Paused, resumes in '+Math.ceil(s.resumeIn/60)+' min':'Paused until you resume')));
+setRich($('heroPct'),pct(d.blocked,d.queries)+'%');
+setRich($('heroSub'),fmt(d.blocked)+' of '+fmt(d.queries)+' queries blocked since boot ('+uptimeText(s.uptime)+')');
+const bs=$('blkState');bs.className='badge is-'+(s.blocking?'good':'warn');setRich(bs.lastElementChild,s.blocking?'Blocking is on':s.resumeIn?'Paused, resumes in '+Math.ceil(s.resumeIn/60)+' min':'Paused until you resume');
  $('resume').hidden=s.blocking;
  // Tiles
  const r=rates();chartPts=r;const qr=r.slice(-24).map(p=>p.a+p.b),br=r.slice(-24).map(p=>p.b);
@@ -458,57 +469,57 @@ const lp=r[r.length-1];$('qLegend').replaceChildren(key('var(--s-allowed)','allo
  const parts=[['Blocked',d.blocked,'--s-blocked'],['Cache',d.cacheHits,'--s-cache'],['Forwarded',d.forwarded,'--s-fwd'],['Local',d.local,'--s-local']];
  parts.push(['Other (errors, dropped)',Math.max(0,d.queries-parts.reduce((a,p)=>a+p[1],0)),'--s-other']);
  const tot=Math.max(1,parts.reduce((a,p)=>a+p[1],0));
-$('ansBar').replaceChildren(...parts.filter(p=>p[1]>0).map(p=>{const i=el('i');i.style.flexGrow=p[1];i.style.background='var('+p[2]+')';i.title=p[0]+': '+fmt(p[1])+' ('+pct(p[1],tot)+' %)';return i}));
- if(!d.queries){const i=el('i');i.style.flexGrow=1;i.style.background='var(--raised)';$('ansBar').replaceChildren(i)}
-$('ansList').replaceChildren(...parts.flatMap(p=>{const sw=el('i',undefined,'sw');sw.style.background='var('+p[2]+')';return [sw,el('span',p[0]),el('span',fmt(p[1]),'n'),rich('span',pct(p[1],tot)+'%','p')]}));
+$('ansBar').replaceChildren(...parts.filter(p=>p[1]>0).map(p=>{const i=fillBar(p[1],p[2]);i.title=p[0]+': '+fmt(p[1])+' ('+pct(p[1],tot)+' %)';return i}));
+ if(!d.queries)$('ansBar').replaceChildren(fillBar(1,'--raised'));
+$('ansList').replaceChildren(...parts.flatMap(p=>{const sw=el('i',null,'sw');sw.style.background='var('+p[2]+')';return [sw,el('span',p[0]),el('span',fmt(p[1]),'n'),rich('span',pct(p[1],tot)+'%','p')]}));
  // Upstreams: the ones in use (or failing) in the table, standby ones folded away
- const act=s.upstreams.filter(u=>u.state!=='unknown'),idle=s.upstreams.filter(u=>!act.includes(u));
- const tdT=u=>{const td=el('td');td.append(testBadge(u.test));return td};
- const urow=u=>{const tr=el('tr'),td=el('td');td.append(stateBadge(u.state));const tdS=el('td'),sp=sv('svg',{width:80,height:22,'aria-hidden':'true'});spark(sp,lat[u.name]||[],'var(--s-allowed)');tdS.append(sp);
-tr.append(el('td',u.name,'mono'),rich('td',transport(u.name,u.encrypted)),td,el('td',fmt(u.ok),'n'),el('td',fmt(u.failed),'n'),rich('td',u.ok?u.latencyMs+' ms':'–','n'),tdS,tdT(u));return tr};
-$('ups').tBodies[0].replaceChildren(...act.map(urow));if(!act.length){const tr=el('tr'),td=el('td','No forwarded lookups yet','hint');td.colSpan=8;tr.append(td);$('ups').tBodies[0].append(tr)}
+ const act=s.upstreams.filter(u=>u.state!=='unknown'),idle=s.upstreams.filter(u=>u.state==='unknown');
+ const urow=(u,active)=>{const cells=[el('td',u.name,'mono'),rich('td',transport(u.name,u.encrypted)),cell(stateBadge(u.state))];
+ if(active){const sp=sv('svg',{width:80,height:22,'aria-hidden':'true'});spark(sp,lat[u.name]||[],'var(--s-allowed)');
+ cells.push(el('td',fmt(u.ok),'n'),el('td',fmt(u.failed),'n'),rich('td',u.ok?u.latencyMs+' ms':'–','n'),cell(sp))}
+ return row(...cells,cell(testBadge(u.test)))};
+ tableRows('ups',act.map(u=>urow(u,true)),'No forwarded lookups yet',8);
  $('upsMore').hidden=!idle.length;$('upsMore').firstChild.textContent=idle.length+' standby upstream'+(idle.length>1?'s':'');
-$('ups2').tBodies[0].replaceChildren(...idle.map(u=>{const tr=el('tr'),td=el('td');td.append(stateBadge(u.state));tr.append(el('td',u.name,'mono'),rich('td',transport(u.name,u.encrypted)),td,tdT(u));return tr}));
+$('ups2').tBodies[0].replaceChildren(...idle.map(u=>urow(u,false)));
  $('upTest').disabled=!!s.upstreamTest;$('upTest').textContent=s.upstreamTest?'Testing…':'Test all upstreams';
  // Blocklist
- const st=el('div',undefined,'badge is-'+(bl.lastOk?'good':'warn'));st.append(el('i',undefined,'dot'),'Last update '+bl.lastAttempt+': '+bl.lastResult);
-const dl=el('dl',undefined,'kv');for(const [k,v] of [['Domains',fmt(bl.entries)+(bl.inMemory?' (in PSRAM)':' (from flash)')],['Built',bl.built],['Next update','daily at '+bl.time]])dl.append(el('dt',k),rich('dd',v));
- $('blInfo').replaceChildren(dl,el('div',undefined,'row'));$('blInfo').lastChild.append(st);
+ const dl=pairs(el('dl',null,'kv'),[['Domains',fmt(bl.entries)+(bl.inMemory?' (in PSRAM)':' (from flash)')],['Built',bl.built],['Next update','daily at '+bl.time]]);
+ const st=badge('is-'+(bl.lastOk?'good':'warn'),'Last update '+bl.lastAttempt+': '+bl.lastResult,'div');
+ $('blInfo').replaceChildren(dl,wrap('div','row',st));
  if(renderedRules!==s.rules){if(!$('blUrl').dataset.dirty&&$('blUrl').value!==bl.url)$('blUrl').value=bl.url;if(!$('blTime').dataset.dirty)tpSet('blTime',bl.time);}
 const rb=s.reboot||{mode:'off'};$('rbNext').textContent=rb.mode==='off'?'Restarts only for updates or settings changes.':rb.next?'Next reboot: '+DAYS[rb.nextDay]+' '+rb.next.slice(0,10)+', '+rb.next.slice(11)+' (device time)':'Waiting for clock sync.';
  if(renderedRules!==s.rules){renderedRules=s.rules;for(const [list,id] of [['block','ruleBlock'],['allow','ruleAllow']]){const items=s.rules[list];
-  $(id).replaceChildren(...(items.length?items.map(dm=>{const c=el('span',undefined,'chip'),b=el('button','×');b.title='Remove '+dm;b.setAttribute('aria-label','Remove '+dm);b.onclick=()=>api('/api/rules/remove',{list,d:dm});c.append(el('span',dm,'mono'),b);return c}):[el('span','No rules yet','hint')]))}}
+  $(id).replaceChildren(...(items.length?items.map(dm=>{const c=el('span',null,'chip'),b=el('button','×');b.title='Remove '+dm;b.setAttribute('aria-label','Remove '+dm);b.onclick=()=>api('/api/rules/remove',{list,d:dm});c.append(el('span',dm,'mono'),b);return c}):[el('span','No rules yet','hint')]))}}
  renderClients();renderRewrites(s);
  // Device health
  const q=s.rssi>=-55?'excellent':s.rssi>=-67?'good':s.rssi>=-75?'fair':'weak',qp=Math.max(5,Math.min(100,(s.rssi+95)*100/60));
  const PSRAM=8388608,used=Math.max(0,PSRAM-s.psram);
-const dv=el('dl',undefined,'kv');for(const [k,v] of [['Address',s.hostname+'.local · '+s.ip],['Firmware','v'+s.version],['Uptime',uptimeText(s.uptime)],['Temperature',s.temp+' °C'],['Free heap',fmt(s.heap)+' B (lowest '+fmt(s.heapMin)+' B, largest block '+fmt(s.heapBlock)+' B)']])dv.append(el('dt',k),k==='Address'||k==='Firmware'?el('dd',v):rich('dd',v));
- // Why it last restarted; a crash record can be older than the last restart (it stays in flash).
- // For a watchdog the recorded task is just whoever ran when it fired: show the culprits instead.
+const dv=pairs(el('dl',null,'kv'),[['Address',s.hostname+'.local · '+s.ip,true],['Firmware','v'+s.version,true],['Uptime',uptimeText(s.uptime)],['Temperature',s.temp+' °C'],['Free heap',fmt(s.heap)+' B (lowest '+fmt(s.heapMin)+' B, largest block '+fmt(s.heapBlock)+' B)']]);
  const rs=s.restart;if(rs){dv.append(el('dt','Last restart'),el('dd',rs.summary));const c=rs.crash;
   if(c){dv.append(el('dt','Crash record'),el('dd',(c.thisBoot?'':'earlier crash · ')+(/^Task watchdog/.test(c.reason)?c.reason:'task '+(c.task||'?')+(c.reason?' · '+c.reason:''))));
    if(c.backtrace)dv.append(el('dt','Backtrace'),el('dd',c.backtrace+(c.corrupted?' (incomplete)':''),'mono'))}}
-const m=(label,val,w,color)=>{const f=document.createDocumentFragment(),bar=el('div',undefined,'meter'),i=el('i');i.style.width=w+'%';if(color)i.style.background=color;bar.append(i);f.append(rich('div',label,'hint'),bar);return f};
-$('dev').replaceChildren(m('Wi-Fi signal: '+q+' ('+String(s.rssi).replace('-','−')+' dBm)',null,qp,qp<35?'var(--warn)':null),m('PSRAM: '+mib(s.psram)+' free of 8 MiB',null,100*used/PSRAM),dv)}
+const m=(label,w,color)=>{const f=document.createDocumentFragment(),bar=el('div',null,'meter'),i=el('i');i.style.width=w+'%';if(color)i.style.background=color;bar.append(i);f.append(rich('div',label,'hint'),bar);return f};
+$('dev').replaceChildren(m('Wi-Fi signal: '+q+' ('+String(s.rssi).replace('-','−')+' dBm)',qp,qp<35?'var(--warn)':null),m('PSRAM: '+mib(s.psram)+' free of 8 MiB',100*used/PSRAM),dv)}
 const ipNum=ip=>ip.split('.').reduce((n,o)=>n*256+(+o||0),0);
+let clientView=[],clientFilter;
 function renderClients(){if(!last)return;const f=$('cFilter').value.trim().toLowerCase(),list=last.clients.slice().sort((a,b)=>ipNum(a.ip)-ipNum(b.ip));
+ if(f===clientFilter&&list.length===clientView.length&&list.every((c,i)=>['ip','mac','allowed','blocked','banned'].every(k=>c[k]===clientView[i][k])))return;
+ clientFilter=f;clientView=list;
  const max=Math.max(1,...list.map(c=>c.blocked+c.allowed)),shown=list.filter(c=>!f||c.ip.includes(f)||c.mac.includes(f));
- const tb=$('clientT').tBodies[0];tb.replaceChildren(...shown.map(c=>{const tr=el('tr'),b=el('button',c.banned?'Unban':'Ban',c.banned?'':'danger');b.onclick=()=>{if(c.banned||confirm('Ban '+c.ip+'? It gets no DNS answers until you unban it.'))api('/api/clients/ban',{ip:c.ip})};
-  const ip=el('td',undefined,'mono');ip.append(c.ip);if(c.banned){ip.append(' ',el('span','banned','tag'))}
-const sh=el('td'),bar=el('div',undefined,'mini'),tot=c.blocked+c.allowed;bar.style.width=Math.max(6,100*tot/max)+'%';bar.title=pct(c.blocked,tot)+' % blocked';
-  for(const [n,v] of [[c.allowed,'--s-allowed'],[c.blocked,'--s-blocked']])if(n){const i=el('i');i.style.flexGrow=n;i.style.background='var('+v+')';bar.append(i)}sh.append(bar);
-  const ac=el('td');ac.append(b);tr.append(ip,el('td',c.mac,'mono ink2'),el('td',fmt(c.allowed),'n'),el('td',fmt(c.blocked),'n'),sh,ac);return tr}));
-if(!shown.length){const tr=el('tr'),td=el('td',list.length?'No matching clients':'No clients yet','hint');td.colSpan=6;tr.append(td);tb.append(tr)}}
+ tableRows('clientT',shown.map(c=>{const b=el('button',c.banned?'Unban':'Ban',c.banned?'':'danger');b.onclick=()=>{if(c.banned||confirm('Ban '+c.ip+'? It gets no DNS answers until you unban it.'))api('/api/clients/ban',{ip:c.ip})};
+  const ip=el('td',null,'mono');ip.append(c.ip);if(c.banned){ip.append(' ',el('span','banned','tag'))}
+const bar=el('div',null,'mini'),tot=c.blocked+c.allowed;bar.style.width=Math.max(6,100*tot/max)+'%';bar.title=pct(c.blocked,tot)+' % blocked';
+  for(const [n,v] of [[c.allowed,'--s-allowed'],[c.blocked,'--s-blocked']])if(n)bar.append(fillBar(n,v));
+ return row(ip,el('td',c.mac,'mono ink2'),el('td',fmt(c.allowed),'n'),el('td',fmt(c.blocked),'n'),cell(bar),cell(b))}),list.length?'No matching clients':'No clients yet',6)}
 $('cFilter').oninput=renderClients;
 function left(sec){const m=Math.ceil(sec/60),h=Math.floor(m/60);return sec<60?'under 1 min':h?h+' h'+(m%60?' '+(m%60)+' min':''):m+' min'}
 const KIND={ipv4:'IPv4',ipv6:'IPv6',alias:'alias'};
-function renderRewrites(s){const rw=s.rewrites||{items:[],max:64},tb=$('rwT').tBodies[0];
- tb.replaceChildren(...rw.items.map(r=>{const tr=el('tr'),dm=el('td',undefined,'mono'),an=el('td',undefined,'mono'),ac=el('td'),b=el('button','Remove','ghost');
+function renderRewrites(s){const rw=s.rewrites||{items:[],max:64};
+ tableRows('rwT',rw.items.map(r=>{const dm=el('td',null,'mono'),an=el('td',null,'mono'),b=el('button','Remove','ghost');
   dm.append(r.d);if(r.d.startsWith('*.'))dm.append(' ',el('span','subdomains','tag'));an.append(r.t,' ',el('span',KIND[r.k]||r.k,'tag'));
   const ends=r.wait?'waiting for the clock':'in '+left(r.s)+' · '+new Date(Date.now()+r.s*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-  b.setAttribute('aria-label','Remove rewrite '+r.d+' to '+r.t);b.onclick=()=>api('/api/rewrites/remove',{d:r.d,t:r.t});ac.append(b);
-tr.append(dm,an,rich('td',ends,r.wait?'hint':undefined),ac);return tr}));
-if(!rw.items.length){const tr=el('tr'),td=el('td','No rewrites yet.','hint');td.colSpan=4;tr.append(td);tb.append(tr)}
+  b.setAttribute('aria-label','Remove rewrite '+r.d+' to '+r.t);b.onclick=()=>api('/api/rewrites/remove',{d:r.d,t:r.t});
+ return row(dm,an,rich('td',ends,r.wait?'hint':undefined),cell(b))}),'No rewrites yet.',4);
  $('rwCount').textContent=rw.items.length+' of '+rw.max+' in use · '+fmt(s.dns.rewritten||0)+' lookups answered since boot'}
 $('rwForm').onsubmit=async e=>{e.preventDefault();const f=e.target,d=f.d.value.trim(),t=f.t.value.trim();if(!d||!t)return;
  const b=f.querySelector('button');b.disabled=true;try{if(await api('/api/rewrites/add',{d,t,m:f.m.value})){f.d.value='';f.t.value='';f.d.focus()}}finally{b.disabled=false}};
@@ -519,7 +530,7 @@ $('blUrl').oninput=()=>{$('blUrl').dataset.dirty=1};
 function clearBlocklistEdits(){delete $('blTime').dataset.dirty;delete $('blUrl').dataset.dirty}
 $('blSave').onclick=()=>api('/api/blocklist/settings',{u:$('blUrl').value.trim(),t:tpGet('blTime')},null,clearBlocklistEdits);
 $('blNow').onclick=()=>api('/api/blocklist/update');
-function upload(path,input){const f=$(input).files[0];if(!f)return toast('choose a file first',true);const fd=new FormData();fd.append('f',f);toast('uploading '+(f.size/1048576).toFixed(2)+' MiB…');api(path,null,fd)}
+function upload(path,input){const f=$(input).files[0];if(!f)return toast('choose a file first',true);toast('uploading '+(f.size/1048576).toFixed(2)+' MiB…');api(path,null,fileBody(f))}
 $('blUpload').onclick=()=>upload('/api/blocklist/upload','blFile');
 let upd=null;
 function verCmp(a,b){const p=v=>String(v).replace(/^v/,'').split(/[-+]/)[0].split('.').map(n=>parseInt(n,10)||0);const x=p(a),y=p(b);for(let i=0;i<3;i++){const d=(x[i]||0)-(y[i]||0);if(d)return d}return 0}
