@@ -256,7 +256,8 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 - **[Dashboard](#configuration)** at `http://s3adblock.local`, for phone and computer, with a test whether
   the device in your hand uses the blocker.
 - **It stays up.** Several DNS servers with their health tracked, an answer within a few seconds or a clean
-  SERVFAIL, a watchdog on every task, Wi-Fi supervision, and automatic rollback of bad firmware.
+  SERVFAIL, a watchdog on every task, Wi-Fi supervision, and automatic rollback of bad firmware. The
+  dashboard tests every DNS server with one click.
 - **[Backup](#backup-and-restore)**: settings, rules, lasting redirects, devices and profiles in one JSON file, for the same
   or a new board. A file with an error changes nothing.
 - **[Scheduled reboot](#scheduled-reboot)**, if you want one: every day or once a week, never twice in a day and
