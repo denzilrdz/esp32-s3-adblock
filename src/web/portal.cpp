@@ -17,6 +17,7 @@
 #include "platform/esp_random.h"
 #include "platform/hung_start.h"
 #include "platform/nvs_kv_store.h"
+#include "platform/ota_state.h"
 #include "platform/psram.h"
 #include "platform/restart_info.h"
 #include "portal/flow.h"
@@ -51,9 +52,15 @@ portal::SavedWifi savedWifi() {
   return portal::loadWifi(wifiKv(), WIFI_SSID, WIFI_PASS);
 }
 
-// The same reset as in loop() while the firmware runs.
+// The same reset as in loop() while the firmware runs. Not for a new image on trial: the restart goes
+// back to the previous version, whose setup may be a worse one (it is up to 0.10.0). That one
+// still has the Wi-Fi details and the password, and can be reset by itself.
 void resetIfBootHeld(hal::IKeyValueStore& kv) {
   if (!platform::bootButtonHeld()) return;
+  if (platform::pendingVerify()) {
+    Serial.println("[boot] BOOT held: back to the previous firmware, nothing was reset");
+    platform::restart("BOOT button: back to the previous firmware");
+  }
   if (resetAccess(kv)) platform::restart(kResetReason);
 }
 

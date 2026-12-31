@@ -709,8 +709,8 @@ class DashboardLogicTest(unittest.TestCase):
 
     def test_while_an_update_is_checked_nothing_restarts(self):
         self.run_page(r"""
-        const WAIT = 'the new firmware is still being checked, so nothing was changed; try again in a minute';
-        const app = () => document.querySelector('#app'), plainly = /The new update is still being checked, so nothing was changed; try again in a minute\./;
+        const WAIT = 'the new firmware is still being checked, so nothing was changed; try again in a few minutes';
+        const app = () => document.querySelector('#app'), plainly = /The new update is still being checked, so nothing was changed; try again in a few minutes\./;
         // "Names at home", 20 seconds after an update: said in plain words, and the change is still there to be saved.
         at('settings'); ED = {}; quiet(); edit('priv_rev', false); reply = () => [409, WAIT];
         let p = saveEdits(h('button', {}, 'Save')); await flush(); await press(dialog(), 'Save and restart'); await flush(); await p;

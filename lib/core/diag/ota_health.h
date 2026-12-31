@@ -4,6 +4,7 @@
 // a running image that never gets healthy and one stuck before loop() runs (e.g. a
 // Wi-Fi regression in setup(): known networks are retried forever) must reset it.
 
+#include <atomic>
 #include <cstdint>
 
 namespace diag {
@@ -14,7 +15,7 @@ struct OtaHealthInput {
   uint32_t uptimeMs = 0;
   bool wifi = false;        // connected with an address
   bool dnsRunning = false;  // the DNS service started
-  bool webAnswers = false;  // the dashboard answered a local request (routes, auth, page)
+  bool webAnswers = false;  // the dashboard answered a local request, or the owner (OwnerAnswered)
 };
 
 constexpr uint32_t kOtaHealthyAfterMs = 60000;    // healthy for this long: keep it
@@ -33,5 +34,50 @@ inline OtaVerdict otaVerdict(const OtaHealthInput& in) {
   if (!running && in.uptimeMs > kOtaGiveUpMs) return OtaVerdict::kRollback;
   return OtaVerdict::kWait;
 }
+
+// The owner used the dashboard of the new image. That proves what the request the board sends to itself
+// proves, and a board whose own request never gets through would stay on trial for ever. It
+// replaces only that one piece of evidence: Wi-Fi, DNS and the minute are still needed.
+// The web task calls everything but seen().
+class OwnerAnswered {
+ public:
+  void loggedIn() { loggedIn_ = true; }  // a request passed the login; it isn't answered yet
+  void dropped() { loggedIn_ = false; }  // its connection broke off
+  // The server is done with the request. A handler that hangs or crashes never gets here.
+  void requestEnded(uint32_t uptimeMs) {
+    if (loggedIn_ && uptimeMs > kOtaHealthyAfterMs) seen_.store(true);
+    loggedIn_ = false;
+  }
+  bool seen() const { return seen_.load(); }
+
+ private:
+  bool loggedIn_ = false;
+  std::atomic<bool> seen_{false};
+};
+
+// A reset with the BOOT button during the trial waits until it is over, but not for ever: nobody
+// expects the password to go hours after the button was held.
+class WaitingReset {
+ public:
+  enum class Due : uint8_t { kNo, kNow, kForgotten };
+  static constexpr uint32_t kForgetMs = 10 * 60000;
+
+  void ask(uint32_t nowMs) {
+    asked_ = true;
+    askedMs_ = nowMs;
+  }
+  // `allowed`: no trial (any more). kNow and kForgotten come once.
+  Due tick(bool allowed, uint32_t nowMs) {
+    if (!asked_) return Due::kNo;
+    const bool late = nowMs - askedMs_ > kForgetMs;
+    if (!late && !allowed) return Due::kNo;
+    asked_ = false;
+    return late ? Due::kForgotten : Due::kNow;
+  }
+
+ private:
+  bool asked_ = false;
+  uint32_t askedMs_ = 0;
+};
 
 }  // namespace diag

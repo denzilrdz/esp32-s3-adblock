@@ -25,6 +25,7 @@
 #include "diag/dns_check.h"
 #include "diag/history.h"
 #include "diag/liveness.h"
+#include "diag/ota_health.h"
 #include "diag/query_log.h"
 #include "diag/restart.h"
 #include "diag/storage.h"
@@ -103,8 +104,9 @@ struct DashboardContext {
 };
 
 constexpr const char* kBeingChecked =
-    "the new firmware is still being checked, so nothing was changed; try again in a minute";  // with 409
-constexpr const char* kNoStorage = "the storage can't be read; nothing changed";               // with 507
+    "the new firmware is still being checked, so nothing was changed; try again in a few minutes";  // with
+                                                                                                    // 409
+constexpr const char* kNoStorage = "the storage can't be read; nothing changed";  // with 507
 
 class Dashboard {
  public:
@@ -114,7 +116,12 @@ class Dashboard {
   void endSlowUpload();
   // Another task: an upload is arriving or being applied. The web task ends that after every request.
   bool uploading() const { return uploading_.load(); }
-  void requestEnded() { uploading_.store(false); }
+  void requestEnded() {
+    uploading_.store(false);
+    owner_.requestEnded(millis());
+  }
+  // Another task: the owner has used this image's dashboard (evidence for diag::otaVerdict()).
+  bool ownerAnswered() const { return owner_.seen(); }
 
  private:
   // kRead: logged in, any method, also during setup (GET /api/stats, /api/config).
@@ -223,6 +230,7 @@ class Dashboard {
   DashboardContext ctx_;
   bool uploadAuthorized_ = false;
   std::atomic<bool> uploading_{false};
+  diag::OwnerAnswered owner_;  // evidence that a new image works
   String uploadResult_;
   update::FirmwareUpload firmware_;  // the request being received
   bool uploadSaved_ = true;          // false: list installed, but NVS couldn't record the upload

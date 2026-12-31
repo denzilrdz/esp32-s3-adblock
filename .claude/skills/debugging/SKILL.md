@@ -101,12 +101,13 @@ finished booting` (stuck in `setup()`, e.g. a Wi-Fi regression; times in ARCHITE
   image runs again; the reason is under _Settings → Technical details_.
 - An image stays **pending** (no "marked valid" line) while the dashboard doesn't
   answer its local self-check (`GET /api/stats` over 127.0.0.1 with the board's IP as Host, 401
-  expected). That never rolls
+  expected) and nobody has used the dashboard with a login after the first minute, which counts as well. That never rolls
   back by itself (a LAN host could hold the web task to force a downgrade); the
   bootloader rolls back at the next restart if it never answers.
 - `409 the new firmware is still being checked ...`: a restart now would undo the update, so nothing that
   needs one is accepted (ARCHITECTURE.md §9). If it stays for more than a few minutes, look for
-  `dashboard self-check failed`; a power cycle goes back to the previous version.
+  `dashboard self-check failed` and open the dashboard: a request with a login ends it if Wi-Fi and DNS
+  are fine. A long blocklist download delays it. A power cycle goes back to the previous version.
 
 ## Blocklist download failures
 

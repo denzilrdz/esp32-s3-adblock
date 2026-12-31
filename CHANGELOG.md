@@ -132,10 +132,11 @@ update,** or a daily update replaces it.
   because the blocker now keeps answering DNS meanwhile.
 - Uploads of lists, firmware and settings are cut off after 5 minutes.
 - Refused settings and failed updates say in plain words what is wrong.
-- **In the first minute or so after an update the blocker doesn't restart on request.** Such a restart undid
+- **In the first few minutes after an update the blocker doesn't restart on request.** Such a restart undid
   the update. Settings that need one, _Restart_, _Change Wi-Fi_, a second update and a settings
-  file are refused with a message, and nothing is changed; try again a minute later. A reset with
-  **BOOT** and the scheduled restart wait by themselves. Cutting the power still undoes the update.
+  file that needs a restart are refused with a message, and nothing is changed; try again a few minutes
+  later. A reset with **BOOT** (for up to 10 minutes) and the scheduled restart wait by themselves.
+  Cutting the power still undoes the update.
 - The blocker's own address (127.x) can't be banned any more. That ban never did anything.
 - Going back to 0.10.0 is possible, but it ignores device names, can lose rewrites without an end,
   applies bans to the last known IP address, and it erases the storage if it can't read it at a

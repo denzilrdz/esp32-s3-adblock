@@ -1768,7 +1768,9 @@ password go, everything else stays (`portal/reset.*`). There is no second gestur
 password alone: nobody could see which of the two the board took. "Forget Wi-Fi" on the
 dashboard keeps the password. The board answers DNS until the button is let go, then restarts,
 which also ends every login session and lockout (both are only in RAM). While a new
-firmware is on trial (§9), the reset waits until it has passed: a restart would undo the update.
+firmware is on trial (§9), the reset waits until it has passed, as a restart would undo the update; after 10 minutes it is
+forgotten (`diag::WaitingReset`). Before the Wi-Fi is up (`resetIfBootHeld()`) a new image erases nothing and
+only restarts: that goes back to the previous version, whose setup may be a worse one.
 
 Order of the writes, so that no cut and no failed write leaves the setup network open while the
 old password still counts:
@@ -2091,8 +2093,11 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   - **Rollback:** the prebuilt bootloader has `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`.
     Arduino's `verifyRollbackLater()` hook is overridden, so a new image stays
     "pending verify" until it has had Wi-Fi, a running DNS service and a dashboard
-    that answers a local request (`GET /api/stats` → 401) for 60 s (`diag::otaVerdict()`); only
-    then is `esp_ota_mark_app_valid_cancel_rollback()` called. Upstream
+    that answers for 60 s (`diag::otaVerdict()`): the board's own request
+    (`GET /api/stats` → 401), or one of the owner after that minute. The owner's counts if it passed the login and
+    `handleClient()` has returned (`diag::OwnerAnswered`): a handler that hangs or crashes, a stranger, the login page and
+    the help page prove nothing. Without it a board whose own request never gets through would refuse restarts
+    and updates for ever. Only then is `esp_ota_mark_app_valid_cancel_rollback()` called. Upstream
     reachability is deliberately not required (an ISP outage must not roll back
     good firmware). A crash loop, or no Wi-Fi/DNS within 5 minutes, rolls back. A
     dashboard that doesn't answer only delays the verdict: any LAN host can keep
@@ -2109,8 +2114,8 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     another firmware upload get a 409 (`Dashboard::mayRestart()`); the BOOT reset, the scheduled reboot, the
     end of a static IP trial and ArduinoOTA wait. Faults of the new image (Wi-Fi down for 10 minutes, a
     stuck task) restart at once, and so does the setup portal, which only opens when
-    the image has no Wi-Fi: going back is right there. Nobody can end the trial by asking. If the self-check
-    never passes, the refusals stay until the power is cut, which goes back.
+    the image has no Wi-Fi: going back is right there. No request marks an image valid; one of the owner only
+    stands in for the board's own (above), and Wi-Fi, DNS and the minute are needed all the same.
     `PendingUpdateTest` (tools) lists every call that restarts the board.
 - **Blocklist and upstream integrity:** HTTPS/DoT/DoH with certificate verification.
   The blocklist also has a CRC check (integrity only; authenticity comes from TLS).

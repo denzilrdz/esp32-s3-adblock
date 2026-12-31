@@ -293,6 +293,49 @@ static void test_ota_verdict_needs_the_dashboard_too() {
   TEST_ASSERT_EQUAL(static_cast<int>(diag::OtaVerdict::kMarkValid), static_cast<int>(diag::otaVerdict(in)));
 }
 
+static void test_an_answered_owner_counts_only_after_the_request_and_the_minute() {
+  const uint32_t kAfter = diag::kOtaHealthyAfterMs;
+  diag::OwnerAnswered o;
+  o.requestEnded(kAfter + 1);  // nobody logged in: strangers don't count
+  TEST_ASSERT_FALSE(o.seen());
+  o.loggedIn();
+  TEST_ASSERT_FALSE(o.seen());  // a handler that hangs or crashes never gets further
+  o.requestEnded(kAfter);       // too early, and not kept for later
+  o.requestEnded(kAfter + 1);
+  TEST_ASSERT_FALSE(o.seen());
+  o.loggedIn();
+  o.dropped();  // the connection broke off: no answer
+  o.requestEnded(kAfter + 2);
+  TEST_ASSERT_FALSE(o.seen());
+  o.loggedIn();
+  o.requestEnded(kAfter + 3);
+  TEST_ASSERT_TRUE(o.seen());
+  o.requestEnded(kAfter + 4);  // stays
+  TEST_ASSERT_TRUE(o.seen());
+}
+
+static void test_a_reset_that_was_asked_for_waits_ten_minutes_at_most() {
+  using Due = diag::WaitingReset::Due;
+  const auto is = [](Due want, Due got) { TEST_ASSERT_EQUAL(static_cast<int>(want), static_cast<int>(got)); };
+  const uint32_t kTen = 10 * 60000;
+  for (const uint32_t t0 : {0u, 5000u, 0xFFFFFFFFu - 1000u}) {  // millis() starts again after 49.7 days
+    diag::WaitingReset r;
+    is(Due::kNo, r.tick(true, t0));
+    r.ask(t0);
+    is(Due::kNow, r.tick(true, t0));  // no trial: at once, and once
+    is(Due::kNo, r.tick(true, t0));
+    r.ask(t0);
+    is(Due::kNo, r.tick(false, t0 + kTen));
+    is(Due::kNow, r.tick(true, t0 + kTen));
+    r.ask(t0);
+    is(Due::kForgotten, r.tick(true, t0 + kTen + 1));  // even if it could run now
+    is(Due::kNo, r.tick(true, t0 + kTen + 2));
+    r.ask(t0);
+    r.ask(t0 + kTen);  // held again: counts from then
+    is(Due::kNow, r.tick(true, t0 + kTen + 5));
+  }
+}
+
 static void test_ota_verdict_rolls_back_without_wifi_or_dns() {
   diag::OtaHealthInput in;
   in.webAnswers = true;
@@ -340,6 +383,8 @@ int main(int, char**) {
   RUN_TEST(test_a_hung_start_restarts_once_at_most);
   RUN_TEST(test_ota_verdict_keeps_a_healthy_image_after_a_minute);
   RUN_TEST(test_ota_verdict_needs_the_dashboard_too);
+  RUN_TEST(test_an_answered_owner_counts_only_after_the_request_and_the_minute);
+  RUN_TEST(test_a_reset_that_was_asked_for_waits_ten_minutes_at_most);
   RUN_TEST(test_ota_verdict_rolls_back_without_wifi_or_dns);
   RUN_TEST(test_reset_cause_follows_idf_order);
   RUN_TEST(test_only_panics_and_watchdogs_count_as_crashes);

@@ -46,6 +46,7 @@
 #include "platform/littlefs_partition.h"
 #include "platform/mdns_nsec.h"
 #include "platform/nvs_kv_store.h"
+#include "platform/ota_state.h"
 #include "platform/psram.h"
 #include "platform/restart_info.h"
 #include "platform/serial_logger.h"
@@ -378,12 +379,6 @@ void startOta() {
   ArduinoOTA.begin();
 }
 
-bool pendingVerify() {
-  esp_ota_img_states_t state;
-  return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
-         state == ESP_OTA_IMG_PENDING_VERIFY;
-}
-
 void rollBack(const char* why) {
   gLog.log(hal::LogLevel::kError, "ota", "%s: rolling back", why);
   platform::noteRestart(why);
@@ -427,7 +422,8 @@ bool dashboardAnswers() {
 void maintainOtaHealth() {
   static bool done = false;
   if (done) return;
-  if (!pendingVerify()) {
+  if (!platform::pendingVerify()) {
+    gHealth.otaPending.store(false);  // the same answer for everybody who asks
     done = true;
     return;
   }
@@ -441,7 +437,8 @@ void maintainOtaHealth() {
   in.uptimeMs = millis();
   in.wifi = WiFi.status() == WL_CONNECTED;
   in.dnsRunning = gDns && gDns->running();
-  in.webAnswers = in.wifi && in.dnsRunning && in.uptimeMs > diag::kOtaHealthyAfterMs && dashboardAnswers();
+  in.webAnswers = in.wifi && in.dnsRunning && in.uptimeMs > diag::kOtaHealthyAfterMs &&
+                  (gDashboard->ownerAnswered() || dashboardAnswers());
   switch (diag::otaVerdict(in)) {
     case diag::OtaVerdict::kMarkValid:
       if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) break;  // again in 2 s
@@ -462,10 +459,10 @@ void maintainOtaHealth() {
 esp_timer_handle_t gBootGuard = nullptr;
 
 void armBootRollbackGuard() {
-  if (!pendingVerify()) return;
+  if (!platform::pendingVerify()) return;
   esp_timer_create_args_t args = {};
   args.callback = [](void*) {
-    if (!pendingVerify()) return;
+    if (!platform::pendingVerify()) return;
     // esp_timer task: ROM printf, not gLog (as livenessCheck: a stuck setup() may hold
     // the logger's mutex). The reason survives in RTC memory.
     const char* why = "rollback: new firmware never finished booting";
@@ -673,7 +670,7 @@ void recordBootForHealth() {
   if (bad && esp_ota_get_partition_description(bad, &desc) == ESP_OK)
     for (int i = 0; i < 8; i++) snprintf(id + 2 * i, 3, "%02x", desc.app_elf_sha256[i]);
   gHealth.otaRolledBack = diag::rolledBackThisBoot(gKv, id);
-  gHealth.otaPending.store(pendingVerify());
+  gHealth.otaPending.store(platform::pendingVerify());
   gHealth.liveness = &gLiveness;
   gHealth.build = FW_BUILD;
   if (gHealth.otaRolledBack) Serial.println("[boot] a firmware update was rolled back");
@@ -778,7 +775,8 @@ void setup() {
 
   gHistory->load();
   gBlocklist = new app::BlocklistManager(gFs, gHttp, gKv, gClock, gRandom, gLog, bootListProgress);
-  gBlocklist->begin(!platform::guardStart(pendingVerify()), gHealth.storage == diag::StorageState::kOk);
+  gBlocklist->begin(!platform::guardStart(platform::pendingVerify()),
+                    gHealth.storage == diag::StorageState::kOk);
   gBlocklist->setProgress(listProgress);
   gProfiles = new app::ProfileManager(gFs, gClock, gLog);
   gProfiles->begin(gHostname);
@@ -876,16 +874,21 @@ void loop() {
     gHistory->saveNow();
     gSaveAsked.store(false);
   }
-  static bool resetAsked = false;
+  static diag::WaitingReset reset;
   if (platform::bootButtonHeld()) {
-    resetAsked = true;
+    reset.ask(millis());
     if (!gHealth.restartAllowed())
       Serial.println("[boot] BOOT held: the reset waits until the new firmware has passed its check");
   }
-  if (resetAsked && gHealth.restartAllowed()) {
-    resetAsked = false;
-    gHistory->saveNow();  // first: no time for a request between the reset and the restart
-    if (web::resetAccess(gKv)) platform::restart(web::kResetReason);
+  switch (reset.tick(gHealth.restartAllowed(), millis())) {
+    case diag::WaitingReset::Due::kNow:
+      gHistory->saveNow();  // first: no time for a request between the reset and the restart
+      if (web::resetAccess(gKv)) platform::restart(web::kResetReason);
+      break;
+    case diag::WaitingReset::Due::kForgotten:
+      Serial.println("[boot] the new firmware is still being checked: BOOT is forgotten, nothing was reset");
+      break;
+    case diag::WaitingReset::Due::kNo: break;
   }
   static uint32_t lastSlow = 0;
   if (millis() - lastSlow > 2000) {

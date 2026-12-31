@@ -327,6 +327,7 @@ Dashboard::Check Dashboard::check(Access access) {
   }
   if (ctx_.passwords->mustChange() && access == Access::kAuth)
     return {false, 403, "set a dashboard password first"};
+  owner_.loggedIn();  // counts once the request is over (requestEnded())
   return {true, 200, ""};
 }
 
@@ -1286,6 +1287,7 @@ void Dashboard::rejectUpload(const Check& c) {
 }
 
 bool Dashboard::uploadTimedOut() {
+  owner_.dropped();  // also called when an upload broke off; a done handler logs in again
   if (!uploadAuthorized_ || !uploadLimit_.over()) return false;
   uploadAuthorized_ = false;  // whatever still comes is ignored
   ctx_.log->log(LogLevel::kWarn, kTag, "%s", kUploadTooSlow);

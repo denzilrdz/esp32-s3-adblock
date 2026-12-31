@@ -935,7 +935,8 @@ Tell the people in your home that lookups are logged.
 New firmware has to prove itself (Wi-Fi up, DNS running for a minute). If it crashes,
 the device goes back to the previous version at once. Without Wi-Fi or DNS it does so after 5
 minutes, or 10 if it never finishes starting. Until the check is over, don't unplug it: that undoes
-the update too. The dashboard refuses changes that need a restart meanwhile, and a reset with **BOOT** waits.
+the update too. The dashboard refuses changes that need a restart meanwhile, and a reset with **BOOT** waits
+for up to 10 minutes. If nothing happens by then, hold it again.
 
 ## Limitations
 

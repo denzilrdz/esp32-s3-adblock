@@ -1058,7 +1058,9 @@ class DashboardServerTest(unittest.TestCase):
 
     def test_a_start_that_hangs_before_wifi_restarts_without_the_rules(self):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        self.assertIn("gBlocklist->begin(!platform::guardStart(pendingVerify()),", main)
+        self.assertIn(
+            "gBlocklist->begin(!platform::guardStart(platform::pendingVerify()),", main
+        )
         portal = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
         self.assertEqual(portal.count("platform::radioStarted();"), 3)
         for line in portal.splitlines():
@@ -2552,58 +2554,94 @@ class MdnsNsecTest(unittest.TestCase):
 
 
 class PendingUpdateTest(unittest.TestCase):
-    """A new image is on trial for its first minute: the bootloader goes back to the previous
+    """A new image is on trial for its first minutes: the bootloader goes back to the previous
     version at any restart before that. Every restart that somebody asked for waits."""
 
     MAIN, DASH = "src/main.cpp", "src/web/dashboard.cpp"
     # Every way to a restart in src/. A new one belongs into one of these two lists.
-    # (file, where its code starts, the call, what must not run before the question)
+    # (file, where its code starts, the call, the exact lines that ask and what follows them,
+    #  what must not run before those lines)
     WAIT = [
-        (MAIN, "void maybeScheduledReboot() {", "saveAndRestart(why)", "due()"),
-        (MAIN, "void webTask(void*) {", "ArduinoOTA.handle()", ""),
-        (MAIN, "void loop() {", "platform::restart(web::kResetReason)", "resetAccess("),
         (
             MAIN,
-            "gHistory->tick();",
+            "void maybeScheduledReboot() {",
+            "saveAndRestart(why)",
+            "\nvoid maybeScheduledReboot() {\n  if (!gHealth.restartAllowed()) return;\n",
+            "",
+        ),
+        (
+            MAIN,
+            "void webTask(void*) {",
+            "ArduinoOTA.handle()",
+            "\n    if (gHealth.restartAllowed()) ArduinoOTA.handle();\n",
+            "",
+        ),
+        (
+            MAIN,
+            "void loop() {",
+            "platform::restart(web::kResetReason)",
+            "\n  switch (reset.tick(gHealth.restartAllowed(), millis())) {\n"
+            "    case diag::WaitingReset::Due::kNow:\n"
+            "      gHistory->saveNow();\n"
+            "      if (web::resetAccess(gKv)) platform::restart(web::kResetReason);\n"
+            "      break;\n",
+            "",
+        ),
+        (
+            MAIN,
+            "void loop() {",
             'saveAndRestart("static IP not confirmed: back to DHCP")',
-            "gIpTrial.expired(",
+            "\n    if (gHealth.restartAllowed() && gIpTrial.expired(millis())) {\n",
+            "gIpTrial.",
         ),
         (
             DASH,
             'route("/api/wifi/forget"',
             'saveAndRestart("Wi-Fi forgotten (dashboard)")',
-            "resetNetwork(",
+            "\n    if (!guard(Access::kAuth)) return;\n    if (!mayRestart()) return;\n",
+            "resetNetwork(|sendText(",
         ),
         (
             DASH,
             'route("/api/reboot"',
             'saveAndRestart("Reboot button (dashboard)")',
+            "\n    if (!guard(Access::kAuth)) return;\n    if (!mayRestart()) return;\n",
             "sendText(",
         ),
         (
             DASH,
             "void Dashboard::handleSetConfig() {",
             "saveAndRestart(newIp",
-            "config::save(|prepare(|addressAnswers(|applyLive(",
+            "\n  const bool restart = config::requiresRestart(*ctx_.config, next);\n"
+            "  if (restart && !mayRestart()) return;\n",
+            "config::save(|prepare(|addressAnswers(|applyLive(|*ctx_.config = ",
         ),
         (
             DASH,
             "void Dashboard::handleStorageReset() {",
             'saveAndRestart("Empty storage (dashboard)")',
-            "allowStorageFormat(",
+            "\n  if (!mayRestart()) return;\n  if (!diag::allowStorageFormat(*ctx_.kv)) {\n",
+            "",
         ),
         (
             DASH,
             "void Dashboard::handleImportDone() {",
             'saveAndRestart("settings imported (dashboard)")',
-            "config::save(|setUrl(|setTime(|applyLive(",
+            "\n  const bool restart = b.hasSettings && config::requiresRestart(*ctx_.config, b.settings);\n"
+            "  if (restart && !mayRestart()) return;\n",
+            "config::save(|setUrl(|setTime(|applyLive(|*ctx_.config = ",
         ),
         # Asked when the file starts: it would overwrite the version to go back to.
         (
             DASH,
             "void Dashboard::handleFirmwareUpload() {",
             'saveAndRestart("firmware update (dashboard)")',
-            "Update.begin(|Update.write(|Update.end(",
+            "\n    if (ctx_.health && !ctx_.health->restartAllowed()) {\n"
+            "      firmware_.refuse(409, kBeingChecked);\n"
+            "      return;\n"
+            "    }\n"
+            "    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) firmwareFailed();\n",
+            "Update.write(|Update.end(",
         ),
     ]
     # Faults of the image that runs (going back is right), before Wi-Fi is up, or the helpers.
@@ -2614,6 +2652,11 @@ class PendingUpdateTest(unittest.TestCase):
         (MAIN, 'platform::restart("software watchdog stopped")', 1),
         (DASH, "platform::restart(why)", 1),
         ("src/web/portal.cpp", "platform::restart(kResetReason)", 1),
+        (
+            "src/web/portal.cpp",
+            'platform::restart("BOOT button: back to the previous firmware")',
+            1,
+        ),
         ("src/web/portal.cpp", 'platform::restart("Wi-Fi setup saved")', 1),
         (
             "src/web/portal.cpp",
@@ -2631,7 +2674,7 @@ class PendingUpdateTest(unittest.TestCase):
     @staticmethod
     def code(path):
         text = (ROOT / path).read_text(encoding="utf-8")
-        return re.sub(r"(?m)(^|\s)//.*$", "", text)
+        return re.sub(r"(?m)(?:^|[ \t]+)//.*$", "", text)
 
     def test_every_way_to_a_restart_is_known(self):
         found = []
@@ -2641,31 +2684,34 @@ class PendingUpdateTest(unittest.TestCase):
             name = path.relative_to(ROOT).as_posix()
             for call in re.findall(self.CALLS, self.code(name)):
                 found.append((name, call[:20] if "newIp" in call else call))
-        known = [(f, c) for f, _, c, _ in self.WAIT]
+        known = [(w[0], w[2]) for w in self.WAIT]
         known += [(f, c) for f, c, n in self.FREE for _ in range(n)]
         self.assertEqual(sorted(found), sorted(known))
 
     def test_a_restart_that_was_asked_for_waits_for_the_check(self):
-        for name, start, call, later in self.WAIT:
+        # The exact lines: a question whose answer is ignored, or that is only asked for some of
+        # the settings, contains all the right words.
+        for name, start, call, ask, later in self.WAIT:
             with self.subTest(call=call):
                 src = self.code(name)
-                part = src[src.index(start) :]
-                part = part[: part.index(call)]
-                # The last question before the restart; in a dashboard handler it answers, too.
-                ask = "restartAllowed()" if name == self.MAIN else "mayRestart()"
-                if "handleFirmwareUpload" in start:  # answered when the request is over
-                    ask = "restartAllowed()"
-                    self.assertIn("firmware_.refuse(409, kBeingChecked);", part)
-                self.assertIn(ask, part)
+                self.assertEqual(src.count(start), 1)
+                part = src[max(0, src.index(start) - 1) :]
+                self.assertIn(ask, part[: part.index("\n}\n")])
+                self.assertLess(part.index(ask), part.index(call) + len(call))
+                before = part[: part.index(ask)]
                 for word in filter(None, later.split("|")):
-                    if word in part:
-                        at = part.rindex(ask) if name == self.MAIN else part.index(ask)
-                        self.assertLess(at, part.index(word), word)
+                    self.assertNotIn(word, before)
 
     def test_only_the_check_ends_the_trial(self):
         main = self.code(self.MAIN)
         self.assertEqual(main.count("esp_ota_mark_app_valid_cancel_rollback()"), 1)
-        self.assertEqual(main.count("otaPending.store("), 2)  # at boot, and there
+        self.assertEqual(main.count("otaPending.store("), 3)  # at boot, and there twice
+        self.assertIn("gHealth.otaPending.store(platform::pendingVerify());", main)
+        self.assertRegex(
+            main,
+            r"static bool done = false;\s+if \(done\) return;\s+"
+            r"if \(!platform::pendingVerify\(\)\) \{\s+gHealth\.otaPending\.store\(false\);\s+done = true;",
+        )
         self.assertRegex(
             main,
             r"case diag::OtaVerdict::kMarkValid:\s+"
@@ -2681,20 +2727,67 @@ class PendingUpdateTest(unittest.TestCase):
         helper = dash[dash.index("bool Dashboard::mayRestart() {") :]
         self.assertRegex(
             helper[: helper.index("\n}\n")],
-            r"ctx_\.health->restartAllowed\(\)\) return true;\s+"
-            r"sendText\(409, kBeingChecked\);\s+return false;",
+            r"^bool Dashboard::mayRestart\(\) \{\n"
+            r"  if \(!ctx_\.health \|\| ctx_\.health->restartAllowed\(\)\) return true;\n"
+            r"  sendText\(409, kBeingChecked\);\n  return false;$",
         )
 
     def test_the_boot_button_is_remembered_until_then(self):
-        # The hold is reported once, on release: asking after it would lose it.
+        # The hold is reported once, on release: asking after it would lose it. How long it is
+        # remembered: diag::WaitingReset, tested natively.
         loop = self.code(self.MAIN)
         loop = loop[loop.index("void loop() {") :]
         self.assertRegex(
-            loop, r"if \(platform::bootButtonHeld\(\)\) \{\s+resetAsked = true;"
+            loop,
+            r"\n  static diag::WaitingReset reset;\n"
+            r"  if \(platform::bootButtonHeld\(\)\) \{\n    reset\.ask\(millis\(\)\);",
+        )
+        self.assertEqual(loop.count("reset.tick("), 1)
+
+    def test_the_boot_button_erases_nothing_before_the_wifi_is_up(self):
+        # The restart goes back, and the setup of 0.10.0 can lose the Wi-Fi password.
+        portal = self.code("src/web/portal.cpp")
+        self.assertRegex(
+            portal,
+            r"\nvoid resetIfBootHeld\(hal::IKeyValueStore& kv\) \{\n"
+            r"  if \(!platform::bootButtonHeld\(\)\) return;\n"
+            r"  if \(platform::pendingVerify\(\)\) \{\n"
+            r"    Serial\.println\([^\n]*\);\n"
+            r"    platform::restart\([^\n]*\);\n  \}\n"
+            r"  if \(resetAccess\(kv\)\) platform::restart\(kResetReason\);\n\}",
+        )
+
+    def test_the_owner_counts_only_after_a_whole_request(self):
+        dash, main = self.code(self.DASH), self.code(self.MAIN)
+        self.assertEqual(dash.count("owner_.loggedIn()"), 1)
+        check = dash[
+            dash.index("\nDashboard::Check Dashboard::check(Access access) {") :
+        ]
+        check = check[: check.index("\n}\n") + 3]
+        # The last line but one: after the login, and never for the public or the help page.
+        self.assertTrue(
+            check.endswith('\n  owner_.loggedIn();\n  return {true, 200, ""};\n}\n')
+        )
+        self.assertLess(
+            check.index("if (access == Access::kPublic) return {true"),
+            check.index("owner_.loggedIn()"),
         )
         self.assertRegex(
-            loop,
-            r"if \(resetAsked && gHealth\.restartAllowed\(\)\) \{\s+resetAsked = false;",
+            dash,
+            r"\nbool Dashboard::uploadTimedOut\(\) \{\n  owner_\.dropped\(\);",
+        )
+        self.assertEqual(main.count("requestEnded()"), 1)
+        self.assertIn(
+            "\n    gServer.handleClient();\n    gDashboard->requestEnded();\n", main
+        )
+        self.assertRegex(
+            self.code("src/web/dashboard.h"),
+            r"void requestEnded\(\) \{\s+uploading_\.store\(false\);\s+owner_\.requestEnded\(millis\(\)\);",
+        )
+        self.assertRegex(
+            main,
+            r"in\.webAnswers = in\.wifi && in\.dnsRunning && in\.uptimeMs > diag::kOtaHealthyAfterMs &&\s+"
+            r"\(gDashboard->ownerAnswered\(\) \|\| dashboardAnswers\(\)\);",
         )
 
 
@@ -2924,7 +3017,7 @@ class PortalPageTest(unittest.TestCase):
         )
         self.assertRegex(
             self.src,
-            r"if \(!platform::bootButtonHeld\(\)\) return;\s+"
+            r"if \(!platform::bootButtonHeld\(\)\) return;[\s\S]{0,250}?\n  "
             r"if \(resetAccess\(kv\)\) platform::restart\(kResetReason\);",
         )
         # A short press ends a setup after a reset; what it means is up to the flow.
@@ -2969,7 +3062,7 @@ class PortalPageTest(unittest.TestCase):
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
         self.assertRegex(
             main,
-            r"if \(resetAsked && gHealth\.restartAllowed\(\)\) \{\s+resetAsked = false;\s+"
+            r"case diag::WaitingReset::Due::kNow:\s+"
             r"gHistory->saveNow\(\);[^\n]*\s+"
             r"if \(web::resetAccess\(gKv\)\) platform::restart\(web::kResetReason\);",
         )
