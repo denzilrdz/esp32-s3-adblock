@@ -373,7 +373,9 @@ static void test_led_failures_in_a_row_wait_a_minute() {
 
 static void test_one_late_write_counts_once_in_a_fast_loop() {
   Driven d;  // the setup pages come by every 2 ms
-  d.led.fail = 1;
+  d.led.fail = 1000;
+  d.run(150, 2);  // the peripheral is held up for 300 ms
+  d.led.fail = 0;
   d.run(1000, 2);
   TEST_ASSERT_EQUAL(2, d.led.times.size());
   TEST_ASSERT_EQUAL(0, d.reports);
