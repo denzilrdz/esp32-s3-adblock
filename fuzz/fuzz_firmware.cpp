@@ -11,11 +11,11 @@
 namespace {
 
 struct Accept final : hal::ISignatureVerifier {
-  bool verify(const uint8_t*, const uint8_t* d, const uint8_t* sig, size_t len) override {
+  hal::Verdict verify(const uint8_t*, const uint8_t* d, const uint8_t* sig, size_t len) override {
     if (len < 8 || len > 72 || sig[0] != 0x30 || sig[1] + 2u != len) __builtin_trap();
     memcpy(digest, d, sizeof(digest));
     calls++;
-    return true;
+    return hal::Verdict::kValid;
   }
   uint8_t digest[32] = {};
   int calls = 0;

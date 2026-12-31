@@ -10,10 +10,10 @@ namespace platform {
 // Both nullptr in a build without keys.
 const update::SigningKeys& signingKeys();
 
-// Needs a few KB of internal RAM while it runs. Without them it says "wrong", so nothing is installed.
+// Needs a few KB of internal RAM while it runs. Without them it says kFailed, so nothing is installed.
 class EcdsaVerifier final : public hal::ISignatureVerifier {
  public:
-  bool verify(const uint8_t* key, const uint8_t* digest, const uint8_t* sig, size_t sigLen) override;
+  hal::Verdict verify(const uint8_t* key, const uint8_t* digest, const uint8_t* sig, size_t sigLen) override;
 };
 
 }  // namespace platform

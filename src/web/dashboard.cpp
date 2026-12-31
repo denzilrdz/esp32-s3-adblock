@@ -1405,15 +1405,16 @@ void Dashboard::checkSignature() {
   const update::Signature found = firmware_.file.check(keys, verifier);
   const bool project = found == update::Signature::kMain || found == update::Signature::kSpare;
   ctx_.log->log(LogLevel::kInfo, "ota", "signature: %s %s %s (%lu ms)",
-                found == update::Signature::kMain    ? "main key,"
-                : found == update::Signature::kSpare ? "spare key,"
-                                                     : "none of the project",
+                found == update::Signature::kMain     ? "main key,"
+                : found == update::Signature::kSpare  ? "spare key,"
+                : found == update::Signature::kFailed ? "couldn't be checked"
+                                                      : "none of the project",
                 firmware_.file.target(), firmware_.file.version(), static_cast<unsigned long>(millis() - t0));
   const char* problem =
       update::signatureProblem(found, firmware_.file, FW_TARGET, ctx_.version, firmware_.allow);
   if (problem) {
     Update.abort();
-    firmware_.refuse(400, problem);
+    firmware_.refuse(found == update::Signature::kFailed ? 507 : 400, problem);
     ctx_.log->log(LogLevel::kWarn, "ota", "firmware upload refused: %s", problem);
   } else if (!project) {
     ctx_.log->log(LogLevel::kWarn, "ota", "installed without a signature of the project, as asked");

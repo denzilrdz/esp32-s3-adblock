@@ -34,12 +34,16 @@ Bytes fakeSign(const uint8_t* key, const uint8_t* digest) {
 
 class FakeVerifier final : public hal::ISignatureVerifier {
  public:
-  bool verify(const uint8_t* key, const uint8_t* digest, const uint8_t* sig, size_t len) override {
+  hal::Verdict verify(const uint8_t* key, const uint8_t* digest, const uint8_t* sig, size_t len) override {
     calls++;
+    if (key == broken || allBroken) return hal::Verdict::kFailed;
     const Bytes want = fakeSign(key, digest);
-    return len == want.size() && memcmp(sig, want.data(), len) == 0;
+    return len == want.size() && memcmp(sig, want.data(), len) == 0 ? hal::Verdict::kValid
+                                                                    : hal::Verdict::kWrong;
   }
   int calls = 0;
+  const uint8_t* broken = nullptr;  // checking with this key fails
+  bool allBroken = false;
 };
 
 Bytes image(size_t len) {
@@ -311,6 +315,34 @@ static void test_only_the_last_question_lets_other_files_in() {
   }
 }
 
+static void test_a_check_that_fails_is_no_verdict_and_no_permission() {
+  const auto found = [](const Bytes& f, const uint8_t* broken, bool all, const char* text) {
+    update::SignedFile s;
+    s.feed(f.data(), f.size());
+    FakeVerifier v;
+    v.broken = broken;
+    v.allBroken = all;
+    const Signature r = s.check({gMain, gSpare}, v);
+    for (const Allow a : {Allow::kSigned, Allow::kOlder}) {
+      const char* problem = update::signatureProblem(r, s, "esp32s3", "1.0.0", a);
+      TEST_ASSERT_EQUAL_STRING(text, problem ? problem : "");
+    }
+    return r;
+  };
+  const char* const kTryAgain =
+      "The signature couldn't be checked, probably because memory is short. Nothing changed; try again.";
+  const Bytes byMain = sign(image(300), "1.0.0", gMain), bySpare = sign(image(300), "1.0.0", gSpare);
+  const Bytes byOther = sign(image(300), "1.0.0", gOther);
+  TEST_ASSERT_TRUE(found(byMain, nullptr, true, kTryAgain) == Signature::kFailed);
+  TEST_ASSERT_TRUE(found(byMain, gMain, false, kTryAgain) == Signature::kFailed);
+  TEST_ASSERT_TRUE(found(bySpare, gSpare, false, kTryAgain) == Signature::kFailed);
+  // Whose it is can't be said while one key wasn't tried.
+  TEST_ASSERT_TRUE(found(byOther, gMain, false, kTryAgain) == Signature::kFailed);
+  TEST_ASSERT_TRUE(found(byOther, gSpare, false, kTryAgain) == Signature::kFailed);
+  // The other key fits: that is enough.
+  TEST_ASSERT_TRUE(found(bySpare, gMain, false, "") == Signature::kSpare);
+}
+
 static void test_only_the_exact_words_allow_anything() {
   TEST_ASSERT_TRUE(update::parseAllow("older") == Allow::kOlder);
   TEST_ASSERT_TRUE(update::parseAllow("unsigned") == Allow::kUnsigned);
@@ -333,6 +365,7 @@ int main(int, char**) {
   RUN_TEST(test_one_key_or_none);
   RUN_TEST(test_what_may_be_installed);
   RUN_TEST(test_only_the_last_question_lets_other_files_in);
+  RUN_TEST(test_a_check_that_fails_is_no_verdict_and_no_permission);
   RUN_TEST(test_only_the_exact_words_allow_anything);
   return UNITY_END();
 }

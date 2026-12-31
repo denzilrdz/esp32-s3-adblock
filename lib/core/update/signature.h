@@ -38,6 +38,7 @@ enum class Signature : uint8_t {
   kMissing,  // no trailer
   kNewer,    // a later format, which this version can't check
   kWrong,    // damaged, changed, or made with another key
+  kFailed,   // couldn't be checked (out of memory): never accepted as signed
   kMain,     // the project's, with the main key
   kSpare,    // ... with the spare key
 };

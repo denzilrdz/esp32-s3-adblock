@@ -104,11 +104,16 @@ Signature SignedFile::check(const SigningKeys& keys, hal::ISignatureVerifier& ve
   message.finish(digest);
 
   Signature found = Signature::kWrong;
-  if (keys.main && verifier.verify(keys.main, digest, sig, sigLen))
-    found = Signature::kMain;
-  else if (keys.spare && verifier.verify(keys.spare, digest, sig, sigLen))
-    found = Signature::kSpare;
-  if (found == Signature::kWrong) return found;
+  const auto tryKey = [&](const uint8_t* key, Signature valid) {
+    if (!key) return false;
+    const hal::Verdict v = verifier.verify(key, digest, sig, sigLen);
+    if (v == hal::Verdict::kValid)
+      found = valid;
+    else if (v != hal::Verdict::kWrong)
+      found = Signature::kFailed;  // stays if the other key doesn't fit: it might have been this one
+    return v == hal::Verdict::kValid;
+  };
+  if (!tryKey(keys.main, Signature::kMain) && !tryKey(keys.spare, Signature::kSpare)) return found;
   memcpy(target_, target, sizeof(target_));
   memcpy(version_, version, sizeof(version_));
   return found;
@@ -122,6 +127,8 @@ const char* signatureProblem(Signature found, const SignedFile& file, const char
     return "This file is made for a newer version: this one can't check its signature. Nothing changed.";
   if (found == Signature::kWrong)
     return "The signature doesn't match: the file was changed, or somebody else signed it. Nothing changed.";
+  if (found == Signature::kFailed)
+    return "The signature couldn't be checked, probably because memory is short. Nothing changed; try again.";
   if (strcmp(file.target(), runningTarget) != 0)
     return "This file is for another kind of board. Nothing changed.";
   uint16_t is[3], has[3];
