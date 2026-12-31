@@ -18,6 +18,14 @@ import dns_latency  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IMAGE = b"\xe9" + bytes(31) + b"\x32\x54\xcd\xab" + b"...def5678\0..."  # another build
+# With a trailer as release.yml writes it; only the board can tell whether it is genuine.
+SIGNED = (
+    IMAGE
+    + b"esp32s3".ljust(16, b"\0")
+    + b"1.0.0".ljust(16, b"\0")
+    + (b"\x30\x44" + b"\x01" * 68).ljust(80, b"\0")
+    + b"S3ADBLOCK-SIG-1\n"
+)
 
 
 def health(boot, pending=False):
@@ -62,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class BoardUpdate(unittest.TestCase):
-    def run_with(self, states, limit_s=5, image=IMAGE, **kw):
+    def run_with(self, states, limit_s=5, image=IMAGE, options=("--unsigned",), **kw):
         board = FakeBoard(states, **kw)
         self.addCleanup(board.server_close)
         self.addCleanup(board.shutdown)
@@ -73,7 +81,13 @@ class BoardUpdate(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                 rc = board_update.main(
-                    ["", f"127.0.0.1:{board.server_port}", str(netrc), str(path)],
+                    [
+                        "",
+                        f"127.0.0.1:{board.server_port}",
+                        str(netrc),
+                        str(path),
+                        *options,
+                    ],
                     limit_s=limit_s,
                     pause_s=0,
                 )
@@ -89,14 +103,38 @@ class BoardUpdate(unittest.TestCase):
         self.assertIn(IMAGE, body)
 
     def test_a_release_is_checked_by_the_board(self):
-        signed = IMAGE + b"S3ADBLOCK-SIG-1\n"
-        states = [health(7), health(8, True), health(8)]
-        _, _, uploads = self.run_with(states, image=signed)
-        self.assertEqual(uploads[0][0], "/api/firmware")
-        self.assertEqual(board_update.allowed(signed, True), "?allow=older")
-        self.assertEqual(board_update.allowed(IMAGE, True), "?allow=unsigned")
-        for other in (signed + b"x", signed[:-1], b"S3ADBLOCK-SIG-1\n" + IMAGE):
-            self.assertEqual(board_update.allowed(other, False), "?allow=unsigned")
+        for options, query in (([], ""), (["--older"], "?allow=older")):
+            states = [health(7), health(8, True), health(8)]
+            rc, out, uploads = self.run_with(states, image=SIGNED, options=options)
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(uploads[0][0], "/api/firmware" + query)
+            self.assertNotIn("isn't checked", out)
+        # Nor does the option make it skip the check.
+        rc, out, uploads = self.run_with([health(7)], image=SIGNED)
+        self.assertEqual((rc, uploads), (1, []))
+        self.assertIn("leave out --unsigned", out)
+
+    def test_a_missing_signature_is_no_reason_to_skip_the_check(self):
+        cut = [SIGNED[:-n] for n in (1, 16, 17, 128, 129)]
+        for image in (IMAGE, *cut, SIGNED + b"x", SIGNED[:-128] + SIGNED[-127:]):
+            for options in ([], ["--older"]):
+                rc, out, uploads = self.run_with(
+                    [health(7)], image=image, options=options
+                )
+                self.assertEqual((rc, uploads), (1, []))
+                self.assertIn("not sent: ", out)
+                self.assertIn("you built yourself", out)
+                self.assertIn("--unsigned", out)
+            states = [health(7), health(8, True), health(8)]
+            rc, out, uploads = self.run_with(states, image=image)
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(uploads[0][0], "/api/firmware?allow=unsigned")
+            self.assertIn("the signature isn't checked", out)
+
+    def test_other_options_are_refused(self):
+        for options in (["--unsigned", "--older"], ["--force"], ["--unsigned"] * 2):
+            rc, _, uploads = self.run_with([health(7)], options=options)
+            self.assertEqual((rc, uploads), (2, []))
 
     def test_kept_without_an_answer_during_the_trial(self):
         rc, out, _ = self.run_with([health(7), health(8) | {"build": "def5678"}])

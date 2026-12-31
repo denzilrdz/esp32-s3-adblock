@@ -165,21 +165,23 @@ def git(root, *args) -> str:
     return r.stdout
 
 
-def check_older(data: bytes, version: str, oldest: str, root) -> list:
+def check_older(data: bytes, version: str, oldest: str, root) -> tuple:
     """Boards jump from any version to the latest. So every release that can be updated
     from must accept this signature with the keys it was built with."""
-    checked, this = [], numbers(version)
+    checked, keyless, this = [], [], numbers(version)
     tags = [t for t in git(root, "tag", "-l", "v*").split() if VERSION.fullmatch(t[1:])]
     if f"v{version}" not in tags:
         raise Refused(f"no tag v{version} here: is this a checkout without tags?")
     for tag in sorted(tags, key=lambda t: numbers(t[1:])):
         if not numbers(oldest) <= numbers(tag[1:]) < this:
             continue
-        if not git(root, "ls-tree", "--name-only", tag, "signing/").strip():
-            continue  # from before signed updates
-        texts = {r: git(root, "show", f"{tag}:signing/{r}.pub.pem") for r in ROLES}
-        if not keys_of(texts):
-            continue  # built without keys: it takes any firmware
+        # From before signed updates, or built without keys: such a board takes any firmware.
+        texts = {}
+        if git(root, "ls-tree", "--name-only", tag, "signing/").strip():
+            texts = {r: git(root, "show", f"{tag}:signing/{r}.pub.pem") for r in ROLES}
+        if not texts or not keys_of(texts):
+            keyless.append(tag)
+            continue
         if not signed_by(data, texts):
             raise Refused(
                 f"boards with {tag} would refuse this file: they don't know the key it is "
@@ -187,7 +189,7 @@ def check_older(data: bytes, version: str, oldest: str, root) -> list:
                 "(.claude/skills/release/SKILL.md, Signing keys)"
             )
         checked.append(tag)
-    return checked
+    return checked, keyless
 
 
 def check(path, version, built=None, older=None, root=ROOT) -> str:
@@ -214,8 +216,9 @@ def check(path, version, built=None, older=None, root=ROOT) -> str:
         raise Refused("the signed image is not the one that was built")
     text = f"signed with the {role} key: {for_target} {version}"
     if older is not None:
-        tags = check_older(data, version, older, root)
-        text += f"; also accepted by {', '.join(tags) or 'no older release (none has keys)'}"
+        tags, keyless = check_older(data, version, older, root)
+        text += f"\nolder releases that accept this key: {', '.join(tags) or 'none'}"
+        text += f"\nolder releases without keys, which check nothing: {', '.join(keyless) or 'none'}"
     return text
 
 

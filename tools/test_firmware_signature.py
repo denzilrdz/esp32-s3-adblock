@@ -220,6 +220,7 @@ class SignatureTest(unittest.TestCase):
         failed, out, file = self.repo.release("1.0.0", main)
         self.assertEqual(failed, "", out)
         self.assertIn("signed with the main key: esp32s3 1.0.0", out)
+        self.assertIn("check nothing: v0.10.0", out)
         data = file.read_bytes()
         self.assertEqual(data[:-128], image)
         self.assertEqual(
@@ -321,7 +322,7 @@ class SignatureTest(unittest.TestCase):
         self.repo.set_keys(k[1], k[2])
         failed, out, _ = self.repo.release("1.1.0", k[1])
         self.assertEqual(failed, "", out)
-        self.assertIn("also accepted by v1.0.0", out)
+        self.assertIn("accept this key: v1.0.0", out)
         # That one lost too: 1.0.0 never heard of the third key.
         self.repo.set_keys(k[2], k[3])
         failed, out, _ = self.repo.release("1.2.0", k[2])
@@ -330,7 +331,7 @@ class SignatureTest(unittest.TestCase):
         (self.repo.root / "installer/min-update-from").write_text("1.1.0\n")
         failed, out, _ = self.repo.release("1.2.1", k[2])
         self.assertEqual(failed, "", out)
-        self.assertIn("also accepted by v1.1.0", out)
+        self.assertIn("accept this key: v1.1.0", out)
         self.assertNotIn("v1.0.0", out)
 
     def test_the_check_notices_changes(self):
@@ -452,7 +453,7 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(self.repo.pub("main").read_text(), spare)
         failed, log, _ = self.repo.release("1.1.0", secret(out))
         self.assertEqual(failed, "", log)
-        self.assertIn("also accepted by v1.0.0", log)
+        self.assertIn("accept this key: v1.0.0", log)
 
         main, spare = (self.repo.pub(r).read_text() for r in fs.ROLES)
         code, out = self.keys_script("--new-spare", self.repo.keys, answers=[PASS] * 3)

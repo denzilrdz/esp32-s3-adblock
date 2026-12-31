@@ -1,6 +1,6 @@
 """Upload a firmware image over Wi-Fi and wait until the board has decided about it.
 
-usage: python3 tools/board_update.py <host> <netrc-file> <firmware.bin> [--older]
+usage: python3 tools/board_update.py <host> <netrc-file> <firmware.bin> [--unsigned | --older]
 
 A new image runs on trial: about a minute without problems and it is marked valid, else the
 board goes back to the one before (ARCHITECTURE.md §9, Rollback). "Uploaded" therefore says
@@ -8,16 +8,18 @@ little; this waits for the outcome and exits non-zero unless the new image was k
 comes from a netrc file ("machine <host> login admin password ..."; curl reads it, nothing is
 printed). Every restart stops DNS for ~10 s and clears the query log.
 
-A file without the project's signature (your own build, 0.10.0 or older) is sent with
-allow=unsigned, as you named it yourself. A release is sent without it, so that the board checks
-the signature; --older lets it take one that is older than what runs.
+A release has a signature, which the board checks. A file without one is not sent, unless you say
+  --unsigned   for a version you built yourself, or 0.10.0 and older: nobody checks who made it
+  --older      lets the board take a release that is older than what runs
+Versions up to 0.10.0 check no signature and ignore both.
 """
 
 import json
-import re
 import subprocess
 import sys
 import time
+
+import firmware_signature
 
 LIMIT_S = (
     12 * 60
@@ -81,14 +83,31 @@ def is_app(image):
     return image[:1] == b"\xe9" and image[32:36] == b"\x32\x54\xcd\xab"
 
 
-def allowed(image, older):
-    """What to ask the board to accept (lib/core/update/signature.h)."""
-    if not re.search(rb"S3ADBLOCK-SIG-\d\n\Z", image):
-        return "?allow=unsigned"
-    return "?allow=older" if older else ""
+def how_to_send(image, options):
+    """(query for the upload, "") or (None, why it isn't sent)
+
+    A missing signature is never the reason to skip its check: whoever changes a release only
+    has to cut it off. So only the person who starts this can say --unsigned.
+    """
+    try:
+        firmware_signature.split(image)
+        problem = ""
+    except firmware_signature.Refused as e:
+        problem = str(e)
+    if "--unsigned" in options:
+        if not problem:
+            return None, "this file has a signature: leave out --unsigned"
+        return "?allow=unsigned", ""
+    if problem:
+        return None, (
+            f"not sent: {problem}. A release from 1.0.0 on always has one: without it the file "
+            "was cut or changed, so download it again. Only for a version you built yourself, "
+            "or 0.10.0 and older: --unsigned"
+        )
+    return "?allow=older" if "--older" in options else "", ""
 
 
-def upload(host, netrc, path, allow=""):
+def upload(host, netrc, path, allow):
     r = subprocess.run(
         ["curl", "-sS", "-m", "300", "--netrc-file", netrc]
         + ["-H", "X-Requested-With: adblock", "-F", f"f=@{path}"]
@@ -113,10 +132,9 @@ def fail(text):
 
 
 def main(argv, limit_s=LIMIT_S, pause_s=3):
-    older = argv[-1] == "--older"
-    if older:
-        argv = argv[:-1]
-    if len(argv) != 4:
+    options = [a for a in argv[1:] if a.startswith("--")]
+    argv = [a for a in argv if a not in options]
+    if len(argv) != 4 or options not in ([], ["--unsigned"], ["--older"]):
         print(__doc__, file=sys.stderr)
         return 2
     host, netrc, path = argv[1:]
@@ -124,6 +142,11 @@ def main(argv, limit_s=LIMIT_S, pause_s=3):
         image = f.read()
     if not is_app(image):
         return fail(f"{path} is not an app image (factory.bin is for USB only)")
+    allow, problem = how_to_send(image, options)
+    if problem:
+        return fail(problem)
+    if "--unsigned" in options:
+        print("WARNING: the signature isn't checked (--unsigned)", flush=True)
     before, problem = health(host)
     if not before:
         return fail(f"/api/health: {problem}")
@@ -133,8 +156,6 @@ def main(argv, limit_s=LIMIT_S, pause_s=3):
     print("before:", describe(before), flush=True)
     if before["otaPending"]:
         return fail("the running image is still on trial: wait a minute")
-    allow = allowed(image, older)
-    print("signed" if allow != "?allow=unsigned" else "no signature: allow=unsigned")
     if not upload(host, netrc, path, allow):
         return 1
     watch = Watch(before, before["build"].encode() + b"\0" in image)

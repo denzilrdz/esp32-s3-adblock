@@ -196,6 +196,8 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
 - [ ] The job `sign` stays alone with the private key: environment `release-signing`, `permissions: {}`, no
       checkout, no script or program from the repository or the build, no action but download- and
       upload-artifact. The secret is named in its one step only (`tools/test_firmware_signature.py`).
+- [ ] No tool, page or workflow concludes from a missing signature that none is needed: whoever changes a
+      release can cut it off. Only an explicit choice of a person skips the check.
 - [ ] Nothing is published before `tools/firmware_signature.py check` has passed in the job `release`.
 - [ ] `deploy-pages` looks its artifact up only once, and a run's artifact list can lag the upload
       (a failure in Dec 2026): keep the step "Wait until the Pages artifact is listed" before it in `pages.yml` and

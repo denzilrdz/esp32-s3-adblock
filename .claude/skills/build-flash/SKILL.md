@@ -88,7 +88,9 @@ The same check as for USB comes first.
 
 - Dashboard: _Settings → Update → Use a file_ with `.pio/build/esp32s3/firmware.bin`.
   Your own build has no signature, so a board whose firmware has signing keys asks first.
-- Script: `tools/board_update.py` says `allow=unsigned` for such a file by itself, uploads and waits until the image is kept (skill `board-test`).
+- Script: `tools/board_update.py <host> <netrc> .pio/build/esp32s3/firmware.bin --unsigned` uploads and waits
+  until the image is kept (skill `board-test`). `--unsigned` is only for your own builds and for 0.10.0 or
+  older: a later release without a signature was cut or changed.
 - API:
   `curl --netrc-file <netrc> -H 'X-Requested-With: adblock' -F 'f=@.pio/build/esp32s3/firmware.bin' 'http://s3adblock.local/api/firmware?allow=unsigned'`.
   Sessions live in RAM: the reboot after the upload logs every browser out.

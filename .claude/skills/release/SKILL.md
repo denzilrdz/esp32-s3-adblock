@@ -39,7 +39,7 @@ Dashboard updates skip versions: a board jumps from whatever it runs to the late
    `src/secrets.h`:** without that Wi-Fi, DNS is down and an open setup network is up; without that
    password, the owner is locked out. Flash the last release's
    `firmware-esp32s3-vX.Y.Z.bin`, set rules, a ban, a rewrite and settings, then upload the candidate
-   (`tools/board_update.py`, the same upload the dashboard does). Everything must still be there, without
+   (`tools/board_update.py … --unsigned`, the same upload the dashboard does; it has no signature yet). Everything must still be there, without
    a new login password or Wi-Fi setup. Then back to the last release and forward again, and restore
    the board.
 3. On a branch `release/vX.Y.Z`: `FW_VERSION` in `platformio.ini` (`[esp32_base]`; the workflow fails if

@@ -217,7 +217,7 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   0x9000 (NVS) with 0xFF, so Wi-Fi, password and settings go even without _Erase device_.
   LittleFS (rules, bans, rewrites, list) lies beyond the image and stays unless erased.
 - **Signed updates** (ARCHITECTURE.md §9): `/api/firmware` refuses files without the project's signature unless
-  the request says `?allow=unsigned`, which `tools/board_update.py` does for your own builds. The trailer's format is written in
+  the request says `?allow=unsigned`, for your own builds `tools/board_update.py … --unsigned`. A missing signature must never be the reason to skip the check, only a person's explicit choice. The trailer's format is written in
   `release.yml` and read in `lib/core/update/signature.cpp` and `tools/firmware_signature.py`: boards in use only
   know format 1. `FW_TARGET` (`platformio.ini`) is part of it: never change it for existing boards. Never make,
   ask for or read a private key: `tools/make_signing_keys.sh` is for the owner (skill `release`).
