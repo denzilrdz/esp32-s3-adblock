@@ -2319,6 +2319,48 @@ class DemoSiteTest(unittest.TestCase):
         self.assertIn('href="demo/"', html)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_states_of_the_profiles(self):
+        code = r"""
+        const out = {}, s = await get('/api/stats'), h = await get('/api/health'), p = await get('/api/profiles');
+        out.is = [s.timeSynced, s.family.incomplete, p.clock, p.incomplete, h.issues];
+        await post('/api/profiles/pause', {id: 1, minutes: 0});
+        out.pause = [(await post('/api/profiles/pause', {id: 1, minutes: 30}))[0], (await post('/api/profiles/pause', {id: 1, minutes: 'until_resumed'}))[0]];
+        const mac = '50:ec:50:0d:77:2a';
+        out.shared = [(await post('/api/profiles/device', {id: 1, device: mac}))[0], (await post('/api/profiles/device', {id: 1, device: '192.168.1.41'}))[0], (await get('/api/stats')).clients.filter(c => c.mac === mac).map(c => c.profile || 0)];
+        out.reset = [(await post('/api/profiles/reset'))[0], (await get('/api/profiles')).incomplete];
+        console.log(JSON.stringify(out));
+        })();"""
+        start = DEMO_HARNESS.index("  const out = {}")
+        for state, want in {
+            "": {
+                "is": [True, False, True, False, []],
+                "pause": [200, 200],
+                "shared": [400, 200, [0, 1]],
+                "reset": [409, False],
+            },
+            "noclock": {
+                "is": [False, False, False, False, ["clock_unsynced"]],
+                "pause": [409, 200],
+                "shared": [400, 200, [0, 1]],
+                "reset": [409, False],
+            },
+            "damaged": {
+                "is": [True, True, True, True, ["profiles_incomplete"]],
+                "pause": [507, 507],
+                "shared": [507, 507, [0, 0]],
+                "reset": [200, False],
+            },
+        }.items():
+            js = DEMO_HARNESS[:start].replace("/demo/')", f"/demo/?state={state}')")
+            r = subprocess.run(
+                ["node", "-e", js + code, str(self.out / "api.js")],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout), want, state)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_simulated_api(self):
         api = self.out / "api.js"
         r = subprocess.run(

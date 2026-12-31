@@ -129,11 +129,16 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 - Never offer what the blocker is known to refuse. `noStore()` (storage can't be read: every change of lists,
   sites, redirects, names and pauses answers 507), `mute()` (DNS isn't running) and the `…Incomplete` fields say
   so. Leave the button out and give the reason once; show no number that nobody knows then.
-- Before something is sent that goes by an IP address or replaces an uploaded list, read the state again with
-  `sure()` and send nothing if that fails.
+- Before something is sent that goes by an IP address, replaces an uploaded list, or replaces a whole list or field
+  that someone else may have changed, read the state again with `sure()`. Send nothing if that fails, or if it isn't
+  any more what the user saw. A refused read (503) counts as failed, although the page still has the older answer.
+- A form that takes a while to fill in gives `sheet()` its `changed()`: then taps beside it do nothing, and Cancel
+  and Escape ask first.
 - Profiles (`family.js`): show the blocker's `untilText`, never a time converted from `until`; always send `was`
-  (the name as it was read). The form sends only what was changed. After a 409 for `was` it keeps what is typed, and
-  the next save sends everything that it shows. A profile is JSON: `post()` sends a string as such.
+  (the name as it was read). `was` only protects against another name:
+  the form compares each field that it sends with the blocker's (`clash()`). It sends only what was changed. After a
+  clash it keeps what is typed, says what is different, and the next save sends everything that it shows. Numbers of
+  profiles are used again. Times are the blocker's: `wall()`, not the browser's clock. A profile is JSON: `post()` sends a string as such.
   Never offer _Allow_ against a limit, and no text may sound like full protection.
 - A 200 whose text says "not saved" or "not applied" is an error to the user (`isBad()`).
 
@@ -154,7 +159,7 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 
 ## Preview without a board
 
-Build the demo and open it: `python3 tools/build_demo.py <dir> 0.10.0`, then serve `<dir>`
+Build the demo and open it (`?state=noclock` and `?state=damaged` show these states): `python3 tools/build_demo.py <dir> 0.10.0`, then serve `<dir>`
 over HTTP. Its login accepts any password. Never build a preview or picture from a real `/api/stats`: it has
 the names and addresses of the devices at home. To see a state (a problem, an empty list, a full
 memory), wrap `fetch` after `api.js` and change the answer.

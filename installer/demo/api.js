@@ -301,9 +301,13 @@
 
   const inZone = (name, zones) => zones.find((z) => name === z || name.endsWith("." + z));
   const timeOk = (t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t);
+  // demo/?state=noclock: the blocker doesn't know the time. demo/?state=damaged: some profiles can't be read.
+  const STATE = new URL(location.href).searchParams.get("state"),
+    clock = STATE !== "noclock",
+    damaged = () => STATE === "damaged" && !st.mended;
   // ---- profiles
   const profileOf = (c) =>
-    st.profiles.find((p) => c && (p.devices.includes(c.mac) || p.devices.includes(c.ip)));
+    st.profiles.find((p) => c && ((!isShared(c) && p.devices.includes(c.mac)) || p.devices.includes(c.ip)));
   const minutes = (t) => 60 * Number(t.slice(0, 2)) + Number(t.slice(3));
   const DAY = 1440 * MIN;
   function untilText(t, now) {
@@ -318,6 +322,7 @@
   }
   // When the bedtime that holds at `at` ends; 0: none, Infinity: never.
   function bedtimeEnd(p, at) {
+    if (!clock) return 0;
     let end = at;
     for (let more = true; more; ) {
       more = false;
@@ -432,13 +437,13 @@
   const MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
   function deviceKey(d) {
     const c = st.clients.find((x) => x.ip === d);
-    return c ? c.mac : d.toLowerCase();
+    return c ? (isShared(c) ? c.ip : c.mac) : d.toLowerCase();
   }
   const profileFile = ({ id, pausedUntil, ...p }) => p;
   function profilesAnswer(now) {
     return {
-      clock: true,
-      incomplete: false,
+      clock,
+      incomplete: damaged(),
       limits: LIMITS,
       servicesChecked: "2026-12-31",
       services: SERVICES.map(([id, name]) => ({ id, name })),
@@ -824,7 +829,7 @@
         summary: st.restart,
         crash: null,
       },
-      timeSynced: true,
+      timeSynced: clock,
       now: stamp(now),
       reboot: nextReboot(st.cfg, now),
       blocking: !st.paused,
@@ -908,13 +913,16 @@
       })),
       devicesIncomplete: false,
       bansIncomplete: false,
-      family: { profiles: st.profiles.length, incomplete: false },
+      family: { profiles: st.profiles.length, incomplete: damaged() },
     };
   }
 
   // Two devices behind a repeater have one hardware address: they go by IP address.
-  const isShared = (c) => st.clients.some((x) => x !== c && x.mac === c.mac);
+  function isShared(c) {
+    return st.clients.some((x) => x !== c && x.mac === c.mac);
+  }
   const entry = (c) => ({ mac: c.mac, ...(c.ip && { ip: c.ip }), ...(isShared(c) && { shared: true }) });
+  const NOTREAD = "the saved profiles can't be read";
   const SHARED = "several devices share this hardware address (a repeater?): use the IP address";
   const TYPES = "phone tablet laptop tv speaker console camera printer watch other".split(" ");
   const device = (a) =>
@@ -925,7 +933,7 @@
     const s = stats(now);
     return json({
       ok: true,
-      issues: [],
+      issues: [!clock && "clock_unsynced", damaged() && "profiles_incomplete"].filter(Boolean),
       version: VERSION,
       uptimeS: Math.floor((now - st.boot) / 1000),
       blocking: s.blocking,
@@ -1258,6 +1266,11 @@
         break;
       }
       case "/api/profiles":
+        if (damaged()) {
+          code = 507;
+          msg = NOTREAD;
+          break;
+        }
         try {
           [code, msg] = readProfile(JSON.parse(body));
         } catch (e) {
@@ -1271,7 +1284,10 @@
         const id = Number(a.get("id")),
           p = st.profiles.find((x) => x.id === id),
           toEveryone = path.endsWith("device") && id === 0 && a.has("id");
-        if (!p && !toEveryone) {
+        if (damaged()) {
+          code = 507;
+          msg = NOTREAD;
+        } else if (!p && !toEveryone) {
           code = 404;
           msg = "this profile no longer exists";
         } else if (p && a.has("was") && a.get("was") !== p.name) {
@@ -1288,7 +1304,10 @@
               : "");
         } else if (path.endsWith("pause")) {
           const m = a.get("minutes") || "";
-          if (m !== "until_resumed" && !(/^\d{1,5}$/.test(m) && Number(m) <= 10080)) {
+          if (!clock && m !== "until_resumed" && Number(m)) {
+            code = 409;
+            msg = "the blocker doesn't know the time yet: pause until you end it, or wait";
+          } else if (m !== "until_resumed" && !(/^\d{1,5}$/.test(m) && Number(m) <= 10080)) {
             code = 400;
             msg = "a pause lasts 1 minute to 7 days, or until you end it";
           } else {
@@ -1300,6 +1319,9 @@
         } else if (!lanIp(a.get("device") || "") && !MAC.test(a.get("device") || "")) {
           code = 400;
           msg = "not a valid device address";
+        } else if (st.clients.some((c) => c.mac === a.get("device") && isShared(c))) {
+          code = 400;
+          msg = SHARED;
         } else {
           const d = deviceKey(a.get("device"));
           for (const x of st.profiles) x.devices = x.devices.filter((y) => y !== d);
@@ -1309,8 +1331,13 @@
         break;
       }
       case "/api/profiles/reset":
-        code = 409;
-        msg = "not needed: the saved profiles were read completely";
+        if (damaged()) {
+          st.mended = true;
+          msg = "started again with the profiles that could be read; the rest is lost";
+        } else {
+          code = 409;
+          msg = "not needed: the saved profiles were read completely";
+        }
         break;
       case "/api/devices/reset":
         code = 409;
