@@ -195,6 +195,8 @@ strengthened this way.
 - Don't name test globals `clock`, `time` or `random`: they collide with libc
   functions on macOS. Use `fakeClock`, `fakeRandom`. Never name anything `unix`: it
   is a predefined macro on the host compilers.
+- `for (x : {a, b})` needs `<initializer_list>`: Apple's headers bring it along, GCC's on CI don't
+  (`tools/test_includes.py` checks).
 - `FakeTransport` reports an inbox entry bigger than the receive buffer as
   `IoStatus::kTooBig` with its ID, like the real DoT/DoH transports.
 - A health test that relies on N stuck queries making N failures no longer holds:

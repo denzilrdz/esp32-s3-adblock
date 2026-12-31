@@ -5,6 +5,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <initializer_list>
 #include <new>
 
 #include "platform/udp_mailbox.h"

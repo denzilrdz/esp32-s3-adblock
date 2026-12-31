@@ -1,6 +1,7 @@
 #include "clients/device_store.h"
 
 #include <cstring>
+#include <initializer_list>
 #include <mutex>
 #include <new>
 

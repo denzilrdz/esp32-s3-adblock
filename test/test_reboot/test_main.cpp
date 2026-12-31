@@ -5,6 +5,8 @@
 
 #include <unity.h>
 
+#include <initializer_list>
+
 #include "fakes/fake_clock.h"
 #include "fakes/mem_kv_store.h"
 #include "sched/reboot_schedule.h"
