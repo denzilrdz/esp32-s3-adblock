@@ -3253,7 +3253,7 @@ class PortalPageTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_scripts_parse(self):
-        scripts = re.findall(r"<script>(.*?)</script>", self.pages, re.S)
+        scripts = [p.split("</script>")[0] for p in self.pages.split("<script>")[1:]]
         self.assertEqual(len(scripts), 2)
         for script in scripts:
             subprocess.run(
