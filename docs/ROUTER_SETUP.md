@@ -58,7 +58,7 @@ internet.
 Best: tell the router's DHCP server to give your devices the blocker as their DNS server.
 
 1. Set **LAN → DHCP server → Primary DNS** to the blocker's address.
-2. Leave the secondary DNS **empty**, unless you have a [second blocker](../README.md#a-second-blocker): then enter its address. With a public one such as 8.8.8.8, devices skip the
+2. Leave the secondary DNS **empty**, unless you have a [second blocker](../README.md#a-second-blocker): then give that one a fixed address too, and enter it here. With a public one such as 8.8.8.8, devices skip the
    blocker whenever they like.
 3. **Reconnect every device:** turn Wi-Fi off and on on phones, computers, TVs and consoles. On
    wired devices, unplug the network cable for a moment. Restarting the router usually does it
@@ -196,3 +196,26 @@ undo that first:
 5. Now unplug the blocker.
 
 Giving it away? [Erase it after these steps](../README.md#stop-using-the-blocker).
+
+## 8. Bans and names behind a repeater
+
+This is about [names and bans](../README.md#device-names-and-bans) of devices; a ban is what the dashboard calls _Pause_.
+
+- **Repeaters and second routers** can show all devices behind them with one hardware address. The
+  blocker notices this once they have asked in turn a few times, normally within minutes. From then
+  on a ban or name counts for the IP address you made it for, whichever device has it: give the
+  banned device a fixed address in your router. Behind a router with its own network it is always so.
+- **Until the blocker notices**, the wrong device behind a repeater can be blocked: for days while the
+  banned one is switched off. In these cases it may take days, or never happen:
+  - The banned device has moved to your main Wi-Fi, and only one other is left behind the repeater.
+    Unban that one, and ban the right one at the address it has now.
+  - The blocked device asks less than about twice a day while the banned one is in use, or no device behind the
+    repeater asks within 10 minutes of another one's lookup. Then open a few websites on the banned device and on
+    another one there, in turn, twice each within 10 minutes. The blocker forgets what it noticed after a day in which only the
+    banned device was used behind the repeater; then repeat this.
+- **A single device that switches to another address and back** within 10 minutes, twice in a day,
+  looks like a repeater too, also when somebody does it on purpose. At another address it is then free until it uses
+  the old one again, or until you ban it there. After a day with only the old address, the ban follows the device again.
+- **A banned device that moves** from your main Wi-Fi to a repeater that puts in its own hardware
+  address looks like another device and is free: ban it there too. Once the blocker knows the repeater as one, that ban
+  also holds for this IP address when the device comes back to the main Wi-Fi.

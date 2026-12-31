@@ -31,6 +31,8 @@ What is different after the update, without you doing anything:
 - Names that end in `.lan`, `.internal` or `home.arpa` are no longer sent on. **If your own DNS
   server knows such names,** turn off _Settings → Technical details → Names at home_. If you had
   turned off _Answer private reverse lookups locally_ in 0.10.0, nothing changes.
+- With a repeater or a mesh, the blocker now joins the strongest access point. If a repeater has no internet,
+  switch it off and restart the blocker.
 - Holding **BOOT** for 10 seconds now also removes the dashboard password, not only the Wi-Fi
   details and a static IP.
 - The dashboard looks different, and things have moved: _Home_, _Activity_, _Devices_, _Blocking_ and
