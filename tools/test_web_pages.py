@@ -2111,7 +2111,7 @@ class RouteAccessTest(unittest.TestCase):
             clear,
         )
         self.assertIn(
-            'unknown ? "the requests of devices without a name or profile are gone" : "all',
+            'unknown ? "the requests of devices without a name from you or a profile are gone" : "all',
             clear,
         )
 

@@ -144,8 +144,8 @@ void Dashboard::handleHelpClear() {
   if (!guard(Access::kAuth)) return;
   const bool unknown = ctx_.server->arg("unknown") == "1";
   if (ctx_.help) help::clear(*ctx_.help, Now(ctx_).blocker, unknown);
-  sendText(200,
-           unknown ? "the requests of devices without a name or profile are gone" : "all requests are gone");
+  sendText(200, unknown ? "the requests of devices without a name from you or a profile are gone"
+                        : "all requests are gone");
 }
 
 }  // namespace web

@@ -11,9 +11,11 @@
 
 #include "blocklist/index.h"
 #include "blocklist/matcher.h"
+#include "clients/device_finder.h"
 #include "clients/device_store.h"
 #include "fakes/capturing_logger.h"
 #include "fakes/fake_clock.h"
+#include "fakes/fake_random.h"
 #include "fakes/heap_memory.h"
 #include "fakes/mem_file_system.h"
 #include "family/profile_store.h"
@@ -710,6 +712,36 @@ void test_the_state_of_a_device_with_a_profile() {
   TEST_ASSERT_FALSE(help::situationOf(h.b, h.lookup(21, 2)).closed);
 }
 
+// A device may call itself anything (clients::DeviceFinder): that doesn't make it one the owner knows.
+void test_a_name_that_was_found_makes_nobody_known() {
+  struct Lan final : hal::ILanListener {
+    void listen(bool) override {}
+    void ask(const uint8_t*, size_t) override {}
+  } lan;
+  House h;
+  FakeRandom random;
+  const auto inbox = std::make_unique<clients::LanInbox>();
+  clients::DeviceFinder finder(*inbox, lan, h.devices, h.fs, {}, HeapMemory::get(), h.lock, random, h.log,
+                               h.clock);
+  TEST_ASSERT_TRUE(finder.begin(true));
+  const uint32_t a = h.lookup(20, 1);
+  uint8_t request[240 + 3 + 6] = {1, 1, 6};
+  request[28] = 2;  // the MAC of `a`
+  request[33] = 1;
+  const uint8_t rest[] = {99, 130, 83, 99, 53, 1, 3, 12, 4, 'D', 'a', 'n', 'a'};
+  memcpy(request + 236, rest, sizeof(rest));
+  uint8_t* const room = inbox->dhcp.claim(sizeof(request), 0);
+  TEST_ASSERT_NOT_NULL(room);
+  memcpy(room, request, sizeof(request));
+  inbox->dhcp.publish(sizeof(request), 0);
+  finder.tick();
+  const Situation s = help::situationOf(h.b, a);
+  clients::FoundView found;
+  TEST_ASSERT_TRUE(finder.find(s.who.key, found));
+  TEST_ASSERT_EQUAL_STRING("Dana", found.name);
+  TEST_ASSERT_FALSE(s.who.known);
+}
+
 // Half of the places are for these.
 void test_who_is_known_to_the_owner() {
   House h;
@@ -750,4 +782,5 @@ void runServiceTests() {
   RUN_TEST(test_the_state_of_a_device);
   RUN_TEST(test_the_state_of_a_device_with_a_profile);
   RUN_TEST(test_who_is_known_to_the_owner);
+  RUN_TEST(test_a_name_that_was_found_makes_nobody_known);
 }
