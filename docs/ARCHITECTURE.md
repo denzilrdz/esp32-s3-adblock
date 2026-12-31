@@ -2687,7 +2687,7 @@ spiffs,    data, spiffs,   0x810000,  0x7E0000  ~7.9 MB  LittleFS: blocklists, c
 coredump,  data, coredump, 0xFF0000,  0x10000    64 KB   crash dumps
 ```
 
-- **App slots:** the current firmware is about 1.7 MB, so a 4 MB slot is
+- **App slots:** the current firmware is about 1.8 MB, so a 4 MB slot is
   comfortable.
 - **Filesystem partition:** it keeps the label `spiffs` and subtype `spiffs`.
   Arduino's `LittleFS.begin()` looks for the `spiffs` label by default, and changing

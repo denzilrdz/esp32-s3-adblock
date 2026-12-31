@@ -29,7 +29,7 @@ wrong line into the page and run them: something has to fail.
 
 `src/web/page/`: `index.html` (shell), `page.css`, `head.js` (theme before the first paint),
 `load.js` (loads the script, retries) and the script, joined in the order of `SCRIPT` in
-`tools/web_page.py` into one scope (so names must be unique): `ui.js` (DOM, motion, colour
+`tools/web_page.py` into one scope (so top-level names must be unique across all files; a test checks only `function` names): `ui.js` (DOM, motion, colour
 menu), `data.js` (asking the blocker, time, words; no drawing), `parts.js` (cards, fields,
 dialogs), `entry.js` (login, restart, update, first steps), `check.js` ("Is it working?"), `home.js`, `activity.js`,
 `family.js` (profiles, shown on Devices), `help.js` (requests of the help page, shown on Devices), `follow.js` (second blocker), `devices.js`, `blocking.js`, `settings.js`, `main.js` (page change, start).

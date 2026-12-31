@@ -1211,6 +1211,7 @@ checks.
   lists are made from them and carry [their licences](installer/lists-license.txt);
   some parts of StevenBlack's list are for non-commercial use only.
 - [ESP Web Tools](https://github.com/esphome/esp-web-tools) for the browser installer.
+- [Outfit](https://github.com/Outfitio/Outfit-Fonts), the dashboard's font (SIL Open Font License 1.1).
 
 ## License
 

@@ -773,7 +773,7 @@ static void test_json_never_carries_addresses_names_or_urls() {
   // Whatever the inputs, the body is numbers, booleans, null and a few sanitized codes.
   HealthInput in = healthy();
   in.lastResult = "http://evil.example/";  // not a code: replaced
-  const std::string j = json(in, "192.168.68.104", "aa:bb:cc:dd:ee:ff");
+  const std::string j = json(in, "192.168.1.104", "aa:bb:cc:dd:ee:ff");
   TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"lastResult\":\"unknown\""));
   TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"build\":\"aa?bb?cc?dd?ee?ff\""));
   for (const char* bad : {"http", "://", ".local", ".example", "aa:bb", "evil"})

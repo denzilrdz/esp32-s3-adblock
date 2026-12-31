@@ -105,7 +105,6 @@ update,** or a daily update replaces it.
   for the devices you choose. They go by the device, not its address, are part of the settings file, and
   go on while ad blocking is paused. They don't work over mobile data or a VPN; the README says what
   else they can't do.
-- `/api/why`, the query log and `/api/health` (`profiles_incomplete`) know about profiles.
 - **Help page** at `/help`, off by default: without the dashboard password, people at home can pause ad blocking for their own device
   for 5 minutes, or ask you to unblock a site. You answer the requests under _Devices_. Profiles, bans and your own block rules
   stay on. The README says what to know before you switch it on.
@@ -213,6 +212,7 @@ For scripts:
   - An upload that takes over 5 minutes: 408, but usually the connection just closes without an answer.
   - Whatever needs a restart: 409 while a new version is still being checked.
 - `GET /` always answers compressed: curl needs `--compressed`.
+- `/api/why` and `/api/log` say when a profile blocked a name.
 - Adding an allow rule answers with what now applies to the name, instead of `ok`.
 - `/api/stats` lists devices with a name or ban that haven't asked since the last start (`seen` is
   `false`, `ip` can be empty). Counts per device stay with a device that gets another IP address.

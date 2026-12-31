@@ -31,8 +31,11 @@ Known, documented limits (see [docs/ARCHITECTURE.md §9](docs/ARCHITECTURE.md)):
   cookie. It is a LAN trust-boundary control, not encryption.
 - The Wi-Fi setup access point is open during provisioning.
 - The health endpoint (`/api/health`, for uptime monitors) is visible to everyone on
-  the LAN: firmware version, build commit and coarse health. Every other `/api` route
-  needs a login.
+  the LAN: firmware version, build commit and coarse health. Every other `/api` route with data
+  needs the login, with two exceptions, both off by default: a read-only key opens
+  `/api/summary` and `/metrics` (totals only), and a second blocker gets an encrypted copy of the
+  settings, rules, devices and profiles with its pairing key. The help page (`/help`), if switched on, works
+  without a login.
 - Blocklists are integrity-checked (CRC) and fetched over verified HTTPS only; they are
   not signed.
 - From 1.0.0 on the device checks that an update from the dashboard is signed with this project's key,

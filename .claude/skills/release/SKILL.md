@@ -48,9 +48,12 @@ Dashboard updates skip versions: a board jumps from whatever it runs to the late
    `<!--` comment may be left in the section. The section becomes the release notes (the workflow
    fails without it): start it with what users have to do, as the ones before.
 4. Commit `chore(release): vX.Y.Z` (signed). **Ask the user before pushing**, open a PR with that title.
+   If the release changes the lists, disable the daily build before the push (ask first): `gh workflow disable blocklist.yml`.
+   Its scheduled runs can start hours late (30 Dec 2026: 23:53 UTC instead of 18:30), also in the middle of a release.
    After CI the user (or Claude, if asked) squash-merges it.
 5. **New files on the Pages site** (a new list in `LISTS`, `tools/site_lists.py`)? The tag's deploy only
-   carries over what Pages already has. After asking, run `gh workflow run blocklist.yml` on the merged
+   carries over what Pages already has. After asking, run `gh workflow enable blocklist.yml` if it
+   was disabled in step 4, then `gh workflow run blocklist.yml` on the merged
    `main`, wait for the end (`gh run watch <id>`), then check `lists.json` on the site; else
    the new addresses give 404 until the next daily run. This deploys the texts of `main` too (see below).
    Is only the job `check-names` red? Then the public names of "Is it working?" don't resolve; it says
@@ -106,6 +109,9 @@ anywhere: it contains `src/secrets.h`.
   the file. Usually the secret isn't the key that belongs to `signing/main.pub.pem`: set it again and rerun **all**
   jobs (`gh run rerun <id>`), as the file must be signed again. If a tag that never became a release is in the way, delete that tag (ask first; a tag ruleset must be off for that moment).
 - `release` failed: nothing is on Pages, no board is offered anything.
+- `release` failed at "Create release": look at the Releases page first. Only a draft there: delete it (ask first;
+  `gh release delete vX.Y.Z`, without `--cleanup-tag`), then `gh run rerun <id> --failed`. Already published: don't
+  rerun `release`, it can't create the release twice; `gh workflow run pages.yml` publishes the site.
 - `installer` failed with the release already published: `gh run rerun <id> --failed`. If that fails too,
   or the tag is v0.10.0 or older (its workflow can't deploy on a re-run), `gh workflow run pages.yml`
   publishes the latest release. Until then dashboards offer the version before.
