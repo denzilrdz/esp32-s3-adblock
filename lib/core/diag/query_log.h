@@ -37,10 +37,13 @@ enum class QueryReason : uint8_t {
   kNone,
   kProfile,  // a rule, a blocked service or safe search of the profile
   kClosed,   // no internet for the profile then: a bedtime or a pause
+  // The answer decided (dns/answer_check.h). kProfile with a target: a limit of the profile did.
+  kCname,   // the name leads to a blocked one
+  kRebind,  // a public name with an address of the home
 };
 
 const char* outcomeName(QueryOutcome o);
-const char* reasonName(QueryReason r);  // "", "profile", "closed"
+const char* reasonName(QueryReason r);  // "", "profile", "closed", "cname", "rebind"
 bool parseOutcome(const char* s, size_t len, QueryOutcome& out);
 
 // Setting "qlog", from least to most private.
@@ -68,6 +71,9 @@ struct QueryRecord {
   uint8_t rcode = 0;
   uint8_t nameLen = 0;
   char name[dns::kMaxNameText + 1] = {0};  // lowercase, no trailing dot; "" = the root
+  // Where the answer leads, if that is why it was refused: a name or an address. "" = nothing.
+  uint8_t targetLen = 0;
+  char target[dns::kMaxNameText + 1] = {0};
 };
 
 struct QueryLogInfo {
@@ -92,9 +98,10 @@ class QueryLog {
   bool available() const { return cap_ != 0; }
 
   // Any task, one call per finished query. `name` is lowercase already (dns::Query).
-  // The device's own lookups (127.0.0.0/8) are skipped.
+  // `target`: QueryRecord::target. The device's own lookups (127.0.0.0/8) are skipped.
   void record(uint32_t clientIpv4, const char* name, size_t nameLen, uint16_t qtype, QueryOutcome outcome,
-              uint8_t rcode, uint32_t durationMs, QueryReason reason = QueryReason::kNone);
+              uint8_t rcode, uint32_t durationMs, QueryReason reason = QueryReason::kNone,
+              const char* target = nullptr, size_t targetLen = 0);
 
   // Applies at once; a stricter level also erases the log. Not from the DNS tasks: the
   // erase overwrites the whole buffer, in short pieces.
@@ -110,16 +117,23 @@ class QueryLog {
   // The next older record; false at the end, or once writers have dropped the rest.
   bool older(Cursor& c, QueryRecord& out);
 
-  static constexpr size_t recordBytes(size_t nameLen) { return kHeader + nameLen + 1; }
+  static constexpr size_t recordBytes(size_t nameLen, size_t targetLen = 0) {
+    return kHeader + nameLen + 1 + (targetLen ? targetLen + 3 : 0);
+  }
+  static constexpr size_t kMaxRecord = 21 + 2 * dns::kMaxNameText + 4;
 
  private:
-  // Record: header, name, then the name length again so a reader can step backwards.
+  // Record: header, name, then the name length again so a reader can step backwards. The few with a
+  // target have, after the name: target length, target, target length, name length, kHasTarget.
+  static constexpr uint8_t kHasTarget = 0xFF;  // no name is that long
   static constexpr size_t kHeader = 21;
   static constexpr size_t kWipePiece = 1024;
 
   uint8_t at(uint64_t pos) const { return mem_[static_cast<size_t>(pos) & (cap_ - 1)]; }
   void put(uint64_t pos, const uint8_t* src, size_t n);
   void get(uint64_t pos, uint8_t* dst, size_t n) const;
+  size_t sizeFrom(uint64_t begin) const;  // of the record that begins there ...
+  size_t sizeTo(uint64_t end) const;      // ... or ends there
   void eraseLocked();
   void wipeFree();
 

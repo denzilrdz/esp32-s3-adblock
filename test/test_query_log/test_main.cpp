@@ -219,6 +219,39 @@ static void test_a_record_says_that_the_profile_of_the_device_decided() {
       strstr(out.text.c_str(), "\"outcome\":\"failed\",\"rcode\":2,\"ms\":1}"));  // as before
 }
 
+static void test_a_record_says_where_the_answer_led() {
+  Fixture f(4096);
+  const std::string longest(dns::kMaxNameText, 'x');
+  const auto refused = [&](const std::string& name, const std::string& to, diag::QueryReason why) {
+    f.log.record(kPhone, name.c_str(), name.size(), 1, QueryOutcome::kBlocked, 0, 1, why, to.c_str(),
+                 to.size());
+  };
+  add(f.log, "before.example");
+  refused("m.shop.example", "x.tracker.example", diag::QueryReason::kCname);
+  refused(longest, longest, diag::QueryReason::kProfile);
+  refused("evil.example", "192.168.1.1", diag::QueryReason::kRebind);
+  add(f.log, "after.example");
+  const auto v = all(f.log);
+  TEST_ASSERT_EQUAL(5, v.size());
+  TEST_ASSERT_EQUAL_STRING("after.example", v[0].name);
+  TEST_ASSERT_EQUAL_STRING("", v[0].target);
+  TEST_ASSERT_EQUAL_STRING("192.168.1.1", v[1].target);
+  TEST_ASSERT_EQUAL_STRING(longest.c_str(), v[2].name);
+  TEST_ASSERT_EQUAL_STRING(longest.c_str(), v[2].target);
+  TEST_ASSERT_EQUAL_STRING("m.shop.example", v[3].name);
+  TEST_ASSERT_EQUAL_STRING("x.tracker.example", v[3].target);
+  TEST_ASSERT_EQUAL(static_cast<int>(QueryOutcome::kBlocked), static_cast<int>(v[3].outcome));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryReason::kCname), static_cast<int>(v[3].reason));
+  TEST_ASSERT_EQUAL_STRING("before.example", v[4].name);
+  LogQuery q;
+  TEST_ASSERT_NULL(diag::setLogParam(q, "q", "tracker.example", 15));  // somebody looks for the tracker
+  const std::string text = json(f.log, q);
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"by\":\"cname\",\"leadsTo\":\"x.tracker.example\"}],\"more\""));
+  TEST_ASSERT_NULL(strstr(text.c_str(), "evil"));
+  TEST_ASSERT_NOT_NULL(
+      strstr(json(f.log, LogQuery{}).c_str(), "\"by\":\"rebind\",\"leadsTo\":\"192.168.1.1\"}"));
+}
+
 static void test_duration_saturates_and_time_passes_32_bits() {
   Fixture f(4096);
   fakeClock.advanceMs(1ull << 33);  // ~99 days up: a quiet log can hold old records
@@ -243,20 +276,24 @@ static void test_longest_and_empty_names() {
 // Against a model: after every write the ring holds exactly the newest records that fit,
 // whole, whatever the sizes and the wrap position.
 static void test_ring_always_holds_the_newest_whole_records() {
-  for (const size_t cap : {size_t{512}, size_t{1024}, size_t{4096}}) {
+  for (const size_t cap : {size_t{1024}, size_t{2048}, size_t{4096}}) {
     Fixture f(cap);
-    std::deque<std::string> model;
+    std::deque<std::pair<std::string, std::string>> model;  // name, target
     size_t used = 0;
     uint32_t rnd = 12345;
     for (int i = 0; i < 3000; i++) {
       rnd = rnd * 1103515245u + 12345u;
       const size_t len = (rnd >> 16) % 8 ? (rnd >> 20) % 40 : dns::kMaxNameText - (rnd >> 20) % 3;
       const std::string name(len, static_cast<char>('a' + i % 26));
-      add(f.log, name, kPhone + (static_cast<uint32_t>(i) << 8));  // the first byte stays 192
-      model.push_back(name);
-      used += QueryLog::recordBytes(len);
+      std::string to;
+      if (i % 3 == 0) to.assign(i % 21 ? static_cast<size_t>(i % 30) : dns::kMaxNameText, 't');
+      f.log.record(kPhone + (static_cast<uint32_t>(i) << 8), name.c_str(), len,
+                   1,  // the first byte stays 192
+                   QueryOutcome::kBlocked, 0, 7, diag::QueryReason::kNone, to.c_str(), to.size());
+      model.push_back({name, to});
+      used += QueryLog::recordBytes(len, to.size());
       while (used > cap) {
-        used -= QueryLog::recordBytes(model.front().size());
+        used -= QueryLog::recordBytes(model.front().first.size(), model.front().second.size());
         model.pop_front();
       }
       const auto v = all(f.log);
@@ -265,7 +302,8 @@ static void test_ring_always_holds_the_newest_whole_records() {
         TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(i + 1 - k), v[k].seq);
         TEST_ASSERT_EQUAL_HEX32(kPhone + ((static_cast<uint32_t>(i) - static_cast<uint32_t>(k)) << 8),
                                 v[k].client);
-        TEST_ASSERT_EQUAL_STRING(model[model.size() - 1 - k].c_str(), v[k].name);
+        TEST_ASSERT_EQUAL_STRING(model[model.size() - 1 - k].first.c_str(), v[k].name);
+        TEST_ASSERT_EQUAL_STRING(model[model.size() - 1 - k].second.c_str(), v[k].target);
       }
     }
   }
@@ -731,6 +769,7 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_record_keeps_every_field);
   RUN_TEST(test_a_record_says_that_the_profile_of_the_device_decided);
+  RUN_TEST(test_a_record_says_where_the_answer_led);
   RUN_TEST(test_duration_saturates_and_time_passes_32_bits);
   RUN_TEST(test_longest_and_empty_names);
   RUN_TEST(test_ring_always_holds_the_newest_whole_records);

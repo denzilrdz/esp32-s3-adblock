@@ -28,7 +28,7 @@ struct LogQuery {
   Time times[kMaxTimes] = {};
   size_t timeCount = 0;
   QueryOutcome outcome = QueryOutcome::kBlocked;
-  char text[dns::kMaxNameText + 1] = {0};  // part of the name, lowercase
+  char text[dns::kMaxNameText + 1] = {0};  // part of the name or of where it leads, lowercase
 };
 
 // Sets one URL parameter. Returns null, or why it was refused (a message for the client).
@@ -76,6 +76,7 @@ bool writeQueryLogJson(Buffer& out, QueryLog& log, const LogQuery& q, uint64_t n
       << ",\"qtype\":" << r.qtype << ",\"outcome\":\"" << outcomeName(r.outcome) << "\",\"rcode\":" << r.rcode
       << ",\"ms\":" << r.durationMs;
     if (r.reason != QueryReason::kNone) j << ",\"by\":\"" << reasonName(r.reason) << "\"";
+    if (r.targetLen) j << ",\"leadsTo\":" << util::JsonQuoted{r.target, r.targetLen};
     j << "}";
   }
   j << "],\"more\":" << (more ? "true" : "false") << "}";

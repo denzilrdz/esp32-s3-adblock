@@ -28,6 +28,8 @@ class Guard {
 // Little-endian fields at fixed offsets of the record header.
 constexpr size_t kAtNameLen = 0, kAtOutcome = 1, kAtSeq = 2, kAtTime = 6, kAtClient = 12, kAtQtype = 16,
                  kAtDuration = 18, kAtRcode = 20;
+constexpr uint8_t kTargetBit = 0x08;  // in the byte of outcome (0-2) and reason (4-7)
+static_assert(kQueryOutcomes <= 8, "three bits");
 
 void store(uint8_t* p, uint64_t v, size_t bytes) {
   for (size_t i = 0; i < bytes; i++) p[i] = static_cast<uint8_t>(v >> (8 * i));
@@ -46,7 +48,14 @@ const char* outcomeName(QueryOutcome o) {
 }
 
 const char* reasonName(QueryReason r) {
-  return r == QueryReason::kProfile ? "profile" : r == QueryReason::kClosed ? "closed" : "";
+  switch (r) {
+    case QueryReason::kNone: break;
+    case QueryReason::kProfile: return "profile";
+    case QueryReason::kClosed: return "closed";
+    case QueryReason::kCname: return "cname";
+    case QueryReason::kRebind: return "rebind";
+  }
+  return "";
 }
 
 bool parseOutcome(const char* s, size_t len, QueryOutcome& out) {
@@ -83,7 +92,8 @@ QueryOutcome finalOutcome(QueryOutcome planned, const uint8_t* reply, size_t len
 QueryLog::QueryLog(uint8_t* mem, size_t bytes, hal::ILock& lock, const hal::IClock& clock,
                    QueryLogLevel level, uint32_t reset, uint32_t firstSeq)
     : mem_(mem), lock_(lock), clock_(clock), level_(level), reset_(reset), nextSeq_(firstSeq) {
-  if (!mem || bytes < recordBytes(dns::kMaxNameText)) return;
+  static_assert(kMaxRecord == recordBytes(dns::kMaxNameText, dns::kMaxNameText), "room for any record");
+  if (!mem || bytes < kMaxRecord) return;
   cap_ = 1;
   while (cap_ <= bytes / 2) cap_ *= 2;
   memset(mem_, 0, cap_);  // PSRAM keeps an earlier boot's log over a software restart
@@ -104,14 +114,19 @@ void QueryLog::get(uint64_t pos, uint8_t* dst, size_t n) const {
 }
 
 void QueryLog::record(uint32_t clientIpv4, const char* name, size_t nameLen, uint16_t qtype,
-                      QueryOutcome outcome, uint8_t rcode, uint32_t durationMs, QueryReason reason) {
+                      QueryOutcome outcome, uint8_t rcode, uint32_t durationMs, QueryReason reason,
+                      const char* target, size_t targetLen) {
   if (!cap_ || *reinterpret_cast<const uint8_t*>(&clientIpv4) == 127) return;
   if (nameLen > dns::kMaxNameText) nameLen = dns::kMaxNameText;
   uint8_t head[kHeader];
-  const uint8_t tail = static_cast<uint8_t>(nameLen);
-  const size_t size = recordBytes(nameLen);
+  if (!target) targetLen = 0;
+  if (targetLen > dns::kMaxNameText) targetLen = dns::kMaxNameText;
+  const uint8_t n = static_cast<uint8_t>(nameLen), t = static_cast<uint8_t>(targetLen);
+  const uint8_t tail[] = {t, n, kHasTarget};
+  const size_t size = recordBytes(nameLen, targetLen);
   head[kAtNameLen] = static_cast<uint8_t>(nameLen);
-  head[kAtOutcome] = static_cast<uint8_t>(static_cast<uint8_t>(outcome) | static_cast<uint8_t>(reason) << 4);
+  head[kAtOutcome] = static_cast<uint8_t>(static_cast<uint8_t>(outcome) | (t ? kTargetBit : 0) |
+                                          static_cast<uint8_t>(reason) << 4);
   store(head + kAtTime, clock_.monotonicMs(), 6);
   store(head + kAtQtype, qtype, 2);
   store(head + kAtDuration, durationMs < 0xFFFF ? durationMs : 0xFFFF, 2);
@@ -122,12 +137,28 @@ void QueryLog::record(uint32_t clientIpv4, const char* name, size_t nameLen, uin
   const uint32_t client = level_ == QueryLogLevel::kFull ? clientIpv4 : 0;
   memcpy(head + kAtClient, &client, 4);
   store(head + kAtSeq, nextSeq_++, 4);
-  // At most 13 turns: the smallest records in the space of the largest.
-  while (end_ + size - begin_ > cap_) begin_ += recordBytes(at(begin_));
+  // At most 25 turns: the smallest records in the space of the largest.
+  while (end_ + size - begin_ > cap_) begin_ += sizeFrom(begin_);
   put(end_, head, kHeader);
   put(end_ + kHeader, reinterpret_cast<const uint8_t*>(name), nameLen);
-  put(end_ + kHeader + nameLen, &tail, 1);
+  if (t) {
+    put(end_ + kHeader + nameLen, &t, 1);
+    put(end_ + kHeader + nameLen + 1, reinterpret_cast<const uint8_t*>(target), targetLen);
+    put(end_ + size - 3, tail, 3);
+  } else {
+    put(end_ + size - 1, &n, 1);
+  }
   end_ += size;
+}
+
+size_t QueryLog::sizeFrom(uint64_t begin) const {
+  const size_t name = at(begin);
+  return recordBytes(name, at(begin + kAtOutcome) & kTargetBit ? at(begin + kHeader + name) : 0);
+}
+
+size_t QueryLog::sizeTo(uint64_t end) const {
+  const uint8_t last = at(end - 1);
+  return last == kHasTarget ? recordBytes(at(end - 2), at(end - 3)) : recordBytes(last);
 }
 
 void QueryLog::eraseLocked() {
@@ -197,18 +228,18 @@ QueryLogInfo QueryLog::open(Cursor& c) {
 
 bool QueryLog::older(Cursor& c, QueryRecord& out) {
   if (!cap_) return false;
-  uint8_t rec[recordBytes(dns::kMaxNameText)];
+  uint8_t rec[kMaxRecord];
   {
     Guard g(lock_);
     // Positions only grow and begin_ is always a record boundary, so a cursor above it
     // still ends a whole record. At or below it, the rest has been dropped.
     if (c.pos <= begin_) return false;
-    const size_t size = recordBytes(at(c.pos - 1));
+    const size_t size = sizeTo(c.pos);
     c.pos -= size;
     get(c.pos, rec, size);
   }
   out.nameLen = rec[kAtNameLen];
-  out.outcome = static_cast<QueryOutcome>(rec[kAtOutcome] & 0x0F);
+  out.outcome = static_cast<QueryOutcome>(rec[kAtOutcome] & 0x07);
   out.reason = static_cast<QueryReason>(rec[kAtOutcome] >> 4);
   out.seq = static_cast<uint32_t>(fetch(rec + kAtSeq, 4));
   out.atMs = fetch(rec + kAtTime, 6);
@@ -218,6 +249,10 @@ bool QueryLog::older(Cursor& c, QueryRecord& out) {
   out.rcode = rec[kAtRcode];
   memcpy(out.name, rec + kHeader, out.nameLen);
   out.name[out.nameLen] = 0;
+  const uint8_t* const after = rec + kHeader + out.nameLen;
+  out.targetLen = rec[kAtOutcome] & kTargetBit ? *after : 0;
+  memcpy(out.target, after + 1, out.targetLen);
+  out.target[out.targetLen] = 0;
   return true;
 }
 

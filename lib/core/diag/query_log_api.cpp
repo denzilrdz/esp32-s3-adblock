@@ -70,7 +70,7 @@ bool matches(const LogQuery& q, const QueryRecord& r) {
   }
   if (!asked) return false;
   if (q.hasOutcome && q.outcome != r.outcome) return false;
-  return !q.text[0] || strstr(r.name, q.text) != nullptr;
+  return !q.text[0] || strstr(r.name, q.text) || strstr(r.target, q.text);
 }
 
 void formatClient(uint32_t client, char (&out)[16]) {
