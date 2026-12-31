@@ -273,14 +273,14 @@ async function busy(b, text, job) {
 const work = (text, job) => (e) => busy(e.currentTarget, text, job);
 
 // ---- messages. Errors stay until they are closed.
-let TS;
+// small: it goes sooner, and an error stays above it.
 // In the dialog on top, or on the page.
 const toastBox = () => $$("dialog[open] .toast").at(-1) || $("#toast");
 // Everything outside an open dialog is out of reach, so each dialog has a place for them of its own. The
 // places themselves never move: a screen reader would miss what is said in one that was just moved.
-function toast(t, undo, err) {
+function toast(t, undo, err, small) {
   const box = toastBox();
-  clearTimeout(TS);
+  let TS;
   const shut = () => {
       const had = e.contains(document.activeElement);
       e.classList.add("out");
@@ -293,7 +293,7 @@ function toast(t, undo, err) {
     },
     wait = () => {
       clearTimeout(TS);
-      if (!err) TS = setTimeout(shut, undo ? 8000 : 6000);
+      if (!err) TS = setTimeout(shut, undo ? 8000 : small ? 3000 : 6000);
     },
     e = h(
       "div",
@@ -303,7 +303,7 @@ function toast(t, undo, err) {
       undo ? h("button", { type: "button", onclick: () => (shut(), undo()) }, "Undo") : null,
       h("button", { type: "button", "aria-label": "Dismiss", onclick: shut }, ic("x")),
     );
-  for (const o of $$(".toast")) o.replaceChildren();
+  for (const o of $$(".tst")) if (!small || !o.matches("[role=alert]")) o.remove();
   box.append(e);
   e.onpointerenter = () => clearTimeout(TS);
   e.onpointerleave = wait;

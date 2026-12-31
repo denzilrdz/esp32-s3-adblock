@@ -45,8 +45,8 @@ const helpOn = () => !!(S && S.help && S.help.on),
     const s = SPOT.get(b.dataset.k),
       t = !s || performance.now() - s.t < 1000 ? MOVED : one && SENDING ? WAIT1 : "";
     if (!t) return f(e);
-    // Said once, and never in place of an error.
-    if (!$$(".tst").some((x) => x.matches("[role=alert]") || x.textContent === t)) toast(t);
+    // Said once, and not for long, as it may lie over the button.
+    if (!$$(".tst").some((x) => x.textContent === t)) toast(t, null, 0, 1);
   };
 const MOVED = "The list has just changed. Look again, then tap.",
   WAIT1 = "One moment, your last answer is still being sent.";

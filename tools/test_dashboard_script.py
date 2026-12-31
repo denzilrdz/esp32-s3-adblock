@@ -269,7 +269,7 @@ class DashboardScriptTest(unittest.TestCase):
             UI,
             self.POLL,
             DATA.replace("function signedOut", "function x"),
-            """let WY = {id: 1}, ED = {tz: 'x'}, TS; const known = () => {};
+            """let WY = {id: 1}, ED = {tz: 'x'}; const known = () => {};
                const box = {gone: 0, replaceChildren() { this.gone++ }};
                document.querySelector = () => box; document.querySelectorAll = q => q === '.toast' ? [box] : [];""",
             part("entry.js", "function forget()", "function signedOut(")

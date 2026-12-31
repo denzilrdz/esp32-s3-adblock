@@ -376,7 +376,6 @@ function signedOut(why) {
   // An answer that is still on its way.
   if (running) running.finally(() => st.ph === "login" && forget());
   clearTimeout(timer);
-  clearTimeout(TS);
   for (const e of $$(".toast")) e.replaceChildren();
   draw();
   known();

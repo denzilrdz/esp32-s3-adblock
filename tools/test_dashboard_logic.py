@@ -1275,7 +1275,12 @@ class DashboardLogicTest(unittest.TestCase):
         // Whatever moved it, also without a drawing (another button that grows, a font, a message above): the press looks for itself.
         await helps(B1); off = 90; assert.equal(await tap(1, 'No'), 0); assert.equal(said(), MOVED); assert.equal(document.querySelectorAll('.tst').length, 1); const told = document.querySelector('.tst'); assert.equal(await tap(0, 'No'), 0); assert.ok(document.querySelector('.tst') === told); NOW += 1100; assert.equal(await tap(1, 'No'), 1);
         // An error that is there isn't taken away for it. Scrolling doesn't count, but a page that got too short does.
-        await helps(B1); toast('Refused', null, 1); off = 0; assert.equal(await tap(1, 'No'), 0); assert.equal(said(), 'Refused'); quiet(); await helps(B1); scrollY = 300; assert.equal(await tap(1, 'No'), 1); await helps(B1); steady(301); assert.equal(await tap(1, 'No'), 1); waited(); steady(380); assert.equal(await tap(1, 'No'), 0); scrollY = 0;
+        await helps(B1); toast('Refused', null, 1); off = 0; assert.equal(await tap(1, 'No'), 0); assert.equal(said(), 'Refused' + MOVED); assert.equal(await tap(1, 'No'), 0); assert.equal(said(), 'Refused' + MOVED);
+        // It is below the error, goes sooner than others, and what is said next takes the place of both.
+        const soft1 = document.querySelectorAll('.tst')[1]; assert.equal(soft1.at.role, undefined); const last1 = ms => [...DONE].filter(t => t.ms === ms).at(-1).fn(); last1(3000); last1(260); assert.equal(said(), 'Refused');
+        toast('Saved'); assert.equal(said(), 'Saved'); NOW -= 1; steady(scrollY + 9); assert.equal(await tap(1, 'No'), 0); assert.equal(said(), MOVED); quiet();
+        // Moved long ago without a drawing: the page has seen that by itself, so the first press counts.
+        await helps(B1); off = 55; NOW += 250; last1(250); NOW += 1100; assert.equal(await tap(1, 'No'), 1); off = 0; await helps(B1); scrollY = 300; assert.equal(await tap(1, 'No'), 1); await helps(B1); steady(301); assert.equal(await tap(1, 'No'), 1); waited(); steady(380); assert.equal(await tap(1, 'No'), 0); scrollY = 0;
         // Also when it is the drawing that made it too short, and when it moved to the side.
         await helps(B1); scrollY = 300; const marks1 = marks; marks = () => (scrollY = 200, marks1()); draw(); marks = marks1; assert.equal(await tap(1, 'No'), 0); scrollY = 0;
         await helps(B1); const rect1 = El.prototype.getBoundingClientRect; El.prototype.getBoundingClientRect = function () { const r = rect1.call(this); return {...r, left: r.left + 40, right: r.right + 40} }; assert.equal(await tap(1, 'No'), 0); El.prototype.getBoundingClientRect = rect1;
