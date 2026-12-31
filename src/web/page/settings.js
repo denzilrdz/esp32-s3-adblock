@@ -1132,7 +1132,7 @@ const boxCard = () =>
                 "Anyone who can touch the blocker can then turn blocking off for everyone, for 5 minutes at a time. That also opens the sites you blocked yourself. Profiles, bedtimes and paused devices go on.",
                 h(
                   "span",
-                  { class: "gap" },
+                  { class: "gap", style: "display:block" },
                   "A press takes half a second. Nothing happens on a double press, in the first 10 seconds after a start, while the blocklist is updated, or after 6 pauses in 10 minutes.",
                 ),
               ],

@@ -1681,10 +1681,38 @@ class DashboardLogicTest(unittest.TestCase):
         const aRequest = (o = {}) => ({id: 1, name: 'shop.example', ip: '192.168.1.12', mac: 'aa:bb:cc:dd:ee:12', ago: 120, state: 'waiting', outcome: 'blocked', by: 'blocklist', ...o});
         const HELPS = {on: true, waiting: 1}, items = () => inside(document.querySelector('#app'), 'li').filter(l => l.parentElement.at.class === 'rq'), acts1 = l => inside(l, 'button').map(text);
         // The page is opened with these requests.
-        const helps = async (asks, s = {}, paused = []) => { home1({}, {help: {...HELPS, waiting: asks.filter(waits).length}, ...s}); HP = null; RQ.clear(); REFUSED.clear(); draw(); GET['/api/help'] = () => ({on: true, max: 16, asks, paused}); CF = {...aConfig(), help: true}; openHelp(); await fresh('help'); waited(); return page() };
+        const helps = async (asks, s = {}, paused = []) => { home1({}, {help: {...HELPS, waiting: asks.filter(waits).length}, ...s}); HP = null; RQ.clear(); REFUSED.clear(); draw(); GET['/api/help'] = () => ({on: true, max: 16, asks, paused}); CF = {...aConfig(), help: true, rebind: false}; openHelp(); await fresh('help'); waited(); return page() };
         const next = async (asks, paused = []) => { GET['/api/help'] = () => ({on: true, max: 16, asks, paused}); await fresh('help') };
         const helpSent = () => SENT.filter(x => x[0] === '/api/help/answer').map(x => x[1]);
     """
+
+    def test_a_request_that_may_point_into_the_home(self):
+        self.run_page(self.HELP + r"""
+        // The blocker can't say where the name leads. on: names that point home are refused; then a rule would open that too.
+        const N = o => aRequest({outcome: 'forwarded', by: 'none', noAnswer: true, ...o}), L = document.querySelectorAll.bind(document), clear1 = () => { for (const d of L('dialog')) if (!d.open) d.remove() };
+        const RISK = /can’t see right now where shop\.example leads\. If you allow it, it may also point to devices in your home for this hour\. Only allow it if you know this site\./;
+        const open1 = async (rebind, s) => { for (const d of L('dialog')) d.remove(); quiet(); await helps([N()], s); GET['/api/config'] = () => aConfig({help: true, rebind}); CF = {...aConfig(), help: true, rebind}; draw(); waited(); quiet(); return items()[0] };
+        for (const rebind of [true, undefined]) {
+          const li = await open1(rebind); assert.deepEqual(acts1(li), ['Allow for 1 hour', 'Tell them to try again', 'No'], String(rebind));
+          assert.match(text(li), /may also open the way to devices in your home/); assert.doesNotMatch(text(li), /isn’t blocked|what blocks this/);
+          await press(li, 'Allow for 1 hour'); await flush(); assert.deepEqual(SENT, []); assert.match(text(dialog()), RISK);
+          assert.equal(text(document.activeElement), 'Cancel'); assert.ok(button(dialog(), 'Cancel').classList.has('main')); assert.ok(!button(dialog(), 'Allow for 1 hour').classList.has('main'));
+          reply = () => [200, 'shop.example is allowed for 1 h']; await press(dialog(), 'Allow for 1 hour'); await flush(); assert.deepEqual(helpSent().map(x => x.answer), ['hour']);
+        }
+        // The settings couldn't be read at all.
+        let li = await open1(false); CF = null; draw(); assert.deepEqual(acts1(items()[0]), ['Allow for 1 hour', 'Tell them to try again', 'No']); await press(items()[0], 'Allow for 1 hour'); await flush(); assert.deepEqual(SENT, []); assert.match(text(dialog()), RISK);
+        // Off: both, and an hour at once.
+        li = await open1(false); assert.deepEqual(acts1(li), ['Allow for 1 hour', 'Always allow', 'Tell them to try again', 'No']); assert.doesNotMatch(text(li), /devices in your home/);
+        reply = () => [200, 'ok']; await press(li, 'Allow for 1 hour'); await flush(); assert.ok(!dialog()); assert.deepEqual(helpSent().map(x => x.answer), ['hour']);
+        li = await open1(false); reply = () => [200, 'ok']; press(li, 'Always allow'); await press(dialog(), 'Always allow'); await flush(); assert.deepEqual(helpSent().map(x => x.answer), ['always']);
+        // Switched on elsewhere since this page read it: asked first, and never for good.
+        for (const how of ['Allow for 1 hour', 'Always allow']) { li = await open1(false); GET['/api/config'] = () => aConfig({help: true, rebind: true}); press(li, how); if (dialog()) press(dialog(), how); await flush(); clear1(); assert.deepEqual(SENT, [], how); assert.match(text(dialog()), RISK, how) }
+        // It can't be read again: nothing is sent.
+        li = await open1(false); GET['/api/config'] = () => 503; await press(li, 'Allow for 1 hour'); await flush(); assert.deepEqual(SENT, []); assert.match(said(), /nothing was changed/);
+        // "No" needs none of that. A name on the list is as before.
+        li = await open1(true); reply = () => [200, 'ok']; await press(li, 'No'); await flush(); assert.deepEqual(helpSent().map(x => x.answer), ['no']);
+        await helps([aRequest()]); CF = {...aConfig(), help: true, rebind: true}; draw(); assert.deepEqual(acts1(items()[0]), ['Allow for 1 hour', 'Always allow', 'No']);
+        """)
 
     def test_requests_of_the_help_page(self):
         self.run_page(self.HELP + r"""

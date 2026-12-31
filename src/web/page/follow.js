@@ -227,10 +227,16 @@ const mixedUp = (p, after, stop) =>
     ? null
     : [
         ` If so, ${after}, then set it up the other way round.`,
+        stop
+          ? h(
+              "p",
+              { class: "gap" },
+              sm("Stop following", () => stopIt("fs2"), { k: "fs2", cls: "main" }),
+            )
+          : null,
         h(
           "p",
-          { class: "gap acts" },
-          stop ? sm("Stop following", () => stopIt("fs2"), { k: "fs2", cls: "main" }) : null,
+          { class: "gap" },
           sm(
             "Copy the empty lists too",
             () =>

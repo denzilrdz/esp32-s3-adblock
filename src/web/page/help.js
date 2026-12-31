@@ -15,6 +15,9 @@ const helpOn = () => !!(S && S.help && S.help.on),
   waits = (a) => a.state === "waiting",
   // Nothing blocks the name itself, and the blocker can't say now whether it leads to a blocked one.
   unclear = (a) => !!a.noAnswer && a.by === "none",
+  // It may also point to a device at home, which a rule would open too: as long as such names are refused, or
+  // nobody knows whether they are.
+  risky = (a) => unclear(a) && !(CF && CF.rebind === false),
   // What a rule can do for it: "both", only "always" as an hour runs already, or nothing.
   ruled = (a) =>
     a.limited
@@ -117,9 +120,15 @@ function pausedTil(d) {
     end = p ? HP.at + p.left * 1000 : 0;
   return end > Date.now() ? end : 0;
 }
-async function answerRq(k, how) {
+// asked: the owner has read that the name may point into the home.
+async function answerRq(k, how, asked) {
   const a = RQ.get(k);
   if (!a) return false;
+  // The setting may have changed since this page read it.
+  if (unclear(a) && /hour|always/.test(how) && !asked) {
+    if (!(await sure("conf"))) return false;
+    if (risky(a)) return (askRisky(k), true);
+  }
   let r;
   SENDING++;
   try {
@@ -136,6 +145,22 @@ async function answerRq(k, how) {
   draw();
   fo("ra" + k);
   return true;
+}
+function askRisky(k) {
+  const a = RQ.get(k);
+  if (!a) return;
+  ask(
+    "Allow it for 1 hour?",
+    [
+      "The blocker can’t see right now where ",
+      nm(a.name),
+      " leads. If you allow it, it may also point to devices in your home for this hour. Only allow it if you know this site.",
+    ],
+    "Allow for 1 hour",
+    () => answerRq(k, "hour", 1),
+    "rhour" + k,
+    1,
+  );
 }
 const DID = {
   hour: "Allowed for 1 hour",
@@ -180,9 +205,11 @@ function rqWhy(a) {
     (follows() ? " For good only on the main blocker." : "");
   if (ruled(a) && !unclear(a)) return (ruled(a) === "both" ? "" : "Open for a while already. ") + all1;
   return [
-    unclear(a)
-      ? `It isn’t clear right now what blocks this. Allowing helps if the name leads to a blocked one. ${all1} `
-      : "Nothing blocks this name itself right now, but perhaps something it needs or leads to. ",
+    risky(a)
+      ? "The blocker can’t see right now where this name leads. Allowing helps if it leads to a blocked one, but it may also open the way to devices in your home. "
+      : unclear(a)
+        ? `It isn’t clear right now what blocks this. Allowing helps if the name leads to a blocked one. ${all1} `
+        : "Nothing blocks this name itself right now, but perhaps something it needs or leads to. ",
     CF && CF.qlog === "full" && c && c.ip
       ? link(`See what ${label(c.ip)} was refused`, "activity", { dev: c.ip, flt: "b" })
       : "Look in Activity for what was refused.",
@@ -210,8 +237,13 @@ function rqRow([k, a]) {
         ? [
             p.timedIncomplete || ruled(a) !== "both"
               ? null
-              : say1("Allow for 1 hour", "hour", "Allow for 1 hour", "main"),
-            p.allowIncomplete || follows()
+              : risky(a)
+                ? sm("Allow for 1 hour", () => askRisky(k), {
+                    l: "Allow for 1 hour: " + a.name,
+                    k: "rhour" + k,
+                  })
+                : say1("Allow for 1 hour", "hour", "Allow for 1 hour", "main"),
+            p.allowIncomplete || follows() || risky(a)
               ? null
               : sm(
                   "Always allow",
