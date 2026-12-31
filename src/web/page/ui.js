@@ -380,7 +380,7 @@ function sync() {
     );
   marks();
 }
-function place() {
+function placeMenu() {
   const at = $("[data-k=ap]");
   if (!at) return menu.hidePopover();
   const b = at.getBoundingClientRect(),
@@ -390,7 +390,7 @@ function place() {
 }
 menu.addEventListener("toggle", (e) => {
   if (e.newState === "open") {
-    place();
+    placeMenu();
     sync();
     $(".mi[aria-checked=true]", menu).focus({ preventScroll: true });
   } else if (document.activeElement === document.body || menu.contains(document.activeElement)) fo("ap");

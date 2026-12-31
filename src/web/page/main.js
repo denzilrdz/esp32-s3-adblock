@@ -191,7 +191,7 @@ addEventListener("resize", () => {
     W0 = wide();
     draw();
   } else refit();
-  if (POP && menu.matches(":popover-open")) place();
+  if (POP && menu.matches(":popover-open")) placeMenu();
 });
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change", chrome1);
 

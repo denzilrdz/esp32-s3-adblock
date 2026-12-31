@@ -421,6 +421,15 @@ console.log(JSON.stringify([a, b, re.source, re.flags, t, n, c, d, e, f(1), list
         self.assertNotIn("ctx_.clients->", settings)
         self.assertNotIn("ctx_.rewrites->", settings)
 
+    def test_no_function_name_is_used_twice(self):
+        # The files become one script, where the later function silently wins. The menu for the
+        # colours opened in the corner because another file also had a place().
+        names = []
+        for f in sorted(PAGE.glob("*.js")):
+            names += re.findall(r"^(?:async )?function\*? ?([\w$]+)", f.read_text(encoding="utf-8"), re.M)
+        self.assertGreater(len(names), 100)
+        self.assertEqual(sorted({n for n in names if names.count(n) > 1}), [])
+
 
 class DashboardServerTest(unittest.TestCase):
     """src/web/dashboard.cpp: rules from the 2026-11 audit."""
