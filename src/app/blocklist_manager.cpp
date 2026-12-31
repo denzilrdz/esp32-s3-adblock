@@ -158,6 +158,10 @@ void BlocklistManager::record(const update::UpdateReport& r) {
   lastAttempt_ = clock_.wallClockSynced() ? clock_.unixTime() : 0;
   lastOk_ = r.success();
   lastCode_ = update::updateStatusCode(r.status);
+  if (!lastOk_) {
+    if (updateFailures_ < UINT32_MAX) ++updateFailures_;
+    lastFailure_ = lastCode_;
+  }
   lastResult_ =
       String(update::updateStatusName(r.status)) + (r.detail[0] ? String(": ") + r.detail : String());
   kv_.setString(kKeyResult, lastResult_.c_str());
@@ -346,6 +350,8 @@ BlocklistHealth BlocklistManager::health() {
   h.lastAttempt = lastAttempt_;
   h.lastOk = lastOk_;
   h.lastResult = lastCode_;
+  h.updateFailures = updateFailures_;
+  h.lastFailure = lastFailure_;
   h.nextRunInMin = nextRunInMin_.load();
   return h;
 }

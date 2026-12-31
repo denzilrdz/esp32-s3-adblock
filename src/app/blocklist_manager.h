@@ -49,8 +49,10 @@ struct BlocklistHealth {
   int64_t lastAttempt = 0;
   bool lastOk = false;
   uint32_t lastSuccessDate = 0;
-  const char* lastResult = "never";  // update::updateStatusCode() or "never" (static strings)
-  int32_t nextRunInMin = -1;         // -1 while the clock isn't synced
+  const char* lastResult = "never";   // update::updateStatusCode() or "never" (static strings)
+  uint32_t updateFailures = 0;        // completed failed downloads/uploads since boot
+  const char* lastFailure = "never";  // latest failure code, retained after success
+  int32_t nextRunInMin = -1;          // -1 while the clock isn't synced
 };
 
 class BlocklistManager final : public update::IListInstaller {
@@ -124,6 +126,8 @@ class BlocklistManager final : public update::IListInstaller {
   const char* lastCode_ = "never";         // under stateMutex_; always a static string
   std::atomic<int32_t> nextRunInMin_{-1};  // refreshed by loop() (maintenance task)
   String lastResult_ = "never";
+  uint32_t updateFailures_ = 0;
+  const char* lastFailure_ = "never";
 };
 
 }  // namespace app

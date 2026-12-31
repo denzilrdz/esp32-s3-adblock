@@ -208,7 +208,7 @@ input:disabled{opacity:.5}#loginForm .fld{flex:none}#loginForm input{min-height:
 <div class=row><button id=upFlash class=primary hidden>Download &amp; install</button><button id=upCheck class=ghost hidden>Check again</button></div>
 <details><summary>Install a firmware file manually</summary><div class=row><input type=file id=fwFile accept=.bin aria-label="Firmware file"><button id=fwUpload>Flash firmware</button></div>
 <div class=hint>The device reboots and rolls back if the new firmware is unhealthy.</div></details></div>
-<div class=card><h3>Health</h3><div id=dev></div></div>
+<div class=card><h3>Health</h3><div id=dev></div><div class=row><a href=/diagnostics id=diagLink>Diagnostics &amp; export report</a></div></div>
 <div class=card><h3>Maintenance</h3><div class=row><button id=flush>Flush DNS cache</button><button id=reboot>Reboot</button><button id=forget class=danger>Forget Wi-Fi</button></div>
 <h3 style=margin-top:14px>Change password</h3><div class=row><input id=pCur type=password placeholder=current autocomplete=current-password aria-label="Current password"><input id=pNew type=password placeholder="new (10+ characters)" autocomplete=new-password aria-label="New password"><button id=pSave>Change</button></div></div>
 <div class=card><h3>Backup &amp; restore</h3><p class=hint style=margin-top:0>One JSON file with the settings, reboot schedule, blocklist URL and time, custom rules and banned clients. Use it to restore after an erase or to set up a second board. Passwords, Wi-Fi, the device hostname and rewrites are not included.</p>

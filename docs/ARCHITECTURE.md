@@ -965,6 +965,25 @@ other settings are kept.
   Authenticated clients can also request only the omitted fields with
   `GET /api/stats/settings`. The built-in dashboard uses the combined response when
   both views are due, avoiding a second HTTP request.
+- **Diagnostic history** (Device → Diagnostics, `GET /diagnostics` and
+  `GET /api/diagnostics`, with `?download=1` for JSON export) is login-protected
+  and Host-checked; the public health endpoint and normal dashboard polling are
+  unchanged. The portable `diag::DiagnosticHistory` stores the current and seven
+  previous boots, the restart cause and firmware restart note, per-boot Wi-Fi
+  disconnect-event count and last non-local reason code, resolver health-failure
+  count, completed failed blocklist updates/installs and last failure code, and
+  the internal heap/PSRAM low-water marks. Lifetime minima survive eviction of an
+  older boot. An unsampled minimum is null, not zero. Counts are since boot, not
+  failed client queries; Wi-Fi events include retries after initial association.
+  The maintenance task samples existing counters once a minute, saves the new
+  boot immediately, then checkpoints changed data to a 780-byte versioned NVS
+  record after the first minute and at most every 15 minutes thereafter. Reads
+  overlay live counters on a copy; they do not write flash. A failed checkpoint
+  is reported and retried on the next interval. A restart can lose the tail since
+  the last checkpoint (including a longer interval if maintenance was blocked or
+  NVS failed); history starts with this firmware and is erased with NVS. No
+  client addresses, query names, passwords, URLs or crash dumps are exported. No
+  new work takes place in the DNS tasks, and no new reboot policy is introduced.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of
   fields (`diag::writeHealthJson()`; a native test fails on any other key): an

@@ -18,6 +18,7 @@
 #include "util/compact_json.h"
 #include "util/send_deadline.h"
 #include "web/bounded_route.h"
+#include "web/diagnostics_page.h"
 #include "web/page.h"
 #include "web/portal.h"
 
@@ -264,6 +265,14 @@ void Dashboard::begin() {
   });
   route("/api/stats", HTTP_GET, [this]() { handleStats(); });
   route("/api/stats/settings", HTTP_GET, [this]() { handleStatsSettings(); });
+  route("/diagnostics", HTTP_GET, [this]() {
+    if (!guard(Access::kRead)) return;
+    ctx_.server->sendHeader("Content-Security-Policy", pageCsp());
+    ctx_.server->sendHeader("X-Frame-Options", "DENY");
+    ctx_.server->sendHeader("Cache-Control", "no-store");
+    sendBody(kDiagnosticsPage, sizeof(kDiagnosticsPage) - 1, "text/html", true);
+  });
+  route("/api/diagnostics", HTTP_GET, [this]() { handleDiagnostics(); });
   route("/api/health", HTTP_ANY, [this]() { handleHealth(); });  // public, GET only
   route("/api/config", HTTP_GET, [this]() { handleGetConfig(); });
   route("/api/config", HTTP_POST, [this]() { handleSetConfig(); });
@@ -534,6 +543,29 @@ void Dashboard::handleHealth() {
   }
   s.sendHeader("Cache-Control", "no-store");
   s.send_P(200, "application/json", body, len);
+}
+
+// Explicitly authenticated, independently fetched, and never included in public health.
+void Dashboard::handleDiagnostics() {
+  if (!guard(Access::kRead)) return;
+  if (!ctx_.diagnostics || !ctx_.diagnosticCheckpointOk) {
+    sendText(503, "diagnostics unavailable");
+    return;
+  }
+  String body;
+  DashboardJson j(body, 3072);
+  j << "{\"version\":" << q(ctx_.version) << ",\"build\":" << q(ctx_.health ? ctx_.health->build : "")
+    << ",\"diagnostics\":";
+  diag::writeDiagnosticHistory(j, ctx_.diagnostics(), ctx_.diagnosticCheckpointOk());
+  j << "}";
+  if (!j.ok()) {
+    sendText(503, "not enough memory for diagnostic report");
+    return;
+  }
+  ctx_.server->sendHeader("Cache-Control", "no-store");
+  if (ctx_.server->arg("download") == "1")
+    ctx_.server->sendHeader("Content-Disposition", "attachment; filename=adblock-diagnostics.json");
+  sendBody(body.c_str(), body.length(), "application/json", false);
 }
 
 void Dashboard::handleGetConfig() {

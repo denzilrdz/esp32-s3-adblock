@@ -83,6 +83,50 @@ class DashboardPageTest(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_diagnostics_is_private_and_separate_from_health(self):
+        src = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        self.assertIn('route("/api/diagnostics", HTTP_GET', src)
+        self.assertIn('route("/diagnostics", HTTP_GET', src)
+        page = src[
+            src.index('route("/diagnostics", HTTP_GET') : src.index(
+                'route("/api/diagnostics"'
+            )
+        ]
+        self.assertIn("guard(Access::kRead)", page)
+        self.assertIn("Content-Security-Policy", page)
+        handler = src[
+            src.index("void Dashboard::handleDiagnostics()") : src.index(
+                "void Dashboard::handleGetConfig()"
+            )
+        ]
+        self.assertIn("guard(Access::kRead)", handler)
+        self.assertIn("no-store", handler)
+        self.assertIn("Content-Disposition", handler)
+        health = src[
+            src.index("void Dashboard::handleHealth()") : src.index(
+                "void Dashboard::handleDiagnostics()"
+            )
+        ]
+        self.assertNotIn("writeDiagnosticHistory", health)
+        self.assertIn("href=/diagnostics", self.html)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_diagnostics_page_is_self_contained_and_script_parses(self):
+        src = (ROOT / "src/web/diagnostics_page.h").read_text(encoding="utf-8")
+        page = re.search(r'R"HTML\((.*)\)HTML"', src, re.S).group(1)
+        self.assertEqual(external_loads(page), [])
+        self.assertNotIn("innerHTML", page)
+        self.assertIn("textContent", page)
+        scripts = inline_scripts(page)
+        self.assertEqual(len(scripts), 1)
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d) / "diagnostics.js"
+            f.write_text(scripts[0], encoding="utf-8")
+            r = subprocess.run(
+                ["node", "--check", str(f)], capture_output=True, text=True
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_settings_only_endpoint_uses_auth_and_skips_live_snapshots(self):
         src = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
         start = src.index("void Dashboard::handleStatsSettings()")
