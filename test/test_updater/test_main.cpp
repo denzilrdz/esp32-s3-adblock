@@ -753,6 +753,28 @@ static void test_backup_that_serves_lookups_does_not_block_updates() {
   TEST_ASSERT_FALSE(fs->exists("/blocklist.old"));
 }
 
+static void test_damaged_live_file_is_replaced_even_by_the_same_list_later() {
+  // The list in memory is what the server has, so it answers "same content" to a damaged
+  // file with an intact header. The night before had no network; one updater for both.
+  for (bool upload : {false, true}) {
+    installer = RecordingInstaller{};
+    putBoth(corrupted(newList), corrupted(oldList));
+    BlocklistUpdater u(limits(), *fs, http, kv, installer, logger);
+    http.next = {};
+    if (upload) {
+      u.reclaimSpace();  // an upload that breaks off
+    } else {
+      http.next.error = hal::HttpError::kConnect;
+      TEST_ASSERT_FALSE(u.update(kUrl).success());
+    }
+    http.next = {};
+    http.next.body = newList;
+    TEST_ASSERT_EQUAL_STRING("updated", update::updateStatusName(u.update(kUrl).status));
+    TEST_ASSERT_TRUE(*fs->get("/blocklist.bin") == newList);
+    TEST_ASSERT_EQUAL_STRING("unchanged", update::updateStatusName(u.update(kUrl).status));
+  }
+}
+
 static void test_a_newer_list_in_memory_is_not_replaced_by_the_backup() {
   for (bool installFails : {true, false}) {
     installer = RecordingInstaller{};
@@ -1029,6 +1051,7 @@ int main(int, char**) {
   RUN_TEST(test_failed_swap_serves_the_backup_if_nothing_else_does);
   RUN_TEST(test_failed_rollback_serves_what_is_on_flash);
   RUN_TEST(test_backup_that_serves_lookups_does_not_block_updates);
+  RUN_TEST(test_damaged_live_file_is_replaced_even_by_the_same_list_later);
   RUN_TEST(test_a_newer_list_in_memory_is_not_replaced_by_the_backup);
   RUN_TEST(test_live_file_that_cannot_be_removed_keeps_the_backup);
   RUN_TEST(test_boot_keeps_a_backup_it_could_not_read);

@@ -130,8 +130,8 @@ during a download.
 3. GET with `If-None-Match: <stored ETag>`. 304 → "unchanged", done.
    Before the request, `reclaimSpace()` removes stale temp files and the unneeded one of
    live/`.old` (both can stay after a failed install; three large lists don't fit). It
-   never deletes a copy unless the other validated, nor anything after a read error
-   (`kIoError`). Uploads call it through `beginUpload()`, under the update lock.
+   never deletes a copy unless the other validated (exception: both damaged, then `.old`
+   goes), nor anything after a read error (`kIoError`). Uploads call it through `beginUpload()`, under the update lock.
 4. Stream 200 → `/blocklist.tmp`, resetting the watchdog per chunk. Check free space
    first.
 5. Validate: magic/version/bits, size formula, N ≤ max, N ≥ min (1000), CRC, bucket

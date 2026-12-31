@@ -173,12 +173,12 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   if (strncmp(url, "https://", 8) != 0) return fail(UpdateStatus::kNoUrl, "URL must be https://");
 
   // First: it may remove a damaged live file, and its ETag with it.
-  const bool liveUsable = reclaimSpace();
+  reclaimSpace();
   char etag[96] = {0};
   size_t etagLen = 0;
   const bool haveLive = fs_.exists(paths_.live);
   uint32_t current = 0;
-  const bool active = haveLive && liveUsable && liveCrc(current) && installer_.matchesActiveList(current);
+  const bool active = haveLive && !liveDamaged_ && liveCrc(current) && installer_.matchesActiveList(current);
   char etagUrl[200] = {0};
   if (haveLive && active && kv_.getString(kEtagUrlKey, etagUrl, sizeof(etagUrl)) && !strcmp(etagUrl, url))
     kv_.getString(kEtagKey, etag, sizeof(etag));
@@ -253,26 +253,28 @@ UpdateReport BlocklistUpdater::installDownload(const char* url, const char* etag
   return r;
 }
 
-bool BlocklistUpdater::reclaimSpace() {
+void BlocklistUpdater::reclaimSpace() {
   fs_.remove(paths_.tmp);
   fs_.remove(paths_.upload);
-  if (!fs_.exists(paths_.live) || !fs_.exists(paths_.old)) return true;
-  const FormatError live = blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_);
+  if (!fs_.exists(paths_.live) || !fs_.exists(paths_.old)) return;
+  blocklist::Header h;
+  const FormatError live = blocklist::validateFile(fs_, paths_.live, limits_.stored(), &h, tick_);
   if (live == FormatError::kNone) {
-    if (fs_.remove(paths_.old)) return true;
+    liveDamaged_ = false;
+    if (fs_.remove(paths_.old)) return;
     // Open, because lookups are answered from it? Go back to the live file first.
     installer_.prepareSwap();
-    reinstallLive();
+    if (!installer_.hasActiveList() && !installer_.install(paths_.live, h)) reinstallLive();
     fs_.remove(paths_.old);
-    return true;
+    return;
   }
-  if (live == FormatError::kIoError) return true;
-  blocklist::Header h;
+  if (live == FormatError::kIoError) return;
+  liveDamaged_ = true;
   const FormatError old = blocklist::validateFile(fs_, paths_.old, limits_.stored(), &h, tick_);
   if (old != FormatError::kNone) {
     // Two damaged files are of no use to anybody, and there may be no room for a third.
     if (old != FormatError::kIoError) fs_.remove(paths_.old);
-    return false;
+    return;
   }
   log_.log(LogLevel::kWarn, kTag, "list on flash is damaged (%s): keeping only the backup",
            blocklist::formatErrorName(live));
@@ -282,7 +284,6 @@ bool BlocklistUpdater::reclaimSpace() {
   fs_.remove(paths_.live);
   // Only a file-backed index went away with the live file. A list in memory goes on.
   if (!installer_.hasActiveList()) installer_.install(paths_.old, h);
-  return true;
 }
 
 UpdateReport BlocklistUpdater::installFile(const char* path) {
@@ -349,6 +350,7 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
     reinstallLive();
     return fail(UpdateStatus::kFsError, "rename new->live");
   }
+  liveDamaged_ = false;
   // Keep the previous file until the new index has actually been installed.
 
   UpdateReport r;

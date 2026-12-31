@@ -109,9 +109,7 @@ class BlocklistUpdater {
   // after a read error both stay.
   // If the live file was the broken one, .old is left as the only copy: recover() or
   // the next successful install puts a list back at the live path.
-  // False: the live file is still there but known to be damaged, so it must be replaced
-  // even by the same list.
-  bool reclaimSpace();
+  void reclaimSpace();
 
   // Optional callback during long validations (on the device: feeds the task watchdog and
   // blocks briefly, so that other tasks run).
@@ -141,6 +139,10 @@ class BlocklistUpdater {
   UpdateReport swapAndInstall(const char* from, const blocklist::Header& h, const char* etag);
   bool liveCrc(uint32_t& crc);
   void saveEtag(const char* url, const char* etag);
+  // reclaimSpace() found the live file damaged. Its header can still match the list in
+  // memory: until it is replaced, neither an ETag nor "same content" may keep it.
+  bool liveDamaged_ = false;
+
   void reinstallLive();  // if nothing serves lookups: load the live file, else the backup
 
   blocklist::Limits limits_;
