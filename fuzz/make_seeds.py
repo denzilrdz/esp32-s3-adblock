@@ -40,6 +40,14 @@ def response(name: str, qtype: int, rdata: bytes, opt: bool = False) -> bytes:
     return msg
 
 
+def answers(name: str, qtype: int, records: list[tuple[str, int, bytes]]) -> bytes:
+    msg = struct.pack(">HHHHHH", 0x1234, 0x8180, 1, len(records), 0, 0)
+    msg += qname(name) + struct.pack(">HH", qtype, 1)
+    for owner, rtype, rdata in records:
+        msg += qname(owner) + struct.pack(">HHIH", rtype, 1, 300, len(rdata)) + rdata
+    return msg
+
+
 def nxdomain(name: str) -> bytes:
     msg = struct.pack(">HHHHHH", 0x1234, 0x8183, 1, 0, 1, 0)
     msg += qname(name) + struct.pack(">HH", 1, 1)
@@ -113,6 +121,30 @@ def seeds():
             "a": b"\x00\x00" + a,
             "aaaa_opt": b"\x19\x41" + aaaa,
             "nxdomain": b"\x08\x80" + nxdomain("example.com"),
+        },
+        "answer_check": {
+            "chain": b"\x33\x06"
+            + answers(
+                "metrics.shop.example",
+                1,
+                [
+                    ("metrics.shop.example", 5, qname("shop.cdn.example")),
+                    ("shop.cdn.example", 5, qname("x.tracker.example")),
+                    ("x.tracker.example", 1, bytes([192, 168, 1, 1])),
+                ],
+            ),
+            "aaaa": b"\x26\x00"
+            + response("metrics.shop.example", 28, b"\xfd" + bytes(14) + b"\1"),
+            "hints": b"\x2b\x00"
+            + response(
+                "metrics.shop.example",
+                65,
+                b"\0\1\0"
+                + struct.pack(">HH4B", 4, 4, 10, 0, 0, 1)
+                + struct.pack(">HH", 6, 16)
+                + bytes(15)
+                + b"\1",
+            ),
         },
         "stream": {
             "dot": b"\x00\x00\x00\x00\x00" + struct.pack(">H", len(a)) + a,
