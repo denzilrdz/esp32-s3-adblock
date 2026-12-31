@@ -137,6 +137,7 @@ def _small_rules(text: str) -> str:
     text = re.sub(r"\s*([{};,>])\s*", r"\1", text)
     text = re.sub(r"(?<=[;{])([\w-]+): ", r"\1:", text)  # a declaration, not a selector
     text = text.replace("( ", "(").replace(" )", ")")
+    text = re.sub(r"(?<![\w.])0(?=\.\d)", "", text)  # 0.5 is .5
     return text.replace(";}", "}")
 
 

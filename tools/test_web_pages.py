@@ -394,6 +394,10 @@ console.log(JSON.stringify([a, b, re.source, re.flags, t, n, c, d, e, f(1), list
         self.assertIn('"x  /* y */"', css)
         self.assertIn("calc(1px + 2px)", css)
         self.assertEqual(small_style('a { b: "x" ; /* " */ c: d; }'), 'a{b:"x";c:d}')
+        self.assertEqual(
+            small_style('a { b: 0.5 -0.25s 10.5px 0 "0.5"; }'),
+            'a{b:.5 -.25s 10.5px 0 "0.5"}',
+        )
 
     def test_a_permanent_rewrite_is_told_from_a_waiting_one(self):
         # "s":0 alone is not enough: a restored one that waits for the clock has it too.
