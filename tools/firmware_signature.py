@@ -34,6 +34,9 @@ VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}")
 TARGET = re.compile(r"[a-z0-9-]{1,15}")
 # A P-256 public key in DER: always these 26 bytes, then the point (0x04, X, Y).
 SPKI = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
+# The curve P-256: y^2 = x^3 - 3x + B (mod P).
+P = 2**256 - 2**224 + 2**192 + 2**96 - 1
+B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
 PEM = re.compile(
     r"-----BEGIN PUBLIC KEY-----\n([A-Za-z0-9+/=\n]+)-----END PUBLIC KEY-----\n?"
 )
@@ -57,6 +60,9 @@ def point(text: str, name: str) -> bytes | None:
         der = b""
     if len(der) != 91 or der[:26] != SPKI or der[26] != 4:
         raise Refused(f"{name} holds neither a P-256 public key nor the line {NOT_SET}")
+    x, y = int.from_bytes(der[27:59], "big"), int.from_bytes(der[59:], "big")
+    if x >= P or y >= P or (y * y - (x * x * x - 3 * x + B)) % P:
+        raise Refused(f"{name} is damaged: this is no point of the curve P-256")
     return der[26:]
 
 
