@@ -130,7 +130,7 @@ void Dashboard::handleFollowNow() {
 
 // Without a login: the pairing key says who asks. Nothing on this board changes.
 void Dashboard::handleFollowPull() {
-  if (!guard(Access::kPublic)) return;
+  if (!guard(Access::kPublic) || !reply(postChecks())) return;
   WebServer& s = *ctx_.server;
   const uint32_t from = ntohl(static_cast<uint32_t>(s.client().remoteIP()));
   if (!ctx_.follow || !util::isPrivateIpv4(from)) {

@@ -32,6 +32,7 @@ adblock_issue{code="profiles_incomplete"} 0
 adblock_issue{code="bans_incomplete"} 0
 adblock_issue{code="rewrites_incomplete"} 0
 adblock_issue{code="blocklist_on_flash"} 0
+adblock_issue{code="follow_stale"} 0
 # HELP adblock_uptime_seconds Time since the last start.
 # TYPE adblock_uptime_seconds gauge
 adblock_uptime_seconds 93784

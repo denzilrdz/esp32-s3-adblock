@@ -14,6 +14,11 @@ constexpr const char* kLocked =
     "this blocker follows another one, so change this on the main blocker, or stop following first; "
     "nothing changed";  // with 409
 
+// Behind the text of a "start again" that has lost entries, on a board with a key.
+constexpr const char* kPairAgain =
+    "; a second blocker gets nothing from here until you make a new key: it still has its full list, so "
+    "export the settings there first, then pair again";
+
 struct Said {
   int code;
   const char* text;
@@ -37,6 +42,17 @@ class Service {
   uint32_t retryAfterSeconds(uint32_t clientIp) { return source_.retryAfterSeconds(clientIp); }
   // Between two requests; true: restart now for what was copied (Follower::tick()).
   bool tick(IBoard& board) { return follower_.tick(board); }
+
+  // A list that can't be read is started again with what could be read. After that it counts as complete, and
+  // a follower would drop the rest, perhaps the last good copy: so none gets anything before there is a
+  // new key. `start` does it and returns whether entries are lost. False: not started, nothing changed.
+  template <typename Start>
+  bool startAgain(Start start) {
+    if (!source_.holdBack()) return false;
+    if (!start()) source_.goOn();
+    return true;
+  }
+  const char* pairAgain() const { return source_.hasKey() ? kPairAgain : ""; }
 
   Said makeKey(IBoard& board, char (&key)[kKeyText]);
   Said removeKey();

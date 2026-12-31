@@ -40,7 +40,8 @@ bool homeAddress(uint32_t ip);
 // plain length.
 bool parseHead(const char* head, size_t len, int& status, size_t& contentLength);
 
-// Ends at `untilMs` (IClock::monotonicMs()), however slowly the other side sends. `ownIp`: host byte order.
+// Begins no step after `untilMs` (IClock::monotonicMs()), however slowly the other side sends; one step of
+// `link` takes up to 2 s. `ownIp`: host byte order.
 Exchange exchange(hal::ILink& link, const hal::IClock& clock, uint64_t untilMs, const char* address,
                   uint32_t ownIp, const char* body, size_t bodyLen, util::Memory memory, Answer& out);
 

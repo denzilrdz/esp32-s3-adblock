@@ -1019,7 +1019,8 @@ void loop() {
   // are available; otherwise a long download could delay the next startup attempt.
   if (gWifiSupervisorStarted && gDns->running()) gBlocklist->loop();
   // Not in a DNS task, and in the same one as the list download: never two connections more.
-  if (gWifiSupervisorStarted && gFollower && WiFi.status() == WL_CONNECTED)
+  // It can take some seconds, in which nobody looks at the button: not while that is down.
+  if (gWifiSupervisorStarted && gFollower && WiFi.status() == WL_CONNECTED && !platform::bootButtonDown())
     gFollower->poll(ntohl(static_cast<uint32_t>(WiFi.localIP())));
 #ifdef ADBLOCK_SELFTEST
   if (gSelftestDownload.load()) {  // what EspHttpClient::get() does around a stuck open()

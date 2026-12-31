@@ -30,13 +30,19 @@ class Source {
 
   void begin();  // boot, once the storage is there
   bool hasKey() const { return hasKey_; }
-  // The storage was started again after the key was made. What is on it now isn't what the owner had,
+  // The storage, or a list that couldn't be read, was started again after the key was made. What is
+  // there now isn't what the owner had,
   // so no follower gets it until there is a new key.
   bool storageReset() const { return hasKey_ && !marked_; }
 
   // A new key; an old one stops working. False: not saved, the old one stays.
   bool makeKey(char (&text)[kKeyText]);
   bool removeKey();
+
+  // Before a list that can't be read is started again (Service::startAgain()): no copy from now on. False:
+  // that can't be saved. goOn(): nothing was lost after all.
+  bool holdBack();
+  void goOn();
 
   // The owner may have changed something that is copied.
   void changed() { known_ = false; }
@@ -71,7 +77,7 @@ class Source {
   const char* version_;
   auth::LoginGuard guard_;  // its own: a wrong key never locks the owner out
 
-  bool hasKey_ = false, marked_ = false;
+  bool hasKey_ = false, marked_ = false, heldBack_ = false;
   DirectionKeys keys_ = {};
   bool hasToken_ = false;  // made with the first request, when the radio runs
   uint8_t token_[kToken] = {0};

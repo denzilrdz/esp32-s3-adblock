@@ -96,6 +96,7 @@ class Board final : public follow::IBoard {
     out.noMemory = noRoom || block == rules::RuleStatus::kNoMemory || allow == rules::RuleStatus::kNoMemory ||
                    bans == clients::DeviceStatus::kNoMemory || names == clients::DeviceStatus::kNoMemory ||
                    limits == family::Status::kNoMemory;
+    if (collectNoMemory) out.noMemory = true;
     out.uploaded = uploaded;
   }
   bool save(follow::Part part, const config::Backup& b) override {
@@ -157,6 +158,7 @@ class Board final : public follow::IBoard {
   follow::Service service;
 
   bool storage = true, trial = false, uploaded = false;
+  bool collectNoMemory = false;
   std::function<bool(follow::Part)> beforeSave;  // false: this part can't be saved
   uint32_t saved = 0;                            // parts, as follow::partBit()
   int collected = 0;

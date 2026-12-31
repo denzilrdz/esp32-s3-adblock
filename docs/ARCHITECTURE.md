@@ -1841,7 +1841,7 @@ metadata only and never imported):
   `version` is refused (newer firmware), unknown keys are skipped and counted, so a
   file from newer firmware with only new keys still imports.
 - **Profiles** (§5.11) are one more list: present, it replaces all of them. Pauses are in no file, and
-  a profile that is paused stays so if the file has one of its name. Firmware that doesn't know the
+  a profile that is paused stays so if the file has one of its name, or one with another name and one of its devices. Firmware that doesn't know the
   key skips it. A service that this firmware doesn't know is skipped and counted. The answer names a
   hardware address that several devices share now (a repeater), as nobody can tell which one is meant.
 - **Parser limits** (hostile input): strict RFC 8259 syntax, nesting depth 16,
@@ -2048,7 +2048,11 @@ meet the other's), past midnight on the next weekday.
 **Pairing.** `POST /api/follow/key` on the main board makes 128 random bits, shown once as 28 characters
 with 12 check bits. NVS keeps them (`fm_key`) with a mark that is also in the file `/follow.id`: when
 the storage was formatted, the mark is gone, and the main board refuses until its owner makes a new key.
-Otherwise an empty main board would empty the other one too. `POST /api/follow/start` on the second board
+Otherwise an empty main board would empty the other one too. The mark also goes when the owner starts a
+damaged list again (`rewrites/reset`, `bans/reset`, `devices/reset`, `profiles/reset`;
+`Service::startAgain()`, before the list is written): what could be read of it then counts as complete,
+and the second blocker may have the last good copy. Both boards say: export the settings on the second one
+first, then make a new key. `POST /api/follow/start` on the second board
 takes address and key; both are stored (`ff_addr`, `ff_key`) with the first answer that opens, and until
 then nothing is locked or changed.
 
@@ -2063,14 +2067,18 @@ AES-256-GCM, with one key per direction (HMAC-SHA256 of the pairing key) and ran
   _data_ (the settings file), or _refused_ with a reason: storage or a list can't be read completely, the
   storage was started again, no memory, an alias that loops, or asked again within 5 s of a copy.
 - The revision is the SHA-256 of the file. The main board remembers it until a request with a login has
-  changed something (`Dashboard::check()`, one place for all routes) or an hour is over.
-- A wrong key, no key and a damaged request get the same 403; five of them in a row from one address, and
-  it waits (429). That count is not the one of the dashboard login.
+  changed something (`Dashboard::check()`, one place for all routes; not for what only reads, like
+  `/metrics`) or an hour is over.
+- A wrong key, no key and a damaged request get the same 403; after five of them from one address 429, for
+  30 s to 5 minutes. That count is not the one of the dashboard login. Every request is opened first (fixed
+  length, one small decryption), and one that opens is always answered: rubbish from the follower's own
+  address or from many others can't lock it out. Only a fresh request clears the count, a recording doesn't.
 
 HTTP codes and a missing answer are not authenticated. They change the text on the follower, never data.
 
-**Taking a copy over.** `Follower::poll()` runs in the maintenance task: one socket, 30 s in all, the
-result in PSRAM. `Follower::tick()` runs in the web task between two requests, like every other edit. It
+**Taking a copy over.** `Follower::poll()` runs in the maintenance task: one socket, no step begins after
+30 s (one takes up to 2 s), the result in PSRAM. Meanwhile nobody looks at the BOOT button, so it doesn't begin
+while that is down; a press that begins during those seconds can be missed. `Follower::tick()` runs in the web task between two requests, like every other edit. It
 checks the whole file, compares each part with what the board has, and saves only what differs: no
 flash write while nothing changes. Learned addresses don't count as a difference. It keeps what it has and says why if:
 
@@ -2083,8 +2091,13 @@ flash write while nothing changes. Learned addresses don't count as a difference
 
 A restart comes after all parts are saved, and never twice for the same settings (`ff_restart`): an NVS
 that forgets them would restart the board for ever. The revision is only in RAM, so the first copy after
-each start is complete and compared again: a power cut in the middle repairs itself. When something can't be
-saved, the pause between attempts doubles up to 4 hours.
+each start is complete and compared again: a power cut in the middle repairs itself. It is forgotten before
+the first part is saved, too, so half a copy never counts as one that the main board had. When something can't be
+saved, the pause between attempts doubles up to 4 hours, and while the main board is busy from 30 s up to 5 minutes.
+
+**Pauses of profiles** aren't copied, in either direction: to take a child offline, pause the profile on both boards.
+A profile that is paused here stays so when a copy brings it with another name, if it still has one of its
+devices (`ProfileStore::replaceAll()`, also for an import). With a new name and all devices changed at once the pause ends.
 
 **On the follower** what is copied can't be edited: 409 with `follow::kLocked`. A test sorts every route that
 changes something into locked or free. Free are pauses, timed allow rules and rewrites, list and firmware
@@ -2452,9 +2465,15 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
   - After 16 datagrams in a row `dns_io` yields one tick, so a UDP flood can't starve
     `dns_up` and the maintenance task on core 1 into a watchdog reset.
 - **Two blockers** (§8.7):
-  - The copy is encrypted and authenticated in both directions, with a key that never travels. Somebody
-    on the network who pretends to be the main board, changes or replays answers can only stop the
-    copying (`follow_stale` after a day).
+  - The copy is encrypted and authenticated in both directions. Somebody **without the key** who
+    pretends to be the main board, changes or replays answers can only stop the copying (`follow_stale` after a day).
+  - The key never travels between the two blockers. It does cross the network twice while pairing, to the
+    browser and from there to the second board, over plain HTTP like the dashboard login: who records that has the key.
+    There is no forward secrecy: with the key, answers recorded earlier can be read too.
+  - **Whoever has the key can change the settings of every follower**, the DNS server included, by answering
+    at the main board's address. Withdrawing the key on the main board doesn't stop that: a follower goes on
+    trusting it. So if a follower is lost or stolen: withdraw the key **and** stop following on every other
+    follower, then pair again with a new key. One key per follower, which can be withdrawn alone, is for later.
   - What can be seen: that one blocker follows another, when it asks, and the **length** of the answers,
     so also when something was changed and about how many entries there are.
   - The follower's key is in its flash, unencrypted like the Wi-Fi password. Whoever holds that board, or

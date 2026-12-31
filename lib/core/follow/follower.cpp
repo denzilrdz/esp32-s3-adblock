@@ -40,8 +40,9 @@ constexpr Words kNotes[] = {
     {"main_storage", "the main blocker can't read its storage, so nothing was copied"},
     {"main_incomplete", "the main blocker couldn't load all of its entries, so nothing was copied"},
     {"main_reset",
-     "the storage of the main blocker was started again, so nothing was copied; check its entries, then make "
-     "a new key there and enter it here"},
+     "the main blocker has lost entries or its storage was started again, so nothing was copied; this one "
+     "still has its full list: export the settings here first, then check the main blocker, make a new key "
+     "there and enter it here"},
     {"main_memory", "the main blocker is short of memory at the moment"},
     {"main_loop", "a rewrite on the main blocker loops, so nothing was copied; change or remove it there"},
     {"main_busy", "the main blocker is busy; asking again soon"},
@@ -140,7 +141,7 @@ void Follower::begin() {
 void Follower::start(const char (&address)[kMaxAddress + 1], const PairingKey& key) {
   key_ = key;
   note_ = Note::kConnecting;
-  failures_ = 0;
+  failures_ = busy_ = 0;
   takeEmpty_ = false;
   everOk_ = changed_ = mainUploaded_ = restartOwed_ = false;
   mainVersion_[0] = 0;
@@ -180,7 +181,7 @@ bool Follower::stop() {
 
 void Follower::askNow(bool takeEmpty) {
   takeEmpty_ = takeEmpty;
-  failures_ = 0;
+  failures_ = busy_ = 0;
   restarted_ = false;  // the owner may try again
   if (note_ != Note::kNone) note_ = Note::kConnecting;
   const Guard g(lock_);
@@ -321,6 +322,12 @@ bool Follower::tick(IBoard& board) {
     r = std::move(result_);
     result_ = Result{};
     if (r.generation != job_.generation) return false;
+    // Asked with a revision that this board doesn't have any more.
+    if (r.note == Note::kNone && r.head.reply == Reply::kUnchanged &&
+        memcmp(r.head.revision, job_.revision, kRevision) != 0) {
+      nextMs_ = clock_.monotonicMs();
+      return false;
+    }
   }
   const Note before = note_;
   bool restart = false;
@@ -352,8 +359,11 @@ bool Follower::tick(IBoard& board) {
   } else if (n == Note::kWrongKey) {
     wait(kWrongKeyMs);
   } else if (n == Note::kMainBusy) {
-    wait(kSoonMs);
+    const uint32_t pause = busy_ < 4 ? kSoonMs << busy_ : kEveryMs;
+    if (busy_ < 4) busy_++;
+    wait(pause < kEveryMs ? pause : kEveryMs);
   }
+  if (n != Note::kMainBusy) busy_ = 0;
   // Meant for this one copy, not for a main board that loses everything next month.
   if (n != Note::kMainBusy && n != Note::kWaitTrial && n != Note::kWaitMain) takeEmpty_ = false;
   note_ = n;
@@ -403,6 +413,12 @@ Note Follower::take(IBoard& board, const Result& r, bool& restart) {
     hasRestartMark_ = restarted_ = false;  // they are there: the restart did its work
   }
 
+  if (todo) {
+    // Half of a copy is no revision: if the main board goes back to the last one, it must not say
+    // "unchanged".
+    const Guard g(lock_);
+    memset(job_.revision, 0, kRevision);
+  }
   uint32_t failed = 0;
   for (size_t i = 0; i < kParts; i++) {
     const auto part = static_cast<Part>(i);

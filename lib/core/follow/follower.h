@@ -64,7 +64,7 @@ class Follower {
 
   static constexpr uint32_t kEveryMs = 5 * 60 * 1000;
   static constexpr uint32_t kWrongKeyMs = 15 * 60 * 1000;
-  static constexpr uint32_t kSoonMs = 30 * 1000;
+  static constexpr uint32_t kSoonMs = 30 * 1000;            // main board busy; doubles up to kEveryMs
   static constexpr uint32_t kMaxPauseMs = 4 * 3600 * 1000;  // when something can't be saved again and again
   static constexpr uint32_t kPollMs = 30 * 1000;            // one poll(), however slow the other side is
   static constexpr uint32_t kStaleS = 24 * 3600;
@@ -162,6 +162,7 @@ class Follower {
   bool on_ = false, takeEmpty_ = false;
   PairingKey key_;
   Note note_ = Note::kNone;
+  uint8_t busy_ = 0;      // times in a row that the main board was
   uint8_t failures_ = 0;  // copies in a row that couldn't be saved
   bool everOk_ = false, changed_ = false, hasRestartMark_ = false;
   bool restarted_ = false;    // the mark was there at boot

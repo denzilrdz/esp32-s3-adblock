@@ -107,6 +107,7 @@ Exchange exchange(hal::ILink& link, const hal::IClock& clock, uint64_t untilMs, 
   if (!config::parseIpv4(address, ip) && !link.resolve(address, ip)) return Exchange::kNoName;
   if (!homeAddress(ip)) return Exchange::kNotPrivate;
   if (ip == ownIp) return Exchange::kSelf;
+  if (late()) return Exchange::kBroken;
   const Closing closing{link};
   if (!link.open(ip)) return Exchange::kNoAnswer;
 

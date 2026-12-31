@@ -104,6 +104,7 @@ class ProfileStore final : public clients::IDeviceProfiles {
   static constexpr uint32_t kSaveMovesMs = 3600 * 1000;
 
  private:
+  int64_t pauseOfRenamed(const ProfileTable& next, size_t i) const;
   static constexpr const char* kPath = "/profiles.txt";
   static constexpr uint32_t kRetryMs = 60000;
 

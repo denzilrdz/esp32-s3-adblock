@@ -1,7 +1,7 @@
 #pragma once
 // The pairing key of two blockers (ARCHITECTURE.md §8.7): 128 random bits, made on the main
-// board and typed in on the follower. It never travels: both sides derive one AES key per
-// direction from it.
+// board and typed in on the follower. It never travels between the two boards (while pairing it does between
+// each and the browser): both sides derive one AES key per direction from it.
 
 #include <cstddef>
 #include <cstdint>

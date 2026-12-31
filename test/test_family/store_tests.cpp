@@ -190,6 +190,26 @@ void test_pauses() {
   ASSERT_SAME(FamilyStep::kNone, b.ask(again));
 }
 
+void test_a_pause_survives_a_new_name() {
+  Board b;
+  const clients::DeviceKey d = key("02:00:00:00:00:0a"), other = key("02:00:00:00:00:0b");
+  const auto import = [&](const char* name, const clients::DeviceKey& device) {
+    const family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+    uint8_t id, guests;
+    t->put(profile("Guests"), guests);
+    t->put(profile(name), id);
+    ASSERT_SAME(Status::kOk, t->assign(id, device));
+    ASSERT_SAME(Status::kOk, b.store->replaceAll(*t));
+    ASSERT_SAME(FamilyStep::kNone, b.ask(guests));
+    return id;
+  };
+  const uint8_t id = import("Kids", d);
+  ASSERT_SAME(Status::kOk, b.store->pause(id, family::ProfileStore::kUntilResumed));
+  ASSERT_SAME(FamilyStep::kPaused, b.ask(import("Children", d)));
+  // Without the name or a device in common it is another profile.
+  ASSERT_SAME(FamilyStep::kNone, b.ask(import("Others", other)));
+}
+
 void test_a_pause_and_a_bedtime_at_once() {
   Board b;
   const uint8_t id = b.add(kids());
@@ -627,6 +647,7 @@ void runStoreTests() {
   RUN_TEST(test_bedtimes_start_and_end_by_themselves);
   RUN_TEST(test_without_the_time_the_internet_stays_on);
   RUN_TEST(test_pauses);
+  RUN_TEST(test_a_pause_survives_a_new_name);
   RUN_TEST(test_a_pause_and_a_bedtime_at_once);
   RUN_TEST(test_a_pause_that_ends_in_a_bedtime);
   RUN_TEST(test_the_day_is_named_from_24_hours_on);

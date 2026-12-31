@@ -96,7 +96,7 @@ update,** or a daily update replaces it.
 - **A second blocker that follows the first.** With two blockers at home, make a key on the first and
   enter it on the second: it then copies rules, paused devices, device names, permanent DNS rewrites,
   profiles and most settings every 5 minutes, encrypted and without a password. It keeps working when the first
-  one is gone, and downloads its list and restarts at other times. Not copied: Wi-Fi, passwords, name
+  one is gone, and downloads its list and restarts at other times. Not copied: pauses, Wi-Fi, passwords, name
   and address of the blocker, and a list file that you uploaded yourself. While it follows, change these
   things on the first one. Both need this version. Off unless you set it up.
 - **A new dashboard.** _Home_ shows how much was blocked today and this week, with charts. _Activity_

@@ -221,6 +221,60 @@ class TwoBoardsTest(unittest.TestCase):
         self.again("main_reset")
         self.assertEqual(self.second.rules(), ["first.example"])
 
+    def test_a_list_started_again_on_the_main_board(self):
+        """What could be read of a damaged list then counts as complete. The follower may have the last
+        good copy: nothing is copied until there is a new key."""
+        lists = {
+            "rewrites": "rewrites.txt",
+            "bans": "banned.txt",
+            "devices": "devices.txt",
+            "profiles": "profiles.txt",
+        }
+        self.rule("first.example")
+        settings = json.loads(self.main.get("/api/settings/export"))
+        mac = "02:00:00:00:00:01"
+        settings["rewrites"] = [{"name": "nas.home", "answer": "192.168.1.10"}]
+        settings["bansByMac"] = [{"mac": mac, "ip": "192.168.1.50"}]
+        settings["devices"] = [{"mac": mac, "name": "TV", "type": "tv"}]
+        settings["profiles"] = [{"name": "Kids", "devices": [mac]}]
+        file = f"--x\r\nContent-Disposition: form-data\r\n\r\n{json.dumps(settings)}\r\n--x--\r\n"
+        url = f"http://127.0.0.1:{self.main.port}/api/settings/import"
+        code, text = self.main.send(
+            urllib.request.Request(url, file.encode(), {"X-Requested-With": "adblock"})
+        )
+        self.assertEqual(code, 200, text)
+        self.assertEqual(self.begin(self.key())[0], 200)
+        self.wait("ok")
+        everything = json.loads(self.second.get("/api/settings/export"))
+        for part in ("rewrites", "devices", "profiles"):
+            self.assertEqual(len(everything[part]), 1, part)
+
+        for part, name in lists.items():
+            with self.subTest(part=part):
+                path = self.folder / "main/files" / name
+                whole = path.read_bytes()
+                path.chmod(0)
+                self.main.call("/sim/restart")
+                self.again("main_incomplete")
+                code, text = self.main.call(f"/api/{part}/reset")
+                self.assertEqual(code, 200, text)
+                self.assertIn("until you make a new key", text)
+                self.again("main_reset")
+                self.main.call("/sim/restart")  # nor after a restart
+                self.again("main_reset")
+                self.assertIs(self.main.status()["main"]["storageReset"], True)
+                now = json.loads(self.second.get("/api/settings/export"))
+                self.assertEqual(now, everything)
+                # The owner puts it back and pairs again.
+                path.unlink()
+                path.write_bytes(whole)
+                self.main.call("/sim/restart")
+                self.second.call("/api/follow/stop")
+                self.assertEqual(self.begin(self.key())[0], 200)
+                self.wait("ok")
+                now = json.loads(self.second.get("/api/settings/export"))
+                self.assertEqual(now, everything)
+
     def test_other_versions(self):
         self.pair()
         # A newer firmware without any new setting is fine, one of another format is not followed.

@@ -291,6 +291,23 @@ class Server {
       return {200, "ok"};
     }
 
+    if (r.path == "/api/rewrites/reset" || r.path == "/api/bans/reset" || r.path == "/api/devices/reset" ||
+        r.path == "/api/profiles/reset") {
+      if (locked()) return {409, follow::kLocked};
+      bool lost = false;
+      const bool begun = f.startAgain([&] {
+        bool readable = false;
+        if (r.path == "/api/rewrites/reset")
+          return lost = board_->rewrites.startAgain() == rules::RewriteStore::StartAgain::kDone;
+        if (r.path == "/api/profiles/reset")
+          return lost = board_->profiles.startAgain() == family::ProfileStore::StartAgain::kDone;
+        const auto st = board_->devices.startAgain(r.path == "/api/bans/reset", readable);
+        return lost = st == clients::DeviceStatus::kOk && !readable;
+      });
+      if (!begun) return {507, "not saved"};
+      return lost ? Response{200, std::string("started again") + f.pairAgain()} : Response{409, "not started"};
+    }
+
     // Not in the firmware.
     if (r.path == "/sim/set") {
       if (config::setField(board_->config, arg(r.body, "k").c_str(), arg(r.body, "v").c_str()) !=

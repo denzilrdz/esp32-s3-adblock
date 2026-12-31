@@ -1647,7 +1647,7 @@ class RouteAccessTest(unittest.TestCase):
         "GET /metrics": "kReadKey",
         "GET /api/summary": "kReadKey",
         # Another blocker: a sealed request instead of a login (lib/core/follow).
-        "POST /api/follow/pull": "kPublic",
+        "POST /api/follow/pull": "kPublic, from this page",
         # Reading, with a login.
         "GET /api/follow": "kRead",
         "GET /api/help": "kRead",
@@ -1725,6 +1725,8 @@ class RouteAccessTest(unittest.TestCase):
         )
         if "check(Access::kPublic);\n  if (c.ok) c = postChecks();" in body:
             return "kPublic, from this page"
+        if "!guard(Access::kPublic) || !reply(postChecks())) return;" in body:
+            return "kPublic, from this page"
         for guard in self.GUARDS:
             m = re.match(r"\s*" + guard, body)
             if m:
@@ -1788,6 +1790,8 @@ class RouteAccessTest(unittest.TestCase):
     # Its own (Wi-Fi, password, firmware, the follow settings), or it ends by itself.
     FREE = {
         "POST /api/password",
+        "POST /api/key/new",
+        "POST /api/key/remove",
         "POST /api/rules/load",
         "POST /api/help/answer",  # "always" goes through addAllowRule(), see below
         "POST /api/help/clear",
@@ -1848,11 +1852,41 @@ class RouteAccessTest(unittest.TestCase):
         in check(), which every such route goes through."""
         body = self.src[self.src.index("Dashboard::check(Access access) {") :]
         body = body[: body.index("\n}\n")]
-        line = "if (access != Access::kRead && ctx_.follow) ctx_.follow->changed();"
+        # Not for what only reads, whoever asks: /metrics every minute would mean a new copy each time.
+        line = (
+            "if (access != Access::kRead && access != Access::kReadKey && ctx_.follow) "
+            "ctx_.follow->changed();"
+        )
         self.assertIn(line, body)
         self.assertNotIn(
             "return", body[body.index(line) :].split("return {true, 200")[0]
         )
+
+    def test_starting_a_list_again_ends_the_copies(self):
+        """All three go through Service::startAgain(), which test_sim_board.py tests."""
+        calls = re.findall(r"(\w+)->startAgain\((?!\[|start)", self.src)
+        self.assertEqual(sorted(calls), ["clients", "profiles", "rewrites"])
+        for name in (
+            "handleRewritesReset",
+            "handleDevicesReset",
+            "handleProfilesReset",
+        ):
+            with self.subTest(handler=name):
+                body = " ".join(
+                    re.search(
+                        rf"\nvoid Dashboard::{name}\([^)]*\) \{{\n(.*?)\n\}}\n",
+                        self.src,
+                        re.S,
+                    )[1].split()
+                )
+                self.assertRegex(
+                    body, r"[ (!]startAgain\(\[&\]\(\) \{[^}]*->startAgain\("
+                )
+                self.assertEqual(body.count("pairAgain()"), 1)
+
+    def test_no_question_while_the_button_is_down(self):
+        main = " ".join((ROOT / "src/main.cpp").read_text().split())
+        self.assertRegex(main, r"&& !platform::bootButtonDown\(\)\) gFollower->poll\(")
 
     def test_the_request_of_another_blocker(self):
         begin = " ".join(self.src.split())
@@ -1861,9 +1895,15 @@ class RouteAccessTest(unittest.TestCase):
             begin,
         )
         body = self.handler("handleFollowPull")
+        self.assertTrue(
+            body.lstrip().startswith(
+                "if (!guard(Access::kPublic) || !reply(postChecks())) return;"
+            )
+        )
         self.assertLess(body.index("!util::isPrivateIpv4(from)"), body.index("->pull("))
         # The key is in one answer and never in a log line.
-        self.assertEqual(self.src.count('{\\"key\\":'), 1)
+        own = (ROOT / "src/web/dashboard_follow.cpp").read_text()
+        self.assertEqual(own.count('{\\"key\\":'), 1)
         for call in re.findall(r"log->log\((.*?)\);", self.src, re.S):
             self.assertNotRegex(call, r'[,(] *key\b|arg\("(?:key|m)"\)')
 

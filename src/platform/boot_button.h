@@ -24,6 +24,10 @@ inline bool bootButtonHeld() {
   return bootButton().tick(digitalRead(0) == LOW, millis());
 }
 
+inline bool bootButtonDown() {
+  return digitalRead(0) == LOW;
+}
+
 // The short press that pauses ad blocking: only from loop(), after bootButtonHeld() has set the
 // pin up. Not from the setup, where a short press has another meaning.
 inline bool pauseButtonPressed(util::PauseButton& button) {

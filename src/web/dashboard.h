@@ -180,6 +180,9 @@ class Dashboard {
   bool mayRestart();                     // false: refused and answered (restartAllowed())
   void saveAndRestart(const char* why);  // after the answer was sent
   bool storageOk() const { return !ctx_.health || ctx_.health->storage == diag::StorageState::kOk; }
+  // follow::Service::startAgain(). False: refused and answered.
+  bool startAgain(const std::function<bool()>& start);
+  const char* pairAgain() const { return ctx_.follow ? ctx_.follow->pairAgain() : ""; }
   bool mayEdit();         // false: this board follows another one; refused and answered
   void uploadProgress();  // feeds both watchdogs while one upload runs in handleClient()
   template <typename Write>

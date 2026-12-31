@@ -207,16 +207,19 @@ void Dashboard::handleProfilesReset() {
   if (!profilesWritable()) return;
   if (!mayEdit()) return;
   using Result = family::ProfileStore::StartAgain;
-  switch (ctx_.profiles->startAgain()) {
+  Result result = Result::kNotNeeded;
+  if (!startAgain([&]() { return (result = ctx_.profiles->startAgain()) == Result::kDone; })) return;
+  switch (result) {
     case Result::kNotNeeded: sendText(409, "not needed: the saved profiles were read completely"); break;
     case Result::kReadable:
       sendText(200, "the saved profiles could be read completely this time; none is lost");
       break;
     case Result::kDone: {
       const size_t n = ctx_.profiles->store().size();
-      sendText(200, n ? "started again with the " + String(n) + " profile" + (n == 1 ? "" : "s") +
-                            " that could be read; check their limits and devices: the rest is lost"
-                      : String("started again without profiles: none could be read"));
+      sendText(200, (n ? "started again with the " + String(n) + " profile" + (n == 1 ? "" : "s") +
+                             " that could be read; check their limits and devices: the rest is lost"
+                       : String("started again without profiles: none could be read")) +
+                        pairAgain());
       break;
     }
     case Result::kNotSaved: sendText(507, "not saved: storage is full or failing"); break;

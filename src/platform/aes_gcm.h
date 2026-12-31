@@ -47,7 +47,8 @@ class AesGcm final : public hal::IAead {
       if (ok) memcpy(data + at, out, piece);
       if (at % (128 * kPiece) == 0) feedWatchdog();
     }
-    ok = ok && mbedtls_gcm_finish(&ctx, nullptr, 0, &n, tag, kTag) == 0 && n == 0;
+    // What it says about `n` doesn't count: the ESP32-S3's own version never writes it (test_aes_gcm.py).
+    ok = ok && mbedtls_gcm_finish(&ctx, nullptr, 0, &n, tag, kTag) == 0;
     mbedtls_gcm_free(&ctx);
     mbedtls_platform_zeroize(in, sizeof(in));
     mbedtls_platform_zeroize(out, sizeof(out));

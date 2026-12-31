@@ -94,6 +94,26 @@ bool Source::removeKey() {
   return true;
 }
 
+bool Source::holdBack() {
+  heldBack_ = false;
+  if (!hasKey_ || !marked_) return true;
+  // First, so that a power cut in between can't leave a shortened list that counts as complete.
+  if (!fs_.remove(kMarkPath) || fs_.exists(kMarkPath)) return false;
+  marked_ = false;
+  heldBack_ = true;
+  return true;
+}
+
+void Source::goOn() {
+  if (!heldBack_) return;
+  heldBack_ = false;
+  uint8_t stored[kStored], mark[kMark];
+  size_t len = 0;
+  if (!kv_.getBlob(kKeyKey, stored, sizeof(stored), len) || len != kStored) return;
+  memcpy(mark, stored, kMark);
+  marked_ = writeMark(mark);
+}
+
 Reason Source::makeCopy(IBoard& board, const Request& r, ReplyHead& head, util::TextBlock& out) {
   if (!board.storageOk()) return Reason::kStorage;
   if (!marked_) return Reason::kReset;
@@ -143,14 +163,15 @@ Reason Source::makeCopy(IBoard& board, const Request& r, ReplyHead& head, util::
 }
 
 int Source::answer(uint32_t clientIp, const char* hex, size_t len, IBoard& board, util::TextBlock& out) {
-  if (!guard_.allowed(clientIp)) return 429;
   if (otherFormat(hex, len)) return 426;
   Request r;
+  // Opened first, whoever sends it: it has a fixed length and costs less than the HTTP around it. Somebody
+  // who sends rubbish from the follower's address, or from many, must not lock the follower out.
   if (!hasKey_ || !openRequest(aead_, keys_, hex, len, r)) {
+    if (!guard_.allowed(clientIp)) return 429;
     guard_.onFailure(clientIp);
     return 403;
   }
-  guard_.onSuccess(clientIp);
   if (!hasToken_) {
     do randomBytes(random_, token_, kToken);
     while (zero(token_, kToken));
@@ -164,6 +185,7 @@ int Source::answer(uint32_t clientIp, const char* hex, size_t len, IBoard& board
   // ask again.
   if (memcmp(r.token, token_, kToken) == 0 && r.counter > counter_) {
     counter_ = r.counter;
+    guard_.onSuccess(clientIp);  // not for a recording, which anybody can send
     head.reason = makeCopy(board, r, head, out);
     if (head.reason != Reason::kNone) head.reply = Reply::kRefused, head.flags = 0;
     seen_.any = true;

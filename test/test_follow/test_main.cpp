@@ -1002,7 +1002,11 @@ void test_a_newer_main_board() {
       follow::Request q;
       TEST_ASSERT_TRUE(follow::openRequest(gcm, keys, p.lastRequest.data() + 2, follow::kRequestHex, q));
       std::string text = p.main.text();
-      text.insert(text.find("\"settings\":{") + 12, extra);
+      const std::string settings = "\"settings\": {";
+      const size_t at = text.find(settings);
+      TEST_ASSERT_TRUE(at != std::string::npos);
+      text.insert(at + settings.size(), extra);
+      TEST_ASSERT_TRUE(!*without || text.find(without) != std::string::npos);
       const size_t cut = *without ? text.find(without) : std::string::npos;
       if (cut != std::string::npos) text.replace(cut + 1, 1, "Q");
       follow::ReplyHead head;
@@ -1020,6 +1024,8 @@ void test_a_newer_main_board() {
   serve("1.1.0", "\"brand_new\":\"1\",", "");
   p.pass(300);
   p.expect(Note::kNewerMain);
+  for (const auto& l : p.second.log.lines)  // it was read, not refused as damaged
+    TEST_ASSERT_TRUE(l.text.find("copy refused") == std::string::npos);
   TEST_ASSERT_FALSE(p.second.has("b.example"));
   // A part that is missing isn't an empty one.
   serve("1.0.0", "", "\"rewrites\"");
@@ -1083,6 +1089,74 @@ void test_never_two_restarts_for_the_same() {
   p.second.boot();
   p.main.set("blk_ttl", "78");
   TEST_ASSERT_TRUE(p.pass(300));
+}
+
+void test_wrong_requests_never_lock_the_follower_out() {
+  Pair p;
+  p.main.rule("a.example");
+  p.pair();
+  const std::string junk = "m=" + std::string(follow::kRequestHex, '0'), good = p.lastRequest;
+  // From its own address, and from more than the table of addresses holds.
+  for (int i = 0; i < 50; i++) p.answer(junk, kOwnIp);
+  TEST_ASSERT_EQUAL(0, p.answer(junk, kOwnIp).find("HTTP/1.1 429"));
+  for (uint32_t from = 1000; from < 1100; from++)
+    for (int i = 0; i < 8; i++) p.answer(junk, from);
+  p.main.rule("b.example");
+  p.pass(300);
+  p.expect(Note::kNone);
+  TEST_ASSERT_TRUE(p.second.has("b.example"));
+  // A recording opens too, but gets no copy and doesn't make up for wrong ones: else five guesses, a
+  // recording, five guesses ... would never end.
+  for (int i = 0; i < 20; i++) {
+    p.answer(junk, 99);
+    const std::string r = p.answer(good, 99);
+    TEST_ASSERT_EQUAL(0, r.find("HTTP/1.1 200"));
+    TEST_ASSERT_TRUE(r.size() < 400);
+  }
+  TEST_ASSERT_EQUAL(0, p.answer(junk, 99).find("HTTP/1.1 429"));
+}
+
+void test_half_a_copy_is_no_revision() {
+  Pair p;
+  p.main.rule("a.example");
+  p.pair();
+  // Rules are saved, rewrites not, and then the main board has again what it had before.
+  p.main.rule("b.example");
+  p.main.rewrite("nas.home", "192.168.1.9");
+  p.second.b->beforeSave = [](Part part) { return part != Part::kRewrites; };
+  p.pass(300);
+  p.expect(Note::kNotSaved);
+  TEST_ASSERT_TRUE(p.second.has("b.example"));
+  p.second.b->beforeSave = nullptr;
+  TEST_ASSERT_TRUE(p.main.b->store.remove(false, {"b.example", 9}) == rules::RuleStatus::kOk);
+  bool failed = false;
+  TEST_ASSERT_TRUE(p.main.b->rewrites.remove("nas.home", "192.168.1.9", failed) ==
+                   rules::RewriteStatus::kRemoved);
+  p.main.b->service.changed();
+  p.now();
+  p.expect(Note::kNone);
+  TEST_ASSERT_FALSE(p.second.has("b.example"));
+}
+
+void test_a_busy_main_board_is_asked_less_and_less_often() {
+  Pair p;
+  p.main.rule("a.example");
+  p.pair();
+  // Its clock stands still, so it is always too soon after the last copy.
+  p.main.rule("b.example");
+  p.main.rule("c.example");
+  p.second.clock.advanceSeconds(300);
+  p.served = 0;
+  for (int i = 0; i < 360; i++) {  // an hour
+    p.second.b->follower.poll(kOwnIp);
+    p.second.b->follower.tick(*p.second.b);
+    p.expect(Note::kMainBusy);
+    p.second.clock.advanceSeconds(10);
+  }
+  TEST_ASSERT_TRUE_MESSAGE(p.served >= 12 && p.served <= 16, std::to_string(p.served).c_str());
+  p.pass(300);
+  p.expect(Note::kNone);
+  TEST_ASSERT_TRUE(p.second.has("c.example"));
 }
 
 void test_what_cannot_be_saved_is_tried_less_and_less_often() {
@@ -1221,6 +1295,83 @@ void test_no_memory_on_the_follower() {
   TEST_ASSERT_TRUE(p.second.has("b.example"));
 }
 
+void test_the_follower_cannot_read_its_own_lists() {
+  Pair p;
+  p.main.rule("a.example");
+  p.pair();
+  p.main.rule("b.example");
+  p.second.b->storage = false;
+  p.second.b->saved = 0;
+  p.pass(300);
+  p.expect(Note::kStorage);
+  TEST_ASSERT_EQUAL(0, p.second.b->saved);
+  p.second.b->storage = true;
+  // The file is checked, then there is no room to look at its own lists.
+  p.second.b->collectNoMemory = true;
+  p.now();
+  p.expect(Note::kMemory);
+  TEST_ASSERT_EQUAL(0, p.second.b->saved);
+  TEST_ASSERT_FALSE(p.second.has("b.example"));
+  p.second.b->collectNoMemory = false;
+  p.now();
+  p.expect(Note::kNone);
+  TEST_ASSERT_TRUE(p.second.has("b.example"));
+}
+
+void test_a_device_moves_to_another_profile() {
+  Pair p;
+  sim::Board& main = *p.main.b;
+  sim::Board& second = *p.second.b;
+  const auto add = [&](const char* name) {
+    family::Profile x;
+    x.nameLen = static_cast<uint8_t>(strlen(name));
+    memcpy(x.name, name, x.nameLen);
+    uint8_t id = 0;
+    TEST_ASSERT_TRUE(main.profiles.put(x, id, nullptr, 0) == family::Status::kOk);
+    return id;
+  };
+  const uint8_t kids = add("Kids"), guests = add("Guests");
+  clients::DeviceKey phone, tablet;
+  phone.ip = ip(30);
+  tablet.ip = ip(31);
+  TEST_ASSERT_TRUE(main.profiles.assign(kids, phone) == family::Status::kOk);
+  TEST_ASSERT_TRUE(main.profiles.assign(guests, tablet) == family::Status::kOk);
+  p.pair();
+  const auto profileOf = [&](uint32_t address) -> std::string {
+    const auto t = second.profiles.copy();
+    for (size_t i = 0; i < t->devices(); i++)
+      if (t->device(i).address() == address) {
+        const family::Profile& x = t->at(static_cast<size_t>(t->indexOf(t->device(i).profile)));
+        return std::string(x.name, x.nameLen);
+      }
+    return "";
+  };
+  TEST_ASSERT_EQUAL_STRING("Kids", profileOf(ip(30)).c_str());
+  // The same profiles and as many devices as before, only at other places.
+  TEST_ASSERT_TRUE(main.profiles.assign(guests, phone) == family::Status::kOk);
+  TEST_ASSERT_TRUE(main.profiles.assign(kids, tablet) == family::Status::kOk);
+  main.service.changed();
+  p.pass(300);
+  p.expect(Note::kNone);
+  TEST_ASSERT_EQUAL_STRING("Guests", profileOf(ip(30)).c_str());
+  TEST_ASSERT_EQUAL_STRING("Kids", profileOf(ip(31)).c_str());
+}
+
+void test_a_step_does_not_begin_after_the_deadline() {
+  Wire wire;
+  FakeClock clock;
+  int asked = 0;
+  wire.server = [&](const std::string&) {
+    asked++;
+    return std::string();
+  };
+  follow::Answer a;
+  TEST_ASSERT_TRUE(follow::exchange(wire, clock, clock.monotonicMs(), "192.168.1.5", kOwnIp, "m=", 2,
+                                    HeapMemory::get(), a) == follow::Exchange::kBroken);
+  TEST_ASSERT_EQUAL(0, asked);
+  TEST_ASSERT_EQUAL(0, wire.opened);
+}
+
 // ---- The main board is gone
 
 void test_stale_after_a_day() {
@@ -1331,12 +1482,18 @@ int main() {
   RUN_TEST(test_a_newer_main_board);
   RUN_TEST(test_settings_that_need_a_restart);
   RUN_TEST(test_never_two_restarts_for_the_same);
+  RUN_TEST(test_wrong_requests_never_lock_the_follower_out);
+  RUN_TEST(test_half_a_copy_is_no_revision);
+  RUN_TEST(test_a_busy_main_board_is_asked_less_and_less_often);
   RUN_TEST(test_what_cannot_be_saved_is_tried_less_and_less_often);
   RUN_TEST(test_settings_that_cannot_be_saved_stop_the_rest);
   RUN_TEST(test_a_restart_that_cannot_be_remembered_waits);
   RUN_TEST(test_power_cut_in_the_settings_storage);
   RUN_TEST(test_power_cut_while_a_copy_is_taken_over);
   RUN_TEST(test_no_memory_on_the_follower);
+  RUN_TEST(test_the_follower_cannot_read_its_own_lists);
+  RUN_TEST(test_a_device_moves_to_another_profile);
+  RUN_TEST(test_a_step_does_not_begin_after_the_deadline);
   RUN_TEST(test_stale_after_a_day);
   RUN_TEST(test_stale_without_a_clock_and_when_the_main_board_only_refuses);
   RUN_TEST(test_status);

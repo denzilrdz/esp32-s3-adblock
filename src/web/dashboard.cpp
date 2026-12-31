@@ -239,6 +239,16 @@ bool Dashboard::mayEdit() {
   return false;
 }
 
+bool Dashboard::startAgain(const std::function<bool()>& start) {
+  if (!ctx_.follow) {
+    start();
+    return true;
+  }
+  if (ctx_.follow->startAgain(start)) return true;
+  sendText(507, kNotSaved);
+  return false;
+}
+
 void Dashboard::saveAndRestart(const char* why) {
   if (ctx_.beforeRestart) ctx_.beforeRestart();
   delay(500);
@@ -362,7 +372,7 @@ Dashboard::Check Dashboard::check(Access access) {
   if (ctx_.passwords->mustChange() && access == Access::kAuth)
     return {false, 403, "set a dashboard password first"};
   // Something that a follower gets may change now. Here, so that no route can be forgotten.
-  if (access != Access::kRead && ctx_.follow) ctx_.follow->changed();
+  if (access != Access::kRead && access != Access::kReadKey && ctx_.follow) ctx_.follow->changed();
   owner_.loggedIn();  // counts once the request is over (requestEnded())
   return {true, 200, ""};
 }
@@ -1080,16 +1090,19 @@ void Dashboard::handleRewritesReset() {
     return;
   }
   using Result = rules::RewriteStore::StartAgain;
-  switch (ctx_.rewrites->startAgain()) {
+  Result result = Result::kNotNeeded;
+  if (!startAgain([&]() { return (result = ctx_.rewrites->startAgain()) == Result::kDone; })) return;
+  switch (result) {
     case Result::kNotNeeded: sendText(409, "not needed: the saved rewrites were read completely"); break;
     case Result::kReadable:
       sendText(200, "the saved rewrites could be read completely this time; none is lost");
       break;
     case Result::kDone: {
       const size_t n = ctx_.rewrites->list().size();
-      sendText(200, n ? "started again with the " + String(n) + " rewrite" + (n == 1 ? "" : "s") +
-                            " that could be read; the rest is lost"
-                      : String("started again without rewrites: none could be read"));
+      sendText(200, (n ? "started again with the " + String(n) + " rewrite" + (n == 1 ? "" : "s") +
+                             " that could be read; the rest is lost"
+                       : String("started again without rewrites: none could be read")) +
+                        pairAgain());
       break;
     }
     case Result::kNotSaved: sendText(507, kNotSaved); break;
@@ -1193,13 +1206,19 @@ void Dashboard::handleDevicesReset(bool bans) {
     return;
   }
   const String what = bans ? "bans" : "device names";
-  bool readable;
-  const clients::DeviceStatus st = ctx_.clients->startAgain(bans, readable);
+  bool readable = false;
+  clients::DeviceStatus st = clients::DeviceStatus::kNotNeeded;
+  const bool begun = startAgain([&]() {
+    st = ctx_.clients->startAgain(bans, readable);
+    return st == clients::DeviceStatus::kOk && !readable;
+  });
+  if (!begun) return;
   if (st == clients::DeviceStatus::kNotNeeded) {
     sendText(409, "not needed: the saved " + what + " were read completely");
   } else if (st == clients::DeviceStatus::kOk) {
     sendText(200, readable ? "the saved " + what + " could be read completely this time; none is lost"
-                           : "started again with the " + what + " that could be read; the rest is lost");
+                           : "started again with the " + what + " that could be read; the rest is lost" +
+                                 pairAgain());
   } else {
     const char* text;
     const int code = deviceError(st, storageOk(), text);

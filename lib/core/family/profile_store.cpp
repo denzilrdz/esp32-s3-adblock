@@ -267,13 +267,31 @@ Status ProfileStore::pause(uint8_t id, uint32_t minutes, const char* was) {
   });
 }
 
+// A pause must not end because a profile got another name. A new one is an old one whose name is gone if they
+// have a device in common; the longest pause counts if there are several.
+int64_t ProfileStore::pauseOfRenamed(const ProfileTable& next, size_t i) const {
+  const auto longer = [](int64_t a, int64_t b) { return b != kUntilEnded && (a == kUntilEnded || a > b); };
+  int64_t until = 0;
+  for (size_t k = 0; k < table_->devices(); k++) {
+    const Device& was = table_->device(k);
+    const int from = table_->indexOf(was.profile);
+    if (from < 0) continue;
+    const Profile& old = table_->at(static_cast<size_t>(from));
+    if (!longer(old.pausedUntil, until) || next.indexOf(old.name, old.nameLen) >= 0) continue;
+    for (size_t n = 0; n < next.devices(); n++)
+      if (next.indexOf(next.device(n).profile) == static_cast<int>(i) && next.device(n).sameDevice(was))
+        until = old.pausedUntil;
+  }
+  return until;
+}
+
 Status ProfileStore::replaceAll(const ProfileTable& next) {
   const ProfileTablePtr t = table_ ? makeProfileTable(memory_, &next) : nullptr;
   if (!t) return Status::kNoMemory;
   if (file_.loadIncomplete()) load(false);  // its pauses count if it can be read by now
   for (size_t i = 0; i < t->size(); i++) {
     const int now = table_->indexOf(t->at(i).name, t->at(i).nameLen);
-    t->setPause(i, now < 0 ? 0 : table_->at(static_cast<size_t>(now)).pausedUntil);
+    t->setPause(i, now < 0 ? pauseOfRenamed(*t, i) : table_->at(static_cast<size_t>(now)).pausedUntil);
   }
   return commit(t, util::SaveMode::kReplace);
 }

@@ -205,7 +205,7 @@ void test_the_longest_answers_fit() {
   h.blockingOn = h.inMemory = h.lastUpdateOk = h.encryptedHealthy = h.livenessOk = h.storageOk = false;
   h.dnsRunning = false;
   h.plainFallback = h.otaRolledBack = h.rulesSkipped = h.rulesIncomplete = h.profilesIncomplete = true;
-  h.bansIncomplete = h.rewritesIncomplete = true;
+  h.bansIncomplete = h.rewritesIncomplete = h.followStale = true;
   h.resetCause = diag::ResetCause::kPanic;
   upstream::UpstreamStatus ups[upstream::Forwarder::kMaxUpstreams];
   char names[upstream::Forwarder::kMaxUpstreams][sizeof(config::Endpoint::name)];
