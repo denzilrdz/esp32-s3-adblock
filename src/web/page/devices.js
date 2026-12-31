@@ -145,10 +145,10 @@ function nameIt(d) {
           { class: "set" },
           row(
             "Kind of device",
-            guess(d),
+            kind && d.type ? "Found by itself: " + kindWord(kind) : guess(d),
             sel(
               "Kind of device",
-              kind ? [["", "As found: " + kindWord(kind)], ...KINDS.slice(1)] : KINDS,
+              kind ? [["", "As found"], ...KINDS.slice(1)] : KINDS,
               d.type || "",
               (v) => (type = v),
               "",

@@ -544,7 +544,7 @@ class DashboardLogicTest(unittest.TestCase):
         const at1 = () => [dialog().querySelector('#dn').value, dialog().querySelector('option[selected]').value], mac = FD(20).mac, KEEP1 = 'Keep or change the name Tab-9';
         // One press on Save keeps the name. The kind stays a guess, so that a better one can take its place.
         let c = open2({found: 'Tab-9', foundType: 'tablet'}); assert.match(text(c), /NameTab-9The device chose this name itself, so it may be wrong\.Keep or change/); assert.match(text(c), /Address192\.168\.1\.20/);
-        press(c, KEEP1); assert.match(text(dialog()), /Name this device.*chose this name itself\. Save to keep it, or write your own\./); assert.doesNotMatch(text(dialog()), /Look twice/); assert.deepEqual(at1(), ['Tab-9', '']); assert.match(text(dialog()), /Probably a tablet\.As found: tablet/);
+        press(c, KEEP1); assert.match(text(dialog()), /Name this device.*chose this name itself\. Save to keep it, or write your own\./); assert.doesNotMatch(text(dialog()), /Look twice/); assert.deepEqual(at1(), ['Tab-9', '']); assert.match(text(dialog()), /Probably a tablet\.As foundPhone/);
         await save2(); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Tab-9'}]]); assert.ok(!dialog());
         // One that may be meant to deceive says where it comes from.
         press(open2({found: 'Tab-9'}, FD(21, {name: 'tab 9'})), 'Keep or change the name Tab-9 (192.168.1.20)'); assert.match(text(dialog()), /Look twice: it could mean another device\. This one has the address 192\.168\.1\.20\./);
@@ -553,7 +553,7 @@ class DashboardLogicTest(unittest.TestCase):
         await save2('Heating'); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Heating'}]]);
         // Chosen by the owner: stored, also the way back to what was found.
         press(open2({foundType: 'smart'}), 'Name 192.168.1.20'); await save2('Heating', 'smart'); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Heating', type: 'smart'}]]);
-        press(open2({name: 'Mine', type: 'tv', foundType: 'speaker'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', 'tv']); assert.match(text(dialog()), /As found: speaker/); assert.doesNotMatch(text(dialog()), /Not set|Probably/); await save2(null, ''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Mine', type: ''}]]);
+        press(open2({name: 'Mine', type: 'tv', foundType: 'speaker'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', 'tv']); assert.match(text(dialog()), /Found by itself: speakerAs foundPhone/); assert.doesNotMatch(text(dialog()), /Not set|Probably/); await save2(null, ''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Mine', type: ''}]]);
         // Without a name the blocker drops a kind that isn't sent with it.
         press(open2({name: 'Mine', type: 'tv'}), 'Rename Mine'); await save2(''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: '', type: 'tv'}]]);
         press(open2({name: 'Mine', found: 'Tab-9', foundType: 'tv'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', '']); assert.match(text(dialog()), /Leave it empty to use the name that was found: Tab-9/); assert.match(text(dialog()), /As found/);
