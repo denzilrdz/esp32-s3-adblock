@@ -192,8 +192,8 @@ writing=1
 publish "$main" main
 publish "$spare" spare
 python3 "$root/tools/firmware_signature.py" keys >/dev/null || stop "signing/ is not right."
-writing=""
 trap - EXIT
+writing=""
 
 repo="$(git -C "$root" remote get-url origin 2>/dev/null | sed -n 's#^.*[:/]\([^/:]*/[^/]*\)$#\1#p' | sed 's/\.git$//')"
 echo
