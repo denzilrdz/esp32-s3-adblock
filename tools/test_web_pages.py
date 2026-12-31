@@ -3358,11 +3358,12 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
     (await post('/api/rewrites/remove', {d: 'nobody.home', t: '192.168.1.1'}))[0]];
   // A backup brings back names and pauses, and leaves both alone if it has neither.
   const people = async () => JSON.stringify((await get('/api/stats')).clients.map(c => [c.ip, c.mac, c.name, c.type, c.banned]).sort());
-  const bring = async o => { const fd = new FormData(); fd.append('f', new Blob([JSON.stringify(o)]), 's.json'); return (await fetch('/api/settings/import', {method: 'POST', body: fd})).status };
+  const bring = async o => { const fd = new FormData(); fd.append('f', new Blob([JSON.stringify({format: 'esp32-s3-adblock-settings', version: 1, ...o})]), 's.json'); return (await fetch('/api/settings/import', {method: 'POST', body: fd})).status };
   const before = await people(), kept = await get('/api/settings/export');
   await set('192.168.1.23', 'Other', 'phone'); await post('/api/clients/ban', {ip: '192.168.1.23'});
-  const other = await people(); await bring({config: {}}); const same = await people() === other;
+  const other = await people(); await bring({}); await bring({...kept, format: 'adblock-settings'}); await bring({...kept, version: 2}); const same = await people() === other;
   await bring(kept); out.restored = [before !== other, same, await people() === before];
+  out.otherFormat = [exported.format, await bring({format: 'adblock-settings'}), await bring({format: undefined}), await bring({version: 2}), await bring({})];
   out.devicesReset = (await post('/api/devices/reset'))[0];
   // Profiles: Kids has 192.168.1.12 and .32.
   const p0 = await get('/api/profiles'), kids = p0.profiles[0];
@@ -3400,7 +3401,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   const upload = () => fetch('/api/blocklist/upload', {method: 'POST', body: file});
   const imports = async u => {
     const fd = new FormData();
-    fd.append('f', new Blob([JSON.stringify({blocklist: {url: u, time: '03:00'}})]), 's.json');
+    fd.append('f', new Blob([JSON.stringify({format: 'esp32-s3-adblock-settings', version: 1, blocklist: {url: u, time: '03:00'}})]), 's.json');
     await fetch('/api/settings/import', {method: 'POST', body: fd});
   };
   out.source = [];
@@ -3655,6 +3656,11 @@ class DemoSiteTest(unittest.TestCase):
         )
         self.assertEqual(res["gone"], [400, 404])
         self.assertEqual(res["restored"], [True, True, True])
+        self.assertEqual(
+            res["otherFormat"], ["esp32-s3-adblock-settings", 400, 400, 400, 200]
+        )
+        header = (ROOT / "lib/core/config/backup.h").read_text(encoding="utf-8")
+        self.assertIn(f'kBackupFormat = "{res["otherFormat"][0]}"', header)
         self.assertEqual(res["set"], [200, 200, 400, 400, 400, 404])
         self.assertEqual(
             res["named"][0], "allowed,banned,blocked,ip,key,mac,name,seen,type"

@@ -1539,7 +1539,7 @@
         try {
           const file = body instanceof FormData ? body.get("f") : null,
             j = file ? JSON.parse(await file.text()) : null;
-          if (j && typeof j === "object") {
+          if (j && j.format === "esp32-s3-adblock-settings" && j.version === 1) {
             const old = LEVELS.indexOf(st.cfg.qlog);
             if (j.settings)
               for (const k in j.settings)
@@ -1584,7 +1584,7 @@
           }
         } catch (e) {}
         code = ok ? 200 : 400;
-        msg = ok ? "settings imported" : "not a settings file";
+        msg = ok ? "settings imported" : "not a settings file from this ad blocker";
         break;
       }
       case "/api/password":
