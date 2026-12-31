@@ -302,6 +302,13 @@ class DashboardLogicTest(unittest.TestCase):
         for (const [on, answers, sent] of [[true, ['banned'], 1], [false, ['unbanned'], 1], [true, ['unbanned', 'banned'], 2], [false, ['banned', 'unbanned'], 2]]) {
           at('devices'); reply = () => [200, answers.shift()]; await pauseDevice({ip, mac: ''}, on); assert.equal(SENT.length, sent, on + '');
         }
+        // It is offline at once, so that is said, with the way back. Going back needs no words.
+        const off = {ip, mac: '', blocked: 0, allowed: 0, name: 'Dana’s phone', type: '', key: 'ip'};
+        at('devices'); quiet(); S.clients = [off]; GET['/api/stats'] = () => aStats({clients: [off]}); reply = () => [200, 'banned']; await pauseDevice({ip, mac: ''}, true);
+        assert.match(said(), /Dana’s phone has no internet now\./); reply = () => [200, 'unbanned']; inside(document.querySelector('.tst'), 'button').find(b => text(b) === 'Undo').onclick(); await flush();
+        assert.deepEqual(SENT, [['/api/clients/ban', {ip}], ['/api/clients/ban', {ip}]]); quiet(); await pauseDevice({ip, mac: ''}, false); assert.equal(said(), '');
+        for (const a of [() => [503, 'busy'], () => [507, 'not saved']]) { quiet(); reply = a; await pauseDevice({ip, mac: ''}, true); assert.doesNotMatch(said(), /no internet now/) }
+        quiet(); delete GET['/api/stats'];
         const click = d => { const b = h('button', {}, 'x'); return askPause(d)({currentTarget: b}) };
         at('devices'); reply = () => [200, 'banned']; await click({ip, mac: '', off: false}); assert.equal(SENT.length, 1); assert.ok(!dialog());
         at('devices'); click({ip: me1, mac: '', off: false});
@@ -321,7 +328,7 @@ class DashboardLogicTest(unittest.TestCase):
         const p = devicesPage(); assert.equal(inside(p, '.dv').length, 4); assert.match(text(p), /4 devices, 2 without internet/);
         assert.deepEqual(inside(p, '.dic').map(text), ['11', '20', '0f', '10']);
         assert.match(text(inside(p, '.dv')[0]), /Only a name.*Not seen since the last start/);
-        reply = () => [200, 'unbanned']; await press(p, 'Resume ' + mac); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
+        reply = () => [200, 'unbanned']; await press(p, 'Resume the internet of ' + mac); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
         // By hardware address where the blocker knows it: the address may have gone to another device since.
         at('devices'); S.clients = [{...base, ip: '192.168.1.20', mac, seen: true, banned: false}]; reply = () => [200, 'banned'];
         await pauseDevice({ip: '192.168.1.20', mac}, true); assert.deepEqual(SENT, [['/api/clients/ban', {mac}]]);
@@ -343,11 +350,11 @@ class DashboardLogicTest(unittest.TestCase):
         const hist = (mac, you) => aHist([], {you, today: {since: 1, names: true, devicesOn: true, top: [], devices: [{ip, mac, n: 3, b: 1}]}});
         for (const you of ['192.168.1.99', ip]) {
           at('devices'); quiet(); S.clients = [c]; HI = hist(b, you); GET['/api/stats'] = () => aStats({clients: [{...c, mac: a}]}); GET['/api/history'] = () => hist(a, you);
-          st.dopen = ip; assert.match(text(devicesPage()), new RegExp(b)); await press(devicesPage(), 'Pause ' + ip);
+          st.dopen = ip; assert.match(text(devicesPage()), new RegExp(b)); await press(devicesPage(), 'Pause the internet of ' + ip);
           if (dialog()) await press(dialog(), 'Pause it'); await flush();
           assert.deepEqual(SENT, [], you); assert.match(said(), /Nothing was changed/); assert.match(text(devicesPage()), new RegExp(a));
           // Read again, both agree.
-          reply = () => [200, 'banned']; await press(devicesPage(), 'Pause ' + ip); if (dialog()) await press(dialog(), 'Pause it'); await flush();
+          reply = () => [200, 'banned']; await press(devicesPage(), 'Pause the internet of ' + ip); if (dialog()) await press(dialog(), 'Pause it'); await flush();
           assert.deepEqual(SENT, [['/api/clients/ban', {mac: a}]]);
         }
         """)
@@ -360,7 +367,7 @@ class DashboardLogicTest(unittest.TestCase):
         for (const zero of ['', '00:00:00:00:00:00']) {
           let p = rows([c, {...c, mac: m2}, {...c, mac: zero}], [{ip: '', mac: m1, n: 30, b: 3}, {ip: '', mac: m2, n: 20, b: 2}, {ip: '', mac: zero, n: 10, b: 1}]);
           assert.deepEqual(counts(p), [m1 + '30 lookups, 3 blocked', m2 + '20 lookups, 2 blocked']); assert.equal(inside(p, '[aria-expanded=true]').length, 0);
-          reply = () => [200, 'banned']; await press(p, 'Pause ' + m2); assert.deepEqual(SENT, [['/api/clients/ban', {mac: m2}]]);
+          reply = () => [200, 'banned']; await press(p, 'Pause the internet of ' + m2); assert.deepEqual(SENT, [['/api/clients/ban', {mac: m2}]]);
         }
         // Two entries of one device count together.
         assert.deepEqual(counts(rows([c], [{ip: '', mac: m1, n: 30, b: 3}, {ip: '', mac: m1, n: 5, b: 1}])), [m1 + '35 lookups, 4 blocked']);
@@ -399,7 +406,7 @@ class DashboardLogicTest(unittest.TestCase):
         const shared = 'several devices share this hardware address (a repeater?): use the IP address';
         const set = o => { quiet(); at('devices'); S.clients = [c]; GET['/api/stats'] = () => aStats({clients: [{...c, key: 'ip', ...o}]}); reply = (p, x) => x.mac ? [400, shared] : [200, p.endsWith('ban') ? 'banned' : 'ok'] };
         // Found out since the page asked last: once more, by address.
-        set(); await pauseDevice({ip, mac}, true); assert.deepEqual(SENT.map(x => x[1]), [{mac}, {ip}]); assert.equal(said(), '');
+        set(); await pauseDevice({ip, mac}, true); assert.deepEqual(SENT.map(x => x[1]), [{mac}, {ip}]); assert.match(said(), /^192\.168\.1\.20 has no internet now\.Undo$/);
         // Meanwhile somebody else has that address: not that one.
         set({mac: 'aa:bb:cc:dd:ee:09'}); await pauseDevice({ip, mac}, true); assert.deepEqual(SENT.map(x => x[1]), [{mac}]); assert.match(said(), /Nothing was changed/);
         // Without an address it can't be told from the others.
@@ -411,7 +418,7 @@ class DashboardLogicTest(unittest.TestCase):
         const ip = '192.168.1.20', mac = '00:00:00:00:00:00';
         at('devices'); S.clients = [{ip, mac, blocked: 0, allowed: 1, banned: false, seen: true, key: 'ip', name: '', type: ''}]; st.dopen = ip;
         for (const m of ['', mac]) { HI.today.devices = [{ip, mac: m, n: 3, b: 1}]; assert.doesNotMatch(text(devicesPage()), /00:00/) }
-        reply = () => [200, 'banned']; await press(devicesPage(), 'Pause ' + ip); assert.deepEqual(SENT, [['/api/clients/ban', {ip}]]);
+        reply = () => [200, 'banned']; await press(devicesPage(), 'Pause the internet of ' + ip); assert.deepEqual(SENT, [['/api/clients/ban', {ip}]]);
         """)
 
     def test_names_stand_for_devices_everywhere(self):
@@ -420,7 +427,7 @@ class DashboardLogicTest(unittest.TestCase):
         const other = {...c, ip: '192.168.1.100', mac: 'a8:bb:cc:dd:ee:02', name: '', type: ''}, third = {...other, ip: '192.168.1.31'};
         const set = v => { at(v); S.clients = [other, third, {...c, allowed: 191}] };
         set('devices'); let p = devicesPage(); assert.equal(inside(p, 'h2').map(text).filter(x => x === '<b>Dana</b>').length, 1); assert.equal(inside(p, 'b').length, 0);
-        assert.ok(button(p, 'Pause <b>Dana</b>')); assert.equal(inside(p, '.dic svg').length, 1);
+        assert.ok(button(p, 'Pause the internet of <b>Dana</b>')); assert.equal(inside(p, '.dic svg').length, 1);
         // By name: named ones first, addresses by their numbers.
         st.sort = 'n'; assert.deepEqual(inside(devicesPage(), 'h2').map(text), ['<b>Dana</b>', '192.168.1.31 this device', '192.168.1.100']); st.sort = 'q';
         // Found by name, address and hardware address.
@@ -509,7 +516,7 @@ class DashboardLogicTest(unittest.TestCase):
         st.v = 'home'; assert.match(text(notices()), /device names couldn’t be read/i); st.v = 'devices';
         const p = devicesPage(); assert.match(text(p), /Restart the blocker first/);
         // No name can be changed then, but a device can be paused.
-        st.dopen = '192.168.1.20'; const row1 = devicesPage(); assert.match(text(row1), /NameNot known/); assert.ok(!button(row1, 'Name 192.168.1.20')); assert.ok(button(row1, 'Pause 192.168.1.20')); st.dopen = '';
+        st.dopen = '192.168.1.20'; const row1 = devicesPage(); assert.match(text(row1), /NameNot known/); assert.ok(!button(row1, 'Name 192.168.1.20')); assert.ok(button(row1, 'Pause the internet of 192.168.1.20')); st.dopen = '';
         press(p, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /others are lost/);
         const words = 'started again with the device names that could be read; the rest is lost'; reply = () => [200, words];
         await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT, [['/api/devices/reset', {}]]); assert.match(said(), /Started again with the device names/);
@@ -887,7 +894,7 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(home1({profiles: []}), /Limits for some devices.*All other devices stay as they are\.New profile/); assert.doesNotMatch(page(), /Everyone else|All devices/); assert.ok(!card1(1));
         st.dopen = '192.168.1.12'; home1({profiles: []}); assert.ok(!words().some(w => /^Profile of/.test(w))); st.dopen = '';
         // Not completely read: what is left is shown, nothing can be changed, and starting again is a question.
-        home1({incomplete: true}); assert.match(page(), /Some profiles or limits couldn’t be read.*The ones below apply/); assert.deepEqual(words().filter(w => /Edit|New profile|internet of/.test(w)), []);
+        home1({incomplete: true}); assert.match(page(), /Some profiles or limits couldn’t be read.*The ones below apply/); assert.deepEqual(words().filter(w => /Edit|New profile|internet of Kids/.test(w)), []);
         st.dopen = '192.168.1.12'; draw(); assert.ok(!inside(document.querySelector('#app'), 'select').some(s => /^Profile of/.test(s.at['aria-label']))); st.dopen = '';
         press(document.body, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /What can’t be read is lost\. Check the limits and devices afterwards/); assert.equal(text(document.activeElement), 'Cancel');
         await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT[0], ['/api/profiles/reset', {}]);
@@ -1428,12 +1435,12 @@ class DashboardLogicTest(unittest.TestCase):
     def test_pauses_that_cannot_be_read_completely(self):
         self.run_page(self.FAMILY + r"""
         const off = {clients: C.map((c, i) => ({...c, banned: !i})), bansIncomplete: true}; home1({}, off);
-        assert.match(page(), /Some pauses couldn’t be read, so a device you paused may be online again\./); assert.ok(!words().some(w => /^(Pause|Resume) (Sam|Laptop|192)/.test(w))); assert.ok(words().includes('Pause the internet of Kids'));
+        assert.match(page(), /Some pauses couldn’t be read, so a device you paused may be online again\./); assert.ok(!words().some(w => /^(Pause|Resume) the internet of (Sam|Laptop|192)/.test(w))); assert.ok(words().includes('Pause the internet of Kids'));
         press(document.body, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /shown as paused here stay paused\. All others are online/); assert.equal(text(document.activeElement), 'Cancel');
         reply = () => [200, 'started again with the bans that could be read; the rest is lost']; await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT, [['/api/bans/reset', {}]]); assert.match(said(), /Look through your devices: pause again what is missing, and resume what is paused by mistake\./);
         home1({}, off); press(document.body, 'Start again'); reply = () => [200, 'the saved bans could be read completely this time; none is lost']; await press(dialog(), 'Start again'); await flush(); assert.match(said(), /The saved pauses could be read completely this time; none is lost\./);
         const w = {id: 'x', r: {n: 'a.example', ip: '192.168.1.12', o: 'p', t: NOW}, data: {by: 'ban', outcome: 'banned'}}; assert.deepEqual(words([whyActs(w)]), ['Go to Devices']); S.bansIncomplete = false; assert.deepEqual(words([whyActs(w)]), ['Resume Sam']);
-        assert.doesNotMatch(home1({}, {bansIncomplete: true, storage: 'unreadable'}), /Some pauses/); assert.doesNotMatch(home1(), /Some pauses/); assert.ok(words().includes('Pause Sam'));
+        assert.doesNotMatch(home1({}, {bansIncomplete: true, storage: 'unreadable'}), /Some pauses/); assert.doesNotMatch(home1(), /Some pauses/); assert.ok(words().includes('Pause the internet of Sam'));
         """)
 
     def test_a_list_read_from_flash_is_not_a_missing_one(self):

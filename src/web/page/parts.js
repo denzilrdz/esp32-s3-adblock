@@ -17,7 +17,11 @@ const card = (cls, ...k) => h("section", { class: "card " + cls }, k),
     ),
   sm = (t, onclick, o = {}) => btn(t, onclick, { ...o, cls: "sm " + (o.cls || "") }),
   rnd = (icon, l, onclick, k, cls = "") =>
-    h("button", { type: "button", class: "rnd " + cls, "aria-label": l, "data-k": k, onclick }, ic(icon)),
+    h(
+      "button",
+      { type: "button", class: "rnd " + cls, "aria-label": l, title: l, "data-k": k, onclick },
+      ic(icon),
+    ),
   row = (l, n, x, id) =>
     h("li", { "data-id": id }, h("div", { class: "l brk" }, l, n ? h("span", {}, n) : null), x),
   set = (...k) => h("ul", { class: "set" }, k),

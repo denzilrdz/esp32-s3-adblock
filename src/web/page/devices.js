@@ -44,7 +44,8 @@ async function tell(path, d, x) {
 // The blocker only has a toggle, so what it did is compared with what was meant.
 async function pauseDevice(d, on) {
   if (!(await whoNow(d)) || (await moved(d))) return;
-  const send = () => tell("/api/clients/ban", d);
+  const who = label(d.ip),
+    send = () => tell("/api/clients/ban", d);
   let r = await send();
   // Someone else had just done the same: switch it back.
   if (r.ok && (r.text === "banned") !== on) r = await send();
@@ -52,6 +53,7 @@ async function pauseDevice(d, on) {
   if (r.status === 401) return signedOut();
   if (isBad(r)) return toast(plain(r.text), null, 1);
   await fresh("full");
+  if (on) toast(`${who} has no internet now.`, () => pauseDevice(d, false));
 }
 const askPause = (d) => (e) =>
   d.off || !(isMe(d.ip) || (d.mac && d.mac === macOf(client(me()))))
@@ -293,7 +295,7 @@ function devicesPage() {
             ? null
             : rnd(
                 d.off ? "play" : "pause",
-                (d.off ? "Resume " : "Pause ") + label(d.ip),
+                (d.off ? "Resume" : "Pause") + " the internet of " + label(d.ip),
                 calm(askPause(d)),
                 "p" + d.ip,
               ),
