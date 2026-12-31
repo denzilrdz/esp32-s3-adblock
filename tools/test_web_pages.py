@@ -3729,7 +3729,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
     (await reply(1, 'app-measurement.com', 'no'))[0], (await reply(2, 'www.tiktok.com', 'no'))[0]];
   const help1 = (await get('/api/help')).asks;
   out.helpAfter = [help1[0].state, help1[0].left > 3590, help1[1].state, (await get('/api/stats')).help.waiting];
-  await post('/api/help/clear', {unknown: '1'});
+  out.helpClear = (await post('/api/help/clear', {unknown: '1'}))[1];
   out.helpCleared = (await get('/api/help')).asks.map(q => q.id);
   await post('/api/rules/remove', {list: 'allow', d: 'app-measurement.com'});
   // The switch in the settings: off clears the requests, as on the board.
@@ -4344,6 +4344,10 @@ class DemoSiteTest(unittest.TestCase):
             [409, 404, 400, "200 app-measurement.com is allowed for 1 h", 409, 200],
         )
         self.assertEqual(res["helpAfter"], ["hour", True, "no", 0])
+        self.assertEqual(
+            res["helpClear"],
+            "the requests of devices without a name from you or a profile are gone",
+        )
         self.assertEqual(res["helpCleared"], [2])
         self.assertEqual(res["helpOff"], [False, 0, {"on": False, "waiting": 0}])
         self.assertEqual(res["helpOn"], [True, 0])

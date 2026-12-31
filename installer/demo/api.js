@@ -1528,7 +1528,7 @@
         const unknown = a.get("unknown") === "1";
         st.asks = unknown ? st.asks.filter(known) : [];
         msg = unknown
-          ? "the requests of devices without a name or profile are gone"
+          ? "the requests of devices without a name from you or a profile are gone"
           : "all requests are gone";
         break;
       }
