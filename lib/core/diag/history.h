@@ -89,6 +89,8 @@ class History {
 
   // Web task. Copies one entry per lock. False if nothing is available.
   bool snapshot(HistorySnapshot& out) const;
+  // Web task: everything since local midnight, in `out`. False while the clock isn't set.
+  bool today(HourTotals& out) const;
 
  private:
   struct Tables;

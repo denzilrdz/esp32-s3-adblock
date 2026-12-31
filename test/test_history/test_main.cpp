@@ -222,6 +222,34 @@ void test_a_week_and_more_keeps_the_last_192_hours() {
     if (e.first != h.rbegin()->first) TEST_ASSERT_EQUAL_UINT32((e.first - first) / kHour + 1, e.second);
 }
 
+void test_today_is_since_local_midnight() {
+  Board b;
+  diag::HourTotals t;
+  b.ask(9);
+  TEST_ASSERT_FALSE(b.h.today(t));  // no clock: nobody knows what day it is
+  setClock(local(2026, 12, 30, 22, 30));
+  b.h.tick();
+  b.ask(5);
+  TEST_ASSERT_TRUE(b.h.today(t));
+  TEST_ASSERT_EQUAL_UINT32(14, t.n);
+  run(b, 2 * kHour, 10);  // 00:30
+  b.ask(3, QueryOutcome::kBlocked, 90);
+  b.ask(4, QueryOutcome::kCached, 120);
+  run(b, kHour, 10);
+  b.ask(2, QueryOutcome::kForwarded, 20000);
+  TEST_ASSERT_TRUE(b.h.today(t));
+  TEST_ASSERT_EQUAL_UINT32(9, t.n);
+  TEST_ASSERT_EQUAL_UINT32(3, t.b);
+  TEST_ASSERT_EQUAL_UINT32(4, t.m);
+  TEST_ASSERT_EQUAL_UINT32(2, t.f);
+  TEST_ASSERT_TRUE(t.bUs == 270 && t.mUs == 480 && t.fUs == 40000);
+  // The same hours that GET /api/history has.
+  uint32_t n = 0;
+  for (const auto& e : b.hours())
+    if (e.first >= local(2026, 12, 31, 0)) n += e.second;
+  TEST_ASSERT_EQUAL_UINT32(t.n, n);
+}
+
 void test_no_clock_then_set() {
   Board b;
   b.ask(5);
@@ -794,6 +822,8 @@ void test_no_memory() {
   h.tick();
   TEST_ASSERT_FALSE(h.available());
   TEST_ASSERT_FALSE(h.snapshot(*s));
+  diag::HourTotals totals;
+  TEST_ASSERT_FALSE(h.today(totals));
   TEST_ASSERT_EQUAL_UINT(0, h.save(buf));
   TEST_ASSERT_FALSE(h.restore(buf, sizeof(buf)));
 }
@@ -1170,6 +1200,7 @@ int main(int, char**) {
   RUN_TEST(test_hour_changes_on_time_without_a_tick);
   RUN_TEST(test_an_hour_without_lookups_is_there);
   RUN_TEST(test_a_week_and_more_keeps_the_last_192_hours);
+  RUN_TEST(test_today_is_since_local_midnight);
   RUN_TEST(test_no_clock_then_set);
   RUN_TEST(test_hours_without_a_clock_are_placed_later);
   RUN_TEST(test_two_weeks_without_a_clock_stay_bounded);

@@ -411,6 +411,37 @@ bool History::restore(const uint8_t* data, size_t len) {
   return true;
 }
 
+bool History::today(HourTotals& out) const {
+  if (!t_) return false;
+  for (int attempt = 0; attempt < 3; attempt++) {  // again if an hour or the day changed meanwhile
+    uint32_t changes, midnight;
+    {
+      Guard g(lock_);
+      if (!clocked_) return false;
+      changes = changes_;
+      midnight = midnight_;
+    }
+    const int64_t now = clock_.unixTime();
+    out = HourTotals{};
+    for (size_t i = 0; i < kSlots; i++) {
+      Guard g(lock_);
+      const uint32_t start = t_->starts[i];
+      if (start < midnight || (start > now && start != t_->starts[run_])) continue;
+      const HourTotals& h = t_->hours[i];
+      out.n += h.n;
+      out.b += h.b;
+      out.m += h.m;
+      out.f += h.f;
+      out.bUs += h.bUs;
+      out.mUs += h.mUs;
+      out.fUs += h.fUs;
+    }
+    Guard g(lock_);
+    if (changes == changes_) break;
+  }
+  return true;
+}
+
 bool History::snapshot(HistorySnapshot& out) const {
   if (!t_) return false;
   const uint64_t nowMs = clock_.monotonicMs();

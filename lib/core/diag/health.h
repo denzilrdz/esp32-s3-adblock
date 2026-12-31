@@ -207,6 +207,8 @@ int64_t blocklistSuccessUnix(bool lastOk, int64_t lastAttemptUnix, uint32_t last
 // (at most kMaxVersionChars), so they never need escaping; lastResult is taken only if
 // it is [a-z_], else "unknown". Averages are 0.0 when there are no samples.
 constexpr size_t kMaxVersionChars = 31;
+using VersionText = char[kMaxVersionChars + 1];
+void copyVersion(const char* in, VersionText& out);
 constexpr size_t kHealthJsonCap = 1536;  // comfortably above the longest body (every issue set)
 size_t writeHealthJson(const HealthInput& in, const HealthReport& report, const char* version,
                        const char* build, char* out, size_t cap);
