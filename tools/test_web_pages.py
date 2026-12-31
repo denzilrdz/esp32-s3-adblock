@@ -3534,6 +3534,26 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual((self.out / name).read_bytes(), FONT.read_bytes())
         self.assertNotRegex(html, r"""(src|href)=["']?/|url\(["']?/""")
 
+    def test_links_into_the_demo_lead_somewhere(self):
+        # An unknown name after the # opens Home without a word.
+        main = (ROOT / "src/web/page/main.js").read_text(encoding="utf-8")
+        nav = re.search(r"const NAV = \[(.*?)\n\];", main, re.S).group(1)
+        pages = set(re.findall(r'\["(\w+)", "', nav))
+        html = (self.out / "index.html").read_text(encoding="utf-8")
+        banner = re.search(r"<div class=demo .*?</div>", html, re.S).group(0)
+        links = re.findall(r"href=[\"']?#(\w+)", banner)
+        self.assertEqual(links, ["devices", "activity", "settings"])
+        for path in ("README.md", "installer/index.html"):
+            found = re.findall(r"demo/#(\w+)", (ROOT / path).read_text("utf-8"))
+            self.assertTrue(found, path)
+            links += found
+        self.assertEqual(set(links) - pages, set())
+        # What the links promise is on these pages.
+        api = (ROOT / "installer/demo/api.js").read_text(encoding="utf-8")
+        self.assertIn('name: "Kids"', api)
+        settings = (ROOT / "src/web/page/settings.js").read_text(encoding="utf-8")
+        self.assertIn('head("Appearance")', settings)
+
     def test_deployed_and_linked(self):
         script = (ROOT / "tools/build_site.sh").read_text(encoding="utf-8")
         self.assertIn('tools/build_demo.py" "$site/demo"', script)
