@@ -112,6 +112,19 @@ constexpr bool wellFormed(ParseStatus s) {
   return s == ParseStatus::kOk || s == ParseStatus::kRefused || s == ParseStatus::kBadVers;
 }
 
+// One resource record located inside a message.
+struct Rr {
+  size_t start;
+  size_t fixed;  // offset of the type field
+  uint16_t type;
+  uint32_t ttl;
+  size_t rdata;
+  uint16_t rdlen;
+  size_t end;
+};
+// The record at msg[off]. False if it isn't whole.
+bool readRr(const uint8_t* msg, size_t len, size_t off, Rr& rr);
+
 // Validates and parses a client query. On any status other than kOk/kDrop, the
 // fields that could be parsed are filled so an error reply can be built.
 ParseStatus parseQuery(const uint8_t* pkt, size_t len, Query& out);
@@ -159,6 +172,7 @@ class ReplyWriter {
 struct BlockedReplyOptions {
   uint32_t ttl = 10;
   uint16_t ede = kEdeBlocked;  // kEdeFiltered for a banned client
+  bool noAddress = false;      // NODATA for A and AAAA too
 };
 
 // A -> 0.0.0.0, AAAA -> ::, anything else -> NOERROR/NODATA + SOA (never NXDOMAIN).

@@ -63,6 +63,27 @@ void test_youtube_leaves_the_rest_of_google_alone() {
     TEST_ASSERT_FALSE_MESSAGE(blocked(p, n), n);
 }
 
+// For a name that an answer leads to: rules and services, but neither a bedtime nor safe search.
+void test_the_target_of_an_answer() {
+  using dns::ProfileStep;
+  Profile p = profile("Kids");
+  p.services = bit(Service::kYoutube);
+  p.safeSearch = true;
+  rule(p, false, "tracker.example");
+  rule(p, true, "good.tracker.example");
+  const auto target = [&](const char* n, family::Trace* t = nullptr) {
+    return static_cast<int>(family::judgeTarget(p, n, strlen(n), t));
+  };
+  family::Trace t;
+  TEST_ASSERT_EQUAL(static_cast<int>(ProfileStep::kBlocked), target("x.tracker.example", &t));
+  ASSERT_SAME(Layer::kBlock, t.layer);
+  TEST_ASSERT_EQUAL(2, t.offset);
+  TEST_ASSERT_EQUAL(static_cast<int>(ProfileStep::kAllowed), target("good.tracker.example"));
+  TEST_ASSERT_EQUAL(static_cast<int>(ProfileStep::kBlocked), target("i.ytimg.com"));
+  TEST_ASSERT_EQUAL(static_cast<int>(ProfileStep::kBlocked), target("mask.icloud.com"));
+  TEST_ASSERT_EQUAL(static_cast<int>(ProfileStep::kNone), target("www.google.com"));
+}
+
 void test_names_of_two_services_need_both() {
   Profile p = profile("Kids");
   p.services = bit(Service::kInstagram);
@@ -475,6 +496,7 @@ void test_a_full_table_fits_its_file() {
 void runProfileTests() {
   RUN_TEST(test_services_have_ids_and_names);
   RUN_TEST(test_youtube_leaves_the_rest_of_google_alone);
+  RUN_TEST(test_the_target_of_an_answer);
   RUN_TEST(test_names_of_two_services_need_both);
   RUN_TEST(test_the_most_specific_entry_counts);
   RUN_TEST(test_minecraft_for_schools_and_prime_video);

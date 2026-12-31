@@ -4,6 +4,7 @@
 
 #include <cstdint>
 
+#include "dns/answer_check.h"
 #include "dns/local_zones.h"
 #include "dns/message.h"
 #include "dns/rewrite_reply.h"
@@ -55,6 +56,12 @@ class IQueryPolicy {
   // for long (no network, no flash writes). `clientIpv4` is in network byte order.
   // `rewrite` is filled when the result is kRewrite.
   virtual Decision decide(const Query& q, uint32_t clientIpv4, RewriteAnswer& rewrite) = 0;
+  // Before each reply with an answer to a query that decide() forwards, from the cache or an upstream:
+  // refuseAnswer(). Any DNS task, as decide().
+  virtual bool refuses(const Query& /*q*/, uint32_t /*clientIpv4*/, const uint8_t* /*answer*/, size_t /*len*/,
+                       AnswerVerdict& /*out*/) {
+    return false;
+  }
 };
 
 // What the policy order below needs from the application (bans, rewrites, pause,

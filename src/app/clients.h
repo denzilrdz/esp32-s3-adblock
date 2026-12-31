@@ -34,6 +34,7 @@ class ClientTable {
   // Adds it on first sight. `profile`: 0 = none.
   bool checkBanned(uint32_t ip, uint8_t& profile) { return store_.checkBanned(ip, &profile); }
   void record(uint32_t ip, bool blocked) { store_.record(ip, blocked); }
+  void recordRefused(uint32_t ip) { store_.recordRefused(ip); }
   bool blockingOn() {
     platform::LockGuard g(pauseLock_);
     return pause_.blockingOn(nowMs());

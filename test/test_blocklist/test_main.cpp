@@ -292,6 +292,21 @@ static void test_parent_domain_matching() {
   TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kNone), static_cast<int>(f.m("ads.example.com.evil")));
 }
 
+static void test_a_step_tells_the_rules_from_the_list() {
+  MatchFixture f({"listed.org"});
+  blocklist::DomainSet block(HeapMemory::get()), allow(HeapMemory::get());
+  block.add("own.org", 7);
+  allow.add("good.listed.org", 15);
+  block.finalize();
+  allow.finalize();
+  f.matcher.setCustom(std::move(block), std::move(allow));
+  const auto step = [&](const char* n) { return static_cast<int>(f.matcher.step(n, strlen(n))); };
+  TEST_ASSERT_EQUAL(static_cast<int>(dns::ListStep::kMainList), step("x.listed.org"));
+  TEST_ASSERT_EQUAL(static_cast<int>(dns::ListStep::kAllowed), step("x.good.listed.org"));
+  TEST_ASSERT_EQUAL(static_cast<int>(dns::ListStep::kOwnBlock), step("own.org"));
+  TEST_ASSERT_EQUAL(static_cast<int>(dns::ListStep::kNone), step("other.org"));
+}
+
 static void test_bare_tld_is_never_matched_and_www_is_not_stripped() {
   MatchFixture f({"com", "www.listed.org"});
   TEST_ASSERT_EQUAL(static_cast<int>(MatchResult::kNone), static_cast<int>(f.m("anything.com")));
@@ -513,6 +528,7 @@ int main(int, char**) {
   RUN_TEST(test_parent_allow_beats_exact_block_and_main_list);
   RUN_TEST(test_trace_names_the_deciding_rule);
   RUN_TEST(test_maximum_label_count_matches_last_parent);
+  RUN_TEST(test_a_step_tells_the_rules_from_the_list);
   RUN_TEST(test_bare_tld_is_never_matched_and_www_is_not_stripped);
   RUN_TEST(test_custom_allow_overrides_blocklist_and_custom_block_adds);
   RUN_TEST(test_collision_overblocks_and_allowlist_fixes_it);

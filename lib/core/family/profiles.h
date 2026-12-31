@@ -223,6 +223,10 @@ struct Trace {
 dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, size_t len,
                       dns::RewriteAnswer& rewrite, Trace* trace = nullptr);
 
+// The rules, blocked services and Private Relay alone, for a name that an answer leads to
+// (dns/answer_check.h). What is closed now and safe search are about the name that was asked for.
+dns::ProfileStep judgeTarget(const Profile& p, const char* name, size_t len, Trace* trace = nullptr);
+
 // judge() for GET /api/why, in words.
 struct Explained {
   // In: what to leave out.

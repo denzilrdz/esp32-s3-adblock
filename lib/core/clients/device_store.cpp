@@ -220,6 +220,18 @@ void DeviceStore::record(uint32_t ip, bool blocked) {
   (blocked ? totalBlocked_ : totalAllowed_)++;
 }
 
+void DeviceStore::recordRefused(uint32_t ip) {
+  if (!t_ || ClientEntry::isStandIn(ip)) return;
+  Guard g(lock_);
+  if (totalAllowed_) totalAllowed_--;
+  totalBlocked_++;
+  // While an upstream answered, the device may have lost its entry or changed its address.
+  ClientEntry* e = t_->clients.find(ip);
+  if (!e || !e->allowed) return;
+  e->allowed--;
+  e->blocked++;
+}
+
 // ---- views --------------------------------------------------------------------------------
 
 bool DeviceStore::isBanned(uint32_t ip) {

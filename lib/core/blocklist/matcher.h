@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include "blocklist/index.h"
+#include "dns/answer_check.h"
 #include "util/block.h"
 
 namespace blocklist {
@@ -60,6 +61,17 @@ class Matcher {
     MatchTrace t;
     return match(name, len, rulesOnly ? &t : nullptr) == MatchResult::kBlocked &&
            !(rulesOnly && t.source == MatchSource::kMainList);
+  }
+
+  dns::ListStep step(const char* name, size_t len) const {
+    MatchTrace t;
+    switch (match(name, len, &t)) {
+      case MatchResult::kNone: break;
+      case MatchResult::kAllowed: return dns::ListStep::kAllowed;
+      case MatchResult::kBlocked:
+        return t.source == MatchSource::kMainList ? dns::ListStep::kMainList : dns::ListStep::kOwnBlock;
+    }
+    return dns::ListStep::kNone;
   }
 
  private:

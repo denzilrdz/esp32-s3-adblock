@@ -41,6 +41,9 @@ class ProfileStore final : public clients::IDeviceProfiles {
   dns::FamilyStep decide(uint8_t profile, const dns::Query& q, dns::RewriteAnswer& rewrite) const {
     return look(profile, q, rewrite, nullptr);
   }
+  // For a name that an answer leads to (judgeTarget). `out`: for GET /api/why.
+  dns::ProfileStep decideTarget(uint8_t profile, const char* name, size_t len,
+                                Explained* out = nullptr) const;
   // clients::IDeviceProfiles. The device store keeps the answers per client.
   uint8_t profileOf(const clients::DeviceKey& k, clients::DeviceTie& tie) const override;
   uint32_t generation() const override { return generation_.load(std::memory_order_acquire); }

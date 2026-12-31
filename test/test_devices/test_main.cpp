@@ -1679,6 +1679,24 @@ static void test_random_networks() {
   }
 }
 
+static void test_a_refused_answer_moves_its_query_to_the_blocked_ones() {
+  Net n;
+  const uint32_t a = ip(20);
+  n.ask(a, 1);
+  n.ask(a, 1);
+  n.store->recordRefused(a);
+  TEST_ASSERT_EQUAL(1, n.store->totalAllowed());
+  TEST_ASSERT_EQUAL(1, n.store->totalBlocked());
+  clients::DeviceView d;
+  TEST_ASSERT_TRUE(n.store->describe(a, d));
+  TEST_ASSERT_EQUAL(1, d.allowed);
+  TEST_ASSERT_EQUAL(1, d.blocked);
+  n.store->recordRefused(ip(21));  // its entry is gone meanwhile: no new one, the sum stays right
+  TEST_ASSERT_EQUAL(0, n.store->totalAllowed());
+  TEST_ASSERT_EQUAL(2, n.store->totalBlocked());
+  TEST_ASSERT_FALSE(n.store->describe(ip(21), d));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_names);
@@ -1745,6 +1763,7 @@ int main() {
   RUN_TEST(test_what_is_found_out_is_saved_seldom);
   RUN_TEST(test_import_replaces_one_part);
   RUN_TEST(test_the_directory_forgets_the_one_not_seen_for_longest);
+  RUN_TEST(test_a_refused_answer_moves_its_query_to_the_blocked_ones);
   RUN_TEST(test_random_networks);
   return UNITY_END();
 }

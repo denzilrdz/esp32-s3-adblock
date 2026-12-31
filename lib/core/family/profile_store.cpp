@@ -85,6 +85,19 @@ dns::FamilyStep ProfileStore::look(uint8_t profile, const dns::Query& q, dns::Re
                    : judge(p, closed.by, q.qname, q.qnameLen, rewrite);
 }
 
+dns::ProfileStep ProfileStore::decideTarget(uint8_t profile, const char* name, size_t len,
+                                            Explained* out) const {
+  Guard g(lock_);
+  const int at = table_ ? table_->indexOf(profile) : -1;
+  if (at < 0) return dns::ProfileStep::kNone;
+  const Profile& p = table_->at(static_cast<size_t>(at));
+  if (out) {
+    out->id = p.id;
+    memcpy(out->profile, p.name, p.nameLen + size_t{1});
+  }
+  return judgeTarget(p, name, len, out ? &out->trace : nullptr);
+}
+
 uint8_t ProfileStore::profileOf(const clients::DeviceKey& k, clients::DeviceTie& tie) const {
   if (!size_) return kEveryoneId;
   Guard g(lock_);

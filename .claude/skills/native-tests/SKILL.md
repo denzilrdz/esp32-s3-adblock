@@ -23,6 +23,7 @@ test/
                          and builders (dns_builder.h packets, blocklist_builder.h v2 files)
   test_dns/test_main.cpp         parser/builder, EDNS0, malformed, blocked replies,
                                  question case echoed exactly (DNS 0x20)
+  test_answer/test_main.cpp      answers that lead to a blocked name or into the home, per device
   test_policy/test_main.cpp      policy order: loopback bypass, ban, rewrite, pause, lists
   test_blocklist/test_main.cpp   hash, index, parent matching, collisions, format
   test_cache/test_main.cpp       TTL decrement/expiry, LRU eviction, negative caching,

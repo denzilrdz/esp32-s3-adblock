@@ -71,6 +71,26 @@ static void test_hit_returns_answer_with_aged_ttl() {
   TEST_ASSERT_EQUAL(2, c->stats().hits);
 }
 
+// GET /api/why looks without a trace.
+static void test_a_look_changes_nothing() {
+  const dns::Query q = query("example.com"), old = query("old.example");
+  TEST_ASSERT_EQUAL(0, c->peek(q, out, sizeof(out)));
+  TEST_ASSERT_TRUE(put(old, answerA("old.example", 300)));
+  for (int i = 0; i < 7; i++)
+    TEST_ASSERT_TRUE(
+        put(query("n" + std::to_string(i) + ".example"), answerA("n" + std::to_string(i) + ".example", 300)));
+  fakeClock.advanceSeconds(120);
+  const size_t n = c->peek(old, out, sizeof(out));
+  TEST_ASSERT_EQUAL(answerA("old.example", 300).size(), n);
+  TEST_ASSERT_EQUAL_UINT32(180, firstAnswerTtl(old.qnameWireLen));
+  TEST_ASSERT_EQUAL(0, c->peek(old, out, n - 1));
+  TEST_ASSERT_EQUAL(0, c->stats().hits + c->stats().misses);
+  TEST_ASSERT_TRUE(put(q, answerA("example.com", 300)));  // full: the oldest goes, looked at or not
+  TEST_ASSERT_EQUAL(0, c->peek(old, out, sizeof(out)));
+  fakeClock.advanceSeconds(300);
+  TEST_ASSERT_EQUAL(0, c->peek(q, out, sizeof(out)));
+}
+
 static void test_entry_expires_exactly_at_ttl() {
   dns::Query q = query("example.com");
   put(q, answerA("example.com", 60));
@@ -429,6 +449,7 @@ int main(int, char**) {
   RUN_TEST(test_unrepresentable_cache_is_disabled);
   RUN_TEST(test_checking_disabled_answers_are_not_cached);
   RUN_TEST(test_hit_returns_answer_with_aged_ttl);
+  RUN_TEST(test_a_look_changes_nothing);
   RUN_TEST(test_entry_expires_exactly_at_ttl);
   RUN_TEST(test_ttl_is_clamped_to_configured_bounds);
   RUN_TEST(test_lru_evicts_least_recently_used_entry);

@@ -22,30 +22,6 @@ uint32_t normalizeTtl(uint32_t ttl) {
   return ttl > 0x7FFFFFFFu ? 0 : ttl;
 }
 
-// One resource record located inside a message.
-struct Rr {
-  size_t start;
-  size_t fixed;  // offset of the type field
-  uint16_t type;
-  uint32_t ttl;
-  size_t rdata;
-  uint16_t rdlen;
-  size_t end;
-};
-
-bool readRr(const uint8_t* msg, size_t len, size_t off, Rr& rr) {
-  const size_t nameEnd = skipName(msg, len, off);
-  if (nameEnd == 0 || nameEnd + kRrFixed > len) return false;
-  rr.start = off;
-  rr.fixed = nameEnd;
-  rr.type = readU16Be(msg + nameEnd);
-  rr.ttl = readU32Be(msg + nameEnd + 4);
-  rr.rdlen = readU16Be(msg + nameEnd + 8);
-  rr.rdata = nameEnd + kRrFixed;
-  rr.end = rr.rdata + rr.rdlen;
-  return rr.end <= len;
-}
-
 // Offset just past the (single) question, or 0 if malformed.
 size_t questionEnd(const uint8_t* msg, size_t len) {
   const size_t nameEnd = skipName(msg, len, kHeaderSize);
@@ -64,6 +40,19 @@ void writeOpt(uint8_t* p, uint16_t udpSize, uint8_t extRcode, bool dnssecOk, uin
 }
 
 }  // namespace
+
+bool readRr(const uint8_t* msg, size_t len, size_t off, Rr& rr) {
+  const size_t nameEnd = skipName(msg, len, off);
+  if (nameEnd == 0 || nameEnd + kRrFixed > len) return false;
+  rr.start = off;
+  rr.fixed = nameEnd;
+  rr.type = readU16Be(msg + nameEnd);
+  rr.ttl = readU32Be(msg + nameEnd + 4);
+  rr.rdlen = readU16Be(msg + nameEnd + 8);
+  rr.rdata = nameEnd + kRrFixed;
+  rr.end = rr.rdata + rr.rdlen;
+  return rr.end <= len;
+}
 
 size_t Query::udpReplyLimit() const {
   if (!edns.present) return kMinUdpPayload;
@@ -255,9 +244,9 @@ size_t buildBlockedReply(const Query& q, const BlockedReplyOptions& opt, uint8_t
   if (!q.hasQuestion) return 0;
   ReplyWriter w(out, cap);
   w.begin(q, Rcode::kNoError);
-  if (q.qtype == kTypeA)
+  if (q.qtype == kTypeA && !opt.noAddress)
     w.addAnswerA(opt.ttl, kZero);
-  else if (q.qtype == kTypeAaaa)
+  else if (q.qtype == kTypeAaaa && !opt.noAddress)
     w.addAnswerAaaa(opt.ttl, kZero);
   else
     w.addAuthoritySoa(opt.ttl);  // HTTPS/SVCB/etc: NODATA, never NXDOMAIN

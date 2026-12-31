@@ -465,20 +465,11 @@ bool essentialName(const char* name, size_t len) {
   return false;
 }
 
-dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, size_t len,
-                      dns::RewriteAnswer& rewrite, Trace* trace) {
-  using dns::FamilyStep;
-  Trace none;
-  Trace& t = trace ? *trace : none;
-  if (dns::isPrivateRelay(name, len)) {
-    t.layer = Layer::kRelay;
-    return FamilyStep::kRefused;
-  }
-  if (closed != Closed::By::kNothing && !essentialName(name, len)) {
-    t.layer = closed == Closed::By::kPause ? Layer::kPause : Layer::kBedtime;
-    return FamilyStep::kPaused;
-  }
-  if (!p.limits()) return FamilyStep::kNone;
+namespace {
+
+// The rules and services: allow > block > service.
+dns::ProfileStep judgeRules(const Profile& p, const char* name, size_t len, Trace& t) {
+  using dns::ProfileStep;
   ServiceWalk walk(t.skipServices ? 0 : p.services);
   bool blocked = false, service = false;
   size_t blockedAt = 0, serviceAt = 0;
@@ -497,12 +488,46 @@ dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, siz
     }
     return false;
   });
-  if (!allowed && (blocked || service)) {
-    t.layer = blocked ? Layer::kBlock : Layer::kService;
-    t.offset = blocked ? blockedAt : serviceAt;
-    t.services = blocked ? 0 : walk.services();
-    return FamilyStep::kBlocked;
+  if (allowed) {
+    t.layer = Layer::kAllow;
+    return ProfileStep::kAllowed;
   }
+  if (!blocked && !service) return ProfileStep::kNone;
+  t.layer = blocked ? Layer::kBlock : Layer::kService;
+  t.offset = blocked ? blockedAt : serviceAt;
+  t.services = blocked ? 0 : walk.services();
+  return ProfileStep::kBlocked;
+}
+
+}  // namespace
+
+dns::ProfileStep judgeTarget(const Profile& p, const char* name, size_t len, Trace* trace) {
+  Trace none;
+  Trace& t = trace ? *trace : none;
+  if (dns::isPrivateRelay(name, len)) {
+    t.layer = Layer::kRelay;
+    return dns::ProfileStep::kBlocked;
+  }
+  return p.limits() ? judgeRules(p, name, len, t) : dns::ProfileStep::kNone;
+}
+
+dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, size_t len,
+                      dns::RewriteAnswer& rewrite, Trace* trace) {
+  using dns::FamilyStep;
+  Trace none;
+  Trace& t = trace ? *trace : none;
+  if (dns::isPrivateRelay(name, len)) {
+    t.layer = Layer::kRelay;
+    return FamilyStep::kRefused;
+  }
+  if (closed != Closed::By::kNothing && !essentialName(name, len)) {
+    t.layer = closed == Closed::By::kPause ? Layer::kPause : Layer::kBedtime;
+    return FamilyStep::kPaused;
+  }
+  if (!p.limits()) return FamilyStep::kNone;
+  const dns::ProfileStep rules = judgeRules(p, name, len, t);
+  if (rules == dns::ProfileStep::kBlocked) return FamilyStep::kBlocked;
+  const bool allowed = rules == dns::ProfileStep::kAllowed;
   // Also for an allowed name: "YouTube is fine" doesn't mean without its restricted mode.
   if (p.safeSearch && !t.skipSafeSearch && unsafeSearch(name, len)) {
     t.layer = Layer::kSafeSearch;
@@ -516,9 +541,7 @@ dns::FamilyStep judge(const Profile& p, Closed::By closed, const char* name, siz
     t.offset = 0;
     return allowed ? FamilyStep::kRewriteAllowed : FamilyStep::kRewrite;
   }
-  if (!allowed) return FamilyStep::kNone;
-  t.layer = Layer::kAllow;
-  return FamilyStep::kAllowed;
+  return allowed ? FamilyStep::kAllowed : FamilyStep::kNone;
 }
 
 dns::FamilyStep explain(const Profile& p, const Closed& closed, const char* name, size_t len,

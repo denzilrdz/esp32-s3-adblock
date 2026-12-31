@@ -115,6 +115,7 @@ class DeviceStore {
   // device, 0 = none.
   bool checkBanned(uint32_t ip, uint8_t* profile = nullptr);
   void record(uint32_t ip, bool blocked);
+  void recordRefused(uint32_t ip);  // recorded as allowed, but its answer is refused
 
   // Views, any task.
   bool isBanned(uint32_t ip);      // only looks: GET /api/why
