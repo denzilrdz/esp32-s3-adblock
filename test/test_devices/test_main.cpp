@@ -1307,7 +1307,7 @@ static void test_starting_again_keeps_the_read_that_got_further() {
       n.fs.shortReadAt = later ? 5 : 2 * line + 5;
       n.boot();
       TEST_ASSERT_EQUAL_STRING(later ? "" : shown, n.all().c_str());
-      startAgainAt(n, bans, later ? 2 * line + 5 : 5);
+      startAgainAt(n, bans, later ? 2 * line + 5 : line + 5);
       TEST_ASSERT_EQUAL_STRING(shown, n.all().c_str());
       TEST_ASSERT_EQUAL_STRING(two.c_str(), n.file(path).c_str());
     }

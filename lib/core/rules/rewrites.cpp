@@ -645,7 +645,9 @@ size_t RewriteTable::parse(const char* text, size_t len, bool* all) {
     const bool permanent = strcmp(fields[2], "0") == 0;
     if (!stop || *stop || (expiry <= 0 && !permanent)) continue;
     Entry& e = entries_[count_];
-    if (parseEntry(fields[0], fields[1], e) != RewriteStatus::kAdded) continue;
+    const RewriteStatus st = parseEntry(fields[0], fields[1], e);
+    if (st == RewriteStatus::kLocalName) lost--;  // the device answers it itself; older firmware took it
+    if (st != RewriteStatus::kAdded) continue;
     e.pending = !permanent;
     e.expiresUnix = expiry;
     if (permanent) e.expiresMs = kNever;

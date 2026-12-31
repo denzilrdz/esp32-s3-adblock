@@ -123,7 +123,7 @@ class RewriteTable {
   bool serialize(char* out, size_t cap, size_t& written, uint64_t nowMs, bool synced, int64_t unixNow) const;
   // Replaces the table with the file's valid lines; the timed ones are pending. Malformed,
   // duplicate, conflicting and excess lines are skipped. Returns the number loaded. `all` = false: a
-  // line other than a duplicate was skipped, so a rewrite may be missing.
+  // line other than a duplicate or one for a local name was skipped, so a rewrite may be missing.
   size_t parse(const char* text, size_t len, bool* all = nullptr);
 
   size_t list(RewriteView* out, size_t max, uint64_t nowMs) const;

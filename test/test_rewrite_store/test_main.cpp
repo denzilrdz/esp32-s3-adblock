@@ -216,6 +216,16 @@ static void test_a_line_that_makes_no_sense_is_a_damaged_file() {
   TEST_ASSERT_EQUAL_STRING("nas.home", over.names().c_str());
 }
 
+// v0.10.0 accepted names that the device answers itself by now: no damage, they just do nothing.
+static void test_a_rewrite_for_a_name_that_became_local_is_no_damage() {
+  Rig r("_dns.resolver.arpa 192.168.1.2 1800003600\nnas.home 10.0.0.1 1800003600\n");
+  r.store.begin();
+  r.store.tickTimes();
+  TEST_ASSERT_FALSE(r.store.incomplete());
+  TEST_ASSERT_EQUAL_STRING("nas.home~", r.names().c_str());
+  TEST_ASSERT_TRUE(r.add("new.home", "10.0.0.4", 0) == RewriteStatus::kAdded);
+}
+
 static void test_starting_again_keeps_the_better_read_and_the_timed_ones() {
   Rig r("nas.home 10.0.0.1 0\ntmp.home 10.0.0.2 1800003600\nlost.home 10.0.0.3 0\n");
   r.damage(5);
@@ -368,8 +378,10 @@ static void test_a_file_that_is_too_large_is_a_damaged_file() {
   Rig fits(kTwo + std::string(cap - kTwo.size(), '\n'));
   fits.store.begin();
   TEST_ASSERT_FALSE(fits.store.incomplete());
-  // The limit is in the middle of the last line: "10.0.0.3" must not become "10.0.0".
-  const std::string file = kTwo + std::string(cap - kTwo.size() - 18, '\n') + "cut.home 10.0.0.3 0\n";
+  // The limit is in the middle of the last line, and what is left of it looks fine.
+  const size_t kept = strlen("cut.home 10.0.0.3 18000036");
+  const std::string file =
+      kTwo + std::string(cap - kTwo.size() - kept, '\n') + "cut.home 10.0.0.3 1800003600\n";
   Rig r(file);
   r.store.begin();
   TEST_ASSERT_TRUE(r.store.incomplete());
@@ -405,6 +417,7 @@ int main() {
   RUN_TEST(test_a_name_without_a_rewrite_leaves_the_answer_as_it_is);
   RUN_TEST(test_a_damaged_file_is_left_alone_until_the_owner_decides);
   RUN_TEST(test_a_line_that_makes_no_sense_is_a_damaged_file);
+  RUN_TEST(test_a_rewrite_for_a_name_that_became_local_is_no_damage);
   RUN_TEST(test_starting_again_keeps_the_better_read_and_the_timed_ones);
   RUN_TEST(test_a_worse_read_takes_nothing_away);
   RUN_TEST(test_a_file_that_can_be_read_again_is_not_given_up);
