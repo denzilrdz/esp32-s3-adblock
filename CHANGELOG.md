@@ -6,9 +6,6 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-<!-- Draft for 1.0.0. Text in "after merge" comments is only true with that branch: use it once the branch is
-     merged, then delete the comment. None of them may be left when the version is tagged. -->
-
 The first stable release. Setup is easier, a forgotten password can be reset without a computer,
 you can find out why a site is blocked, and bans stay with a device. Version 1.0.0 follows 0.10.0 directly.
 
@@ -33,7 +30,7 @@ What is different after the update, without you doing anything:
   turned off _Answer private reverse lookups locally_ in 0.10.0, nothing changes.
 - With a repeater or a mesh, the blocker now joins the strongest access point. If a repeater has no internet,
   switch it off and restart the blocker.
-- Holding **BOOT** for 10 seconds now also removes the dashboard password, not only the Wi-Fi
+- Holding **BOOT** for 10 seconds now also removes the dashboard password and the read-only key, not only the Wi-Fi
   details and a static IP.
 - The dashboard looks different, and things have moved: _Home_, _Activity_, _Devices_, _Blocking_ and
   _Settings_. It needs Safari 16.4, Chrome 111, Firefox 113 or newer.
@@ -159,7 +156,8 @@ update,** or a daily update replaces it.
   details and a static IP. The setup then asks for a new one and ends with a short press of
   **BOOT**, which keeps somebody nearby from taking over the blocker. You set up the Wi-Fi
   again; a static IP is removed. Until you finish, devices that use the blocker have no internet.
-  Rules, bans and other settings stay. To change only the Wi-Fi, use _Settings → Network → Wi-Fi →
+  The read-only key goes too: Home Assistant and similar programs get no more numbers until you make a new one.
+  Rules, bans, other settings and the pairing with a second blocker stay. To change only the Wi-Fi, use _Settings → Network → Wi-Fi →
   Change_: it keeps the password, but not a static IP.
 - **With several access points of one name, such as a mesh or a repeater, the blocker joins the
   strongest one,** not the first it finds. It chooses at the start and after a lost connection, and stays
@@ -190,6 +188,11 @@ update,** or a daily update replaces it.
     stay stored.
   - "Allow for an hour", the help page and the choice what is remembered are gone.
   - An uploaded blocklist is replaced at the next daily update.
+  - Following another blocker, the checks for disguised trackers and for names that point into your home, the read-only
+    key, the pause with **BOOT** and the light don't work. They come back with the next update.
+  - **With two blockers, press _Stop following_ on the second one before you take either of them back.** Otherwise the second
+    one can later copy what the first one has lost, or replace what you changed on it meanwhile.
+  - Holding **BOOT** for 10 seconds then removes neither the dashboard password nor the read-only key.
 
   Its Wi-Fi setup has the fault described under _Security_, so don't set up the Wi-Fi with it.
 

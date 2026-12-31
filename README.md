@@ -513,7 +513,8 @@ first), and it copies the first, so you change things in one place. You set it u
 - **To take a child offline, pause the profile on both.** Pausing a profile or all blocking, and allowing a site for a time,
   count on one blocker only. Pausing a single device is copied.
 - **Each blocker shows only the lookups it got itself.** Look on both if a site is blocked or a device seems to be
-  missing. _Check this device_ may say that some lookups went to the second blocker: with two that is normal.
+  missing. _Check this device_ may say that some or all lookups went to the other blocker: with two that is normal. If
+  all did, check there too.
 - **Not copied:** Wi-Fi, passwords, keys, name and address of the blocker, the button and the light, pauses of profiles or
   of all blocking, rules that end by themselves, the log, and a list file you uploaded (upload it there too).
 - **Keep the key to yourself.** Whoever has it can read your rules, device names and profiles, and can change the
@@ -1102,8 +1103,12 @@ contact your internet provider.
 ### Forgot the dashboard password?
 
 Reset it with the **BOOT** button on the board. No computer is needed. This removes the
-password, the read-only key, the Wi-Fi details and a static IP. Rules, device names, banned devices, lists and all
-other settings stay.
+password, the read-only key, the Wi-Fi details and a static IP. Rules, device names, banned devices, lists, all
+other settings and the pairing with a [second blocker](#a-second-blocker) stay.
+
+**Did somebody else know the password?** Then also press _Withdraw the key_ or _Stop following_ under _Settings → Second
+blocker_ if you have two, and check the DNS provider, redirects and rules. Or start afresh with the
+[web installer](#1-install-it-on-the-board) and _Erase device_.
 
 1. While the blocker is running, hold **BOOT** (not **RST**) for 10 seconds, then let go. Let go
    within 30 seconds, or nothing happens. Until you let go, the blocker works as usual. Unplug a
