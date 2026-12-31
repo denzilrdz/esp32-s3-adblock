@@ -20,6 +20,8 @@ bans and rewrites stay.
 
 What is different after the update, without you doing anything:
 
+- Names that only lead to a blocked name are blocked as well. If a site stops working, allow its name under
+  _Activity_.
 - The blocker remembers the last ~4,800 lookups with the device that asked. This stays in its
   memory, needs the login and is gone after a restart. [How to keep
   less](https://github.com/denzilrdz/esp32-s3-adblock#query-log): _Settings → Privacy_.
@@ -118,6 +120,13 @@ update,** or a daily update replaces it.
   one ends the pause. Off by default.
 - **A dim light on the board** can show whether the blocker works, is paused or has a problem. Off by
   default; not every board has one.
+- **Trackers behind another name are blocked too.** Some sites give a tracker a name of their own that only
+  leads to the real one (a CNAME). The blocker now looks where a name leads. Your block rules and the limits of
+  a profile count there as well, and an allow rule for the site's name still opens it. This is on after the
+  update; the switch is under _Settings → Technical details_.
+- **Protection against websites that reach into your home** (DNS rebinding), off by default: the blocker can
+  refuse public names that point to an address in your network. Plex works with it. A home server with
+  a public name needs an allow rule.
 - **Privacy:** _Settings → Privacy_ says what the blocker remembers: everything, no devices, or nothing.
   Scripts can read the lookups (`GET /api/log`) and the counters (`GET /api/history`).
 - **Home Assistant and Prometheus:** with a read-only key they can show how much was blocked and

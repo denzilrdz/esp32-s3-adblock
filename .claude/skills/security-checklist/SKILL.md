@@ -176,6 +176,10 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
   would block the update site, DNS or NTP (`PROTECTED` in `build_blocklist.py`) and
   refuses size jumps; cache entries never mix checking-disabled answers with
   validated ones.
+- **Shared cache, decisions per device:** what is allowed depends on the device and on rules that change. Decide
+  when serving, never when storing (`dns::refuseAnswer()`).
+- **A sinkhole address is an address:** `0.0.0.0` reaches the device itself on Linux and macOS, so don't use it to
+  answer a name that an attacker controls.
 - **Early randomness:** before Wi-Fi, `esp_random()` is pseudo-random; secrets made
   then use `bootloader_random_enable()`.
 

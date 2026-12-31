@@ -92,6 +92,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               rewrite_reply.{h,cpp} replies for DNS rewrites (local A/AAAA, CNAME
                                   chain + decompressed upstream records)
               mdns_nsec.{h,cpp}   "no IPv6 address" for our own mDNS replies (§14)
+              answer_check.{h,cpp} answers that lead to a blocked name or into the home (§5.13)
               query_policy.h      IQueryPolicy: forward / block / ban / rewrite;
                                   decidePolicy() = policy order, planQuery() = the
                                   whole order with the local and private names
@@ -217,7 +218,9 @@ flowchart LR
       P -- banned / blocked --> SYN[synthesize reply<br/>0.0.0.0 / :: / NODATA]
       P -- local name --> LOC[local answer<br/>localhost, PTR, canary]
       P -- allowed --> CA{cache hit?}
-      CA -- yes --> RW[rewrite id + TTLs<br/>EDNS, truncate]
+      CA -- yes --> AC{answer check}
+      AC -- fine --> RW[rewrite id + TTLs<br/>EDNS, truncate]
+      AC -- refused --> SYN
       CA -- no --> Q[(upstream queue<br/>fixed slots)]
       Q --> UP[dns_up<br/>prio 8]
       UP --> CH[fallback chain]
@@ -226,7 +229,7 @@ flowchart LR
       CH --> DOH[DoH 1.1.1.1:443]
       CH --> UDP[plain UDP<br/>optional]
       UP -->|answer| CW[cache insert]
-      UP --> RQ[(reply queue)] --> IO
+      UP -->|answer check| RQ[(reply queue)] --> IO
     end
     SYN --> IO
     LOC --> IO
@@ -245,7 +248,9 @@ flowchart LR
    `dns::planQuery()`.
 4. Blocked/local replies are built in place and sent immediately.
 5. Allowed names are looked up in the **response cache**. Hits are served
-   immediately with the client's id, decremented TTLs and fresh EDNS.
+   immediately with the client's id, decremented TTLs and fresh EDNS, unless the **answer check**
+   (§5.13) refuses the answer to this client. It looks at an upstream's answer too, in step 7, after the
+   cache has got it.
 6. Misses are copied into a fixed slot of the **query pool** and the slot index is
    posted to the **upstream queue**. `dns_io` returns to `select()` at once.
 7. `dns_up` drains the queue, sends queries through the active transport
@@ -426,13 +431,17 @@ The oldest are dropped whole. Without the buffer DNS runs as usual and the API s
 
 | Outcome     | When                                                                                                                                                                                                                                               |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `blocked`   | a rule or the list (`PolicyAction::kBlock`)                                                                                                                                                                                                        |
+| `blocked`   | a rule or the list (`PolicyAction::kBlock`), or the answer check refused the answer (§5.13)                                                                                                                                                        |
 | `banned`    | the client is banned                                                                                                                                                                                                                               |
 | `rewritten` | a DNS rewrite, under the client's name; an alias looked up upstream is recorded when that answer is ready, with the rcode the client got (SERVFAIL for an upstream error)                                                                          |
 | `local`     | a name the device answers itself, private-use names included (§5.5)                                                                                                                                                                                |
 | `cached`    | a cache hit                                                                                                                                                                                                                                        |
 | `forwarded` | an upstream answered, whatever its rcode; recorded by `dns_up` when the answer is ready, with the whole duration                                                                                                                                   |
 | `failed`    | nobody answered (upstream timeout) or the device itself refused or gave up: client over its share, pool full, answer over 4 KB, rewrite loop or bad target, type ANY (NOTIMP), a class other than IN (REFUSED), EDNS version above 0 (BADVERS, 16) |
+
+`"by"` says more about some: `profile` or `closed` (§5.11), `cname` or `rebind` (§5.13). If the answer
+decided, `"leadsTo"` has the name or address that it leads to. Only these records are longer for it, by
+that text and 3 bytes. The filter `q` looks for it too.
 
 Not recorded: the device's own lookups (127.0.0.0/8), malformed packets, opcodes
 other than QUERY, and sources outside the LAN.
@@ -785,7 +794,7 @@ that the DNS service wouldn't answer.
 ```
 
 - `outcome` is one of the query log's (§4.4). `forwarded` stands for "from the cache or an
-  upstream": the report looks at neither.
+  upstream".
 - `by`, in the order in which they are asked:
 
   | `by`                   | What decides                                                   | `rule`                 | `next` |
@@ -806,9 +815,15 @@ that the DNS service wouldn't answer.
   | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name in the rule   | yes    |
   | `block`                | a custom block rule                                            | the name in the rule   | yes    |
   | `blocklist`            | the main list (which of its sources had the name isn't known)  | the listed name/parent | null   |
+  | `rebind`               | the answer points into the home (§5.13), `leadsTo`             |                        | null   |
   | `private`              | none of those, but `.lan`, `.internal` or `home.arpa` (§5.5)   |                        | null   |
   | `none`                 | nothing                                                        |                        | null   |
 
+- **The answer** (§5.13): for a name that would be forwarded, the report looks at the answers of type A,
+  AAAA and HTTPS that the cache has now (`ResponseCache::peek()`, which changes nothing there).
+  `"leadsTo":"x.tracker.example"` in a verdict: `by` and `rule` are about that name, not the one asked
+  for. `"noAnswer":true` at the top: nothing is cached, so the next answer may still be refused. The
+  query log knows what happened.
 - The layers of a profile also have `profileId`, `profile` (its name), `service` ("TikTok"), and
   `until` (Unix time) with `untilText` ("07:00", a day or more away "Mon 07:00") if an end is known. A pause that ends in a bedtime also
   has the end of that one, as `"then":{…}`.
@@ -826,7 +841,7 @@ that the DNS service wouldn't answer.
   `Matcher::match()` is one function for both; only the report passes it a
   `MatchTrace`. A native test compares report and queries over random rule sets.
 - It counts nothing, creates no client entry, sends nothing and is not in the query log. The
-  answer is for a query of type A.
+  verdict on the name is for a query of type A.
 - It doesn't know the names of §5.10, which are answered before all of this.
 
 ### 5.9 Devices: names and bans that follow them
@@ -1113,6 +1128,73 @@ words, JSON; `help_service.*`: what is true for the device that asks, and what a
   `/help/state` lists no requests, so two people at one device don't see each other's.
 - **Shared addresses:** behind a repeater the IP addresses still differ. Behind a second router all devices are one: they share the
   pause. The address of the network's own router gets nothing, as it may stand for anybody.
+
+### 5.13 A look at the answer
+
+`dns::refuseAnswer()` (`lib/core/dns/answer_check.*`) looks at each answer to a forwarded query just
+before a client gets it.
+
+- **`cname`** (setting, on by default): a CNAME that leads to a blocked name is a tracker with a name of
+  the site itself. Each target is judged as if it had been asked for: the rules and services of the
+  device's profile, then allow rules, own block rules and the main list.
+- **`rebind`** (setting, off by default, as it stops home servers with a public name): a public name with an address of the home. A website can use one to reach devices in the home
+  from the browser (DNS rebinding).
+
+**The cache serves everybody, a decision is for one device.** So the cache keeps what the upstream said, and
+the check runs for every reply, from the cache or not, with the rules, profile, pauses and settings
+of that moment. No decision is stored anywhere: there is nothing to flush after a change, and nothing that
+could reach another device. An answer that was on its way while a rule changed gets the new rule.
+
+The order:
+
+1. The board's own lookups (127.0.0.0/8) get everything.
+2. A name with an allow rule, for everyone or in the profile of the device, gets every answer. That includes
+   one that leads to a service blocked for the profile: the rule was made for exactly this name.
+3. `cname`: for each target the profile, then the lists. An allow rule for a target counts for that
+   target only. While blocking is paused only the profile counts; while the device has paused the main
+   list (§5.12), its hits don't.
+4. `rebind`: A and AAAA records of the answer and additional sections, `ipv4hint` and `ipv6hint` of HTTPS and
+   SVCB records. One address of the home is enough. A pause doesn't change it: it isn't about ads, and the
+   help page needs no login.
+
+Not looked at: rewrites and safe search, as the owner chose the target (§5.7), and names that the board answers
+itself (§5.5, §5.10).
+
+- **All CNAMEs of the answer count,** in any order, without following the chain: a resolver only sends those
+  that belong to it, and a client may read them in another order than we do.
+- **Addresses of the home:** 10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, 0/8, 100.64/10; `::`, `::1`,
+  fc00::/7, fe80::/10, fec0::/10; and the IPv4 ones inside `::ffff:0:0/96`, `::/96` and `64:ff9b::/96`.
+  100.64/10 is there because VPNs such as Tailscale use it for devices, and no public server has such an
+  address. The home's own public IPv6 addresses are not: the board can't tell them from others.
+- **Names that may have such an address** (`mayPointHome()`): a single label, `lan`, `internal`, `home.arpa`,
+  `local`, `home`, `corp`, `intranet`, `private`, `localdomain`, which nobody can register, and `plex.direct`. So an own upstream that knows
+  names at home (`priv_rev` off) goes on working. If it also answers for a public domain with home
+  addresses, that domain needs an allow rule.
+- **The reply** is that of a blocked name (§5.2), for the question that was asked and with AD clear. For
+  `rebind` it is NODATA for A and AAAA too: browsers on Linux and macOS reach the device itself at `0.0.0.0`,
+  which is just what the check is against.
+- **Counted once:** `decidePolicy()` had counted the query as allowed, `recordRefused()` moves it to the blocked
+  ones. `/api/stats` has `dns.disguised` and `dns.rebind` since the start, both also in `dns.blocked`; a query
+  that was forwarded first is in `dns.forwarded` as well. In the charts (§4.5) it is a blocked lookup of
+  the name that was asked for.
+- **Limits:** 16 targets and 1,024 characters of names per answer; what comes after isn't looked at.
+  Without the second limit a chain of names with 124 labels cost 17 times a query for one such name,
+  now 4 times. A label with bytes that no host name has shows them as `?`, and rules for its parents still match.
+- **Hot path:** no allocation and nothing stored. An answer without a CNAME or an address of the home takes no lock.
+  Otherwise the same short locks as the policy, one after the other. Measured on a Mac (`-O2`, a list of 200,000 names), next to about
+  100 ns for the policy, the cache lookup and the reply together; on the board not yet:
+
+  | Answer                | `cname`          | and `rebind`     |
+  | --------------------- | ---------------- | ---------------- |
+  | an address, no CNAME  | +7 ns            | +45 ns           |
+  | 4 addresses, no CNAME | +18 ns           | +56 ns           |
+  | 2 CNAMEs, 4 addresses | +255 ns (420 ns) | +290 ns (460 ns) |
+  | 5 CNAMEs, an address  | +360 ns (580 ns) | +400 ns (620 ns) |
+
+  In brackets: a device with a profile.
+
+- **What it can't see:** a site that passes the data on from its own server, without a CNAME. An HTTPS record can
+  also name another host (`TargetName`): the browser looks that one up itself, and it is judged then.
 
 ---
 
@@ -1608,6 +1690,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   fallback, and answers to CD=1 (checking disabled) queries: the upstream didn't
   validate those, so they must not reach clients that rely on its validation.
 - Evicts the least-recently-used entry when the pool or arena is full.
+- Holds what the upstreams said, never a decision about it (§5.13), so a changed rule needs no flush.
 - Flushed when upstreams change, and from the dashboard.
 
 ---
@@ -1617,7 +1700,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **`config::AppConfig`** (`lib/core/config`, validated field by field with
   `setField()` and as a whole with `validate()`): upstream providers and the custom
   DoT server, DoH and plain fallbacks, padding, AD pass-through, blocked TTL, local
-  answer toggles, time zone (POSIX TZ, default `UTC0`), log level, and the reboot
+  answer toggles, the answer checks (`cname`, `rebind`, §5.13), time zone (POSIX TZ, default `UTC0`), log level, and the reboot
   schedule (`rb_mode`, `rb_day`, `rb_time`), and the query log's privacy level (`qlog`,
   §4.4), the pause with BOOT and the status light (`btn_pause`, `led`, `led_pin`, §8.6). The blocklist URL, update time and source (`bl_src`, §6.3) belong to
   `BlocklistManager` (own NVS keys); rules and bans live in LittleFS files.
@@ -1628,7 +1711,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   are additive: older settings load with defaults for them.
 - **Dashboard updates:** `POST /api/config` takes form fields named like the NVS keys.
   The batch is validated, saved, and applied live (time zone, log level, reboot
-  schedule, query log level); upstream and hostname changes restart the device (`requiresRestart()`).
+  schedule, query log level, answer checks); upstream and hostname changes restart the device (`requiresRestart()`).
   A refused value is answered with a sentence for the owner (`config::fieldError()`), not with the key.
 - **`secrets.h`** (gitignored; `secrets.example.h` is committed) only provides
   first-boot defaults: optional Wi-Fi credentials, the initial dashboard password and
@@ -2352,6 +2435,7 @@ instead of building a new one), with 2 × 1000 long rules imported and timed rul
 supervisor 2,120 of 4,096 bytes, `web` 3,040 of 8,192, `dns_io` 3,300 of 6,144.
 Later `web` had 2,888 left. The deepest path since then, a help page answer that explains a name, needs
 about 6 KB by its frames, and 1 KB more if the list is read from flash (§6.3), so `web` has 10 KB now.
+The look at cached answers (§5.13) adds about 0.8 KB to that path, also by its frames.
 
 The forwarder keeps at most two TLS sessions open (`maxTlsConnections`). The daily
 blocklist download adds a third for its duration. A TLS session needs two 16 KB

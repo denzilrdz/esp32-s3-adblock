@@ -274,6 +274,9 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **"Is it working?" names** (ARCHITECTURE.md §5.10) are below `check.<host of UPDATE_BASE_URL>` and
   must resolve publicly: never move them to a reserved zone (.test, .internal), or Firefox with
   secure DNS shows "works" wrongly.
+- **Answer check** (ARCHITECTURE.md §5.13): the cache holds the upstream's answer for everybody, and
+  `policy_.refuses()` decides for each reply. Never cache or flush because of a decision. Test
+  `rebind` from a LAN host (`dig @<board-ip> 10.0.0.1.nip.io`): the board's own lookups skip it.
 - **DNS rewrites** (ARCHITECTURE.md §5.7) run before the blocklist and skip the
   device's own lookups (127.0.0.1): test them from another LAN host. Replies they build must
   keep AD clear and answer the client's question, not the alias target's.

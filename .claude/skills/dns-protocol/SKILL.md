@@ -6,13 +6,13 @@ description: Rules and checklist for DNS packet handling. Use before changing an
 # DNS protocol rules
 
 Code: `lib/core/dns/message.{h,cpp}` (parse/build), `name.{h,cpp}`,
-`local_zones.{h,cpp}`, `rewrite_reply.{h,cpp}`, `query_policy.h` (and `mdns_nsec.{h,cpp}`, only for the mDNS name); the pipeline that applies them is
+`local_zones.{h,cpp}`, `rewrite_reply.{h,cpp}`, `answer_check.{h,cpp}`, `query_policy.h` (and `mdns_nsec.{h,cpp}`, only for the mDNS name); the pipeline that applies them is
 `DnsService::processQuery()` in `src/tasks/dns_service.cpp`; the policy order is
 `dns::decidePolicy()` and the whole decision order `dns::planQuery()`, both in
 `query_policy.h` (adapter: `src/app/app_policy.h`). `GET /api/why` (`diag/why.*`) runs the
 same `planQuery()`: a new layer needs a `WhyLayer` and a read-only source there. Only
 names in the zone of "Is it working?" (`diag/dns_check.*`) are answered before all that. Tests:
-`test/test_dns`, `test/test_local_zones`, `test/test_rules` (rewrites), `test/test_policy`, `test/test_why`.
+`test/test_dns`, `test/test_local_zones`, `test/test_rules` (rewrites), `test/test_policy`, `test/test_answer`, `test/test_why`.
 Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
 
 ## Incoming query validation (in order)
@@ -68,6 +68,10 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
   the same length).
 - **Cache:** only answers from authenticated upstreams, never answers to CD=1 queries
   (unvalidated: RFC 6840 §5.9). The key is lowercase name, type, class, DO.
+- **Answer check** (`dns::refuseAnswer()`, ARCHITECTURE.md §5.13): runs for every reply with an answer to a
+  forwarded query, from the cache and in `onAnswer()`, for the client that gets it. Never cache
+  its result, and give the cache the upstream's answer. A new path that serves an answer must call
+  `policy_.refuses()`; rewrites and safe search don't. For `rebind` reply NODATA, never `0.0.0.0`.
 - An answer over `Forwarder::kMaxAnswer` (4 KB) never arrives: the transport reports
   `IoStatus::kTooBig` and the client gets SERVFAIL at once.
 
@@ -114,6 +118,10 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
    dig @<ip> home.arpa DS +dnssec     # forwarded: NOERROR, ANSWER 0, signed NSEC/SOA in AUTHORITY
    dig @<ip> example.com +dnssec      # flags include ad
    dig @<ip> txt-big.example +bufsize=512   # tc set, then +tcp works
+   # with a block rule for the target of a CNAME (see it with `dig @1.1.1.1 www.github.com`: github.com):
+   dig @<ip> www.github.com A         # 0.0.0.0, EDE 15, no ad flag; the same from the cache
+   # with "rebind" on, a public name with a home address:
+   dig @<ip> 10.0.0.1.nip.io A        # NOERROR, ANSWER 0, SOA, EDE 15
    ```
 6. A new way for a query to end goes through `DnsService::logged()` exactly once
    (ARCHITECTURE.md §4.4; `tools/test_web_pages.py` checks the shared pipeline).
