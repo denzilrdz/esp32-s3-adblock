@@ -275,7 +275,8 @@ Dashboard::Check Dashboard::postChecks() {
 Dashboard::Check Dashboard::verifyPassword(const String& user, const String& pass) {
   WebServer& s = *ctx_.server;
   const uint32_t client = static_cast<uint32_t>(s.client().remoteIP());
-  if (!ctx_.logins->allowed(client)) return {false, 429, "too many failed logins; try again later"};
+  if (!ctx_.logins->allowed(client))
+    return {false, 429, "too many failed logins; try again later", ctx_.logins->retryAfterSeconds(client)};
   if (!ctx_.passwords->verify(user.c_str(), pass.c_str())) {
     ctx_.logins->onFailure(client);
     ctx_.log->log(LogLevel::kWarn, kTag, "failed login from %s", s.client().remoteIP().toString().c_str());
@@ -287,6 +288,26 @@ Dashboard::Check Dashboard::verifyPassword(const String& user, const String& pas
   }
   ctx_.logins->onSuccess(client);
   return {true, 200, ""};
+}
+
+// Wrong keys have a lockout of their own, with the same limits and the same second of delay: a
+// program that goes on with an old key would otherwise lock out the owner at that computer. The
+// right key works during a lockout: 160 random bits can't be found by trying, and whoever puts the
+// new key into Home Assistant shouldn't have to wait.
+Dashboard::Check Dashboard::verifyReadKey(const char* key) {
+  WebServer& s = *ctx_.server;
+  const uint32_t client = static_cast<uint32_t>(s.client().remoteIP());
+  if (ctx_.readKey->verify(key)) {
+    ctx_.keyLogins->onSuccess(client);
+    return {true, 200, ""};
+  }
+  if (!ctx_.keyLogins->allowed(client))
+    return {false, 429, "too many wrong keys; try again later", ctx_.keyLogins->retryAfterSeconds(client)};
+  ctx_.keyLogins->onFailure(client);
+  ctx_.log->log(LogLevel::kWarn, kTag, "wrong read-only key from %s",
+                s.client().remoteIP().toString().c_str());
+  delay(1000);
+  return {false, 401, "wrong key"};
 }
 
 bool Dashboard::hasSession() {
@@ -313,7 +334,13 @@ Dashboard::Check Dashboard::check(Access access) {
       return {false, 403, "only for devices in this network"};
     return access == Access::kHelpPost ? postChecks() : Check{true, 200, ""};
   }
-  if (access != Access::kRead) {
+  // The key never gets past this line: what it opens is decided by the route alone, and it doesn't count
+  // as a login of the owner (owner_).
+  if (access == Access::kReadKey) {
+    const String header = s.header("Authorization");  // a copy: the key below points into it
+    const char* key = auth::bearerKey(header.c_str());
+    if (key) return verifyReadKey(key);
+  } else if (access != Access::kRead) {
     const Check c = postChecks();
     if (!c.ok) return c;
   }
@@ -337,10 +364,7 @@ bool Dashboard::guard(Access access) {
 
 bool Dashboard::reply(const Check& c) {
   if (c.ok) return true;
-  if (c.code == 429) {
-    const uint32_t client = static_cast<uint32_t>(ctx_.server->client().remoteIP());
-    ctx_.server->sendHeader("Retry-After", String(ctx_.logins->retryAfterSeconds(client)));
-  }
+  if (c.retryAfter) ctx_.server->sendHeader("Retry-After", String(c.retryAfter));
   sendText(c.code, c.message);
   return false;
 }
@@ -379,7 +403,11 @@ void Dashboard::begin() {
   });
   route("/api/stats", HTTP_GET, [this]() { handleStats(); });
   route("/api/stats/settings", HTTP_GET, [this]() { handleStatsSettings(); });
-  route("/api/health", HTTP_ANY, [this]() { handleHealth(); });  // public, GET only
+  route("/api/health", HTTP_ANY, [this]() { handleHealth(); });    // public, GET only
+  route("/metrics", HTTP_GET, [this]() { handleMetrics(); });      // these two also with the
+  route("/api/summary", HTTP_GET, [this]() { handleSummary(); });  // read-only key
+  route("/api/key/new", HTTP_POST, [this]() { handleKeyNew(); });
+  route("/api/key/remove", HTTP_POST, [this]() { handleKeyRemove(); });
   route("/api/config", HTTP_GET, [this]() { handleGetConfig(); });
   route("/api/config", HTTP_POST, [this]() { handleSetConfig(); });
   route("/api/login", HTTP_POST, [this]() { handleLogin(); });
@@ -628,6 +656,21 @@ void Dashboard::handleHealth() {
     sendText(405, "use GET");
     return;
   }
+  const diag::HealthInput in = healthInput();
+  // Static, not on the 10 KB web-task stack (only the web task runs route handlers).
+  static char body[diag::kHealthJsonCap];
+  const size_t len = diag::writeHealthJson(in, diag::evaluateHealth(in), ctx_.version,
+                                           ctx_.health ? ctx_.health->build : "", body, sizeof(body));
+  if (len == 0) {
+    sendText(500, "health report too long");
+    return;
+  }
+  s.sendHeader("Cache-Control", "no-store");
+  s.send_P(200, "application/json", body, len);
+}
+
+// For /api/health, /api/summary and /metrics. Copies of counters and atomics, nothing is allocated.
+diag::HealthInput Dashboard::healthInput() {
   const app::BlocklistHealth bl = ctx_.blocklist->health();
   const app::UpstreamSnapshot us = ctx_.dns->upstreams();
   const hal::IClock& clock = *ctx_.clock;
@@ -655,7 +698,6 @@ void Dashboard::handleHealth() {
   in.rssi = WiFi.RSSI();
   in.resetCause = ctx_.restart ? ctx_.restart->cause : diag::ResetCause::kUnknown;
 
-  // v0.8 fields. Everything here is a copy of a counter or an atomic, no allocation.
   const app::DnsStats d = ctx_.dns->stats();
   in.queries = d.queries;
   in.blocked = d.blocked;
@@ -699,17 +741,7 @@ void Dashboard::handleHealth() {
     in.otaPending = h->otaPending.load();
     in.livenessOk = !h->liveness || h->liveness->stuckNow() == nullptr;
   }
-
-  // Static, not on the 10 KB web-task stack (only the web task runs route handlers).
-  static char body[diag::kHealthJsonCap];
-  const size_t len = diag::writeHealthJson(in, diag::evaluateHealth(in), ctx_.version,
-                                           ctx_.health ? ctx_.health->build : "", body, sizeof(body));
-  if (len == 0) {
-    sendText(500, "health report too long");
-    return;
-  }
-  s.sendHeader("Cache-Control", "no-store");
-  s.send_P(200, "application/json", body, len);
+  return in;
 }
 
 void Dashboard::handleGetConfig() {
@@ -737,7 +769,9 @@ void Dashboard::handleGetConfig() {
   j << ",\"tz\":" << q(c.timezone) << ",\"log\":" << c.logLevel;
   j << ",\"rb_mode\":" << q(sched::rebootModeName(c.reboot.mode)) << ",\"rb_day\":" << c.reboot.weekday
     << ",\"help\":" << b(c.helpPage) << ",\"rb_time\":" << q(rbTime)
-    << ",\"qlog\":" << q(diag::queryLogLevelName(c.queryLog)) << "}";
+    << ",\"qlog\":" << q(diag::queryLogLevelName(c.queryLog));
+  // The read-only key: whether there is one, and how many seconds ago it was used (-1: not since the start).
+  j << ",\"key\":" << b(ctx_.readKey->exists()) << ",\"key_used\":" << ctx_.readKey->usedSecondsAgo() << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
     return;
@@ -816,14 +850,7 @@ void Dashboard::handleLogin() {
   Check c = check(Access::kPublic);
   if (c.ok) c = postChecks();
   if (c.ok) c = verifyPassword(ctx_.server->arg("user"), ctx_.server->arg("pass"));
-  if (!c.ok) {
-    if (c.code == 429) {
-      const uint32_t client = static_cast<uint32_t>(ctx_.server->client().remoteIP());
-      ctx_.server->sendHeader("Retry-After", String(ctx_.logins->retryAfterSeconds(client)));
-    }
-    sendText(c.code, c.message);
-    return;
-  }
+  if (!reply(c)) return;
   if (ctx_.ipTrial->active()) {  // this login proves the new address works
     const bool kept = ctx_.ipTrial->keep();
     ctx_.log->log(kept ? LogLevel::kInfo : LogLevel::kError, kTag,

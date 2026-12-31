@@ -122,6 +122,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               backup.{h,cpp}      settings file export/import and validation (§8.1)
   auth/       auth.{h,cpp}        password hashing, setup code, lockout, Host/Origin,
                                   login sessions
+              read_key.{h,cpp}    the read-only key for /metrics and /api/summary (§9)
   diag/       hung_start.h        one restart without the custom rules (§4.3)
               restart.{h,cpp}     restart cause names, crash-record summary and
                                   backtrace text (filled by platform/restart_info)
@@ -133,6 +134,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               history_file.{h,cpp}  the hourly totals on flash
               history_api.h       GET /api/history: the JSON
               top_names.{h,cpp}   the names seen most often in fixed memory
+              metrics.{h,cpp}     GET /metrics and GET /api/summary (§4.6)
   clients/    device_list.{h,cpp} names, types and bans by MAC or address, and their files
               device_text.{h,cpp} the text forms of names, types, MACs, addresses
               client_directory.*  the devices seen since boot; who has which address now
@@ -157,6 +159,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               lock.h, logger.h    hardware-abstraction interfaces
   util/       crc32, sha256 (+HMAC, PBKDF2), civil_time (+weekday, HH:MM), bytes,
               json (settings-file reader/writer), write_pacer (rests between flash writes),
+              fixed_writer.h (text into a fixed buffer),
               block.h (one growing block in memory the owner chooses; never aborts),
               safe_file (rules, bans, rewrites on flash, §8)
 
@@ -180,6 +183,7 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               dashboard_why.cpp   GET /api/why
               dashboard_check.cpp POST /api/check/start, GET /api/check
               dashboard_history.cpp  GET /api/history
+              dashboard_metrics.cpp  GET /metrics, GET /api/summary, the read-only key
               page/               dashboard page, its script and font (design rules: skill
                                   web-ui); the build joins and gzips them
                                   (tools/embed_page.py), see §9 "Dashboard page"
@@ -572,6 +576,28 @@ An hour is start, lookups, blocked, cached, forwarded, and the summed millisecon
 three; the last one is running. `now` is 0 and `hours` empty until the clock is set. `names`
 and `devicesOn` say what the level allows; `mac` is empty until it is known. A
 device that gets another address keeps its counts (§5.9).
+
+### 4.6 Totals for other programs (`GET /metrics`, `GET /api/summary`)
+
+`diag::writeMetrics()` writes the text format 0.0.4 of Prometheus, `diag::writeSummaryJson()` a small JSON for
+the REST sensors of Home Assistant ([HOME_ASSISTANT.md](HOME_ASSISTANT.md)). Both open with the read-only key
+(§9) or a login. They are made of `diag::HealthInput`, the DNS counters and the state of the upstreams, so they
+have no devices, names, addresses or settings. The only text from the settings is the label
+`upstream`, one of the fixed names of `config::buildChain()`: `custom-dot` for a server of the owner's own.
+
+- **Names stay:** a metric or field is never renamed or given another meaning; a new one may be added.
+  `test/test_metrics` compares whole answers.
+- **Counters** (`_total`) start at 0 with every start, apart from `adblock_boots_total` and
+  `adblock_crashes_total` (NVS). They overlap, so they don't add up. `adblock_issue` has a series for each issue code,
+  also at 0, so that an alarm can end.
+- **Not known** (no lookups in 5 minutes, no temperature, no clock): no sample, or `null` in the JSON,
+  never a 0.
+- `today` is `diag::History::today()`: the hours since local midnight, as in `GET /api/history`.
+- **Cost of a request:** one buffer in PSRAM, 12 KB or 1.3 KB, freed after the answer; no `String` for the text
+  and no lock held while it is written or sent. A usual answer has about 7 KB, the longest possible one fits (tested). It is sent
+  by `sendBody()` with its total deadline. The single web task answers one request at a time and at
+  idle priority, so a program that asks too often slows down the dashboard, not DNS. There is no other rate limit
+  for the right key.
 
 ---
 
@@ -1764,8 +1790,8 @@ other settings are kept.
 
 ### 8.4 Reset with the BOOT button
 
-One gesture for every way of being locked out: the Wi-Fi details, a static IP and the dashboard
-password go, everything else stays (`portal/reset.*`). There is no second gesture for the
+One gesture for every way of being locked out: the Wi-Fi details, a static IP, the dashboard
+password and the read-only key go, everything else stays (`portal/reset.*`). There is no second gesture for the
 password alone: nobody could see which of the two the board took. "Forget Wi-Fi" on the
 dashboard keeps the password. The board answers DNS until the button is let go, then restarts,
 which also ends every login session and lockout (both are only in RAM). While a new
@@ -1778,7 +1804,8 @@ old password still counts:
 
 1. **Marks**: `reset_begun`, a reset has begun, and for which password (the first 4 bytes of its
    random salt), and `setup_press`, see below. Without the first one nothing happens.
-2. **Password.** Overwritten, then erased: after a failed erase NVS says "missing" until the next
+2. **Read-only key, then password.** The key goes first: whoever has to choose a new password must not
+   leave an old key behind that nobody thinks of. Each is overwritten, then erased: after a failed erase NVS says "missing" until the next
    start, so only a write proves it. If that fails, the marks go too, a line in the log says so,
    and nothing else changes.
 3. **Static IP and Wi-Fi details.** If power goes before this, the board may only be on the old
@@ -1906,7 +1933,7 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     token in an `HttpOnly; SameSite=Strict` cookie (8 slots, least recently used one
     replaced, 30 min idle / 24 h absolute expiry, all revoked on a password change,
     `POST /api/logout` ends one). Every other `/api` route needs that session or Basic
-    Auth (for scripts); 401s carry no `WWW-Authenticate`, so browsers never show
+    Auth (for scripts; two also take the read-only key, below); 401s carry no `WWW-Authenticate`, so browsers never show
     their own login box. Session checks are a 32-byte compare, no PBKDF2.
   - All state-changing endpoints are **POST-only**.
   - The password is stored as a PBKDF2-HMAC-SHA256 hash with a salt in NVS
@@ -2031,6 +2058,22 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
   use another DNS server); devices behind a second router share a pause; a host with many addresses can
   take the half of the places for unknown devices, 2 hours at a time; the list of shared endings
   that can't be asked for (`co.uk`, `github.io`) is incomplete.
+- **Read-only key** (`auth::ReadKey`), for programs that shouldn't hold the password: "ab\_" and 160 random
+  bits. None until the owner makes one, shown in that one answer (`POST /api/key/new`, `no-store`) and
+  never again. NVS has its SHA-256 only (`read_key`). PBKDF2 would add nothing, as there is nothing to
+  guess, and it would cost time on every request.
+  - **What it opens:** routes with `Access::kReadKey`, which are `GET /metrics` and `GET /api/summary`
+    (§4.6). `RouteAccessTest` fails for a third. Everywhere else `Authorization: Bearer` is no login (401).
+    It doesn't count as a login of the owner either, so it can't confirm new firmware or a static IP.
+  - **Only as a header,** never in the address, where it would end up in logs and histories.
+  - **Wrong keys** cost 1 s and lock the address out like wrong passwords, but in a `LoginGuard` of
+    their own (`keyLogins`): an old key in Home Assistant must not lock the owner out on the same
+    computer, and a right key must not reset the count of wrong passwords. The right key works during a
+    lockout, so that a corrected one works at once.
+  - **It goes** with "remove", with a new key, with the BOOT reset (§8.4) and with an installation that erases NVS. It stays
+    with an update, a changed password and "Forget Wi-Fi". It is in no export. Firmware 0.10.0 ignores it.
+  - **Accepted:** it crosses the LAN in clear, like the password. Whoever reads it there learns totals, among them
+    how much is looked up at what time, so roughly when somebody is at home.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of
   fields (`diag::writeHealthJson()`; a native test fails on any other key): an
@@ -2283,6 +2326,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                                        |
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                               |
 | Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                               |
+| `GET /metrics`, `GET /api/summary` (§4.6), only during the answer           | 12 KB, 1.3 KB                                                                                                                                                                                                                        |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                                           |
 | **Free**                                                                    | about 0.8 MB at the largest list, 900k names (3.68 MiB list + 2.56 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two such lists never fit: the update swaps through the file-backed bridge (§6) |
 

@@ -5,7 +5,8 @@ PSRAM). It answers blocked names locally (0.0.0.0 / :: / NODATA), forwards the r
 over DNS-over-TLS (Cloudflare, Quad9) with DoH and optional plain-UDP fallback, caches
 answers in PSRAM, and refreshes its blocklist daily at 02:00 local time. Fork of
 M-Abozaid/esp32-c3-adblock (MIT). **Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-before changing core logic or tasks.** User docs: README.md, docs/ROUTER_SETUP.md.
+before changing core logic or tasks.** User docs: README.md, docs/ROUTER_SETUP.md,
+docs/HOME_ASSISTANT.md.
 Built by [Denzil Rodrigues](https://denzilrodrigues.dev/): README, install page, demo and dashboard
 link there; keep these links when you change those pages.
 
@@ -68,7 +69,7 @@ fuzz/          libFuzzer targets for lib/core parsers (fuzz.yml; seeds from make
 tools/         blocklist, site and factory image builders, checks, board tests, test_*.py
 installer/     browser installer + 404 (esp-web-tools pinned by SHA-512), deployed by CI;
                demo/api.js = simulated device for the dashboard demo (site/demo/)
-docs/          ARCHITECTURE.md, ROUTER_SETUP.md
+docs/          ARCHITECTURE.md, ROUTER_SETUP.md, HOME_ASSISTANT.md
 .github/       CI (build.yml), release.yml (v* tags), pages.yml (manual Pages redeploy),
                blocklist.yml (daily), fuzz.yml (weekly + PRs on lib/core), scorecard.yml,
                codeql.yml (SAST; replaces CodeQL default setup, which must stay off)
@@ -242,6 +243,11 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   `WWW-Authenticate` (the browser pop-up would cover the page's login form).
 - **No namespace `setup`:** Arduino.h declares `void setup()`, so code that includes it can't use
   one (the setup pages are `portal::`).
+- **Read-only key** (`Access::kReadKey`): opens `GET /metrics` and `GET /api/summary`, never another
+  route, and those never hold a device, name, address or setting (ARCHITECTURE.md §4.6). A changed
+  metric or field needs `test/test_metrics/*.inc` and docs/HOME_ASSISTANT.md changed too.
+- **`WebServer::header()` and `arg()` return a `String` by value:** keep it in a variable before you
+  hold a `const char*` into it. The compiler doesn't warn.
 - **Restarts:** call `platform::restart("why")` (`src/platform/restart_info.h`), never
   `ESP.restart()`: the reason is kept in RTC memory and shown under _Settings → Technical details_.
   Planned ones go through `saveAndRestart()` (dashboard.cpp, main.cpp), which first saves the

@@ -520,8 +520,10 @@ class DashboardServerTest(unittest.TestCase):
             main,
             r"gBlocklist->begin\([^;]*,\s*gHealth\.storage == diag::StorageState::kOk\);",
         )
-        health = self.src[self.src.index("void Dashboard::handleHealth()") :]
-        health = health[: health.index("evaluateHealth(")]
+        health = self.src[
+            self.src.index("diag::HealthInput Dashboard::healthInput()") :
+        ]
+        health = health[: health.index("return in;")]
         self.assertIn("in.storageOk = h->storage == diag::StorageState::kOk;", health)
         self.assertIn("in.dnsRunning = ctx_.dns->running();", health)
         stats = self.src[self.src.index("void Dashboard::handleStats()") :]
@@ -579,8 +581,10 @@ class DashboardServerTest(unittest.TestCase):
             report.index("LockGuard g(stateMutex_);"),
             report.index("h.loading = loading_.load();"),
         )
-        health = self.src[self.src.index("void Dashboard::handleHealth()") :]
-        health = health[: health.index("evaluateHealth(")]
+        health = self.src[
+            self.src.index("diag::HealthInput Dashboard::healthInput()") :
+        ]
+        health = health[: health.index("return in;")]
         self.assertIn("in.inMemory = bl.inMemory;", health)
         self.assertIn("in.listLoading = bl.loading;", health)
 
@@ -593,8 +597,10 @@ class DashboardServerTest(unittest.TestCase):
             r'\n  j << "\],\\"devicesIncomplete\\":" << b\([^;]*namesIncomplete\(\)\)'
             r'\s+<< ",\\"bansIncomplete\\":" << b\(ctx_\.clients->devices\(\)\.bansIncomplete\(\)\)',
         )
-        health = self.src[self.src.index("void Dashboard::handleHealth()") :]
-        health = health[: health.index("evaluateHealth(")]
+        health = self.src[
+            self.src.index("diag::HealthInput Dashboard::healthInput()") :
+        ]
+        health = health[: health.index("return in;")]
         for line in (
             "in.bansIncomplete = ctx_.clients->devices().bansIncomplete();",
             "in.rewritesIncomplete = ctx_.rewrites && ctx_.rewrites->incomplete();",
@@ -1017,7 +1023,9 @@ class DashboardServerTest(unittest.TestCase):
         # Full lists are never one text in memory (503 = "offline" for the page).
         self.assertIn("sendWithRules(body);", body)
         self.assertNotIn("->rules(", body)
-        health = self.src[self.src.index("void Dashboard::handleHealth()") :]
+        health = self.src[
+            self.src.index("diag::HealthInput Dashboard::healthInput()") :
+        ]
         self.assertIn("in.rulesSkipped = rp.skipped;", health)
         load = self.src[self.src.index("void Dashboard::handleRulesLoad()") :]
         self.assertIn("guard(Access::kAuth)", load[: load.index("reloadRules(")])
@@ -1635,6 +1643,9 @@ class RouteAccessTest(unittest.TestCase):
         "GET /help/state": "kHelp",
         "POST /help/pause": "kHelpPost",
         "POST /help/ask": "kHelpPost",
+        # Totals: with a login or the read-only key. No other route may ever be here.
+        "GET /metrics": "kReadKey",
+        "GET /api/summary": "kReadKey",
         # Reading, with a login.
         "GET /api/help": "kRead",
         "GET /api/stats": "kRead",
@@ -1649,6 +1660,8 @@ class RouteAccessTest(unittest.TestCase):
         # Changing something: login, own password and the header other sites can't send.
         "POST /api/password": "kAuthDuringSetup",
         "POST /api/config": "kAuth",
+        "POST /api/key/new": "kAuth",
+        "POST /api/key/remove": "kAuth",
         "POST /api/rules/add": "kAuth",
         "POST /api/rules/remove": "kAuth",
         "POST /api/rules/load": "kAuth",
@@ -1752,6 +1765,71 @@ class RouteAccessTest(unittest.TestCase):
             text = re.sub(r"//[^\n]*", "", f.read_text(encoding="utf-8"))
             want = f.name in ("dashboard.cpp", "portal.cpp")
             self.assertEqual(len(re.findall(added, text)), want, f.name)
+
+    def test_read_only_key(self):
+        """It is looked at in one place, for one kind of route, before anything a login opens."""
+        self.assertEqual(self.src.count("bearerKey("), 1)
+        self.assertEqual(self.src.count("verifyReadKey(key)"), 1)
+        self.assertEqual(self.src.count("readKey->verify("), 1)
+        body = self.src[self.src.index("Dashboard::check(Access access) {") :]
+        body = body[: body.index("\n}\n")]
+        steps = (
+            "hostAllowed(",
+            "if (access == Access::kReadKey) {",
+            'const String header = s.header("Authorization");',  # header() returns a copy
+            "bearerKey(header.c_str())",
+            "if (key) return verifyReadKey(key);",
+            "} else if (access != Access::kRead) {",
+            "postChecks();",
+            "!hasSession()",
+            "owner_.loggedIn()",  # a key is no evidence of the owner
+        )
+        at = [body.find(x) for x in steps]
+        self.assertNotIn(-1, at)
+        self.assertEqual(at, sorted(at))
+        wrong = self.src[self.src.index("Dashboard::verifyReadKey(") :]
+        wrong = wrong[: wrong.index("\n}\n")]
+        self.assertNotIn("logins->", wrong.replace("keyLogins->", ""))
+        for part in ("keyLogins->allowed(", "keyLogins->onFailure(", "delay(1000)"):
+            self.assertIn(part, wrong)
+
+    def test_the_key_leaves_the_board_once(self):
+        """In the answer to the request that made it: not in the settings file, a log line or stats."""
+        uses = re.findall(r"\breadKey->(\w+)", self.src)
+        self.assertEqual(
+            sorted(uses),
+            ["exists", "exists", "make", "remove", "usedSecondsAgo", "verify"],
+        )
+        for path in ("lib/core/config/backup.cpp", "lib/core/config/config.cpp"):
+            text = (ROOT / path).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"read_key|ReadKey")
+        made = self.src[self.src.index("void Dashboard::handleKeyNew()") :]
+        made = made[: made.index("\n}\n")]
+        self.assertEqual(
+            re.findall(r"log->log\([^;]*;", made),
+            ['log->log(hal::LogLevel::kInfo, "web", "read-only key made");'],
+        )
+        self.assertLess(made.index('"no-store"'), made.index("send(200"))
+
+    def test_totals_hold_no_devices_or_names(self):
+        """What the read-only key opens is made from counters alone."""
+        text = (ROOT / "src/web/dashboard_metrics.cpp").read_text(encoding="utf-8")
+        for bad in ("clients->", "queryLog", "rewrites", "profiles", "snapshot("):
+            self.assertNotIn(bad, text)
+        used = set(re.findall(r"ctx_\.(\w+)", text))
+        self.assertEqual(
+            used,
+            {
+                "dns",
+                "health",
+                "history",
+                "version",
+                "readKey",
+                "random",
+                "log",
+                "server",
+            },
+        )
 
     def test_help_page_checks(self):
         """Without a login, so the order counts: headers, Host, on, own network, then the

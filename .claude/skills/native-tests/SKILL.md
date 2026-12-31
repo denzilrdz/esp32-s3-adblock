@@ -35,13 +35,16 @@ test/
   test_list_source/test_main.cpp uploaded list or URL: order of requests, restarts
                                  between NVS writes
   test_config/test_main.cpp      settings validation, NVS round trip, upstream chain
-  test_auth/test_main.cpp        password hashing, setup code, lockout, Host/Origin, sessions
+  test_auth/test_main.cpp        password hashing, setup code, lockout, Host/Origin, sessions,
+                                 the read-only key
   test_diag/test_main.cpp        restart cause names, crash summary, backtrace text,
                                  software watchdog (LivenessMonitor), OTA rollback verdict,
                                  a start that hangs before Wi-Fi
   test_health/test_main.cpp      GET /api/health: every issue and its boundary, exactly the
                                  allowed JSON fields, boot counters
   test_reset/test_main.cpp       the 10 s BOOT reset: a power cut or failed write at every step
+  test_metrics/test_main.cpp     GET /metrics and /api/summary: whole answers (also read by
+                                 tools/test_home_assistant.py), nothing private, the longest ones
   test_query_log/test_main.cpp   query log: ring vs a model, wrap, privacy levels, paging,
                                  filters, writers and a reader in threads
   test_history/test_main.cpp     chart counters: hours against unset, stepped and changing

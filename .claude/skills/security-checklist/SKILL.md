@@ -45,6 +45,9 @@ network as hostile.
       and login and logout, which also run `postChecks()`. A new route goes into the table of
       `RouteAccessTest` (`tools/test_web_pages.py`), which fails for an unlisted one or another
       level. Never send `WWW-Authenticate` (it pops up the browser's login box over the page's own).
+- [ ] `Access::kReadKey` stays with `GET /metrics` and `GET /api/summary`: totals only, no device, name,
+      address or setting (ARCHITECTURE.md §4.6, §9). Wrong keys go through `verifyReadKey()`, never through the
+      password's `LoginGuard`; the key is never logged, exported or taken from the address.
 - [ ] The help page (`Access::kHelp`, `kHelpPost`; ARCHITECTURE.md §5.12) is the one place where
       something changes without a login. A new step there: only for the address that asks, bounded per
       device and in total, nothing that waits pushed out, no flash write, no name in a log line, the

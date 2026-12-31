@@ -97,6 +97,8 @@ app::HistoryManager* gHistory = nullptr;  // the same
 auth::PasswordStore* gPasswords = nullptr;
 auth::LoginGuard gLogins(gClock);
 auth::SessionStore gSessions(gClock, gRandom);
+auth::ReadKey* gReadKey = nullptr;
+auth::LoginGuard gKeyLogins(gClock);
 web::Dashboard* gDashboard = nullptr;
 diag::RestartInfo gRestart;
 web::HealthSources gHealth;  // GET /api/health extras (dashboard.h)
@@ -762,6 +764,7 @@ void setup() {
   // else uses the ADC or RF yet). Audit 2026-11.
   bootloader_random_enable();
   gPasswords = new auth::PasswordStore(gKv, gRandom, WEB_USER, WEB_PASS);
+  gReadKey = new auth::ReadKey(gKv, gClock);
   createQueryLog();  // its reset marker must differ from the last boot's
   gHistory = new app::HistoryManager(gFs, gClock, gLog, gConfig.queryLog, gRandom.next32());
   bootloader_random_disable();
@@ -826,6 +829,9 @@ void setup() {
   ctx.passwords = gPasswords;
   ctx.logins = &gLogins;
   ctx.sessions = &gSessions;
+  ctx.readKey = gReadKey;
+  ctx.keyLogins = &gKeyLogins;
+  ctx.random = &gRandom;
   ctx.restart = &gRestart;
   ctx.alive = []() { gLiveness.beat(gWebAlive); };
   ctx.nextReboot = nextReboot;

@@ -6,6 +6,7 @@
 //    HttpOnly, SameSite=Strict session cookie; every other /api route needs that
 //    session (or Basic Auth, for scripts). No WWW-Authenticate challenge, so browsers
 //    never pop up their own login box.
+//  - /metrics and /api/summary (totals only) also open with the read-only key, which opens nothing else
 //  - every change is POST and also needs: X-Requested-With: adblock and a same-origin
 //    Origin/Referer (CSRF). While the setup code is required, the data reads and
 //    /api/password work, nothing else.
@@ -20,9 +21,11 @@
 #include "app/profiles.h"
 #include "app/rewrites.h"
 #include "auth/auth.h"
+#include "auth/read_key.h"
 #include "config/backup.h"
 #include "config/config.h"
 #include "diag/dns_check.h"
+#include "diag/health.h"
 #include "diag/history.h"
 #include "diag/liveness.h"
 #include "diag/ota_health.h"
@@ -32,6 +35,7 @@
 #include "hal/clock.h"
 #include "hal/kv_store.h"
 #include "hal/logger.h"
+#include "hal/random.h"
 #include "help/help_desk.h"
 #include "help/help_page.h"
 #include "platform/psram.h"
@@ -85,6 +89,9 @@ struct DashboardContext {
   auth::PasswordStore* passwords = nullptr;
   auth::LoginGuard* logins = nullptr;
   auth::SessionStore* sessions = nullptr;
+  auth::ReadKey* readKey = nullptr;
+  auth::LoginGuard* keyLogins = nullptr;  // for wrong read-only keys
+  hal::IRandom* random = nullptr;
   const diag::RestartInfo* restart = nullptr;  // read once at boot
   config::AppConfig* config = nullptr;
   config::StaticIpTrial* ipTrial = nullptr;
@@ -125,19 +132,22 @@ class Dashboard {
 
  private:
   // kRead: logged in, any method, also during setup (GET /api/stats, /api/config).
+  // kReadKey: the same, or the read-only key. Only for answers without devices, names and settings.
   // kAuth / kAuthDuringSetup: logged in, POST + CSRF checks; only the latter during setup.
   // kHelp: the help page (lib/core/help), while the owner has it on; without a login, from this
   // network only. kHelpPost: the same with the POST + CSRF checks.
-  enum class Access { kPublic, kRead, kAuth, kAuthDuringSetup, kHelp, kHelpPost };
+  enum class Access { kPublic, kRead, kReadKey, kAuth, kAuthDuringSetup, kHelp, kHelpPost };
   struct Check {
     bool ok;
     int code;
     const char* message;
+    uint32_t retryAfter = 0;  // seconds, for a 429
   };
 
   Check check(Access access);
   Check postChecks();                                            // POST, CSRF header, Origin/Referer
   Check verifyPassword(const String& user, const String& pass);  // lockout + PBKDF2
+  Check verifyReadKey(const char* key);
   bool hasSession();
   bool guard(Access access);   // sends the error response itself
   bool reply(const Check& c);  // false: sent c's error response (with Retry-After on 429)
@@ -171,6 +181,12 @@ class Dashboard {
   void handleStats();
   void handleStatsSettings();
   void handleHealth();
+  diag::HealthInput healthInput();
+  void handleMetrics();    // dashboard_metrics.cpp
+  void handleSummary();    // dashboard_metrics.cpp
+  void handleKeyNew();     // dashboard_metrics.cpp
+  void handleKeyRemove();  // dashboard_metrics.cpp
+  void sendTotals(const platform::LargeBuffer& text, size_t len, const char* type);
   void handleGetConfig();
   void handleSetConfig();
   void handleLogin();

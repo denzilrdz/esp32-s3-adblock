@@ -116,6 +116,10 @@ update,** or a daily update replaces it.
   block](https://github.com/denzilrdz/esp32-s3-adblock#stricter-blocklists).
 - **Privacy:** _Settings → Privacy_ says what the blocker remembers: everything, no devices, or nothing.
   Scripts can read the lookups (`GET /api/log`) and the counters (`GET /api/history`).
+- **Home Assistant and Prometheus:** with a read-only key they can show how much was blocked and
+  whether something is wrong (`GET /api/summary`, `GET /metrics`). The key opens nothing else, and there are no devices or names in
+  the numbers. Off until you make a key. [How to set it
+  up](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md).
 
 ### Changed
 
@@ -178,7 +182,7 @@ For scripts:
   tried again (`retryDue`), each device's name, type and profile (`type`, `profile`, and `key`: whether it goes by hardware or IP
   address), saved data that couldn't be read completely (`devicesIncomplete`, `bansIncomplete`, `rewrites.incomplete`), and
   the number of profiles and of open requests from the help page (`family`, `help`), and allow rules with an end
-  (`rules.allowUntil`). `/api/config` has `help` and `qlog`.
+  (`rules.allowUntil`). `/api/config` has `help`, `qlog`, `key` and `key_used`.
 - `/api/health` has the new issues `rules_off`, `rules_incomplete`, `profiles_incomplete`, `bans_incomplete`,
   `rewrites_incomplete`, `storage_unreadable`, `dns_down` and `blocklist_on_flash`.
 - `POST /api/storage/reset` starts with empty storage if the board can't read it any more.
