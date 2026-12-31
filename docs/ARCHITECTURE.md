@@ -1722,12 +1722,12 @@ metadata only and never imported):
 
 `lib/core/sched/reboot_schedule.{h,cpp}`, checked every 2 s from `loop()`:
 
-| Rule                     | Why                                                                                                     |
-| ------------------------ | ------------------------------------------------------------------------------------------------------- |
-| Clock synced, year valid | no reboot at a time nobody chose                                                                        |
-| 60-minute window         | a board busy with an upload (firmware, list, settings) or a DST gap still gets it; no catch-up later on |
-| Started < 10 min before  | it has just restarted: skip the day (also stops a loop if NVS can't be written)                         |
-| `rb_last` = slot date    | saved before restarting: never twice for one day, also across DST's repeated hour                       |
+| Rule                     | Why                                                                                                                           |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Clock synced, year valid | no reboot at a time nobody chose                                                                                              |
+| 60-minute window         | a board busy with an upload (firmware, list, settings), a new image on trial or a DST gap still gets it; no catch-up later on |
+| Started < 10 min before  | it has just restarted: skip the day (also stops a loop if NVS can't be written)                                               |
+| `rb_last` = slot date    | saved before restarting: never twice for one day, also across DST's repeated hour                                             |
 
 The date recorded is the slot's own day, so a 23:30 slot that fires at 00:10 belongs
 to the day before. The restart reason (`scheduled reboot (weekly, Sun 04:00)`) is kept
@@ -1767,7 +1767,8 @@ One gesture for every way of being locked out: the Wi-Fi details, a static IP an
 password go, everything else stays (`portal/reset.*`). There is no second gesture for the
 password alone: nobody could see which of the two the board took. "Forget Wi-Fi" on the
 dashboard keeps the password. The board answers DNS until the button is let go, then restarts,
-which also ends every login session and lockout (both are only in RAM).
+which also ends every login session and lockout (both are only in RAM). While a new
+firmware is on trial (§9), the reset waits until it has passed: a restart would undo the update.
 
 Order of the writes, so that no cut and no failed write leaves the setup network open while the
 old password still counts:
@@ -2101,6 +2102,16 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     `setup()` (and stopped at its end) rolls back after 10 minutes: `setup()`
     retries a known Wi-Fi network forever, and a new image stuck there would
     otherwise leave the LAN without DNS until a power cycle.
+  - **No restart on request during the trial:** any restart while the image is pending makes the
+    bootloader go back, however good it is. So everything that restarts because somebody asked asks
+    `HealthSources::restartAllowed()` first, before it saves anything: settings that need a
+    restart, an import with such settings, the Restart button, Forget Wi-Fi, empty storage and
+    another firmware upload get a 409 (`Dashboard::mayRestart()`); the BOOT reset, the scheduled reboot, the
+    end of a static IP trial and ArduinoOTA wait. Faults of the new image (Wi-Fi down for 10 minutes, a
+    stuck task) restart at once, and so does the setup portal, which only opens when
+    the image has no Wi-Fi: going back is right there. Nobody can end the trial by asking. If the self-check
+    never passes, the refusals stay until the power is cut, which goes back.
+    `PendingUpdateTest` (tools) lists every call that restarts the board.
 - **Blocklist and upstream integrity:** HTTPS/DoT/DoH with certificate verification.
   The blocklist also has a CRC check (integrity only; authenticity comes from TLS).
 - **Network input hardening:**

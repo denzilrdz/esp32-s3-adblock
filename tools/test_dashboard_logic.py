@@ -694,6 +694,29 @@ class DashboardLogicTest(unittest.TestCase):
         }
         """)
 
+    def test_while_an_update_is_checked_nothing_restarts(self):
+        self.run_page(r"""
+        const WAIT = 'the new firmware is still being checked, so nothing was changed; try again in a minute';
+        const app = () => document.querySelector('#app'), plainly = /The new update is still being checked, so nothing was changed; try again in a minute\./;
+        // "Names at home", 20 seconds after an update: said in plain words, and the change is still there to be saved.
+        at('settings'); ED = {}; quiet(); edit('priv_rev', false); reply = () => [409, WAIT];
+        let p = saveEdits(h('button', {}, 'Save')); await flush(); await press(dialog(), 'Save and restart'); await flush(); await p;
+        assert.match(said(), plainly); assert.deepEqual(ED, {priv_rev: false}); assert.equal(st.ph, 'in'); assert.ok(!dialog());
+        draw(); assert.match(text(app()), /You have unsaved changes\./);
+        reply = () => [200, 'saved; restarting to apply DNS settings'];
+        p = saveEdits(h('button', {}, 'Save')); await flush(); await press(dialog(), 'Save and restart'); await flush(); await p; assert.equal(st.ph, 'rst');
+        // The other questions stay open, with the reason.
+        for (const [open, yes] of [[() => restart('rs'), 'Restart'], [() => changeWifi('w'), 'Forget this Wi-Fi'], [FIX.storage_unreadable, 'Restart and erase']]) {
+          if (dialog()) dialog().close(); at('settings'); ED = {}; quiet(); draw(); reply = () => [409, WAIT];
+          open(); await press(dialog(), yes); await flush(); assert.match(said(), plainly); assert.ok(dialog(), yes); assert.equal(st.ph, 'in');
+        }
+        dialog().close();
+        // What Home says meanwhile, and after a restart that came too early.
+        const home = o => { at('home'); tabKeep('upd', JSON.stringify({from: '1.1.0', to: S.version, ...o.u})); HL = {issues: [], ...o.h}; return text(updateNote()) };
+        assert.match(home({h: {otaPending: true}}), /goes back to 1\.1\.0 by itself if something is wrong\. Don’t unplug it now\. Changes that need a restart have to wait/);
+        assert.match(home({u: {to: '9.9.9'}, h: {otaRolledBack: true}}), /9\.9\.9 didn’t pass its check, or the blocker restarted or lost power before/);
+        """)
+
     def test_the_same_name_again_does_not_restart(self):
         self.run_page(r"""
         for (const [v, sent] of [['s3adblock', 0], ['s3adblock.local', 0], ['box', 1], ['-box', 0]]) {

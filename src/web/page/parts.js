@@ -445,8 +445,8 @@ const FIX = {
         const r = await post("/api/storage/reset");
         if (r.ok && went(r.text)) return;
         await settle(r);
-        // 409: it works by now, so there is nothing left to ask.
-        return r.status === 409;
+        // It works by now, so there is nothing left to ask.
+        return /storage works/.test(r.text);
       },
       "istorage_unreadable",
       1,

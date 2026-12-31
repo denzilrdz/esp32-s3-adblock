@@ -225,6 +225,12 @@ void Dashboard::sendWithRules(const String& json) {
   });
 }
 
+bool Dashboard::mayRestart() {
+  if (!ctx_.health || ctx_.health->restartAllowed()) return true;
+  sendText(409, kBeingChecked);
+  return false;
+}
+
 void Dashboard::saveAndRestart(const char* why) {
   if (ctx_.beforeRestart) ctx_.beforeRestart();
   delay(500);
@@ -437,6 +443,7 @@ void Dashboard::begin() {
   });
   route("/api/wifi/forget", HTTP_POST, [this]() {
     if (!guard(Access::kAuth)) return;
+    if (!mayRestart()) return;
     sendText(200, "Wi-Fi forgotten; rebooting into the setup portal");
     resetNetwork(*ctx_.kv);
     saveAndRestart("Wi-Fi forgotten (dashboard)");
@@ -452,6 +459,7 @@ void Dashboard::begin() {
 #endif
   route("/api/reboot", HTTP_POST, [this]() {
     if (!guard(Access::kAuth)) return;
+    if (!mayRestart()) return;
     sendText(200, "rebooting");
     saveAndRestart("Reboot button (dashboard)");
   });
@@ -754,14 +762,11 @@ void Dashboard::handleSetConfig() {
     sendText(400, why);
     return;
   }
+  const bool restart = config::requiresRestart(*ctx_.config, next);
+  if (restart && !mayRestart()) return;
   const bool newIp = !config::sameAddressing(ctx_.config->ip, next.ip);
   const bool tryIp = newIp && next.ip.enabled;
   if (tryIp) {
-    // The restart would roll a new image back while it is still being checked.
-    if (ctx_.health && ctx_.health->otaPending.load()) {
-      sendText(409, "new firmware is still being checked; try again in a minute");
-      return;
-    }
     IPAddress addr, gateway;
     addr.fromString(next.ip.address);
     gateway.fromString(next.ip.gateway);
@@ -786,7 +791,6 @@ void Dashboard::handleSetConfig() {
     return;
   }
   const bool renamed = strcmp(ctx_.config->hostname, next.hostname) != 0;
-  const bool restart = config::requiresRestart(*ctx_.config, next);
   *ctx_.config = next;
   if (ctx_.applyLive) ctx_.applyLive(next);  // also before a restart: a stricter qlog erases now
   ctx_.log->log(LogLevel::kInfo, kTag, "settings saved%s", restart ? "; restarting" : "");
@@ -1321,6 +1325,7 @@ void Dashboard::handleStorageReset() {
     sendText(409, "the storage works; nothing was erased");
     return;
   }
+  if (!mayRestart()) return;
   if (!diag::allowStorageFormat(*ctx_.kv)) {
     sendText(500, "could not save the request; nothing changed");
     return;
@@ -1369,6 +1374,11 @@ void Dashboard::handleFirmwareUpload() {
     ctx_.log->log(LogLevel::kInfo, "ota", "firmware upload: %s", u.filename.c_str());
     if (!firmware_.startFile()) {
       Update.abort();
+      return;
+    }
+    // It would be written over the version the board goes back to if this one doesn't work.
+    if (ctx_.health && !ctx_.health->restartAllowed()) {
+      firmware_.refuse(409, kBeingChecked);
       return;
     }
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) firmwareFailed();
@@ -1633,7 +1643,8 @@ void Dashboard::handleImportDone() {
   const uint32_t checked = millis();
 
   // Apply. Settings first: if they can't all be saved, no other part is touched.
-  const config::AppConfig before = *ctx_.config;
+  const bool restart = b.hasSettings && config::requiresRestart(*ctx_.config, b.settings);
+  if (restart && !mayRestart()) return;
   if (b.hasSettings && !config::save(*ctx_.kv, b.settings)) {
     // Key by key, so some may be stored already. They count from the next restart.
     sendText(500, "not all settings could be saved, and the rest of the file was left out");
@@ -1723,7 +1734,7 @@ void Dashboard::handleImportDone() {
   }
   *ctx_.config = b.settings;
   if (ctx_.applyLive) ctx_.applyLive(b.settings);  // also before a restart, as above
-  if (config::requiresRestart(before, b.settings)) {
+  if (restart) {
     sendText(200, msg + "; restarting to apply DNS settings");
     saveAndRestart("settings imported (dashboard)");
   }

@@ -62,6 +62,10 @@ struct HealthSources {
   // A new image still being verified: read from flash once at boot, cleared when it is
   // marked valid (reading otadata per request would stall the DNS core's flash cache).
   std::atomic<bool> otaPending{false};
+  // Any restart while it is on trial makes the bootloader go back to the previous version. So
+  // everything that restarts because somebody asked for it asks here first, before it saves
+  // anything. Faults of the new image don't ask: then going back is right.
+  bool restartAllowed() const { return !otaPending.load(); }
   const diag::LivenessMonitor* liveness = nullptr;
   const char* build = "";
 };
@@ -98,7 +102,9 @@ struct DashboardContext {
 #endif
 };
 
-constexpr const char* kNoStorage = "the storage can't be read; nothing changed";  // with 507
+constexpr const char* kBeingChecked =
+    "the new firmware is still being checked, so nothing was changed; try again in a minute";  // with 409
+constexpr const char* kNoStorage = "the storage can't be read; nothing changed";               // with 507
 
 class Dashboard {
  public:
@@ -143,6 +149,7 @@ class Dashboard {
              std::function<void()> upload = nullptr, int maxBody = BoundedRoute::kMaxBody);
   void sendText(int code, const String& text);
   void sendVersionedHeaders();
+  bool mayRestart();                     // false: refused and answered (restartAllowed())
   void saveAndRestart(const char* why);  // after the answer was sent
   bool storageOk() const { return !ctx_.health || ctx_.health->storage == diag::StorageState::kOk; }
   void uploadProgress();  // feeds both watchdogs while one upload runs in handleClient()

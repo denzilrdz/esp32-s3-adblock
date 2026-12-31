@@ -199,9 +199,10 @@ void saveAndRestart(const char* why) {
   platform::restart(why);
 }
 
-// Restarts at the scheduled time (Settings → Scheduled reboot). Waits while an upload (firmware,
-// list, settings) arrives or is applied: each has 5 minutes to arrive, and the window is an hour long.
+// Restarts at the scheduled time (Settings → Scheduled reboot). Waits while a new image is on trial, or an
+// upload (firmware, list, settings) arrives or is applied: each has 5 minutes, the window is an hour long.
 void maybeScheduledReboot() {
+  if (!gHealth.restartAllowed()) return;
   char why[48];
   {
     platform::LockGuard g(gRebootMutex);
@@ -351,7 +352,7 @@ void webTask(void*) {
     gLiveness.beat(gWebAlive);
     gServer.handleClient();
     gDashboard->requestEnded();
-    ArduinoOTA.handle();
+    if (gHealth.restartAllowed()) ArduinoOTA.handle();  // as in handleFirmwareUpload()
     vTaskDelay(pdMS_TO_TICKS(2));
   }
 }
@@ -443,7 +444,7 @@ void maintainOtaHealth() {
   in.webAnswers = in.wifi && in.dnsRunning && in.uptimeMs > diag::kOtaHealthyAfterMs && dashboardAnswers();
   switch (diag::otaVerdict(in)) {
     case diag::OtaVerdict::kMarkValid:
-      esp_ota_mark_app_valid_cancel_rollback();
+      if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) break;  // again in 2 s
       gHealth.otaPending.store(false);
       gLog.log(hal::LogLevel::kInfo, "ota", "new firmware marked valid");
       done = true;
@@ -875,7 +876,14 @@ void loop() {
     gHistory->saveNow();
     gSaveAsked.store(false);
   }
+  static bool resetAsked = false;
   if (platform::bootButtonHeld()) {
+    resetAsked = true;
+    if (!gHealth.restartAllowed())
+      Serial.println("[boot] BOOT held: the reset waits until the new firmware has passed its check");
+  }
+  if (resetAsked && gHealth.restartAllowed()) {
+    resetAsked = false;
     gHistory->saveNow();  // first: no time for a request between the reset and the restart
     if (web::resetAccess(gKv)) platform::restart(web::kResetReason);
   }
@@ -889,7 +897,7 @@ void loop() {
       superviseNetwork(false);  // no concurrent owner until task creation succeeds
       startWifiSupervisor();
     }
-    if (gIpTrial.expired(millis())) {
+    if (gHealth.restartAllowed() && gIpTrial.expired(millis())) {
       gLog.log(hal::LogLevel::kWarn, "wifi", "nobody logged in at the new static IP: back to DHCP");
       saveAndRestart("static IP not confirmed: back to DHCP");
     }

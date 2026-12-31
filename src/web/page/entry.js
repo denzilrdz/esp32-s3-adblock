@@ -739,7 +739,7 @@ function updateNote() {
       "warn",
       [
         B("The update was undone."),
-        ` ${u.to || "The new version"} didn’t start properly, so ${S.version} is running again. Blocking works as before.`,
+        ` ${u.to || "The new version"} didn’t pass its check, or the blocker restarted or lost power before the check was over. So ${S.version} is running again. Blocking works as before.`,
       ],
       sm("Copy support info", support, { k: "us" }),
     );
@@ -747,7 +747,7 @@ function updateNote() {
   return HL.otaPending
     ? note("u", 0, "info", [
         B(`Updated to ${S.version}.`),
-        ` It is being checked for a few minutes and goes back to ${u.from} by itself if something is wrong.`,
+        ` It is being checked for a few minutes and goes back to ${u.from} by itself if something is wrong. Don’t unplug it now. Changes that need a restart have to wait until then.`,
       ])
     : note(
         "u",

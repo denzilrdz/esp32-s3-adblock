@@ -96,7 +96,8 @@ network as hostile.
       widens who can upload (new route, new auth path) needs that weighed.
 - [ ] With a signing key configured, the image hash is verified **before**
       `Update.end(true)`; on failure, `Update.abort()`.
-- [ ] The rollback health check still gates `esp_ota_mark_app_valid_cancel_rollback()`.
+- [ ] The rollback health check still gates `esp_ota_mark_app_valid_cancel_rollback()`: no request
+      marks an image valid, and a restart on request waits (`restartAllowed()`).
 - [ ] ArduinoOTA stays disabled unless `OTA_PASS` is a real 10+ char password.
 
 ## 4. TLS / upstream

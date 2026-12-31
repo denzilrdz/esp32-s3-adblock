@@ -246,6 +246,8 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   `ESP.restart()`: the reason is kept in RTC memory and shown under _Settings → Technical details_.
   Planned ones go through `saveAndRestart()` (dashboard.cpp, main.cpp), which first saves the
   hourly totals (ARCHITECTURE.md §4.5).
+  One that somebody asked for must first ask `gHealth.restartAllowed()` (dashboard: `mayRestart()`),
+  before it saves anything: during a new image's trial any restart undoes the update. List it in `PendingUpdateTest`.
 - **OTA rollback** (`diag::otaVerdict()`): only missing Wi-Fi/DNS may roll a pending
   image back. Never let something any LAN host can block (the single web task) force
   a rollback: that is a downgrade attack. A boot-time `esp_timer` covers a hang in

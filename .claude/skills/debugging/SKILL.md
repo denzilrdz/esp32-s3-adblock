@@ -104,6 +104,9 @@ finished booting` (stuck in `setup()`, e.g. a Wi-Fi regression; times in ARCHITE
   expected). That never rolls
   back by itself (a LAN host could hold the web task to force a downgrade); the
   bootloader rolls back at the next restart if it never answers.
+- `409 the new firmware is still being checked ...`: a restart now would undo the update, so nothing that
+  needs one is accepted (ARCHITECTURE.md §9). If it stays for more than a few minutes, look for
+  `dashboard self-check failed`; a power cycle goes back to the previous version.
 
 ## Blocklist download failures
 
