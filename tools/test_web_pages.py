@@ -3364,6 +3364,10 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   const other = await people(); await bring({}); await bring({...kept, format: 'adblock-settings'}); await bring({...kept, version: 2}); const same = await people() === other;
   await bring(kept); out.restored = [before !== other, same, await people() === before];
   out.otherFormat = [exported.format, await bring({format: 'adblock-settings'}), await bring({format: undefined}), await bring({version: 2}), await bring({})];
+  const ban = async o => (await post('/api/clients/ban', o)), now1 = async () => (await get('/api/stats')).clients.filter(c => !c.seen && c.banned).map(c => [c.ip, c.mac, c.key]);
+  const some = (await get('/api/stats')).clients.length;
+  out.unseen = [await ban({ip: '192.168.1.201'}), await ban({ip: '192.168.1.202'}), await ban({mac: '02:00:00:00:00:77'}), await now1(), await ban({ip: '192.168.1.201'}), await ban({ip: '192.168.1.202'}), await ban({mac: '02:00:00:00:00:77'}), (await get('/api/stats')).clients.length - some];
+  out.unseenBad = [await ban({ip: '127.0.0.1'}), await ban({ip: '1.2.3'}), await ban({mac: '01:00:00:00:00:77'}), await ban({mac: 'x'})].map(r => r[0]);
   out.devicesReset = (await post('/api/devices/reset'))[0];
   // Profiles: Kids has 192.168.1.12 and .32.
   const p0 = await get('/api/profiles'), kids = p0.profiles[0];
@@ -3661,6 +3665,14 @@ class DemoSiteTest(unittest.TestCase):
         )
         header = (ROOT / "lib/core/config/backup.h").read_text(encoding="utf-8")
         self.assertIn(f'kBackupFormat = "{res["otherFormat"][0]}"', header)
+        on, off = [200, "banned"], [200, "unbanned"]
+        rows = [
+            ["192.168.1.201", "", "ip"],
+            ["192.168.1.202", "", "ip"],
+            ["", "02:00:00:00:00:77", "mac"],
+        ]
+        self.assertEqual(res["unseen"], [on, on, on, rows, off, off, off, 0])
+        self.assertEqual(res["unseenBad"], [400] * 4)
         self.assertEqual(res["set"], [200, 200, 400, 400, 400, 404])
         self.assertEqual(
             res["named"][0], "allowed,banned,blocked,ip,key,mac,name,seen,type"

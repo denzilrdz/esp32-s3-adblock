@@ -1018,7 +1018,7 @@
 
   // Two devices behind a repeater have one hardware address: they go by IP address.
   function isShared(c) {
-    return st.clients.some((x) => x !== c && x.mac === c.mac);
+    return !c.mac || st.clients.some((x) => x !== c && x.mac === c.mac);
   }
   const entry = (c) => ({ mac: c.mac, ...(c.ip && { ip: c.ip }), ...(isShared(c) && { shared: true }) });
   const NOTREAD = "the saved profiles can't be read";
@@ -1332,7 +1332,14 @@
         }
         break;
       case "/api/clients/ban": {
-        const c = device(a);
+        let c = device(a);
+        // As on the board, one that never asked can be paused too. It is gone again afterwards.
+        const mac = (a.get("mac") || "").toLowerCase(),
+          ip = a.has("mac") ? "" : a.get("ip") || "";
+        if (!c && (/^[\da-f][02468ace](:[\da-f]{2}){5}$/.test(mac) || (ipv4(ip) && !/^(0|127)\./.test(ip)))) {
+          c = { ip, mac, a: 0, b: 0, w: 0, br: 0, unseen: true };
+          st.clients.push(c);
+        }
         if (!c) {
           code = 400;
           msg = a.has("mac") ? "invalid MAC address" : "invalid IP";
@@ -1342,6 +1349,7 @@
         } else {
           c.banned = !c.banned;
           msg = c.banned ? "banned" : "unbanned";
+          if (c.unseen && !c.banned && !c.name) st.clients = st.clients.filter((x) => x !== c);
         }
         break;
       }
