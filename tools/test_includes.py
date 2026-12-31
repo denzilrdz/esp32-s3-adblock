@@ -8,7 +8,7 @@ import subprocess
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LOOP = re.compile(r"\bfor \([^;)]*[^:]: *\{")
+LOOP = re.compile(r"\bfor \([^;)]*[^:]:\s*\{")
 # The standard says that these bring it along.
 BRING = "initializer_list|string|vector|deque|list|set|map|unordered_set|unordered_map|utility|algorithm"
 

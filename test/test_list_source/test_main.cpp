@@ -5,6 +5,7 @@
 #include <unity.h>
 
 #include <cstring>
+#include <initializer_list>
 
 #include "config/backup.h"
 #include "fakes/fake_clock.h"
