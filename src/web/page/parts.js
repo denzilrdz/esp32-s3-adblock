@@ -586,7 +586,8 @@ addEventListener("beforeunload", (e) => {
 });
 
 // ---- choosing and sending a file
-// o: {label, hint, accept, check(file) -> "" or what is wrong with it, send(file, progress, stop) -> error or ""}
+// o: {label, hint, accept, out: the button that closes the sheet, if check() can ask,
+// check(file) -> "", what is wrong with it or {ask, verb}, send(file, progress, stop) -> error or ""}
 function drop(o) {
   const L = h("div", { class: "dz", "aria-live": "polite" }),
     pick = async (file) => {
@@ -600,9 +601,10 @@ function drop(o) {
         two(
           "Cancel",
           btn(wrong.verb, () => send(file), { cls: "main" }),
-          again,
+          () => L.closest("dialog").close(),
         ),
       );
+      o.out.style.display = "none"; // one way out is enough
       $("button", L).focus();
     },
     again = () => {
@@ -610,6 +612,7 @@ function drop(o) {
       $("input", L).focus();
     },
     send = async (file) => {
+      if (o.out) o.out.style.display = "";
       const bar = h("i"),
         pc = h("span", { class: "tn" }, "0%"),
         P = h(

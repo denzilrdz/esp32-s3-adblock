@@ -626,6 +626,28 @@ const backup = work("Saving", async () => {
 // Backups of old versions have this address. It stands for the usual list, like none (backup.h).
 const OLDLIST = "https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin";
 // A backup has the address of the blocklist too, and another address is loaded at once.
+const strOf = (v) => (typeof v === "string" ? v.trim() : "");
+// Lasting redirects as the blocker reads them: by name and kind (of two, the last counts), with one way to
+// write each. Every one: [name, target, whether it stays at home]. One with a wrong type makes the blocker
+// refuse the whole file.
+function redirectsOf(list) {
+  const m = new Map();
+  for (const x of list) {
+    let [d, t] = [x && x.name, x && x.answer].map((v) => strOf(v).toLowerCase().replace(/\.$/, ""));
+    const six = t.includes(":"),
+      four = /^[\d.]+$/.test(t);
+    if (!d || !t) continue;
+    if (six)
+      try {
+        t = new URL(`http://[${t}]`).hostname.slice(1, -1);
+      } catch {} // not an address: refused by the blocker
+    const near = six
+      ? /^(::1?$|f[cd][\da-f]{2}:|fe[89ab][\da-f]:)/
+      : /^(0\.0\.0\.0$|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+    m.set(d + (six ? " 6" : four ? " 4" : " n"), [d, t, (six || four) && near.test(t)]);
+  }
+  return m;
+}
 async function checkBackup(file) {
   if (file.size > 1e6) return "This file is too big for a backup.";
   let s, b, r;
@@ -635,20 +657,30 @@ async function checkBackup(file) {
     return "This isn’t a backup file, or it is damaged. Nothing changed.";
   }
   if (b && b.url === undefined) b = 0; // the address stays
-  if (!s && !b) return "";
+  if (!s && !b && !r) return "";
   if (!(await sure("full", "conf"))) return "Nothing changed.";
   // The own DNS server, if one is used: name and addresses. What the file leaves out stays as it is.
   const ask = [],
     own = (c) => {
       const [p, q, name, ...ip] = ["up_pri", "up_sec", "up_cname", "up_cip", "up_cip2"].map((k) =>
-        String(c[k] || "").trim(),
+        strOf(c[k]),
       );
-      return p === "custom" || q === "custom" ? `${name} (${ip.filter(Boolean).join(", ")})` : "";
+      const at = ip.filter(Boolean).join(", ");
+      return p !== "custom" && q !== "custom" ? "" : name && at ? `${name} (${at})` : name || at;
     },
     dns = own({ ...CF, ...s }),
     u = b && b.url && b.url !== OLDLIST ? b.url : urlOf(LISTS[0]),
     list = b && u !== S.blocklist.url,
-    strong = (x) => h("b", { class: "brk" }, x);
+    strong = (x) => h("b", { class: "brk" }, x),
+    // One that ends by itself isn't the same: the file's stays.
+    now = redirectsOf(
+      S.rewrites.items.filter((i) => !i.s && !i.wait).map((i) => ({ name: i.d, answer: i.t })),
+    ),
+    other = [...redirectsOf(Array.isArray(r) ? r : [])]
+      .filter(([k, x]) => !now.has(k) || now.get(k)[1] !== x[1])
+      .map(([, x]) => x)
+      .sort((x, y) => x[2] - y[2]),
+    n = other.length;
   if (dns && dns !== own(CF))
     ask.push(
       "Lookups then go to another DNS server: ",
@@ -661,19 +693,26 @@ async function checkBackup(file) {
       strong(u),
       ownFile() ? ". This replaces your own file. To go back to it, upload it again. " : ". ",
     );
+  if (n)
+    ask.push(
+      n > 1 ? `${f(n)} redirects are new or different: ` : "This redirect is new or different: ",
+      ...other.slice(0, 3).flatMap(([d, t], i) => [i ? ", " : "", strong(d), " leads to ", strong(t)]),
+      n > 3 ? ` and ${f(n - 3)} more` : "",
+      ". A redirect can lead to a fake copy of a site. Only restore what you know.",
+    );
   if (!ask.length) return "";
-  if (r && r.length) ask.push(`The file also brings ${f(r.length)} redirect${r.length > 1 ? "s" : ""}.`);
   return { ask, verb: list && ownFile() ? "Replace my file" : "Restore" };
 }
 const restore = (k) =>
   sheet(
     "Restore a backup",
     "What is in the file replaces what is here: settings, sites, lasting redirects, device names, pauses and profiles. The blocker keeps its own name. A file with an error changes nothing. The blocker may restart afterwards.",
-    (x) => [
+    (x, _, out = btn("Close", x, { cls: "wd" })) => [
       h(
         "div",
         { class: "gap" },
         drop({
+          out,
           label: "Choose a backup file",
           hint: "It ends in .json",
           accept: ".json,application/json",
@@ -697,7 +736,7 @@ const restore = (k) =>
           },
         }),
       ),
-      btn("Close", x, { cls: "wd" }),
+      out,
     ],
     k,
   );

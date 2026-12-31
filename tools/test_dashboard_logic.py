@@ -124,7 +124,7 @@ class DashboardLogicTest(unittest.TestCase):
         // The picture this came from: 25 + 29 + 43 was 97.
         let r = hours1([[0, 1000, 251, 432, 287]]); assert.deepEqual(r.L, [['Blocked', '25%'], ['Sent on', '29%'], ['From memory', '43%'], ['Other', '3%']]);
         assert.equal(r.why, 'Other: names the blocker answers itself, redirects, devices you paused and lookups without an answer.');
-        // Whatever the numbers are, the shares add up, "Blocked" is the big number, and each is less than one off.
+        // Whatever the numbers are, the shares add up, "Blocked" is the big number, and each is less than two off.
         let x = 7; const rnd1 = n => (x = (x * 16807) % 2147483647) % n;
         for (let i = 0; i < 3000; i++) {
           const b = rnd1(3) ? rnd1(400) : 0, m = rnd1(4) ? rnd1(900) : 0, s = rnd1(4) ? rnd1(700) : 0, o = rnd1(3) ? rnd1(90) : 0, q = b + m + s + o; if (!q) continue;
@@ -139,12 +139,14 @@ class DashboardLogicTest(unittest.TestCase):
         // Mostly without an answer: only said if the numbers prove it. The board counts them since its start, not by the hour.
         const mostly = /^Other: mostly lookups that got no answer\. The rest are names the blocker answers itself, redirects and devices you paused\.$/, out1 = [2, 500, 50, 50, 100];
         for (const [rows, servfail, uptimeSec, yes] of [
-          [[out1], 290, 90000, 1], [[out1], 150, 90000, 0], [[out1], 151, 90000, 1], [[out1], 0, 90000, 0],
+          [[out1], 299, 90000, 1], [[out1], 150, 90000, 0], [[out1], 151, 90000, 1], [[out1], 0, 90000, 0],
           // The day before had others too. They may have been the ones without an answer.
           [[[30, 900, 100, 300, 300], out1], 290, 4 * 86400, 0], [[[30, 900, 100, 300, 300], out1], 351, 4 * 86400, 1], [[[30, 900, 100, 300, 300], out1], 290, 5 * 3600, 1],
           // Older than what the charts know.
           [[out1], 290, 8 * 86400, 0],
         ]) assert.equal(mostly.test(hours1(rows, {servfail}, {uptimeSec}).why), !!yes, JSON.stringify([rows, servfail, uptimeSec]));
+        // All of them: no rest to name.
+        for (const n of [300, 420]) assert.equal(hours1([out1], {servfail: n}, {uptimeSec: 90000}).why, 'Other: lookups that got no answer.');
         // Without hours, since the start. A lookup that was sent on and got no answer is in both of the board's numbers; a paused device's is a blocked one.
         r = start1({queries: 1000, blocked: 100, cacheHits: 300, forwarded: 560, local: 40, servfail: 400}); assert.deepEqual(r.L, [['Blocked', '10%'], ['Sent on', '16%'], ['From memory', '30%'], ['Other', '44%']]); assert.equal(r.why, 'Other: mostly lookups that got no answer. The rest are names the blocker answers itself and redirects.');
         r = start1({queries: 1000, blocked: 100, cacheHits: 300, forwarded: 560, local: 40, servfail: 0}); assert.deepEqual(r.L.at(-1), ['Other', '4%']); assert.equal(r.why, 'Other: names the blocker answers itself, redirects and lookups without an answer.');
@@ -1554,7 +1556,7 @@ class DashboardLogicTest(unittest.TestCase):
           await press(dialog(), verb); await flush(); assert.deepEqual(SENT, sent);
         }
         await back({url: X}, bl(OLDLIST)); assert.ok(text(dialog()).includes('comes from ' + L)); assert.deepEqual(SENT, []);
-        await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Choose a backup file/);
+        await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.ok(!dialog());
         // A file with only a time leaves the address as it is.
         await back({url: X}, {blocklist: {time: '02:00'}}); assert.deepEqual(SENT, sent);
         // The same address loads nothing, so an uploaded file stays. The same without the blocklist.
@@ -1580,23 +1582,66 @@ class DashboardLogicTest(unittest.TestCase):
         const sent = [['/api/settings/import', 'file']], asks = /Lookups then go to another DNS server: /, list = {url: 'https://l.example/x.bin', time: '02:00'};
         // Named before anything is sent, with what it can do.
         let t = await back({}, {settings: EVIL}); assert.deepEqual(SENT, []);
-        assert.ok(t.includes('Lookups then go to another DNS server: dns.evil.example (203.0.113.9). It sees every site opened at home and can lead people to a wrong one. Only restore this if you know it.'), t); assert.doesNotMatch(t, /blocklist then|also brings/);
-        assert.equal(text(document.activeElement), 'Cancel'); await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []);
+        assert.ok(t.includes('Lookups then go to another DNS server: dns.evil.example (203.0.113.9). It sees every site opened at home and can lead people to a wrong one. Only restore this if you know it.'), t); assert.doesNotMatch(t, /blocklist then|redirect(s are| is) new/);
+        assert.equal(text(document.activeElement), 'Cancel'); await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.ok(!dialog());
         await back({}, {settings: EVIL}); await press(dialog(), 'Restore'); await flush(); assert.deepEqual(SENT, sent);
         // Each part of it counts, as main or as backup provider. What the file leaves out stays as it is, and spaces are cut off, as the blocker does it.
         for (const [cfg, s, shown] of [[{}, {...EVIL, up_pri: 'quad9', up_sec: 'custom'}, 'dns.evil.example (203.0.113.9)'], [OWN, {up_cip: '203.0.113.9'}, 'dns.mine.example (203.0.113.9, 192.0.2.2)'], [OWN, {up_cip2: '203.0.113.9'}, 'dns.mine.example (192.0.2.1, 203.0.113.9)'], [OWN, {up_cname: 'dns.evil.example'}, 'dns.evil.example (192.0.2.1, 192.0.2.2)'],
           [{...OWN, up_pri: 'cloudflare'}, {up_pri: ' custom '}, 'dns.mine.example (192.0.2.1, 192.0.2.2)'], [{...OWN, up_pri: 'cloudflare'}, {up_sec: 'custom'}, 'dns.mine.example (192.0.2.1, 192.0.2.2)']]) { t = await back(cfg, {settings: s}); assert.ok(t.includes('another DNS server: ' + shown + '.'), t); assert.deepEqual(SENT, []) }
+        // Half of one, which the blocker refuses: no empty brackets, and without both nothing to name.
+        for (const [s, shown] of [[{up_cname: 'dns.evil.example'}, 'dns.evil.example.'], [{up_cip: '203.0.113.9'}, '203.0.113.9.']]) { t = await back({}, {settings: {up_pri: 'custom', ...s}}); assert.ok(t.includes('another DNS server: ' + shown), t); assert.deepEqual(SENT, []) }
+        t = await back({}, {settings: {up_pri: 'custom'}}); assert.deepEqual(SENT, sent, t);
         // The present one, Cloudflare and Quad9, one that isn't used, or none in the file: nothing new is asked.
-        for (const [cfg, file] of [[OWN, {settings: OWN}], [OWN, {settings: {...OWN, up_cname: ' dns.mine.example '}}], [OWN, {settings: {up_pri: 'quad9', up_sec: 'custom'}}], [OWN, {settings: {up_pri: 'cloudflare', up_sec: 'quad9'}}], [{}, {settings: {...EVIL, up_pri: 'quad9', up_sec: 'none'}}], [{}, {settings: {tz: 'UTC0'}}], [{}, {rewrites: [{name: 'nas.home', answer: '192.168.1.5'}]}], [{}, {settings: null}]]) { t = await back(cfg, file); assert.deepEqual(SENT, sent, t) }
-        // One question for both, and how many redirects come along.
-        t = await back({}, {settings: EVIL, blocklist: list, rewrites: [{name: 'a.home', answer: '192.168.1.5'}, {name: 'b.home', answer: '192.168.1.6'}]}); assert.match(t, asks); assert.match(t, /The blocklist then comes from https:\/\/l\.example\/x\.bin\./); assert.match(t, /The file also brings 2 redirects\./);
-        assert.match(await back({}, {settings: EVIL, rewrites: [{name: 'a.home', answer: '192.168.1.5'}]}), /The file also brings 1 redirect\./); assert.match(await back({}, {blocklist: list, rewrites: [{}]}), /The file also brings 1 redirect\./);
+        for (const [cfg, file] of [[OWN, {settings: OWN}], [OWN, {settings: {...OWN, up_cname: ' dns.mine.example '}}], [OWN, {settings: {up_pri: 'quad9', up_sec: 'custom'}}], [OWN, {settings: {up_pri: 'cloudflare', up_sec: 'quad9'}}], [{}, {settings: {...EVIL, up_pri: 'quad9', up_sec: 'none'}}], [{}, {settings: {tz: 'UTC0'}}], [{}, {settings: null}]]) { t = await back(cfg, file); assert.deepEqual(SENT, sent, t) }
+        // One question for all of it.
+        t = await back({}, {settings: EVIL, blocklist: list, rewrites: [{name: 'a.home', answer: '192.168.1.5'}]}); assert.match(t, asks); assert.match(t, /The blocklist then comes from https:\/\/l\.example\/x\.bin\./); assert.match(t, /This redirect is new or different: a\.home leads to 192\.168\.1\.5\./);
         // An uploaded list that stays isn't called replaced.
         const was = GET['/api/stats'], mine = aStats(); mine.blocklist = {...mine.blocklist, source: 'uploaded', from: ''}; GET['/api/stats'] = () => mine;
         t = await back({}, {settings: EVIL}); assert.match(t, asks); assert.doesNotMatch(t, /own file/); assert.ok(inside(dialog(), 'button').some(b => text(b) === 'Restore')); if (was) GET['/api/stats'] = was; else delete GET['/api/stats'];
         // Changed in another browser since; and if that can't be read, nothing is sent.
         t = await back(OWN, {settings: OWN}, {}); assert.match(t, asks); assert.deepEqual(SENT, []);
         t = await back(OWN, {settings: OWN}, 503); assert.match(t, /Nothing changed\./); assert.deepEqual(SENT, []);
+        """)
+
+    def test_a_backup_with_other_redirects_says_so_first(self):
+        self.run_page(r"""
+        const back = async (now, file, there = now) => {
+          document.querySelectorAll('dialog').forEach(d => d.close()); at('settings'); const with1 = l => aStats({rewrites: {max: 64, items: l.map(([d, t, o]) => ({d, t, k: 'ipv4', s: 0, wait: false, ...o}))}});
+          S = with1(now); GET['/api/stats'] = () => there === 503 ? 503 : with1(there); reply = () => [200, 'imported 1 rewrite']; SENT.length = 0; restore('re');
+          inside(dialog(), 'input')[0].onchange({target: {files: [new File([JSON.stringify(Array.isArray(file) ? {rewrites: file.map(([name, answer]) => ({name, answer}))} : file)], 'b.json')]}}); await flush(); return text(dialog());
+        };
+        const sent = [['/api/settings/import', 'file']], NAS = ['nas.home', '192.168.1.5'], BANK = ['bank.example', '203.0.113.9'], asks = /new or different: (.*?)\. A redirect can lead to a fake copy of a site\. Only restore what you know\./;
+        const named = t => { const m = asks.exec(t); assert.ok(m, t); assert.deepEqual(SENT, []); return m[1] };
+        // Only redirects in the file. While it asks there is one way out; before and after it is "Close".
+        let t = await back([], [BANK]); assert.equal(named(t), 'bank.example leads to 203.0.113.9'); assert.match(t, /This redirect is new or/);
+        const seen1 = () => inside(dialog(), 'button').filter(b => b.style.display !== 'none').map(text); assert.deepEqual(seen1(), ['Cancel', 'Restore']); assert.equal(text(document.activeElement), 'Cancel');
+        await press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); assert.ok(!dialog());
+        await back([], [BANK]); await press(dialog(), 'Restore'); await flush(); assert.deepEqual(SENT, sent); assert.deepEqual(seen1(), ['Choose another', 'Close']);
+        // Another target, one more kind of address for the same name, and one that ends by itself but would stay with the file.
+        assert.equal(named(await back([['bank.example', '192.168.1.5']], [BANK])), 'bank.example leads to 203.0.113.9');
+        assert.equal(named(await back([NAS], [NAS, ['nas.home', '2001:db8::1']])), 'nas.home leads to 2001:db8::1');
+        assert.equal(named(await back([NAS, ['nas.home', '2001:db8::1']], [['nas.home', '203.0.113.9'], ['nas.home', '2001:db8::1']])), 'nas.home leads to 203.0.113.9');
+        for (const o of [{s: 600}, {wait: true}]) assert.equal(named(await back([[...BANK, o]], [BANK])), 'bank.example leads to 203.0.113.9');
+        // The same as now asks nothing, however it is written. Neither does an empty list, or fewer.
+        const six = ['six.home', 'fd00::1'], ali = ['*.shop.example', 'nas.home'];
+        for (const [now, file] of [[[NAS, BANK, six, ali], [ali, BANK, six, NAS]], [[NAS, BANK], [NAS]], [[NAS], []], [[NAS, six, ali], [[' NAS.Home. ', '192.168.1.5\n'], ['six.home', 'FD00:0:0:0:0:0:0:1'], ['*.Shop.example', 'NAS.home.']]], [[['m.home', '::ffff:192.0.2.1']], [['m.home', '::FFFF:c000:201']]]]) { t = await back(now, file); assert.deepEqual(SENT, sent, t) }
+        // Twice in the file: the blocker takes the last one.
+        assert.equal(named(await back([NAS], [NAS, ['NAS.home', '203.0.113.9']])), 'nas.home leads to 203.0.113.9');
+        await back([NAS], [['nas.home', '203.0.113.9'], NAS]); assert.deepEqual(SENT, sent);
+        // What leaves the home network comes first: public addresses and other names. Three are named.
+        const home1 = [['a.home', '10.0.0.1'], ['b.home', '172.16.0.1'], ['c.home', '172.31.9.9'], ['d.home', '192.168.0.1'], ['e.home', '169.254.1.1'], ['f.home', '127.0.0.1'], ['g.home', '0.0.0.0'], ['h.home', '::'], ['i.home', '::1'], ['j.home', 'fd12::1'], ['k.home', 'fe80::1']];
+        for (const x of [['172.15.0.1'], ['172.32.0.1'], ['11.0.0.1'], ['192.169.0.1'], ['100.64.0.1'], ['0.0.0.1'], ['2001:db8::1'], ['fc::1'], ['fc:a:1::1'], ['fe8::1'], ['::ffff:192.168.1.5', '::ffff:c0a8:105'], ['10.evil.example'], ['192.168.1.5.evil.example'], ['fd12.example']]) {
+          t = named(await back([], [...home1, ['z.example', x[0]]])); assert.equal(t, `z.example leads to ${x[1] || x[0]}, a.home leads to 10.0.0.1, b.home leads to 172.16.0.1 and 9 more`); }
+        assert.match(await back([], [NAS, BANK]), /2 redirects are new or different: bank\.example leads to 203\.0\.113\.9, nas\.home leads to 192\.168\.1\.5\. A/);
+        for (const x of home1) assert.equal(named(await back([], [x, BANK])).indexOf('bank.example'), 0);
+        // As text only.
+        t = named(await back([], [['<img src=x>', '<b>y</b>']])); assert.equal(t, '<img src=x> leads to <b>y</b>'); assert.equal(inside(dialog(), 'img').length, 0);
+        // Wrong types: the blocker refuses the whole file and says why. Nothing here gets stuck on them.
+        for (const rewrites of [{}, 'x', 5, true, [null], [5], [[]], [{}], [{name: 5, answer: '1.2.3.4'}], [{name: 'a.home', answer: {toString: 1, valueOf: 1}}], [{Name: 'a.home', Answer: '1.2.3.4'}]]) { await back([NAS], {rewrites}); assert.deepEqual(SENT, sent, JSON.stringify(rewrites)) }
+        await back([NAS], {settings: {up_pri: 'custom', up_cip: {toString: 1, valueOf: 1}}, rewrites: null}); assert.deepEqual(SENT, sent);
+        // Changed in another browser since; and if that can't be read, nothing is sent, not even the same ones.
+        assert.equal(named(await back([BANK], [BANK], [])), 'bank.example leads to 203.0.113.9');
+        for (const l of [[BANK], [NAS]]) { t = await back([NAS], l, 503); assert.match(t, /Nothing changed\./); assert.deepEqual(SENT, []) }
         """)
 
     def test_a_refused_update_without_a_reason_does_not_hang(self):
