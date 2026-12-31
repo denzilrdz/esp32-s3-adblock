@@ -9,6 +9,7 @@
 #include "app/clients.h"
 #include "app/rewrites.h"
 #include "dns/query_policy.h"
+#include "platform/perf_profile.h"
 
 namespace app {
 
@@ -26,6 +27,7 @@ class AppPolicy final : public dns::IQueryPolicy, private dns::IPolicySources {
   bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override { return rewrites_.resolve(q, out); }
   bool blockingOn() override { return clients_.blockingOn(); }
   bool listed(const dns::Query& q) override {
+    ADBLOCK_PERF_SAMPLE(blocklistProfile, "dns.blocklist");
     return blocklist_.matcher().match(q.qname, q.qnameLen) == blocklist::MatchResult::kBlocked;
   }
   void record(uint32_t ip, bool blocked) override { clients_.record(ip, blocked); }
