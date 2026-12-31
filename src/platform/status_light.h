@@ -17,7 +17,7 @@ class StatusLight {
   void configure(diag::LightMode mode, uint8_t pin) {
     wanted_.store(static_cast<uint16_t>(static_cast<unsigned>(mode) << 8 | pin));
   }
-  bool on() const { return modeOf(wanted_.load()) != diag::LightMode::kOff; }
+  bool used() const { return modeOf(wanted_.load()) != diag::LightMode::kOff; }
 
   // One task at a time: setup() until the Wi-Fi is up, then the Wi-Fi supervisor. At least twice a
   // second. Writes only when the colour changes.

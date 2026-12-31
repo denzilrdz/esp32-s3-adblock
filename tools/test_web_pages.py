@@ -2065,7 +2065,8 @@ class SchedulingTest(unittest.TestCase):
         self.assertRegex(
             body,
             r"superviseNetwork\(true\);[^{}]*for \(int i = 0; i < 4; i\+\+\) \{\s*"
-            r"platform::feedWatchdog\(\);\s*vTaskDelay\(pdMS_TO_TICKS\(500\)\);\s*\}",
+            r"platform::feedWatchdog\(\);\s*showLight\(i == 0\);\s*"
+            r"vTaskDelay\(pdMS_TO_TICKS\(500\)\);\s*\}",
         )
         self.assertEqual(body.count("vTaskDelay("), 1)
 
@@ -3238,6 +3239,97 @@ class WifiSecurityTest(unittest.TestCase):
         self.assertEqual(code.count("WiFi.begin("), 1)
         self.assertEqual(code.count("setMinSecurity("), 1)
         self.assertNotIn("esp_wifi_set_config(", code)
+
+    def test_strongest_access_point_without_hopping(self):
+        # Chosen by the driver from what passes the threshold above, so the choice can't bypass it.
+        src = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
+        join = src[src.index("\nbool connectWifi(") :]
+        join = join[: join.index("\n}\n")]
+        for call in (
+            "WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);",
+            "WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);",
+        ):
+            self.assertLess(join.index(call), join.index("WiFi.begin("))
+        # No fixed access point, or the board waits for that one when another is there.
+        self.assertIn("WiFi.begin(saved.ssid, saved.password);", join)
+        # A working connection is never given up for a better one: only the supervisor
+        # disconnects, and only when its retry is due. Searches belong to the setup.
+        code = {
+            p.name: p.read_text(encoding="utf-8")
+            for ext in ("cpp", "h")
+            for p in sorted((ROOT / "src").rglob("*." + ext))
+        }
+        both = "".join(code.values())
+        for call in ("esp_wifi_disconnect(", "esp_wifi_connect("):
+            self.assertEqual(both.count(call), code["main.cpp"].count(call) or -1, call)
+        self.assertRegex(
+            code["main.cpp"],
+            r"if \(st\.action == util::WifiAction::kReconnect\) \{\n[^}]*esp_wifi_disconnect\(\);"
+            r"[^}]*esp_wifi_connect\(\);",
+        )
+        self.assertNotIn("WiFi.reconnect(", both)
+        for name, text in code.items():
+            if name != "portal.cpp":
+                self.assertNotIn("esp_wifi_scan_start(", text, name)
+                self.assertNotIn("scanNetworks(", text, name)
+
+
+class BoardButtonAndLightTest(unittest.TestCase):
+    MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+
+    def body(self, signature):
+        text = self.MAIN[self.MAIN.index("\n" + signature) :]
+        return text[: text.index("\n}\n")]
+
+    def test_a_short_press_pauses_only_from_the_running_blocker(self):
+        press = self.body("void waitForPauseButton() {")
+        # Off: nothing is read, and a press before switching it on doesn't count later.
+        self.assertRegex(
+            press,
+            r"if \(!gButtonPause\.load\(\)\) \{\n    button\.reset\(\);\n    delay\(50\);\n    return;",
+        )
+        self.assertIn("else if (button.mayPause(millis())) {", press)
+        loop = self.MAIN[self.MAIN.index("\nvoid loop() {") :]
+        self.assertTrue(loop.rstrip().endswith("waitForPauseButton();\n}"))
+        # The hold for the reset is looked at first, in the same round.
+        self.assertLess(
+            loop.index("platform::bootButtonHeld()"),
+            loop.index("waitForPauseButton();"),
+        )
+        # In the setup a short press confirms it, and means nothing else.
+        portal = (ROOT / "src/web/portal.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("pauseButton", portal)
+        self.assertNotIn("PauseButton", portal)
+        self.assertEqual(self.MAIN.count("pauseButtonPressed("), 1)
+
+    def test_settings_apply_at_once(self):
+        live = self.body("void applyLiveConfig(const config::AppConfig& c) {")
+        self.assertIn("gButtonPause.store(c.buttonPause);", live)
+        self.assertIn("platform::statusLight().configure(c.light, c.lightPin);", live)
+
+    def test_the_light_never_holds_up_dns(self):
+        # Not from the DNS tasks, and no wait without a limit.
+        for path in sorted((ROOT / "src/tasks").glob("*")):
+            self.assertNotIn("statusLight", path.read_text(encoding="utf-8"), path)
+        light = (ROOT / "src/platform/status_light.cpp").read_text(encoding="utf-8")
+        self.assertIn("rmtWrite(pin, bits, 24, kWriteTimeoutMs)", light)
+        for call in ("rgbLedWrite(", "neopixelWrite(", "RMT_WAIT_FOR_EVER"):
+            self.assertNotIn(call, light)
+        self.assertEqual(self.MAIN.count("statusLight().tick("), 1)
+        self.assertIn(
+            "showLight(i == 0);", self.body("void wifiSupervisorTask(void*) {")
+        )
+
+    def test_the_access_point_is_only_shown_after_the_login(self):
+        dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        self.assertEqual(dash.count("ap.bssid"), 1)
+        stats = dash[dash.index("\nvoid Dashboard::handleStats() {") :]
+        self.assertTrue(
+            stats.startswith(
+                "\nvoid Dashboard::handleStats() {\n  if (!guard(Access::kRead)) return;"
+            )
+        )
+        self.assertLess(stats.index("ap.bssid"), stats.index("\n}\n"))
 
 
 class StaticIpTest(unittest.TestCase):

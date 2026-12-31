@@ -614,7 +614,7 @@ __attribute__((noinline)) bool somethingIsWrong() {
 // Every 500 ms; the facts change slower than the light blinks.
 void showLight(bool look) {
   static bool wrong = false;
-  if (look && platform::statusLight().on()) wrong = somethingIsWrong();
+  if (look && platform::statusLight().used()) wrong = somethingIsWrong();
   platform::statusLight().tick(wrong, !gClients.blockingOn());
 }
 
@@ -651,8 +651,8 @@ void wifiSupervisorTask(void*) {
     // Every 2 s, but fed every 500 ms: busier tasks may then keep this one waiting for
     // 4.5 s before the 5 s watchdog restarts the board, not just for 3 s.
     for (int i = 0; i < 4; i++) {
-      showLight(i == 0);
       platform::feedWatchdog();
+      showLight(i == 0);
       vTaskDelay(pdMS_TO_TICKS(500));
     }
   }
