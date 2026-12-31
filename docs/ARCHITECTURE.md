@@ -1911,7 +1911,7 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
   DNS tasks have nothing to do with it. RMT sends the 24 bits by itself in 30 µs, only when the colour
   changes, and the wait for it ends after 10 ms (the core's `rgbLedWrite()` would wait forever). A write
   that came late (a flash write holds up the interrupt) is repeated. After 3 failures in a row
-  `diag::LightDriver` waits a minute before it tries again, and the log says so once. Switched off or moved
+  `diag::LightDriver` waits a minute, sets the RMT channel up again (one that lost its "done" refuses every write) and tries again; the log says so once. Switched off or moved
   to the other pin, the light first gets dark, however long that takes, and only then the pin is released.
 - The LED keeps its colour while it has power, also over a restart. So the first look after a start always
   writes. Firmware that doesn't know the light (up to v0.10.0) leaves it as it was until the board is unplugged.
@@ -2251,7 +2251,7 @@ BOOT button that is a press of it (§8.4).
     station configuration, so it holds for every reconnect; WEP and WPA-only never worked).
   - Several access points with that name: the driver searches all channels and takes the strongest one
     that passes this limit (`WiFi.setScanMethod()`, `setSortMethod()`), at the start and after each lost
-    connection. It can't see whether that one has internet (a repeater that lost its router). So a louder open twin still isn't joined. A connection that works is never left for a
+    connection. So a louder open twin still isn't joined. The blocker can't see whether the chosen one has internet (a repeater that lost its router). A connection that works is never left for a
     better one, and 802.11k/v roaming is off.
   - Joining without a password takes a form that said so (field `o`). A typed name with an
     empty password gets that page first.

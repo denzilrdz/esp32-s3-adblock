@@ -4,7 +4,12 @@ namespace diag {
 
 bool LightDriver::write(LightColor c, uint32_t nowMs) {
   if (failures_ && nowMs - failedMs_ < (failures_ < kSeries ? kRetryMs : kLongMs)) return false;
-  if (failures_ >= kSeries) failures_ = 0;  // the long wait is over: a new try
+  if (failures_ >= kSeries) {  // the long wait is over: a new try
+    failures_ = 0;
+    // A channel that lost its "done" refuses every write until it is set up again. Not right after
+    // a late write: the timer task may still hold a message for what release() deletes.
+    out_.release(pin_);
+  }
   known_ = out_.write(pin_, c.r, c.g, c.b);
   shown_ = c;
   if (known_) {

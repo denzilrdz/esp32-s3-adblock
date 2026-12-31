@@ -270,21 +270,25 @@ static void test_what_counts_as_a_problem() {
 // ---- the LED behind it
 
 struct FakeLed final : hal::ILightOutput {
-  std::string log;  // "48:0,6,2" per write, "!" after a failed one, "release 48"
-  int fail = 0;     // so many writes fail
-  bool lit = true;  // left on by the last run
+  std::string log;     // "48:0,6,2" per write, "!" after a failed one, "release 48"
+  int fail = 0;        // so many writes fail
+  bool lit = true;     // left on by the last run
+  bool stuck = false;  // refuses everything until release()
   std::vector<uint32_t> times;
   const uint32_t* now = nullptr;
   bool write(uint8_t pin, uint8_t r, uint8_t g, uint8_t b) override {
     times.push_back(*now);
     log += std::to_string(pin) + (r || g || b ? "+" : "-");
-    const bool ok = fail <= 0;
-    if (!ok) fail--;
+    const bool ok = fail <= 0 && !stuck;
+    if (fail > 0) fail--;
     log += ok ? " " : "! ";
     if (ok) lit = r || g || b;
     return ok;
   }
-  void release(uint8_t pin) override { log += "release" + std::to_string(pin) + " "; }
+  void release(uint8_t pin) override {
+    stuck = false;
+    log += "release" + std::to_string(pin) + " ";
+  }
 };
 
 struct Driven {
@@ -369,6 +373,24 @@ static void test_led_failures_in_a_row_wait_a_minute() {
   d.mode = LightMode::kOff;         // doesn't wait for the minute
   d.led.fail = 0;
   TEST_ASSERT_EQUAL_STRING("48- release48 ", d.run(1).c_str());
+}
+
+static void test_a_channel_that_lost_its_done_recovers() {
+  for (int what = 0; what < 3; what++) {
+    Driven d;
+    d.run(2);
+    d.led.stuck = true;
+    if (what == 0) d.paused = true;  // stays on this pin
+    if (what == 1) d.pin = 38;
+    if (what == 2) d.mode = LightMode::kOff;
+    TEST_ASSERT_NULL(strstr(d.run(100).c_str(), "release"));  // not while a message may be under way
+    d.run(30);                                                // 65 s in all
+    TEST_ASSERT_FALSE(d.led.stuck);
+    d.paused = false;
+    d.run(20);
+    TEST_ASSERT_EQUAL(what != 2, d.led.lit);
+    if (what == 2) TEST_ASSERT_EQUAL_STRING("", d.run(200).c_str());
+  }
 }
 
 static void test_one_late_write_counts_once_in_a_fast_loop() {
@@ -476,6 +498,7 @@ int main() {
   RUN_TEST(test_late_writes_over_weeks_do_not_freeze_it);
   RUN_TEST(test_off_after_a_late_write_is_dark);
   RUN_TEST(test_led_failures_in_a_row_wait_a_minute);
+  RUN_TEST(test_a_channel_that_lost_its_done_recovers);
   RUN_TEST(test_one_late_write_counts_once_in_a_fast_loop);
   RUN_TEST(test_weak_signal_needs_minutes);
   RUN_TEST(test_weak_signal_limits);
