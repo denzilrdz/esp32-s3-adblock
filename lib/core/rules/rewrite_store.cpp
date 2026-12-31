@@ -1,5 +1,6 @@
 #include "rules/rewrite_store.h"
 
+#include <algorithm>
 #include <mutex>
 
 namespace rules {
@@ -33,7 +34,7 @@ RewriteStore::Read RewriteStore::load(bool boot) {
   size_t len = 0;
   const util::SafeFile::Sink sink = [&](const char* p, size_t n) {
     len += n;
-    return len > kMaxText || (text.reserve(kMaxText) && text.append(p, n));
+    return text.reserve(kMaxText) && text.append(p, std::min(n, kMaxText - text.size()));
   };
   util::LoadResult r = file_.load(sink);
   // Older firmware deleted the live file before renaming its temp file: a temp file alone
@@ -43,18 +44,15 @@ RewriteStore::Read RewriteStore::load(bool boot) {
   else if (r == util::LoadResult::kMissing && fs_.exists(kLegacyTmp) && fs_.rename(kLegacyTmp, kPath))
     r = file_.load(sink);
 
-  const bool ok = r != util::LoadResult::kFailed;
-  const bool noMemory = !ok && len > 0 && len <= kMaxText && text.size() < len;
+  // Too large: not written by any firmware, and the next edit would lose what doesn't fit.
+  const bool ok = r != util::LoadResult::kFailed && len <= kMaxText;
+  const bool noMemory = !ok && text.size() < std::min(len, kMaxText);
   if (!ok) {
+    file_.markIncomplete();
     incomplete_ = true;
     log_.log(LogLevel::kError, kTag, noMemory ? "out of memory reading %s" : "cannot read all of %s", kPath);
   }
   const Read result = ok ? Read::kOk : noMemory ? Read::kNoMemory : Read::kDamaged;
-  if (len > kMaxText) {  // not written by any firmware: nothing in it to keep
-    incomplete_ = !ok;
-    log_.log(LogLevel::kWarn, kTag, "%s too large (%u bytes): ignored", kPath, static_cast<unsigned>(len));
-    return result;
-  }
   const size_t use = ok ? text.size() : text.size() ? util::wholeLines(text.data(), text.size()) : 0;
   if (!ok && !boot && use <= readBytes_) return result;
   readBytes_ = use;

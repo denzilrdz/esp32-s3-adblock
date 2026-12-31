@@ -850,7 +850,7 @@ one. Nothing a device does removes an entry.
   more and keeps the better of the two reads.
 - **Damaged lines.** In `/banned.txt` a `#` line that doesn't parse, a plain line that is no address and
   anything over the limits count as bans that couldn't be read; empty lines, duplicates and addresses that
-  no device has (0.x, 127.x) don't. `/rewrites.txt` is checked in the same way; a rewrite whose end has
+  no device has (0.x, 127.x) don't. `/rewrites.txt` is checked in the same way, its size too; a rewrite whose end has
   passed is no damage. For names it is only logged: a lost one lets no device online. There is no checksum: a
   changed digit that still makes a valid address, MAC or domain **stays unnoticed**.
 - **A lost `#` line** leaves the plain address, which another device can have by now. So while `bansIncomplete`

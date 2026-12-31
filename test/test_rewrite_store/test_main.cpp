@@ -360,11 +360,29 @@ static void test_files_of_older_firmware() {
   both.put("/rewrites.tmp", "half");
   both.store.begin();
   TEST_ASSERT_EQUAL_STRING("<no file>", both.file("/rewrites.tmp").c_str());
-  // Larger than anything a firmware writes: ignored, and edits work.
-  Rig big(std::string(rules::RewriteTable::kMaxTextBytes + 1, 'x'));
-  big.store.begin();
-  TEST_ASSERT_FALSE(big.store.incomplete());
-  TEST_ASSERT_TRUE(big.add("nas.home", "10.0.0.1", 0) == RewriteStatus::kAdded);
+}
+
+// Larger than anything a firmware writes: an edit would throw away what doesn't fit.
+static void test_a_file_that_is_too_large_is_a_damaged_file() {
+  const size_t cap = rules::RewriteTable::kMaxTextBytes;
+  Rig fits(kTwo + std::string(cap - kTwo.size(), '\n'));
+  fits.store.begin();
+  TEST_ASSERT_FALSE(fits.store.incomplete());
+  // The limit is in the middle of the last line: "10.0.0.3" must not become "10.0.0".
+  const std::string file = kTwo + std::string(cap - kTwo.size() - 18, '\n') + "cut.home 10.0.0.3 0\n";
+  Rig r(file);
+  r.store.begin();
+  TEST_ASSERT_TRUE(r.store.incomplete());
+  TEST_ASSERT_EQUAL_STRING("nas.home long.home", r.names().c_str());
+  TEST_ASSERT_TRUE(r.add("new.home", "10.0.0.4", 0) == RewriteStatus::kNotLoaded);
+  bool noMemory = true;
+  TEST_ASSERT_NULL(r.store.permanent(noMemory).get());
+  TEST_ASSERT_FALSE(noMemory);
+  TEST_ASSERT_EQUAL_STRING(file.c_str(), r.file().c_str());
+  TEST_ASSERT_TRUE(r.store.startAgain() == StartAgain::kDone);
+  TEST_ASSERT_FALSE(r.store.incomplete());
+  TEST_ASSERT_EQUAL_STRING(kTwo.c_str(), r.file().c_str());
+  TEST_ASSERT_TRUE(r.add("new.home", "10.0.0.4", 0) == RewriteStatus::kAdded);
 }
 
 static void test_why_names_the_entry() {
@@ -396,6 +414,7 @@ int main() {
   RUN_TEST(test_import_is_saved_first_also_over_a_damaged_file);
   RUN_TEST(test_import_without_a_clock_saves_the_timed_ones_later);
   RUN_TEST(test_files_of_older_firmware);
+  RUN_TEST(test_a_file_that_is_too_large_is_a_damaged_file);
   RUN_TEST(test_why_names_the_entry);
   return UNITY_END();
 }
