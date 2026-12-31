@@ -448,6 +448,7 @@ nav a:active {
     .sel ::picker(select) {
       margin-top: 8px;
       min-width: max(anchor-size(width), 190px);
+      max-width: calc(100vw - 24px);
       max-height: 340px;
       padding: 6px;
       border: 1px solid var(--edge2);
@@ -477,8 +478,9 @@ nav a:active {
     }
     .sel option {
       min-height: 44px;
+      white-space: normal;
       border-radius: 18px;
-      padding: 0 16px 0 12px;
+      padding: 4px 16px 4px 12px;
       display: flex;
       align-items: center;
       gap: 8px;
@@ -493,6 +495,7 @@ nav a:active {
       font-weight: 500;
     }
     .sel option::checkmark {
+      flex: none;
       content: "";
       width: 9px;
       height: 9px;
