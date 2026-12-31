@@ -947,9 +947,9 @@ class DashboardLogicTest(unittest.TestCase):
         const C = {btn_pause: false, led: 'off', led_pin: 48};
         show1(C); assert.match(text(cardOf('Button and light')), /Pause with the button/);
         tap('Pause with the button'); assert.deepEqual(SENT, []);
-        assert.match(text(dialog()), /Anyone who can touch the blocker.*everyone.*5 minutes.*sites you blocked yourself.*Profiles, bedtimes and paused devices/);
+        assert.match(text(dialog()), /Anyone who can touch the blocker.*everyone.*5 minutes.*sites you blocked yourself.*Profiles, bedtimes and paused devices.*double press.*first 10 seconds.*blocklist is updated.*6 pauses in 10 minutes/);
         GET['/api/config'] = () => aConfig({...C, btn_pause: true}); press(dialog(), 'Turn on'); await flush(); assert.deepEqual(SENT, [['/api/config', {btn_pause: 1}]]); assert.equal(CF.btn_pause, true); assert.ok(!dialog());
-        const t = text(cardOf('Button and light')); assert.match(t, /short press.*BOOT.*5 minutes.*Press again to end any pause/); assert.match(t, /10 seconds.*resets/); assert.match(t, /double press.*first 10 seconds.*blocklist is updated.*6 pauses in 10 minutes/);
+        const t = text(cardOf('Button and light')); assert.match(t, /short press.*BOOT.*5 minutes.*Press again to end any pause/); assert.match(t, /10 seconds.*resets/); assert.doesNotMatch(t, /double press/);
         // Off needs no question: that takes nothing away.
         SENT = []; tap('Pause with the button'); await flush(); assert.ok(!dialog()); assert.deepEqual(SENT, [['/api/config', {btn_pause: 0}]]);
         // Refused: it stays as it was.
@@ -1180,6 +1180,12 @@ class DashboardLogicTest(unittest.TestCase):
         // Again: the attempt before has to end first.
         SENT = []; await submit1('Follow', {fk: 'K2'}); await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove(); assert.deepEqual(SENT.map(x => x[0]), ['/api/follow/stop', '/api/follow/start']);
         SENT = []; press(dialog(), 'Cancel'); await flush(); assert.deepEqual(SENT.map(x => x[0]), ['/api/follow/stop']);
+        // The other one is empty: before the first copy both ways out are in the form, and closing it still ends the attempt.
+        const E1 = {connecting: true, state: 'main_empty', text: "the main blocker has no rules and this one does, so nothing was copied; check that you haven't mixed up the two"};
+        await start(); reply = () => [200, 'ok']; GET['/api/follow'] = () => ({role: 'none', follow: F(E1)}); await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove();
+        assert.match(text(dialog()), /mixed up the two\. If so, cancel this, then set it up the other way round\./); assert.equal(wants('settings').follow, 5); SENT = [];
+        press(dialog(), 'Copy the empty lists too'); assert.deepEqual(SENT, []); let q1 = [...document.querySelectorAll('dialog')].filter(d => d.open).at(-1); assert.match(text(q1), /removes all sites/); assert.equal(text(document.activeElement), 'Cancel'); await press(q1, 'Copy the empty lists too'); await flush(); assert.deepEqual(SENT, [['/api/follow/now', {empty: 1}]]);
+        put1('settings', 'none', {follow: F(E1)}); assert.ok(button(cardOf('Second blocker'), 'Copy the empty lists too')); assert.ok(button(cardOf('Second blocker'), 'Cancel')); assert.ok(!button(cardOf('Second blocker'), 'Stop following'));
         // Begun in another browser, or before a reload: the card says it, with a way out.
         put1('settings', 'none', {follow: F({connecting: true, state: 'no_answer', text: "the main blocker doesn't answer"})}); const c = cardOf('Second blocker'); assert.match(text(c), /The main blocker doesn't answer/); await press(c, 'Cancel'); await flush(); assert.deepEqual(SENT, [['/api/follow/stop', {}]]);
         """)
@@ -1197,7 +1203,7 @@ class DashboardLogicTest(unittest.TestCase):
         for (const [state, cls] of [['wait_main', 'inf'], ['wait_trial', 'inf'], ['main_busy', 'inf'], ['memory', 'inf'], ['no_answer', 'bad']]) assert.ok(inside(c1({state, text: 'x'}), '.note')[0].classList.has(cls), state);
         await press(c1(), 'Copy now'); await flush(); assert.deepEqual(SENT, [['/api/follow/now', {}]]);
         // An empty main blocker: only after a question.
-        const c = c1({state: 'main_empty', text: 'the main blocker has no rules, devices, rewrites or profiles, and this one does, so nothing was copied; check that you haven\'t mixed up the two'}); assert.match(text(c), /mixed up the two\. If so, stop following, then set it up the other way round\./); assert.ok(button(c, 'Stop following')); press(c, 'Copy the empty lists too'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /removes all sites, paused devices, names, lasting redirects and profiles on this blocker/); assert.equal(text(document.activeElement), 'Cancel');
+        const c = c1({state: 'main_empty', text: 'the main blocker has no rules, devices, rewrites or profiles, and this one does, so nothing was copied; check that you haven\'t mixed up the two'}); assert.match(text(c), /mixed up the two\. If so, stop following, then set it up the other way round\./); { const B1 = inside(c, 'button').filter(b => text(b) === 'Stop following'); assert.equal(B1.length, 1); assert.ok(B1[0].classList.has('main')); assert.ok(inside(c, 'button').indexOf(B1[0]) < inside(c, 'button').indexOf(button(c, 'Copy the empty lists too'))); press(B1[0].parentElement, 'Stop following'); assert.match(text(dialog()), /Stop following\?/); dialog().close(); for (const d of document.querySelectorAll('dialog')) d.remove() } press(c, 'Copy the empty lists too'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /removes all sites, paused devices, names, lasting redirects and profiles on this blocker/); assert.equal(text(document.activeElement), 'Cancel');
         await press(dialog(), 'Copy the empty lists too'); await flush(); assert.deepEqual(SENT, [['/api/follow/now', {empty: 1}]]); assert.ok(!button(c1(), 'Copy the empty lists too'));
         // A new key only fits after stopping.
         for (const state of ['wrong_key', 'main_reset']) assert.match(text(c1({state, text: 'x'})), /stop following, then set it up again with the new key/i);
@@ -1227,6 +1233,14 @@ class DashboardLogicTest(unittest.TestCase):
         press(c1(), 'Withdraw the key'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /No blocker can follow this one any more.*trusting this key until you press “Stop following” there/); await press(dialog(), 'Withdraw the key'); await flush(); assert.deepEqual(SENT, [['/api/follow/key/remove', {}]]);
         // It gives no copies while this can't be read, so it can't be paired here either. An older blocker has none of it.
         put1('settings', undefined, {}); assert.ok(!cardOf('Second blocker')); assert.equal(wants('settings').follow, 0); GET['/api/follow'] = () => 503; put1('settings', 'follower', {follow: F()}); FO = null; draw(); assert.ok(cardOf('Second blocker'));
+        """)
+
+    def test_the_way_out_of_harm_is_the_filled_button(self):
+        self.run_page(r"""
+        at('settings'); const cls = w => button(dialog(), w).classList.has('main'), q = (...a) => { for (const d of document.querySelectorAll('dialog')) d.remove(); ask('T', 'x', 'Do it', () => 0, 'k', ...a) };
+        q(1); assert.ok(cls('Cancel')); assert.ok(!cls('Do it')); assert.equal(text(document.activeElement), 'Cancel');
+        q(); assert.ok(!cls('Cancel')); assert.ok(cls('Do it'));
+        for (const changed of [0, 1]) { for (const d of document.querySelectorAll('dialog')) d.remove(); askUnsigned({name: 'a.bin'}, 'k', changed); assert.ok(cls('Cancel')); assert.ok(!cls('Install anyway')) }
         """)
 
     def test_what_counts_on_one_of_two_blockers(self):
@@ -1677,6 +1691,9 @@ class DashboardLogicTest(unittest.TestCase):
         // What is offered, and why. Only what the blocker would do.
         for (const [o, s, say1, buttons] of [
           [{}, {}, /Asked by Sam, 2 minutes ago.*Allowing it holds for everyone at home, and for everything below this name\./, ['Allow for 1 hour', 'Always allow', 'No']],
+          // It may lead to a blocked name: a rule may help, and nothing more is promised.
+          [{outcome: 'forwarded', by: 'none', noAnswer: true}, {}, /It isn’t clear right now what blocks this\. Allowing helps if the name leads to a blocked one\. Allowing it holds for everyone.*See what Sam was refused/, ['Allow for 1 hour', 'Always allow', 'Tell them to try again', 'No']],
+          [{outcome: 'forwarded', by: 'none', noAnswer: true, limited: true}, {}, /The limits of “Kids” block it/, ['Change them', 'Tell them to try again', 'No']], [{outcome: 'forwarded', by: 'paused', noAnswer: true}, {}, /Nothing blocks this name itself/, ['Tell them to try again', 'No']],
           [{by: 'block'}, {}, /You blocked this yourself\. Look under Blocking/, ['Tell them to try again', 'No']],
           // The blocklist has it too, but a rule would not help against the limits.
           [{limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Tell them to try again', 'No']], [{by: 'service', limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Tell them to try again', 'No']],

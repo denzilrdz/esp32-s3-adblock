@@ -13,11 +13,13 @@ const helpOn = () => !!(S && S.help && S.help.on),
   // After a restart the numbers begin again.
   rqKey = (a) => [a.id, a.name, a.ip].join("|"),
   waits = (a) => a.state === "waiting",
+  // Nothing blocks the name itself, and the blocker can't say now whether it leads to a blocked one.
+  unclear = (a) => !!a.noAnswer && a.by === "none",
   // What a rule can do for it: "both", only "always" as an hour runs already, or nothing.
   ruled = (a) =>
     a.limited
       ? ""
-      : a.outcome === "blocked" && a.by === "blocklist"
+      : unclear(a) || (a.outcome === "blocked" && a.by === "blocklist")
         ? "both"
         : a.by === "allow_until"
           ? "always"
@@ -173,14 +175,14 @@ function rqWhy(a) {
       "Nothing can be allowed now, because some sites you blocked couldn’t be read. ",
       link("Look under Blocking", "blocking"),
     ];
-  if (ruled(a))
-    return (
-      (ruled(a) === "both" ? "" : "Open for a while already. ") +
-      "Allowing it holds for everyone at home, and for everything below this name." +
-      (follows() ? " For good only on the main blocker." : "")
-    );
+  const all1 =
+    "Allowing it holds for everyone at home, and for everything below this name." +
+    (follows() ? " For good only on the main blocker." : "");
+  if (ruled(a) && !unclear(a)) return (ruled(a) === "both" ? "" : "Open for a while already. ") + all1;
   return [
-    "Nothing blocks this name itself right now, but perhaps something it needs or leads to. ",
+    unclear(a)
+      ? `It isn’t clear right now what blocks this. Allowing helps if the name leads to a blocked one. ${all1} `
+      : "Nothing blocks this name itself right now, but perhaps something it needs or leads to. ",
     CF && CF.qlog === "full" && c && c.ip
       ? link(`See what ${label(c.ip)} was refused`, "activity", { dev: c.ip, flt: "b" })
       : "Look in Activity for what was refused.",
@@ -243,7 +245,7 @@ function rqRow([k, a]) {
       ? acts(
           rules,
           // Not the first choice while something still blocks it: they would only ask again.
-          rules.length && ruled(a) === "both"
+          rules.length && ruled(a) === "both" && !unclear(a)
             ? null
             : say1(
                 "Tell them to try again",

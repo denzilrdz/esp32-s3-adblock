@@ -68,7 +68,8 @@ The owner approved this look and turned down earlier ones as machine-made. Keep 
   `target="_blank"` with `rel="noopener noreferrer"`, or the blocker's address is passed on.
 - No dead ends: something that isn't there (charts without `/api/history`) leaves no hole and
   no "coming soon".
-- Confirm only what destroys, restarts or cuts off the device you are using (`ask()`), otherwise act and offer _Undo_ (`toast()`).
+- Confirm only what destroys, restarts or cuts off the device you are using (`ask()`), otherwise act and offer _Undo_ (`toast()`). Where it can do harm or can't be
+  undone (`erases`), Cancel is the filled button and has the focus.
 
 ## Colours
 

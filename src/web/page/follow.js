@@ -189,7 +189,9 @@ function followForm(k) {
             1,
           );
         },
-        on && pairing() && !wait ? tip("bad", "warn", saidF(pair().text)) : null,
+        on && pairing() && !wait
+          ? tip("bad", "warn", saidF(pair().text), mixedUp(pair(), "cancel this"))
+          : null,
         fld({
           id: "fa",
           label: "Address of the main blocker",
@@ -219,13 +221,38 @@ function followForm(k) {
     },
   );
 }
-const stopIt = () =>
+// Only until the first copy: most likely the new, empty blocker was made the main one. after: what ends the pairing.
+const mixedUp = (p, after, stop) =>
+  p.state !== "main_empty"
+    ? null
+    : [
+        ` If so, ${after}, then set it up the other way round.`,
+        h(
+          "p",
+          { class: "gap acts" },
+          stop ? sm("Stop following", () => stopIt("fs2"), { k: "fs2", cls: "main" }) : null,
+          sm(
+            "Copy the empty lists too",
+            () =>
+              ask(
+                "Copy the empty lists?",
+                "This removes all sites, paused devices, names, lasting redirects and profiles on this blocker.",
+                "Copy the empty lists too",
+                () => tellFollow("now", { empty: 1 }, "Asking the main blocker"),
+                "fe",
+                1,
+              ),
+            { k: "fe" },
+          ),
+        ),
+      ];
+const stopIt = (k) =>
   ask(
     "Stop following?",
     "Everything that was copied stays, and you can change it here again. Later changes on the main blocker don’t arrive any more.",
     "Stop following",
     () => tellFollow("stop", {}, "This blocker is on its own now"),
-    "fs1",
+    k,
   );
 function followPart(p) {
   const ok = p.state === "ok",
@@ -246,28 +273,8 @@ function followPart(p) {
           saidF(p.text),
           /^(wrong_key|main_reset)$/.test(p.state)
             ? " To enter it, stop following, then set it up again with the new key."
-            : p.state === "main_empty"
-              ? " If so, stop following, then set it up the other way round."
-              : "",
-          p.state === "main_empty"
-            ? h(
-                "p",
-                { class: "gap" },
-                sm(
-                  "Copy the empty lists too",
-                  () =>
-                    ask(
-                      "Copy the empty lists?",
-                      "This removes all sites, paused devices, names, lasting redirects and profiles on this blocker.",
-                      "Copy the empty lists too",
-                      () => tellFollow("now", { empty: 1 }, "Asking the main blocker"),
-                      "fe",
-                      1,
-                    ),
-                  { k: "fe" },
-                ),
-              )
-            : null,
+            : "",
+          mixedUp(p, "stop following", 1),
         ),
     p.mainUploaded
       ? far(
@@ -284,7 +291,7 @@ function followPart(p) {
         work("Asking", () => tellFollow("now", {}, "Asking the main blocker")),
         { k: "fn1" },
       ),
-      btn("Stop following", stopIt, { k: "fs1" }),
+      p.state === "main_empty" ? null : btn("Stop following", () => stopIt("fs1"), { k: "fs1" }),
     ),
   ];
 }
@@ -307,7 +314,7 @@ function followCard() {
               ? [
                   joining()
                     ? say(B("Asking the main blocker"), " at ", p.address, ".")
-                    : tip("bad", "warn", saidF(p.text)),
+                    : tip("bad", "warn", saidF(p.text), mixedUp(p, "cancel this")),
                   acts(
                     btn(
                       "Cancel",

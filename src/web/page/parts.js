@@ -387,10 +387,10 @@ function sheet(title, text, body, back, live, closed, changed = () => 0) {
   marks();
   return d;
 }
-const two = (a, b, x) => h("div", { class: "g" }, btn(a, x), b),
+const two = (a, b, x, cls) => h("div", { class: "g" }, btn(a, x, { cls }), b),
   submit = (t) => h("button", { class: "btn main" }, t);
 // A question with one verb. `job` runs while the button works; the dialog closes unless it returns false.
-// `erases`: the way out (`no`) has the focus then.
+// `erases`: it can do harm or can't be undone. The way out (`no`) is the filled button then, and has the focus.
 const ask = (title, text, verb, job, back, erases, no = "Cancel") => {
   const d = sheet(
     title,
@@ -399,9 +399,10 @@ const ask = (title, text, verb, job, back, erases, no = "Cancel") => {
       two(
         no,
         btn(verb, (e) => busy(e.currentTarget, "Working", async () => (await job()) !== false && x()), {
-          cls: "main",
+          cls: erases ? "" : "main",
         }),
         x,
+        erases ? "main" : "",
       ),
     back,
   );

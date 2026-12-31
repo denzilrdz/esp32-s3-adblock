@@ -1122,13 +1122,20 @@ const boxCard = () =>
                   h(
                     "span",
                     { class: "gap" },
-                    "Let go at once: holding it for 10 seconds resets the blocker. It takes half a second. Nothing happens on a double press, in the first 10 seconds, while the blocklist is updated, or after 6 pauses in 10 minutes.",
+                    "Let go at once: holding it for 10 seconds resets the blocker.",
                   ),
                 ]
               : "A short press on the blocker turns blocking off for everyone for 5 minutes",
             [
               "Let the button pause blocking?",
-              "Anyone who can touch the blocker can then turn blocking off for everyone, for 5 minutes at a time. That also opens the sites you blocked yourself. Profiles, bedtimes and paused devices go on.",
+              [
+                "Anyone who can touch the blocker can then turn blocking off for everyone, for 5 minutes at a time. That also opens the sites you blocked yourself. Profiles, bedtimes and paused devices go on.",
+                h(
+                  "span",
+                  { class: "gap" },
+                  "A press takes half a second. Nothing happens on a double press, in the first 10 seconds after a start, while the blocklist is updated, or after 6 pauses in 10 minutes.",
+                ),
+              ],
             ],
             "The button works in 10 seconds",
           ),

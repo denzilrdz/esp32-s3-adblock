@@ -128,7 +128,18 @@ const wants = (v) => ({
   prof: v === "devices" ? 30 : 0,
   help: v === "devices" ? helpBeat() : 0,
   // On every page of one that follows, for the address of the main blocker.
-  follow: !S || !S.follow ? 0 : v === "settings" ? (joining() ? 1 : 30) : S.follow === "none" ? 0 : 300,
+  follow:
+    !S || !S.follow
+      ? 0
+      : v === "settings"
+        ? joining()
+          ? 1
+          : pairing()
+            ? 5
+            : 30
+        : S.follow === "none"
+          ? 0
+          : 300,
   // A list that is being loaded is worth a look at every beat, but not for ever.
   live: DL && Date.now() - DL < 36e4 ? 10 : v === "activity" ? 60 : 30,
 });
