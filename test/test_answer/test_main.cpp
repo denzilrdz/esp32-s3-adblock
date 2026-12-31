@@ -4,6 +4,7 @@
 
 #include <unity.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -118,8 +119,8 @@ struct Answer {
 
 bool refused(const Bytes& answer, const dns::Query& q, uint32_t client = kPhone, AnswerChecks c = {}) {
   // An exact copy on the heap: ASan sees any read past its end.
-  const std::unique_ptr<uint8_t[]> exact(new uint8_t[answer.size() + 1]);
-  memcpy(exact.get(), answer.data(), answer.size());
+  const std::unique_ptr<uint8_t[]> exact(new uint8_t[answer.size()]);
+  std::copy(answer.begin(), answer.end(), exact.get());
   return dns::refuseAnswer(home, q, client, exact.get(), answer.size(), c, verdict);
 }
 

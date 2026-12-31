@@ -118,7 +118,7 @@ class SoftGcm final : public hal::IAead {
     encrypt(zero, h);
     // byte_[v]: v (bit 7 is the first) times h.
     Block p = load(h);
-    memset(byte_, 0, sizeof(byte_));
+    for (Block& b : byte_) b = Block();
     for (int bit = 0x80; bit; bit >>= 1, p = shifted(p))
       for (int v = 0; v < 256; v++)
         if (v & bit) byte_[v].hi ^= p.hi, byte_[v].lo ^= p.lo;
