@@ -102,7 +102,7 @@ network as hostile.
       failed, and the done handler re-checks its own request.
 - [ ] Rollback decisions (`diag::otaVerdict()`) never depend on something an
       unauthenticated LAN host can block (e.g. the single web task): that would
-      let anyone force a downgrade. Only missing Wi-Fi/DNS rolls back.
+      let anyone force a downgrade. Only Wi-Fi/DNS missing for 5 min in a row roll back.
 - [ ] Firmware images are not signed yet (W11 in ARCHITECTURE.md §9): anything that
       widens who can upload (new route, new auth path) needs that weighed.
 - [ ] With a signing key configured, the image hash is verified **before**

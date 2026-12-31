@@ -269,7 +269,7 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   hourly totals (ARCHITECTURE.md §4.5).
   One that somebody asked for must first ask `gHealth.restartAllowed()` (dashboard: `mayRestart()`),
   before it saves anything: during a new image's trial any restart undoes the update. List it in `PendingUpdateTest`.
-- **OTA rollback** (`diag::otaVerdict()`): only missing Wi-Fi/DNS may roll a pending
+- **OTA rollback** (`diag::otaVerdict()`): only 5 min in a row without Wi-Fi/DNS may roll a pending
   image back. Never let something any LAN host can block (the single web task) force
   a rollback: that is a downgrade attack. A boot-time `esp_timer` covers a hang in
   `setup()` and is stopped when `setup()` ends.

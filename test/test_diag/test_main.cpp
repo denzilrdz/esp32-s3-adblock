@@ -373,10 +373,76 @@ static void test_a_reset_that_was_asked_for_waits_ten_minutes_at_most() {
 static void test_ota_verdict_rolls_back_without_wifi_or_dns() {
   diag::OtaHealthInput in;
   in.webAnswers = true;
-  in.uptimeMs = diag::kOtaGiveUpMs + 1;
+  in.uptimeMs = in.outageMs = diag::kOtaGiveUpMs + 1;
   TEST_ASSERT_EQUAL(static_cast<int>(diag::OtaVerdict::kRollback), static_cast<int>(diag::otaVerdict(in)));
   // The boot guard (setup() never finishing) fires later than the in-loop check.
   TEST_ASSERT_TRUE(diag::kOtaBootGuardMs > diag::kOtaGiveUpMs);
+}
+
+// A trial that doesn't end because a LAN host holds the web task. maintainOtaHealth() asks every 2 s.
+struct Trial {
+  explicit Trial(uint32_t startMs = 0) : now(startMs) {}
+  // Runs on for `ms`. The time of the rollback, 0 if there was none.
+  uint32_t run(bool wifi, bool dns, uint32_t ms) {
+    for (const uint32_t end = now + ms; now != end;) {
+      now += 2000;
+      diag::OtaHealthInput in;
+      in.uptimeMs = now;
+      in.wifi = wifi;
+      in.dnsRunning = dns;
+      in.outageMs = outage.tick(wifi && dns, now);
+      if (diag::otaVerdict(in) == diag::OtaVerdict::kRollback) return now;
+    }
+    return 0;
+  }
+  uint32_t now;
+  diag::OtaOutage outage;
+};
+constexpr uint32_t kMinute = 60000;
+
+static void test_a_short_outage_never_rolls_back() {
+  Trial t;
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(true, true, 6 * kMinute));
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(false, true, 2000));
+  for (int i = 0; i < 100; i++) {  // again and again, Wi-Fi or DNS
+    TEST_ASSERT_EQUAL_UINT32(0, t.run(true, true, 2000));
+    TEST_ASSERT_EQUAL_UINT32(0, t.run(i % 2, !(i % 2), 4 * kMinute));
+  }
+}
+
+static void test_five_minutes_without_a_break_roll_back() {
+  // Never there: counted from the start, also if setup() took a while.
+  for (const uint32_t firstTick : {0u, 100000u}) {
+    Trial never(firstTick);
+    TEST_ASSERT_EQUAL_UINT32(diag::kOtaGiveUpMs + 2000, never.run(false, true, 10 * kMinute));
+  }
+  Trial noDns;
+  TEST_ASSERT_EQUAL_UINT32(diag::kOtaGiveUpMs + 2000, noDns.run(true, false, 10 * kMinute));
+  // There, then gone. Counted from when it was first seen missing; Wi-Fi and DNS count as one.
+  Trial t;
+  t.run(true, true, 6 * kMinute);
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(false, true, 3 * kMinute));
+  TEST_ASSERT_EQUAL_UINT32(11 * kMinute + 4000, t.run(true, false, 3 * kMinute));
+}
+
+static void test_outages_survive_the_millisecond_wrap() {
+  Trial t(0u - 6 * kMinute);
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(true, true, 6 * kMinute + 2000));  // up to just after the wrap
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(false, true, 4 * kMinute));
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(true, true, 2000));
+  Trial across(0u - 6 * kMinute);
+  across.run(true, true, 4 * kMinute);  // gone 2 min before the wrap
+  TEST_ASSERT_EQUAL_UINT32(3 * kMinute + 4000, across.run(false, true, 10 * kMinute));
+}
+
+static void test_an_outage_is_not_assumed_while_nobody_looked() {
+  // The maintenance task was in a download for longer than kOtaGiveUpMs.
+  diag::OtaOutage o;
+  TEST_ASSERT_EQUAL_UINT32(0, o.tick(true, 60000));
+  TEST_ASSERT_EQUAL_UINT32(0, o.tick(false, 460000));
+  TEST_ASSERT_EQUAL_UINT32(2000, o.tick(false, 462000));
+  TEST_ASSERT_EQUAL_UINT32(0, o.tick(false, 862000));  // it may have been back meanwhile
+  TEST_ASSERT_EQUAL_UINT32(30000, o.tick(false, 892000));
 }
 
 // ---- a start that hangs before Wi-Fi is up ----
@@ -420,6 +486,10 @@ int main(int, char**) {
   RUN_TEST(test_an_answered_owner_counts_only_after_the_request_and_the_minute);
   RUN_TEST(test_a_reset_that_was_asked_for_waits_ten_minutes_at_most);
   RUN_TEST(test_ota_verdict_rolls_back_without_wifi_or_dns);
+  RUN_TEST(test_a_short_outage_never_rolls_back);
+  RUN_TEST(test_five_minutes_without_a_break_roll_back);
+  RUN_TEST(test_outages_survive_the_millisecond_wrap);
+  RUN_TEST(test_an_outage_is_not_assumed_while_nobody_looked);
   RUN_TEST(test_reset_cause_follows_idf_order);
   RUN_TEST(test_only_panics_and_watchdogs_count_as_crashes);
   RUN_TEST(test_backtrace_is_ready_for_addr2line);

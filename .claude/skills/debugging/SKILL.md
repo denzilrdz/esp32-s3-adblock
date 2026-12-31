@@ -96,7 +96,7 @@ crash record. Provoking all this on purpose, under load: skill `board-test`.
 
 ## Firmware update rollback
 
-- `[E][ota] rollback: new firmware without Wi-Fi or DNS after 5 min` / `... never
+- `[E][ota] rollback: new firmware without Wi-Fi or DNS for 5 min` / `... never
 finished booting` (stuck in `setup()`, e.g. a Wi-Fi regression; times in ARCHITECTURE.md §9) → the previous
   image runs again; the reason is under _Settings → Technical details_.
 - An image stays **pending** (no "marked valid" line) while the dashboard doesn't

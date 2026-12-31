@@ -2404,7 +2404,9 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
     the help page prove nothing. Without it a board whose own request never gets through would refuse restarts
     and updates for ever. Only then is `esp_ota_mark_app_valid_cancel_rollback()` called. Upstream
     reachability is deliberately not required (an ISP outage must not roll back
-    good firmware). A crash loop, or no Wi-Fi/DNS within 5 minutes, rolls back. A
+    good firmware). A crash loop rolls back, and so do 5 minutes in a row
+    without Wi-Fi or DNS (from the start, if they never came: `diag::OtaOutage`). A shorter loss doesn't, however
+    long the trial already takes: anybody in radio range can cause one. A
     dashboard that doesn't answer only delays the verdict: any LAN host can keep
     the single web task busy, and must not be able to force a downgrade that way;
     an image whose dashboard really is broken stays pending and the bootloader

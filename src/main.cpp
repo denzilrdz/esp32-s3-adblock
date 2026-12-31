@@ -450,6 +450,8 @@ void maintainOtaHealth() {
   in.uptimeMs = millis();
   in.wifi = WiFi.status() == WL_CONNECTED;
   in.dnsRunning = gDns && gDns->running();
+  static diag::OtaOutage outage;
+  in.outageMs = outage.tick(in.wifi && in.dnsRunning, in.uptimeMs);
   in.webAnswers = in.wifi && in.dnsRunning && in.uptimeMs > diag::kOtaHealthyAfterMs &&
                   (gDashboard->ownerAnswered() || dashboardAnswers());
   switch (diag::otaVerdict(in)) {
@@ -460,7 +462,7 @@ void maintainOtaHealth() {
       done = true;
       break;
     case diag::OtaVerdict::kRollback:
-      rollBack("rollback: new firmware without Wi-Fi or DNS after 5 min");
+      rollBack("rollback: new firmware without Wi-Fi or DNS for 5 min");
       break;
     case diag::OtaVerdict::kWait: break;
   }

@@ -16,10 +16,11 @@ struct OtaHealthInput {
   bool wifi = false;        // connected with an address
   bool dnsRunning = false;  // the DNS service started
   bool webAnswers = false;  // the dashboard answered a local request, or the owner (OwnerAnswered)
+  uint32_t outageMs = 0;    // Wi-Fi or DNS missing for so long without a break (OtaOutage)
 };
 
 constexpr uint32_t kOtaHealthyAfterMs = 60000;    // healthy for this long: keep it
-constexpr uint32_t kOtaGiveUpMs = 5 * 60000;      // still not healthy: roll back
+constexpr uint32_t kOtaGiveUpMs = 5 * 60000;      // so long without Wi-Fi or DNS: roll back
 constexpr uint32_t kOtaBootGuardMs = 10 * 60000;  // setup() never finished: roll back
 
 // Upstream reachability is deliberately not required: an ISP outage must not roll
@@ -28,12 +29,37 @@ constexpr uint32_t kOtaBootGuardMs = 10 * 60000;  // setup() never finished: rol
 // slow request, and must not be able to force a downgrade to an older (possibly
 // vulnerable) image that way. An image whose dashboard really is broken stays
 // "pending verify", and the bootloader rolls it back at the next restart.
+// Such a trial can last for hours, so a short loss of Wi-Fi (a restarting router, a forced
+// disconnect) must not end it either: only one of kOtaGiveUpMs without a break does.
 inline OtaVerdict otaVerdict(const OtaHealthInput& in) {
   const bool running = in.wifi && in.dnsRunning;
   if (running && in.webAnswers && in.uptimeMs > kOtaHealthyAfterMs) return OtaVerdict::kMarkValid;
-  if (!running && in.uptimeMs > kOtaGiveUpMs) return OtaVerdict::kRollback;
+  if (!running && in.outageMs > kOtaGiveUpMs) return OtaVerdict::kRollback;
   return OtaVerdict::kWait;
 }
+
+// OtaHealthInput::outageMs. Called every 2 s, by one task.
+class OtaOutage {
+ public:
+  // Longer between two calls (the task was busy with a download): what happened meanwhile isn't
+  // known, so an outage counts anew.
+  static constexpr uint32_t kMaxGapMs = 30000;
+
+  // `running`: Wi-Fi and DNS. nowMs: since the start, 32 bits. As long as they never came, the outage
+  // began with the start.
+  uint32_t tick(bool running, uint32_t nowMs) {
+    const bool gap = ticked_ && nowMs - lastMs_ > kMaxGapMs;
+    if (running || wasRunning_ || gap) sinceMs_ = nowMs;
+    wasRunning_ = running;
+    ticked_ = true;
+    lastMs_ = nowMs;
+    return nowMs - sinceMs_;
+  }
+
+ private:
+  bool ticked_ = false, wasRunning_ = false;
+  uint32_t lastMs_ = 0, sinceMs_ = 0;
+};
 
 // The owner used the dashboard of the new image. That proves what the request the board sends to itself
 // proves, and a board whose own request never gets through would stay on trial for ever. It

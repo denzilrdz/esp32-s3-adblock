@@ -481,6 +481,16 @@ static void test_wifi_supervisor_reboots_after_10_min_across_millis_wrap() {
   TEST_ASSERT_EQUAL(static_cast<int>(util::WifiAction::kReboot), static_cast<int>(st.action));
 }
 
+static void test_wifi_supervisor_counts_only_an_outage_without_a_break() {
+  util::WifiSupervisor s;
+  uint32_t now = 0;
+  for (int i = 0; i < 20; i++) {  // 9 minutes down, one look with Wi-Fi, and again
+    for (int k = 0; k < 270; k++)
+      TEST_ASSERT_TRUE(s.tick(false, false, now += 2000).action != util::WifiAction::kReboot);
+    s.tick(true, true, now += 2000);
+  }
+}
+
 static void test_wifi_supervisor_waits_for_dhcp_before_retrying() {
   // A mesh router that is still starting took 16 s to hand out an address: a retry
   // during that wait would restart the join and throw the progress away.
@@ -1152,6 +1162,7 @@ int main(int, char**) {
   RUN_TEST(test_wifi_supervisor_retries_with_backoff);
   RUN_TEST(test_wifi_supervisor_reports_recovery_and_resets);
   RUN_TEST(test_wifi_supervisor_reboots_after_10_min_across_millis_wrap);
+  RUN_TEST(test_wifi_supervisor_counts_only_an_outage_without_a_break);
   RUN_TEST(test_wifi_supervisor_waits_for_dhcp_before_retrying);
   RUN_TEST(test_wifi_supervisor_dhcp_grace_restarts_with_each_association);
   RUN_TEST(test_wifi_supervisor_ip_loss_without_disassociation_gets_dhcp_grace);

@@ -3076,6 +3076,14 @@ class PendingUpdateTest(unittest.TestCase):
             main[main.index("void livenessCheck(void*) {") :],
         )
 
+    def test_a_short_loss_of_wifi_undoes_no_update(self):
+        # What OtaOutage does: test_diag.
+        self.assertIn(
+            "\n  static diag::OtaOutage outage;\n"
+            "  in.outageMs = outage.tick(in.wifi && in.dnsRunning, in.uptimeMs);\n",
+            self.code(self.MAIN),
+        )
+
     def test_the_boot_button_is_remembered_until_then(self):
         # The hold is reported once, on release: asking after it would lose it. How long it is
         # remembered: diag::WaitingReset, tested natively.
