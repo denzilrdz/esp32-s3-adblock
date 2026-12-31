@@ -565,7 +565,13 @@ class DashboardServerTest(unittest.TestCase):
             install[: install.index("\n}\n")],
             r"loading_\.store\(true\);\s+const bool ok = load\(path, h\);\s+loading_\.store\(false\);\s+return ok;",
         )
-        self.assertIn("h.loading = loading_.load();", manager)
+        # Under the lock that publish() takes: read before it, one answer could still say "on flash".
+        report = manager[manager.index("BlocklistHealth BlocklistManager::health()") :]
+        report = report[: report.index("\n}\n")]
+        self.assertLess(
+            report.index("LockGuard g(stateMutex_);"),
+            report.index("h.loading = loading_.load();"),
+        )
         health = self.src[self.src.index("void Dashboard::handleHealth()") :]
         health = health[: health.index("evaluateHealth(")]
         self.assertIn("in.inMemory = bl.inMemory;", health)

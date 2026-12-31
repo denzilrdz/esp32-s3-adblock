@@ -815,6 +815,7 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 | ------------------------- | ------------------------------------------------------------------------------------------ |
 | `blocking_off`            | Blocking is paused                                                                         |
 | `blocklist_empty`         | No blocklist loaded                                                                        |
+| `blocklist_on_flash`      | The list is read from flash: it blocks, but answers take longer until a restart            |
 | `blocklist_stale`         | No list update for over 48 h (needs a synced clock; not for an uploaded list)              |
 | `blocklist_update_failed` | The latest list update failed (not for an uploaded list)                                   |
 | `plain_fallback`          | DNS is going out unencrypted (plain fallback)                                              |

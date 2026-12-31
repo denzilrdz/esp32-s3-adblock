@@ -411,8 +411,8 @@ rules::RuleListPtr BlocklistManager::completeRules(bool allow, rules::RuleStatus
 
 BlocklistHealth BlocklistManager::health() {
   BlocklistHealth h;
-  h.loading = loading_.load();
   platform::LockGuard g(stateMutex_);
+  h.loading = loading_.load();  // under the lock, so that it fits inMemory_
   h.entries = holder_.count();
   h.inMemory = inMemory_;
   h.timeSynced = scheduler_.timeValid();
