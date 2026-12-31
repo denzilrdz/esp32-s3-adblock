@@ -623,11 +623,11 @@ that reset is refused (507): see `storage_unreadable` under [Troubleshooting](#t
   1 hour or for good, or say no. "Allow" opens it for all devices, as every allow rule, and only works if
   the block list blocks that site. While "1 hour" runs you can still choose "always".
 
-It is **off** until you switch it on under _Settings → Access and setup → Help page_. The address for the others is
-shown there. Requests that wait are counted in the menu of the dashboard; answer them under _Devices → Requests_.
+It is **off** until you switch it on under _Settings → Access and setup → Help page_. The address to give to the
+people at home is shown there. Requests that wait are counted in the menu of the dashboard; answer them under _Devices → Requests_.
 
-A device with a profile can only ask, unless you allow the pause in that profile (_Devices_, _Edit_, _May pause ad
-blocking for 5 minutes_). All other devices can pause.
+A device with a profile can only ask, unless you allow the pause in that profile: _Devices → Edit_ on the
+profile _→ Help page → May pause ad blocking for 5 minutes_. All other devices can pause.
 
 The page needs no login, so everybody in your network can use it. Know this before you switch it on:
 
