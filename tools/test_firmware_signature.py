@@ -32,12 +32,12 @@ BOARD = r"""
 #include "update/signature.h"
 // Prints what the board would hand to mbedTLS; "accepted" as if the first key had signed.
 struct Print final : hal::ISignatureVerifier {
-  bool verify(const uint8_t*, const uint8_t* digest, const uint8_t* sig, size_t len) override {
+  hal::Verdict verify(const uint8_t*, const uint8_t* digest, const uint8_t* sig, size_t len) override {
     for (int i = 0; i < 32; i++) printf("%02x", digest[i]);
     printf(" ");
     for (size_t i = 0; i < len; i++) printf("%02x", sig[i]);
     printf(" ");
-    return true;
+    return hal::Verdict::kValid;
   }
 };
 int main(int, char** a) {
@@ -49,6 +49,66 @@ int main(int, char** a) {
   Print p;
   const bool ok = s.check({key, nullptr}, p) == update::Signature::kMain;
   printf("%d %s %s\n", ok, s.target(), s.version());
+}
+"""
+
+# Stand-ins for mbedTLS 3.6: each function gives the answer the test wants. The
+# error numbers are those of the real headers.
+MBEDTLS = {
+    "asn1.h": """
+#define MBEDTLS_ERR_ASN1_OUT_OF_DATA -0x0060
+#define MBEDTLS_ERR_ASN1_UNEXPECTED_TAG -0x0062
+#define MBEDTLS_ERR_ASN1_INVALID_LENGTH -0x0064
+#define MBEDTLS_ERR_ASN1_LENGTH_MISMATCH -0x0066
+#define MBEDTLS_ERR_ASN1_INVALID_DATA -0x0068
+""",
+    "ecp.h": """
+#include <cstddef>
+#include <cstdint>
+#define MBEDTLS_ERR_ECP_BAD_INPUT_DATA -0x4F80
+#define MBEDTLS_ERR_ECP_VERIFY_FAILED -0x4E00
+#define MBEDTLS_ERR_ECP_SIG_LEN_MISMATCH -0x4C00
+enum mbedtls_ecp_group_id { MBEDTLS_ECP_DP_SECP256R1 };
+struct mbedtls_ecp_group {};
+struct mbedtls_ecp_point {};
+struct mbedtls_ecdsa_context {};
+extern int answers[5];
+inline void mbedtls_ecp_group_init(mbedtls_ecp_group*) {}
+inline void mbedtls_ecp_group_free(mbedtls_ecp_group*) {}
+inline void mbedtls_ecp_point_init(mbedtls_ecp_point*) {}
+inline void mbedtls_ecp_point_free(mbedtls_ecp_point*) {}
+inline void mbedtls_ecdsa_init(mbedtls_ecdsa_context*) {}
+inline void mbedtls_ecdsa_free(mbedtls_ecdsa_context*) {}
+inline int mbedtls_ecp_group_load(mbedtls_ecp_group*, mbedtls_ecp_group_id) { return answers[0]; }
+inline int mbedtls_ecp_point_read_binary(mbedtls_ecp_group*, mbedtls_ecp_point*, const uint8_t*, size_t n) {
+  return n == 65 ? answers[1] : -1;
+}
+inline int mbedtls_ecp_check_pubkey(mbedtls_ecp_group*, mbedtls_ecp_point*) { return answers[2]; }
+inline int mbedtls_ecp_set_public_key(mbedtls_ecp_group_id, mbedtls_ecdsa_context*, mbedtls_ecp_point*) {
+  return answers[3];
+}
+inline int mbedtls_ecdsa_read_signature(mbedtls_ecdsa_context*, const uint8_t*, size_t digest, const uint8_t*,
+                                        size_t len) {
+  return digest == 32 && len == 70 ? answers[4] : -1;
+}
+""",
+    "ecdsa.h": "#include <mbedtls/ecp.h>\n",
+}
+VERIFIER = r"""
+#include <cstdio>
+#include <cstdlib>
+#include <mbedtls/ecp.h>
+#include "platform/signature_check.h"
+int answers[5];
+// Arguments: function, its answer. Prints valid, wrong or failed for each pair.
+int main(int n, char** a) {
+  const uint8_t some[80] = {};
+  for (int i = 1; i + 1 < n; i += 2) {
+    for (int& x : answers) x = 0;
+    answers[atoi(a[i])] = atoi(a[i + 1]);
+    const hal::Verdict v = platform::EcdsaVerifier().verify(some, some, some, 70);
+    puts(v == hal::Verdict::kValid ? "valid" : v == hal::Verdict::kWrong ? "wrong" : "failed");
+  }
 }
 """
 
@@ -109,7 +169,7 @@ def in_terminal(cmd, answers, env=None):
             break
         out += got
         if re.search(
-            rb"(?i)(password|pass phrase|passphrase|type \"yes\")[^\r\n]*:\s*$",
+            rb"(?i)(password|pass phrase|passphrase|type \"yes\")[^\r\n]*: *$",
             out[seen:],
         ):
             seen = len(out)
@@ -394,6 +454,34 @@ class SignatureTest(unittest.TestCase):
         self.repo.pub("main").unlink()
         self.assertRaises(fs.Refused, fs.header, self.repo.root / "signing")
 
+    def test_one_changed_character_in_a_key_is_noticed(self):
+        good = public(new_key())
+        base64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        want = fs.point(good, "x")
+        refused = 0
+        start = good.index("\n") + 1
+        for i in range(start, good.index("\n-----END")):
+            if good[i] not in base64:
+                continue
+            other = base64[(base64.index(good[i]) + 1) % 64]
+            try:
+                # The last character has bits that mean nothing: still the same key.
+                self.assertEqual(fs.point(good[:i] + other + good[i + 1 :], "x"), want)
+            except fs.Refused:
+                refused += 1
+        self.assertGreaterEqual(refused, 121)  # of 122 characters
+        # Coordinates have one form only.
+        head = b"\x04" + bytes(32)
+        y = pow(fs.B, (fs.P + 1) // 4, fs.P)  # the point with x = 0
+        for x, ok in ((0, True), (fs.P, False)):
+            der = fs.SPKI + head[:1] + x.to_bytes(32, "big") + y.to_bytes(32, "big")
+            pem = openssl("base64", data=der).decode()
+            pem = f"-----BEGIN PUBLIC KEY-----\n{pem}-----END PUBLIC KEY-----\n"
+            if ok:
+                self.assertEqual(fs.point(pem, "x"), der[26:])
+            else:
+                self.assertRaises(fs.Refused, fs.point, pem, "x")
+
     def test_the_target_has_one_place(self):
         ini = (ROOT / "platformio.ini").read_text(encoding="utf-8")
         self.assertEqual(fs.target(ini), "esp32s3")
@@ -551,6 +639,18 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("git fetch --tags", out)
 
+    def test_ctrl_c_at_any_question_says_what_is_left(self):
+        before = [self.repo.pub(r).read_text() for r in fs.ROLES]
+        for typed in range(6):  # then Ctrl-C
+            code, out = self.keys_script(self.repo.keys, answers=[PASS] * typed)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn("signing/ is unchanged", out, typed)
+            self.assertEqual(out.count("signing/ is unchanged"), 1)
+            self.assertEqual([self.repo.pub(r).read_text() for r in fs.ROLES], before)
+            for f in self.repo.keys.iterdir():
+                self.assertIn(f"can be deleted: {f.resolve()}", out, typed)
+                f.unlink()
+
     def test_stopped_between_the_two_public_keys(self):
         (self.repo.root / "signing/.spare.tmp").mkdir()  # the second write fails
         code, out = self.keys_script(self.repo.keys, answers=[PASS] * 6)
@@ -645,6 +745,35 @@ class WorkflowTest(unittest.TestCase):
 class BoardTest(unittest.TestCase):
     """src/web/dashboard.cpp and src/platform/signature_check.cpp."""
 
+    def test_the_verifier_accepts_only_without_any_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "mbedtls").mkdir()
+            for name, text in MBEDTLS.items():
+                (d / "mbedtls" / name).write_text("#pragma once\n" + text)
+            (d / "signing_keys.h").write_text(
+                "static constexpr update::SigningKeys kSigningKeys{};\n"
+            )
+            (d / "main.cpp").write_text(VERIFIER)
+            subprocess.run(
+                ["c++", "-std=gnu++17", f"-I{d}", f"-I{ROOT}/src", f"-I{ROOT}/lib/core"]
+                + [d / "main.cpp", ROOT / "src/platform/signature_check.cpp"]
+                + ["-o", d / "verifier"],
+                check=True,
+            )
+            memory, bad = -0x10, -0x4F80
+            cases = [(4, 0, "valid"), (4, -0x4E00, "wrong"), (4, -0x4C00, "wrong")]
+            cases += [(4, bad - e, "wrong") for e in (0x60, 0x62, 0x64, 0x66, 0x68)]
+            # Nothing the signature can be blamed for: memory, a bug, whatever comes later.
+            for err in (memory, bad, bad - 0x6A, bad + memory, -0x4D80, -0x6E, -1, 1):
+                cases += [(function, err, "failed") for function in range(5)]
+            cases += [(function, -0x4E00, "failed") for function in range(4)]
+            args = [str(x) for case in cases for x in case[:2]]
+            out = subprocess.check_output([d / "verifier", *args], text=True).split()
+            self.assertEqual(len(out), len(cases))
+            for case, said in zip(cases, out):
+                self.assertEqual(said, case[2], case)
+
     def test_the_check_comes_before_the_image_is_activated(self):
         src = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
 
@@ -659,7 +788,20 @@ class BoardTest(unittest.TestCase):
         )
         check = body("checkSignature")
         self.assertRegex(
-            check, r"if \(problem\) \{\s+Update\.abort\(\);\s+firmware_\.refuse\(400"
+            check,
+            r"if \(problem\) \{\s+Update\.abort\(\);\s+firmware_\.refuse\("
+            r"found == update::Signature::kFailed \? 507 : 400, problem\);",
+        )
+        # These lines as they are: with others nothing would be checked, and no other test sees it.
+        self.assertIn("platform::EcdsaVerifier verifier;", check)
+        self.assertIn(
+            "const update::Signature found = firmware_.file.check(keys, verifier);",
+            check,
+        )
+        self.assertRegex(
+            check,
+            r"const char\* problem =\s+update::signatureProblem\(found, firmware_\.file, "
+            r"FW_TARGET, ctx_\.version, firmware_\.allow\);\s+if \(problem\)",
         )
         # Only a build without keys skips it.
         self.assertEqual(check.count("return;"), 1)
@@ -669,6 +811,11 @@ class BoardTest(unittest.TestCase):
         self.assertLess(up.index("Update.write("), up.index("firmware_.file.feed("))
         self.assertEqual(up.count("firmware_.file.feed(u.buf, u.currentSize);"), 1)
         self.assertEqual(src.count("parseAllow("), 1)
+        self.assertEqual(src.count("firmware_.allow"), 2)  # set once, used once
+        self.assertIn(
+            'firmware_.allow = update::parseAllow(ctx_.server->arg("allow").c_str());',
+            up,
+        )
 
 
 if __name__ == "__main__":
