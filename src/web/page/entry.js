@@ -799,7 +799,7 @@ function checklist() {
       endCheck();
       keep("setup", all ? "done" : "later");
       st.ph = "in";
-      page("home");
+      see("home")(); // the address too: this may have been opened from Settings
       refresh();
     },
     // This browser first; the others show whether the router tells everyone.

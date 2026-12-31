@@ -643,6 +643,9 @@ class DashboardLogicTest(unittest.TestCase):
         // Closing the dialog and leaving the first steps end it too, and the page goes on at once.
         at('home'); draw(); press(document.body, 'Check this device'); await during(() => { GOT.length = 0; LAST.log = 0; dialog().close(); return refresh() }); assert.ok(GOT.some(p => p.startsWith('/api/log')));
         at('home'); openSetup(); await during(() => press(document.body, 'Skip for now')); assert.equal(st.ph, 'in');
+        // Opened from Settings, it ends on Home, and the address says so.
+        const were = [], push1 = history.pushState; history.pushState = (a, b, u) => were.push(u); at('settings'); location.hash = '#settings'; openSetup(); await press(document.body, 'Skip for now'); await flush();
+        assert.deepEqual([st.v, were], ['home', ['#home']]); history.pushState = push1; location.hash = '';
         // Starting it again ends the one before, which must not let others in.
         at('home'); let second; await run({answer: t => { if (t === 2000) { second = checkMe(); assert.equal(hold, 2) } return {seen: 0} }}); assert.equal(hold, 2); endCheck();
         // It waits for a request that is under way: one at a time.
