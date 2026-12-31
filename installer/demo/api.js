@@ -1522,6 +1522,7 @@
         const stricter = LEVELS.indexOf(next.qlog) > LEVELS.indexOf(st.cfg.qlog),
           looser = LEVELS.indexOf(next.qlog) < LEVELS.indexOf(st.cfg.qlog);
         st.cfg = next;
+        if (!next.help) st.asks = []; // as on the board
         if (stricter) eraseLog();
         else if (looser) st.listsFrom = now;
         if (renamed) {

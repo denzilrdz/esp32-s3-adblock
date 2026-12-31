@@ -2982,6 +2982,12 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await post('/api/help/clear', {unknown: '1'});
   out.helpCleared = (await get('/api/help')).asks.map(q => q.id);
   await post('/api/rules/remove', {list: 'allow', d: 'app-measurement.com'});
+  // The switch in the settings: off clears the requests, as on the board.
+  await post('/api/config', {help: '0'});
+  const off = await get('/api/help');
+  out.helpOff = [off.on, off.asks.length, (await get('/api/stats')).help];
+  await post('/api/config', {help: '1'});
+  out.helpOn = [(await get('/api/help')).on, (await get('/api/help')).asks.length];
   out.version = s0.version;
   out.updateUrl = s0.updateUrl;
   out.lastAttempt = s0.blocklist.lastAttempt;
@@ -3440,6 +3446,8 @@ class DemoSiteTest(unittest.TestCase):
         )
         self.assertEqual(res["helpAfter"], ["hour", True, "no", 0])
         self.assertEqual(res["helpCleared"], [2])
+        self.assertEqual(res["helpOff"], [False, 0, {"on": False, "waiting": 0}])
+        self.assertEqual(res["helpOn"], [True, 0])
         self.assertEqual(res["xhr"], [400, True, True])
         self.assertTrue(res["rebootReset"])
         self.assertEqual(res["loggedOut"], 401)

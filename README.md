@@ -369,7 +369,7 @@ survives updates):
 - **Home:** how much was blocked today and this week, compared with yesterday, how lookups
   were answered and how long that took, and which devices ask most.
 - **Activity:** every lookup, with the reason why it was blocked or answered.
-- **Devices:** what each device asks for; name one, pause one.
+- **Devices:** what each device asks for; name one, pause one; requests of the [help page](#help-page).
 - **Blocking:** the blocklist, your own allowed and blocked sites, and redirects.
 - **Settings:** everything else, including the colours (six accents, dark or light, kept in
   each browser).
@@ -623,14 +623,11 @@ that reset is refused (507): see `storage_unreadable` under [Troubleshooting](#t
   1 hour or for good, or say no. "Allow" opens it for all devices, as every allow rule, and only works if
   the block list blocks that site. While "1 hour" runs you can still choose "always".
 
-It is **off** until you switch it on:
+It is **off** until you switch it on under _Settings → Access and setup → Help page_. The address for the others is
+shown there. Requests that wait are counted in the menu of the dashboard; answer them under _Devices → Requests_.
 
-```bash
-curl -u admin:<password> -H 'X-Requested-With: adblock' -d help=1 http://s3adblock.local/api/config
-```
-
-A device with a profile can only ask, unless you allow the pause in that profile (`helpPause`). All other
-devices can pause.
+A device with a profile can only ask, unless you allow the pause in that profile (_Devices_, _Edit_, _May pause ad
+blocking for 5 minutes_). All other devices can pause.
 
 The page needs no login, so everybody in your network can use it. Know this before you switch it on:
 
@@ -645,7 +642,7 @@ The page needs no login, so everybody in your network can use it. Know this befo
 - **Name your devices.** Half of the places are kept for devices with a name or a profile. A strange device can take
   all the others: then devices without a name or profile can't ask, for 2 hours at a time, and can't pause, for an
   hour at a time, and it can start again. Switching the page off and on clears everything, and so does
-  `POST /api/help/clear` (below), apart from pauses that run.
+  _Clear_ under _Devices → Requests_ (shown when two or more wait), apart from pauses that run.
 - **A request can name more than one site.** A rule for `example.com` opens everything below it. The page refuses
   names that many owners share, such as `github.io` or `s3.amazonaws.com`, but knows only the better-known ones: look at the
   name before you allow it.
