@@ -42,6 +42,7 @@ struct AppConfig {
   bool icloudRelay = false;
   bool privateReverse = true;
   dns::AnswerChecks checks;  // "cname" (on) and "rebind" (off), applied live
+  bool findNames = true;     // "find_names": names of devices from the network (§5.9), applied live
   bool helpPage = false;     // "help": /help, without a login (lib/core/help), applied live
   char timezone[48] = "UTC0";
   uint8_t logLevel = 2;                                       // 0 error .. 3 debug

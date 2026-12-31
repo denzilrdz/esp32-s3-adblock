@@ -276,7 +276,7 @@ static void test_macs_types_and_addresses() {
        {"", "aa:bb:cc:dd:ee", "aa:bb:cc:dd:ee:fg", "aa-bb-cc-dd-ee-ff", "aa:bb:cc:dd:ee:ff ",
         "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "01:00:5e:00:00:01"})
     TEST_ASSERT_FALSE_MESSAGE(parse(bad), bad);
-  for (int t = 0; t <= static_cast<int>(DeviceType::kOther); t++) {
+  for (int t = 0; t <= static_cast<int>(DeviceType::kSmart); t++) {
     const char* n = clients::deviceTypeName(static_cast<DeviceType>(t));
     DeviceType back = DeviceType::kOther;
     TEST_ASSERT_TRUE(clients::parseDeviceType(n, strlen(n), back));

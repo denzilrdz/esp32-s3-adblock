@@ -451,6 +451,7 @@ void test_every_setting_is_sorted() {
     TEST_ASSERT_TRUE_MESSAGE(follow::knownSetting(config::kKeys[i]), config::kKeys[i]);
   for (const char* k : {"hostname", "ip_mode", "ip_addr", "log", "auth_pw", "ff_key", "fm_key", "btn_pause"})
     TEST_ASSERT_FALSE_MESSAGE(follow::copiedSetting(k), k);
+  TEST_ASSERT_TRUE(follow::copiedSetting("find_names"));  // off at home means off on both
 }
 
 void test_the_two_boards_never_do_it_at_the_same_time() {

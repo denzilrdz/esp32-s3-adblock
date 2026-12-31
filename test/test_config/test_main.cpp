@@ -85,11 +85,11 @@ static void test_every_setting_has_a_plain_error_text() {
   TEST_ASSERT_EQUAL_STRING("Custom DNS address: enter numbers like 9.9.9.9.", config::fieldError("up_cip"));
   TEST_ASSERT_EQUAL_STRING("Time zone: that isn't a valid setting. Pick a city from the list.",
                            config::fieldError("tz"));
-  const char* keys[] = {"hostname", "ip_mode",  "ip_addr",   "ip_mask", "ip_gw",    "up_pri",    "up_sec",
-                        "up_doh",   "up_plain", "up_cip",    "up_cip2", "up_cname", "up_cdoh",   "pad",
-                        "ad",       "blk_ttl",  "ff_canary", "icloud",  "priv_rev", "tz",        "log",
-                        "rb_mode",  "rb_day",   "rb_time",   "qlog",    "help",     "btn_pause", "led",
-                        "led_pin",  "cname",    "rebind"};
+  const char* keys[] = {"hostname", "ip_mode",  "ip_addr",   "ip_mask",   "ip_gw",    "up_pri",    "up_sec",
+                        "up_doh",   "up_plain", "up_cip",    "up_cip2",   "up_cname", "up_cdoh",   "pad",
+                        "ad",       "blk_ttl",  "ff_canary", "icloud",    "priv_rev", "tz",        "log",
+                        "rb_mode",  "rb_day",   "rb_time",   "qlog",      "help",     "btn_pause", "led",
+                        "led_pin",  "cname",    "rebind",    "find_names"};
   const std::string tooLong(200, 'x');  // no setting takes this
   for (const char* k : keys) {
     AppConfig c;
@@ -157,6 +157,13 @@ static void test_round_trip_through_nvs() {
   config::setField(c, "led", "problems");
   config::setField(c, "led_pin", "38");
   config::setField(c, "tz", "UTC0");
+  TEST_ASSERT_TRUE(c.findNames);
+  config::setField(c, "find_names", "0");
+  TEST_ASSERT_FALSE(config::requiresRestart(AppConfig{}, [] {
+    AppConfig off;
+    off.findNames = false;
+    return off;
+  }()));
   TEST_ASSERT_TRUE(c.checks.cname);    // disguised trackers: on, also after an update from 0.10.0
   TEST_ASSERT_FALSE(c.checks.rebind);  // would stop Plex and home servers with a public name
   config::setField(c, "cname", "0");
@@ -183,6 +190,7 @@ static void test_round_trip_through_nvs() {
     on.lightPin = 38;
     return on;
   }()));
+  TEST_ASSERT_FALSE(back.findNames);
   TEST_ASSERT_FALSE(back.checks.cname);
   TEST_ASSERT_TRUE(back.checks.rebind);
   TEST_ASSERT_EQUAL_STRING("UTC0", back.timezone);

@@ -178,6 +178,8 @@ SetResult setField(AppConfig& c, const char* key, const char* raw) {
     ok = parseBool(v, c.checks.cname);
   else if (!strcmp(key, "rebind"))
     ok = parseBool(v, c.checks.rebind);
+  else if (!strcmp(key, "find_names"))
+    ok = parseBool(v, c.findNames);
   else if (!strcmp(key, "help"))
     ok = parseBool(v, c.helpPage);
   else if (!strcmp(key, "btn_pause"))
@@ -236,7 +238,7 @@ const char* fieldError(const char* key) {
   for (const auto& t : kTexts)
     if (!strcmp(key, t.key)) return t.text;
   for (const char* k : {"up_doh", "up_plain", "up_cdoh", "pad", "ad", "ff_canary", "icloud", "priv_rev",
-                        "help", "btn_pause", "cname", "rebind"})
+                        "help", "btn_pause", "cname", "rebind", "find_names"})
     if (!strcmp(key, k)) return "This setting can only be on (1) or off (0).";
   return "Unknown setting.";
 }
@@ -268,9 +270,9 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
                             "ip_addr", "ip_mask", "ip_gw",   "qlog",     "led"};
   for (const char* k : textKeys)
     if (kv.getString(k, buf, sizeof(buf))) setField(c, k, buf);
-  const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad",   "ad",     "blk_ttl",
-                           "ff_canary", "icloud",   "priv_rev", "log",   "rb_day", "help",
-                           "btn_pause", "led_pin",  "cname",    "rebind"};
+  const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad",    "ad",        "blk_ttl",
+                           "ff_canary", "icloud",   "priv_rev", "log",    "rb_day",    "help",
+                           "btn_pause", "led_pin",  "cname",    "rebind", "find_names"};
   for (const char* k : u32Keys) {
     uint32_t v;
     if (kv.getU32(k, v)) {
@@ -294,7 +296,8 @@ bool save(hal::IKeyValueStore& kv, const AppConfig& c) {
             kv.setU32("priv_rev", c.privateReverse) && kv.setU32("log", c.logLevel) &&
             kv.setU32("help", c.helpPage) && kv.setU32("btn_pause", c.buttonPause) &&
             kv.setString("led", diag::lightModeName(c.light)) && kv.setU32("led_pin", c.lightPin) &&
-            kv.setU32("cname", c.checks.cname) && kv.setU32("rebind", c.checks.rebind);
+            kv.setU32("cname", c.checks.cname) && kv.setU32("rebind", c.checks.rebind) &&
+            kv.setU32("find_names", c.findNames);
   char hhmm[6];
   snprintf(hhmm, sizeof(hhmm), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
   ok = ok && kv.setString("rb_mode", sched::rebootModeName(c.reboot.mode)) &&
@@ -305,10 +308,11 @@ bool save(hal::IKeyValueStore& kv, const AppConfig& c) {
   return ok && kv.setString("hostname", c.hostname) && kv.setU32("cfg_ver", kSchemaVersion);
 }
 
-const char* const kKeys[] = {"up_pri",    "up_sec", "up_doh",  "up_plain", "up_cip",    "up_cip2", "up_cname",
-                             "up_cdoh",   "pad",    "ad",      "blk_ttl",  "ff_canary", "icloud",  "priv_rev",
-                             "tz",        "log",    "rb_mode", "rb_day",   "rb_time",   "qlog",    "help",
-                             "btn_pause", "led",    "led_pin", "cname",    "rebind"};
+const char* const kKeys[] = {"up_pri",   "up_sec",   "up_doh",    "up_plain",  "up_cip",  "up_cip2",
+                             "up_cname", "up_cdoh",  "pad",       "ad",        "blk_ttl", "ff_canary",
+                             "icloud",   "priv_rev", "tz",        "log",       "rb_mode", "rb_day",
+                             "rb_time",  "qlog",     "help",      "btn_pause", "led",     "led_pin",
+                             "cname",    "rebind",   "find_names"};
 const size_t kKeyCount = sizeof(kKeys) / sizeof(kKeys[0]);
 
 bool requiresRestart(const AppConfig& a, const AppConfig& b) {

@@ -7,10 +7,10 @@ namespace clients {
 
 namespace {
 
-constexpr const char* kTypes[] = {"",        "phone",  "tablet",  "laptop", "tv",   "speaker",
-                                  "console", "camera", "printer", "watch",  "other"};
+constexpr const char* kTypes[] = {"",        "phone",  "tablet",  "laptop", "tv",    "speaker",
+                                  "console", "camera", "printer", "watch",  "other", "smart"};
 constexpr size_t kTypeCount = sizeof(kTypes) / sizeof(kTypes[0]);
-static_assert(kTypeCount == static_cast<size_t>(DeviceType::kOther) + 1, "one name per type");
+static_assert(kTypeCount == static_cast<size_t>(DeviceType::kSmart) + 1, "one name per type");
 
 // Reads one character of valid UTF-8: its length, 0 if it is none.
 size_t readUtf8(const uint8_t* s, size_t len, uint32_t& cp) {

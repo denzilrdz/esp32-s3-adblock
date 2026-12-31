@@ -32,6 +32,7 @@ enum class DeviceType : uint8_t {
   kPrinter,
   kWatch,
   kOther,
+  kSmart,  // smart home, IoT
 };
 const char* deviceTypeName(DeviceType t);  // "" for kNone
 bool parseDeviceType(const char* text, size_t len, DeviceType& out);

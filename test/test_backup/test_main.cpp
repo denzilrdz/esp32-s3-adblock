@@ -230,6 +230,7 @@ static Backup sample() {
   config::setField(b.settings, "led_pin", "38");
   config::setField(b.settings, "cname", "0");
   config::setField(b.settings, "rebind", "1");
+  config::setField(b.settings, "find_names", "0");
   config::setField(b.settings, "rb_mode", "weekly");
   config::setField(b.settings, "rb_day", "0");
   config::setField(b.settings, "rb_time", "04:30");
@@ -260,6 +261,7 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"led_pin\": 38"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"cname\": false"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"rebind\": true"));
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"find_names\": false"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"192.168.1.50\""));
   TEST_ASSERT_NULL(strstr(text.c_str(), "pass"));  // never any password field
   for (size_t i = 0; i < config::kKeyCount; i++) {
@@ -817,7 +819,7 @@ static void test_bans_and_names_by_mac_round_trip() {
   const std::string name = "Dana's \"phone\" \xF0\x9F\x93\xB1";
   in.names->setName(at(ip(10, 0, 0, 2), 2), name.data(), name.size(), clients::DeviceType::kPhone);
   in.names->setName(shared, "TV", 2, clients::DeviceType::kNone);
-  in.names->setName(at(ip(10, 0, 0, 9)), "", 0, clients::DeviceType::kPrinter);
+  in.names->setName(at(ip(10, 0, 0, 9)), "", 0, clients::DeviceType::kSmart);
   const std::string text = write(in);
   char why[config::kMaxWhy] = "";
   TEST_ASSERT_TRUE_MESSAGE(parse(text, out, why, sizeof(why)), why);
