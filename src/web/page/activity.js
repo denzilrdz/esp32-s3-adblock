@@ -221,6 +221,8 @@ function whyActs(w) {
       allow_until: p.timedIncomplete,
     }[y.by];
   if (y.rulesOff || gap) return main("Go to Blocking", see("blocking"));
+  // What lasts is changed on the main blocker.
+  if (follows() && /^(block|allow|none|ban)$/.test(y.by) && !ledTo(w)) return copied();
   const allow = (s) => {
     const o = { list: "allow", d };
     return did(
@@ -235,7 +237,7 @@ function whyActs(w) {
     case "blocklist":
       return [
         p.timedIncomplete ? null : main("Allow for 1 hour", allow(3600)),
-        p.allowIncomplete ? null : btn("Always allow", allow(0), { cls: "ol", k: "a2" }),
+        p.allowIncomplete || follows() ? null : btn("Always allow", allow(0), { cls: "ol", k: "a2" }),
       ];
     case "block":
     case "allow":

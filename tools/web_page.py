@@ -23,7 +23,7 @@ PAGE = pathlib.Path(__file__).resolve().parent.parent / "src/web/page"
 FONT = PAGE / "outfit.woff2"
 HELP = PAGE.parent / "help"  # the page for people without the password: one document
 # One scope, in this order.
-SCRIPT = "ui data parts entry check home activity family help devices blocking settings main".split()
+SCRIPT = "ui data parts entry check home activity family help follow devices blocking settings main".split()
 
 _WORD = re.compile(r"[\w$]")
 # After one of these a slash starts a regular expression, not a division.

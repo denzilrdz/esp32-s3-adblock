@@ -323,7 +323,7 @@ function toast(t, undo, err, small) {
   e.addEventListener("focusout", wait);
   wait();
 }
-// ---- dialogs. body(close, leave) gives what is in it. With `live` it is made again with every new answer.
+// ---- dialogs. back: the key of what gets the focus afterwards, or a function that gives it. body(close, leave) gives what is in it. With `live` it is made again with every new answer.
 // changed(): something in it would be lost. Then a tap beside it does nothing, and leave() and Escape ask, with
 // the words that it gives or those for a form.
 let DN = 0;
@@ -369,7 +369,7 @@ function sheet(title, text, body, back, live, closed, changed = () => 0) {
           setTimeout(() => d.open || d.remove(), 260);
           if (closed) closed();
           if (q && q.open) q.close();
-          fo(back);
+          fo(typeof back === "function" ? back() : back);
         },
         onclick: (e) => {
           if (e.target === d && !changed()) shut();
@@ -405,7 +405,7 @@ const ask = (title, text, verb, job, back, erases, no = "Cancel") => {
       ),
     back,
   );
-  if (erases) $("button", d).focus();
+  if (erases) $(".g button", d).focus();
   return d;
 };
 const DOWN = "Websites won’t load at home for a short time while the blocker restarts.";
@@ -480,10 +480,12 @@ const FIX = {
   // Trying again there can drop rules that stay unreadable, so the card explains it before the click.
   rules_incomplete: (e) => see("blocking")(e),
   devices_incomplete: (e) => see("devices")(e),
+  follow_stale: (e) => see("settings", { to: "fw" })(e),
   queries_dropped: (e) => see("devices", { sort: "q" })(e),
 };
 FIX.blocklist_stale = FIX.blocklist_empty;
-const fixBtn = (c, t) => t && sm(t, FIX[c], { k: "i" + c });
+// The clock is one of the things that a blocker which follows gets from the other.
+const fixBtn = (c, t) => t && !(c === "clock_zone" && follows()) && sm(t, FIX[c], { k: "i" + c });
 const now1 = () => ((rest = 0), refresh());
 function notices() {
   if (st.lost)
@@ -530,7 +532,7 @@ function notices() {
   // Settings has its own list.
   if (!home) return [paused, st.v === "settings" ? null : I.filter((k) => FAIL.test(k)).map((k) => issue(k))];
   const more = I.length > 1 ? [" ", link(`${I.length - 1} more in Settings`, "settings")] : null;
-  return [updateNote(), c && c !== "ota_rolled_back" ? issue(c, more) : null, setupNote()];
+  return [updateNote(), c && c !== "ota_rolled_back" ? issue(c, more) : null, pairNote(), setupNote()];
 }
 
 // ---- settings that are changed but not saved. Only what was changed here is ever sent, so a page that

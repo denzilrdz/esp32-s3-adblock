@@ -255,7 +255,9 @@ function profCard(p, cls) {
     { class: "card pf " + cls, "data-id": "pf" + p.id },
     head(
       p.name,
-      fixed1() ? null : sm("Edit", () => editP(p), { k: "pe" + p.id, l: "Edit the profile " + p.name }),
+      fixed1() || follows()
+        ? null
+        : sm("Edit", () => editP(p), { k: "pe" + p.id, l: "Edit the profile " + p.name }),
     ),
     big(shut ? "Off" : "On", h("small", {}, shut ? til(q.then || q).trim() : next ? "until " + next : "")),
     say(
@@ -341,7 +343,9 @@ function profiles() {
             big(others, h("small", {}, others === 1 ? "device" : "devices")),
             say("No limits. New devices start here too."),
             fill(),
-            acts(P.length < PR.limits.profiles ? newBtn() : sub("There can’t be more than 8 profiles.")),
+            follows()
+              ? copied()
+              : acts(P.length < PR.limits.profiles ? newBtn() : sub("There can’t be more than 8 profiles.")),
           )
         : card(
             "all lim",
@@ -349,7 +353,7 @@ function profiles() {
             say(
               "Make a profile for the children’s devices, for example: with bedtimes, blocked apps and safe search. All other devices stay as they are.",
             ),
-            acts(newBtn()),
+            follows() ? copied() : acts(newBtn()),
           ),
   ];
 }
@@ -942,7 +946,7 @@ const profRow = (d, P = profs(), from = listed(d)) =>
     ? row(
         "Profile",
         from ? "" : "No limits",
-        fixed1()
+        fixed1() || follows()
           ? (from || { name: "Everyone" }).name
           : sel(
               "Profile of " + label(d.ip),

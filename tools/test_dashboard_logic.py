@@ -1067,6 +1067,151 @@ class DashboardLogicTest(unittest.TestCase):
         at('devices'); t = text(rqWhy({outcome: 'blocked', by: 'rebind', state: 'waiting', name: 'a.example', ip: '192.168.1.20'})); assert.match(t, /points into your home network, so the blocker refuses it\. If you know it, allow it yourself under Blocking/);
         """)
 
+    # A second blocker. fol(o) draws the page `v` of one that follows; F: what /api/follow says.
+    FOLLOW = r"""
+        const F = o => ({address: '192.168.1.5', connecting: false, state: 'ok', text: 'up to date', okAgo: 42, changedAgo: 3600, next: 258, stale: false, mainVersion: '1.0.0', mainUploaded: false, ...o});
+        const R = {block: ['b.example'], allow: ['a.example'], allowUntil: [{d: 'hour.example', s: 900}]}, RW = {max: 64, items: [{d: 'nas.home', t: '192.168.1.9', k: 'ipv4', s: 0}, {d: 'tmp.home', t: '192.168.1.8', k: 'ipv4', s: 600}]};
+        const C = [{ip: '192.168.1.12', mac: 'aa:bb:cc:dd:ee:12', key: 'mac', name: 'Sam', profile: 1, blocked: 1, allowed: 9, seen: true}];
+        const page = () => document.querySelector('#app'), cardOf = t => inside(page(), 'section').find(c => inside(c, 'h2').some(x => text(x) === t));
+        const names = e => inside(e, 'button').filter(b => !b.disabled && !b.closest('fieldset[disabled]')).map(b => b.at['aria-label'] || text(b));
+        const put1 = (v, role, x, s = {}) => { for (const d of document.querySelectorAll('dialog')) d.remove(); quiet(); ED = {}; const st1 = () => aStats({rules: R, rewrites: RW, clients: C, family: {profiles: 1}, help: {on: true, waiting: 0}, follow: role, ...s});
+          at(v); GET['/api/stats'] = GET['/api/stats?view=live'] = st1; GET['/api/profiles'] = () => someProfiles({}, aProfile()); GET['/api/follow'] = () => ({role, ...x});
+          S = {...st1(), _at: NOW}; PR = someProfiles({}, aProfile()); CF = aConfig({cname: true, rebind: false, help: true, led: 'off', led_pin: 48, btn_pause: false}); FO = {role, ...x}; LAST.follow = NOW; draw(); return text(page()) };
+        const fol = (v, o, s) => put1(v, 'follower', {follow: F(o)}, s), COPY = /Copied from the main blocker\. Change it there\./;
+        const tap = l => { const b = inside(dialog() || page(), 'button').find(x => x.at['aria-label'] === l || text(x) === l); assert.ok(b, l); return press(b) };
+        const submit1 = async (w, v) => { const f1 = inside(dialog(), 'form')[0]; for (const k in v) f1.elements[k].value = v[k]; await f1.onsubmit({preventDefault() {}, currentTarget: f1, submitter: button(f1, w)}); await flush() };
+    """
+
+    def test_a_follower_says_what_is_changed_elsewhere(self):
+        self.run_page(self.FOLLOW + r"""
+        fol('blocking'); const sites = cardOf('Allowed and blocked sites'), red = cardOf('Redirects'), up = cardOf('List updates');
+        for (const c of [sites, red, up]) { assert.match(text(c), COPY); const a = inside(c, 'a').find(x => text(x) === 'main blocker'); assert.deepEqual([a.at.href, a.at.rel], ['http://192.168.1.5/', 'noopener noreferrer']) }
+        // What ends by itself is this blocker's own.
+        assert.deepEqual(names(sites), ['Remove hour.example']); assert.ok(!inside(sites, 'form').length);
+        assert.deepEqual(names(red), ['Edit tmp.home', 'Remove tmp.home', 'Add a redirect']); press(red, 'Add a redirect'); assert.doesNotMatch(text(dialog()), /Always/); assert.equal(inside(dialog(), 'option')[0].at.value, '15');
+        await submit1('Save', {rd: 'x.home', rt: '192.168.1.7'}); assert.deepEqual(SENT, [['/api/rewrites/add', {d: 'x.home', t: '192.168.1.7', m: 60}]]);
+        fol('blocking'); assert.ok(names(cardOf('List updates')).includes('Update now')); for (const l of ['Choose a blocklist', 'Change where the list comes from']) assert.ok(!names(page()).includes(l), l);
+        // Without the address yet: the same words, no link.
+        fol('blocking'); FO = null; draw(); assert.match(text(cardOf('Redirects')), COPY); assert.ok(!inside(cardOf('Redirects'), 'a').length);
+        // Nobody follows: nothing of it.
+        for (const role of ['none', 'main', undefined]) { const t = put1('blocking', role, {}); assert.doesNotMatch(t, /main blocker/); assert.ok(names(page()).includes('Remove b.example')); assert.ok(names(page()).includes('Choose a blocklist')) }
+        """)
+
+    def test_devices_of_a_follower(self):
+        self.run_page(self.FOLLOW + r"""
+        fol('devices'); go('dopen', '192.168.1.12'); assert.match(text(page()), COPY);
+        const N = names(page()); assert.ok(N.includes('Pause the internet of Kids'), N); for (const l of ['Edit the profile Kids', 'New profile', 'Pause the internet of Sam', 'Rename Sam']) assert.ok(!N.includes(l), l);
+        assert.ok(!inside(page(), 'select').some(x => /^Profile of/.test(x.at['aria-label'])));
+        put1('devices', 'none', {}); go('dopen', '192.168.1.12'); for (const l of ['Edit the profile Kids', 'New profile', 'Pause the internet of Sam', 'Rename Sam']) assert.ok(names(page()).includes(l), l);
+        // Requests from the help page: for an hour here, for good there.
+        const a = {id: 1, name: 'x.example', ip: '192.168.1.12', mac: '', ago: 5, state: 'waiting', outcome: 'blocked', by: 'blocklist'};
+        fol('devices'); let r = rqRow(['k', a]); assert.ok(button(r, 'Allow for 1 hour: x.example')); assert.ok(!button(r, 'Always allow: x.example')); assert.match(text(r), /For good only on the main blocker/);
+        r = rqRow(['k', {...a, limited: true, by: 'service'}]); assert.ok(!button(r, 'Change them'));
+        // Lists that can't be read are started again there, too.
+        assert.ok(!button(damaged().flat().filter(Boolean)[0] || h('p'), 'Start again')); fol('devices', {}, {bansIncomplete: true, devicesIncomplete: true}); assert.ok(!names(page()).includes('Start again'));
+        put1('devices', 'none', {}, {bansIncomplete: true}); assert.ok(names(page()).includes('Start again'));
+        """)
+
+    def test_the_reason_panel_of_a_follower(self):
+        self.run_page(self.FOLLOW + r"""
+        const b = (y, role = 'follower') => { put1('activity', role, {follow: F()}); const x = h('div', {}, [whyActs({id: 'x', r: {n: 'x.example', ip: '192.168.1.12', o: 'b', t: NOW}, data: {outcome: 'blocked', ...y}})].flat(9).filter(Boolean)); return [names(x), COPY.test(text(x))] };
+        assert.deepEqual(b({by: 'blocklist'}), [['Allow for 1 hour'], false]); assert.deepEqual(b({by: 'blocklist'}, 'none'), [['Allow for 1 hour', 'Always allow'], false]);
+        for (const by of ['block', 'allow', 'none', 'ban']) { assert.deepEqual(b({by, rule: 'x.example'}), [[], true], by); assert.equal(b({by, rule: 'x.example'}, 'none')[0].length, 1, by) }
+        assert.deepEqual(b({by: 'allow_until', rule: 'x.example', secondsLeft: 60}), [['Stop allowing it'], false]);
+        """)
+
+    def test_settings_of_a_follower(self):
+        self.run_page(self.FOLLOW + r"""
+        fol('settings'); for (const c of ['Privacy', 'Protection', 'DNS provider', 'Technical details']) assert.match(text(c === 'Technical details' ? inside(page(), 'details').at(-1) : cardOf(c)), COPY, c);
+        const open = inside(page(), 'select,button,input').filter(x => !x.disabled && !x.closest('fieldset[disabled]')).map(x => x.dataset.k).filter(Boolean);
+        // Every setting of the first list comes from there; the others are this blocker's own.
+        for (const k of ['lvoff', 'lvfull', 'pvquad9', 'sup_sec', 'gup_plain', 'gcname', 'grebind', 'ghelp', 'tz', 'srb_mode', 'gff_canary', 'gicloud', 'gpriv_rev', 'sblk_ttl', 'gup_doh', 'gup_cdoh', 'gpad', 'gad', 're']) assert.ok(!open.includes(k), k + ' is open');
+        for (const k of ['cl2', 'cn', 'gbtn_pause', 'sled', 'sled_pin', 'slog', 'fl', 'wf', 'ad', 'hn', 'bk', 'rs', 'pw', 'lo', 'ui', 'uf', 'uc', 'fn1', 'fs1'].filter(k => !['ui', 'uc'].includes(k))) assert.ok(open.includes(k), k + ' is locked');
+        assert.match(text(cardOf('Care')), /Restore.*main blocker/);
+        put1('settings', 'none', {}); assert.doesNotMatch(text(page()), COPY); assert.equal(inside(page(), 'fieldset').length, 0);
+        // The clock comes from there: no button that would be refused.
+        assert.ok(!issBtn('clock_zone', true)); assert.ok(issBtn('clock_zone', false));
+        function issBtn(c, on) { S.follow = on ? 'follower' : 'none'; return fixBtn(c, 'Use my time zone') }
+        """)
+
+    def test_pairing_in_two_steps(self):
+        self.run_page(self.FOLLOW + r"""
+        put1('settings', 'none', {}); let c = cardOf('Second blocker'); assert.match(text(c), /1\. On the main blocker.*2\. On the second one/);
+        // Step 1, on the main one.
+        const K = 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345'; tap('Make a key for a second blocker'); assert.match(text(dialog()), /Whoever has the key can read your sites, device names and profiles/); assert.deepEqual(SENT, []);
+        reply = () => [200, JSON.stringify({key: K})]; GET['/api/follow'] = () => ({role: 'main', main: {storageReset: false, seen: null}}); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({follow: 'main'});
+        press(dialog(), 'Make the key'); await flush(); assert.deepEqual(SENT, [['/api/follow/key', {}]]); assert.equal(text(inside(dialog(), 'textarea')[0]), K); assert.match(text(dialog()), /only now.*Enter it on the second blocker/); assert.match(text(dialog()), /192\.168\.1\.53/);
+        const D = dialog(); D.close(); D.remove(); assert.ok(!JSON.stringify([st, FO, CF, GOT, SENT, {...localStorage}, {...sessionStorage}]).includes(K)); assert.match(text(cardOf('Second blocker')), /No other blocker has asked/);
+        // Step 2, on the second one: said before, with a way to save what is there.
+        put1('settings', 'none', {}); tap('Follow another blocker'); assert.match(text(dialog()), /same home network/);
+        await submit1('Follow', {fa: ' ', fk: K}); assert.match(text(dialog()), /Enter its address/); await submit1('Follow', {fa: '192.168.1.5', fk: ' '}); assert.match(text(dialog()), /Enter the key/); assert.deepEqual(SENT, []);
+        await submit1('Follow', {fa: ' 192.168.1.5 ', fk: ` ${K} `}); const Q = dialog(); assert.match(text(Q), /Replace what is on this blocker\?.*sites, paused devices, names, lasting redirects, profiles and most settings.*replaced by those of the main blocker.*can’t be undone.*restart once/); assert.ok(button(Q, 'Save a backup first')); assert.equal(text(document.activeElement), 'Cancel'); assert.deepEqual(SENT, []);
+        const ask1 = {role: 'none', follow: F({connecting: true, state: 'connecting', okAgo: null, changedAgo: null})}; reply = () => [200, 'asking the main blocker']; GET['/api/follow'] = () => ask1; GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({follow: 'none'});
+        await press(Q, 'Replace and follow'); await flush(); assert.deepEqual(SENT, [['/api/follow/start', {address: '192.168.1.5', key: K}]]); Q.remove();
+        assert.match(text(dialog()), /Asking the main blocker/); assert.ok(button(dialog(), 'Asking').disabled); assert.equal(wants('settings').follow, 1); assert.doesNotMatch(said(), /follows/);
+        // There: the dialog goes, and the page says so.
+        GET['/api/follow'] = () => ({role: 'follower', follow: F()}); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({follow: 'follower'}); await fresh('follow'); assert.ok(!document.querySelectorAll('dialog').some(d => d.open)); assert.match(said(), /This blocker follows 192\.168\.1\.5 now/); assert.equal(S.follow, 'follower'); assert.deepEqual(SENT.length, 1);
+        """)
+
+    def test_a_pairing_that_fails(self):
+        self.run_page(self.FOLLOW + r"""
+        const start = async () => { put1('settings', 'none', {}); tap('Follow another blocker'); await submit1('Follow', {fa: 'main.local', fk: 'K'}) };
+        await start(); reply = () => [400, 'that is not a key; check it for typing errors']; await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove();
+        assert.match(text(dialog()), /not a key; check it/); assert.equal(document.activeElement.id, 'fk'); assert.equal(inside(dialog(), 'input')[0].value, 'main.local');
+        reply = () => [400, 'that is the address of this blocker']; await submit1('Follow', {}); await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove(); assert.equal(document.activeElement.id, 'fa');
+        // It asks, and gets a no: the form stays, with the reason. Closing it ends the attempt on the blocker.
+        await start(); reply = () => [200, 'ok']; GET['/api/follow'] = () => ({role: 'none', follow: F({connecting: true, state: 'wrong_key', text: "the main blocker doesn't accept this key; make a new one there and enter it here"})});
+        await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove();
+        assert.match(text(dialog()), /The main blocker doesn't accept this key; make a new one there/); assert.ok(!button(dialog(), 'Follow').disabled); assert.equal(inside(dialog(), 'input')[1].value, 'K');
+        // Again: the attempt before has to end first.
+        SENT = []; await submit1('Follow', {fk: 'K2'}); await press(dialog(), 'Replace and follow'); await flush(); for (const d of document.querySelectorAll('dialog')) if (!d.open) d.remove(); assert.deepEqual(SENT.map(x => x[0]), ['/api/follow/stop', '/api/follow/start']);
+        SENT = []; press(dialog(), 'Cancel'); await flush(); assert.deepEqual(SENT.map(x => x[0]), ['/api/follow/stop']);
+        // Begun in another browser, or before a reload: the card says it, with a way out.
+        put1('settings', 'none', {follow: F({connecting: true, state: 'no_answer', text: "the main blocker doesn't answer"})}); const c = cardOf('Second blocker'); assert.match(text(c), /The main blocker doesn't answer/); await press(c, 'Cancel'); await flush(); assert.deepEqual(SENT, [['/api/follow/stop', {}]]);
+        """)
+
+    def test_the_card_of_a_follower(self):
+        self.run_page(self.FOLLOW + r"""
+        const c1 = (o, s) => { fol('settings', o, s); return cardOf('Second blocker') };
+        let t = text(c1()); assert.match(t, /Up to date/); assert.match(t, /Last copy less than a minute ago/); assert.match(t, /90 minutes later/); assert.match(t, /give this blocker away.*stop following/); assert.match(text(c1({okAgo: null})), /No copy yet since the last start/);
+        assert.match(text(c1({mainUploaded: true})), /list file.*isn’t copied.*upload the same file here/i);
+        // The words of the blocker, in those of this page.
+        for (const [state, was, words] of [['newer_main', "the main blocker has a newer firmware with settings that this one doesn't know, so nothing was copied; update this blocker", /The main blocker has a newer version with settings/], ['main_loop', 'a rewrite on the main blocker loops, so nothing was copied; change or remove it there', /A redirect on the main blocker loops/],
+          ['a_new_one', 'something else', /Something else\./], ['other_format', "the two blockers don't understand each other; install the same firmware on both", /install the same version on both/]]) { t = text(c1({state, text: was})); assert.match(t, words); assert.doesNotMatch(t, /Up to date|firmware|rewrite/) }
+        assert.match(text(c1({state: 'no_answer', text: 'x', stale: true, okAgo: 90000})), /Last copy 25 hours ago/);
+        await press(c1(), 'Copy now'); await flush(); assert.deepEqual(SENT, [['/api/follow/now', {}]]);
+        // An empty main blocker: only after a question.
+        const c = c1({state: 'main_empty', text: 'the main blocker has no rules, devices, rewrites or profiles, and this one does, so nothing was copied'}); press(c, 'Copy anyway'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /removes all sites, paused devices, names, lasting redirects and profiles on this blocker/); assert.equal(text(document.activeElement), 'Cancel');
+        await press(dialog(), 'Copy anyway'); await flush(); assert.deepEqual(SENT, [['/api/follow/now', {empty: 1}]]); assert.ok(!button(c1(), 'Copy anyway'));
+        // A new key only fits after stopping.
+        for (const state of ['wrong_key', 'main_reset']) assert.match(text(c1({state, text: 'x'})), /stop following, then set it up again with the new key/i);
+        press(c1(), 'Stop following'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Everything that was copied stays/); GET['/api/follow'] = () => ({role: 'none'}); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({follow: 'none'}); await press(dialog(), 'Stop following'); await flush(); assert.deepEqual(SENT, [['/api/follow/stop', {}]]); assert.equal(S.follow, 'none'); assert.doesNotMatch(text(page()), COPY);
+        // The address becomes a link: nothing else than an address.
+        for (const address of ['x"y', 'javascript:1', 'a/b', '1.2.3.4@evil.example']) assert.ok(!inside(c1({address}), 'a').some(a => /^(http:|java)/.test(a.at.href)), address);
+        // New settings came with a copy: this page reads them.
+        fol('settings', {changedAgo: 500}); LAST.conf = LAST.full = NOW; GET['/api/follow'] = () => ({role: 'follower', follow: F({changedAgo: 3})}); GOT.length = 0; await fresh('follow'); await flush(); assert.ok(GOT.includes('/api/config')); assert.ok(GOT.includes('/api/stats'));
+        """)
+
+    def test_the_card_of_a_main_blocker(self):
+        self.run_page(self.FOLLOW + r"""
+        const seen = {ago: 12, ip: '192.168.1.6', host: 's3adblock-2', version: '1.0.0', upToDate: false, refused: false}, c1 = o => { put1('settings', 'main', {main: {storageReset: false, seen, ...o}}); return cardOf('Second blocker') };
+        let t = text(c1()); assert.match(t, /s3adblock-2 \(192\.168\.1\.6\) asked less than a minute ago/); assert.doesNotMatch(t, /not up to date|isn’t up to date/); assert.match(t, /lost or stolen.*withdraw the key/); assert.match(text(c1({seen: null})), /No other blocker has asked since the last start/);
+        assert.match(text(c1({storageReset: true})), /nobody gets a copy.*Check your sites, names and profiles, then make a new key/); assert.match(text(c1({seen: {...seen, refused: true}})), /couldn’t give it a copy/);
+        press(c1(), 'New key'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /old key ends.*every blocker that follows/i); reply = () => [200, '{"key":"K-K"}']; await press(dialog(), 'Make a new key'); await flush(); assert.deepEqual(SENT, [['/api/follow/key', {}]]); assert.equal(text(inside(dialog(), 'textarea')[0]), 'K-K'); dialog().close();
+        press(c1(), 'Withdraw the key'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /No blocker can follow this one any more/); await press(dialog(), 'Withdraw the key'); await flush(); assert.deepEqual(SENT, [['/api/follow/key/remove', {}]]);
+        // It gives no copies while this can't be read, so it can't be paired here either. An older blocker has none of it.
+        put1('settings', undefined, {}); assert.ok(!cardOf('Second blocker')); assert.equal(wants('settings').follow, 0); GET['/api/follow'] = () => 503; put1('settings', 'follower', {follow: F()}); FO = null; draw(); assert.ok(cardOf('Second blocker'));
+        """)
+
+    def test_a_login_says_that_the_blocker_is_paired(self):
+        self.run_page(self.FOLLOW + r"""
+        fol('home'); assert.doesNotMatch(text(page()), /follows another/); st.pair = 1; draw(); assert.match(text(page()), /This blocker follows another one, 192\.168\.1\.5\..*Change them there/); press(page(), 'OK'); assert.doesNotMatch(text(page()), /follows another/);
+        fol('home', {state: 'wrong_key', text: "the main blocker doesn't accept this key"}); st.pair = 1; draw(); assert.match(text(page()), /follows another one.*doesn't accept this key/); st.pair = 0;
+        put1('home', 'main', {main: {storageReset: false, seen: null}}); st.pair = 1; draw(); assert.match(text(page()), /Another blocker can copy this one/); st.pair = 0;
+        put1('home', 'none', {}); st.pair = 1; draw(); assert.doesNotMatch(text(page()), /blocker can copy|follows another/); st.pair = 0;
+        assert.match(issWords('follow_stale').join(' '), /No copy from the main blocker for a day.*goes on/); assert.ok(fixBtn('follow_stale', 'Show'));
+        """)
+
     # The Devices page with profiles. home(o, stats, ...profiles) draws it; sent() is what went out as JSON.
     FAMILY = r"""
         const C = [{ip: '192.168.1.12', mac: 'aa:bb:cc:dd:ee:12', key: 'mac', name: 'Sam', profile: 1, blocked: 1, allowed: 9, seen: true}, {ip: '192.168.1.20', mac: '02:bb:cc:dd:ee:20', key: 'ip', profile: 1, blocked: 1, allowed: 5, seen: true},

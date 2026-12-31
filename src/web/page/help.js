@@ -155,7 +155,7 @@ function rqWhy(a) {
   if (a.limited)
     return [
       `The limits of ${p ? Pn(p) : "its profile"} block it. `,
-      p && !fixed1()
+      p && !fixed1() && !follows()
         ? h("button", { type: "button", class: "lk", onclick: () => editP(p) }, "Change them")
         : null,
     ];
@@ -174,7 +174,8 @@ function rqWhy(a) {
   if (ruled(a))
     return (
       (ruled(a) === "both" ? "" : "Open for a while already. ") +
-      "Allowing it holds for everyone at home, and for everything below this name."
+      "Allowing it holds for everyone at home, and for everything below this name." +
+      (follows() ? " For good only on the main blocker." : "")
     );
   return [
     "The site itself isn’t blocked, but perhaps something it needs. ",
@@ -206,7 +207,7 @@ function rqRow([k, a]) {
             p.timedIncomplete || ruled(a) !== "both"
               ? null
               : say1("Allow for 1 hour", "hour", "Allow for 1 hour", "main"),
-            p.allowIncomplete
+            p.allowIncomplete || follows()
               ? null
               : sm(
                   "Always allow",
@@ -317,8 +318,9 @@ const helpRow = () => {
                   : "Nobody is asking for anything.",
               )
             : null,
+          follows() ? h("span", { class: "gap" }, copied()) : null,
         ],
-        tgl(on, "Help page", () => setHelp(!on), "ghelp"),
+        lock(tgl(on, "Help page", () => setHelp(!on), "ghelp")),
       );
 };
 async function setHelp(on, sure1) {

@@ -127,6 +127,8 @@ const wants = (v) => ({
   log: v === "home" ? 60 : v !== "activity" || (LG.key === logKey() && (st.open || scrollY > 600)) ? 0 : 20,
   prof: v === "devices" ? 30 : 0,
   help: v === "devices" ? helpBeat() : 0,
+  // On every page of one that follows, for the address of the main blocker.
+  follow: !S || !S.follow ? 0 : v === "settings" ? (joining() ? 1 : 30) : S.follow === "none" ? 0 : 300,
   // A list that is being loaded is worth a look at every beat, but not for ever.
   live: DL && Date.now() - DL < 36e4 ? 10 : v === "activity" ? 60 : 30,
 });
@@ -174,6 +176,7 @@ const ASK = {
       throw e;
     }
   },
+  follow: () => readFollow(),
   prof: async () => {
     try {
       PR = await get("/api/profiles");
@@ -302,7 +305,7 @@ function schedule() {
       ? 60000
       : st.lost || st.busy === 2
         ? Math.max(1000, rest - Date.now())
-        : S && S.upstreamTest
+        : S && (S.upstreamTest || joining())
           ? 1000
           : due(st.v, Date.now(), 1)
             ? 0
@@ -680,6 +683,11 @@ const ISS = {
   blocklist_update_failed: [
     "The last blocklist update failed.",
     "The old list stays active and the blocker tries again every hour.",
+  ],
+  follow_stale: [
+    "No copy from the main blocker for a day.",
+    "Blocking goes on with what was copied before.",
+    "Show why",
   ],
   devices_incomplete: ["Some device names couldn’t be read.", "The Devices page says what to do.", "Show"],
   clock_unsynced: ["The clock isn’t set.", "Schedules and updates are waiting."],

@@ -237,19 +237,22 @@ const privacyCard = () =>
     "x6",
     head("Privacy"),
     say("What the blocker remembers about who asked for what."),
-    h(
-      "div",
-      { class: "sg" },
-      seg(
-        "Activity log",
-        [
-          ["full", "Everything"],
-          ["anon", "No devices"],
-          ["off", "Nothing"],
-        ],
-        CF.qlog,
-        (v) => setLog(v),
-        "lv",
+    copied(),
+    lock(
+      h(
+        "div",
+        { class: "sg" },
+        seg(
+          "Activity log",
+          [
+            ["full", "Everything"],
+            ["anon", "No devices"],
+            ["off", "Nothing"],
+          ],
+          CF.qlog,
+          (v) => setLog(v),
+          "lv",
+        ),
       ),
     ),
     h(
@@ -305,35 +308,38 @@ const protectCard = () => {
   return card(
     "x6",
     head("Protection"),
-    h(
-      "ul",
-      { class: "set top0" },
-      now2(
-        "cname",
-        "Disguised trackers",
-        [
-          "Some sites hide a tracker behind a name of their own. The blocker looks where a name leads, and blocks it if that is blocked. If a site stops working, allow its name under Activity.",
-          CF.cname && n ? h("span", { class: "gap" }, `${f(n)} stopped since the last start.`) : null,
-        ],
-        null,
-        "Disguised trackers are blocked",
-      ),
-      now2(
-        "rebind",
-        "Devices at home",
-        [
-          "A website can use a name that points into your home to reach your router or other devices through your browser. The blocker can refuse such names.",
-          CF.rebind && m ? h("span", { class: "gap" }, `${f(m)} refused since the last start.`) : null,
-        ],
-        [
-          "Refuse names that point into your home?",
+    copied(),
+    lock(
+      h(
+        "ul",
+        { class: "set top0" },
+        now2(
+          "cname",
+          "Disguised trackers",
           [
-            "A public name of your own that leads to a device at home, such as a home server or fritz.box, ",
-            B("stops working until you allow it"),
-            ". Your redirects, names such as nas.home or nas.lan, and Plex go on working. Pausing the blocker doesn’t switch this off.",
+            "Some sites hide a tracker behind a name of their own. The blocker looks where a name leads, and blocks it if that is blocked. If a site stops working, allow its name under Activity.",
+            CF.cname && n ? h("span", { class: "gap" }, `${f(n)} stopped since the last start.`) : null,
           ],
-        ],
-        "Names that point into your home are refused",
+          null,
+          "Disguised trackers are blocked",
+        ),
+        now2(
+          "rebind",
+          "Devices at home",
+          [
+            "A website can use a name that points into your home to reach your router or other devices through your browser. The blocker can refuse such names.",
+            CF.rebind && m ? h("span", { class: "gap" }, `${f(m)} refused since the last start.`) : null,
+          ],
+          [
+            "Refuse names that point into your home?",
+            [
+              "A public name of your own that leads to a device at home, such as a home server or fritz.box, ",
+              B("stops working until you allow it"),
+              ". Your redirects, names such as nas.home or nas.lan, and Plex go on working. Pausing the blocker doesn’t switch this off.",
+            ],
+          ],
+          "Names that point into your home are refused",
+        ),
       ),
     ),
   );
@@ -398,36 +404,43 @@ function providerCard() {
     "x6",
     head("DNS provider"),
     say("Lookups that aren’t blocked are answered here, encrypted."),
-    h(
-      "div",
-      { class: "sg" },
-      seg(
-        "Provider",
-        ["cloudflare", "quad9", "custom"].map((k) => [k, PRO[k]]),
-        p,
-        choosePrimary,
-        "pv",
+    copied(),
+    lock(
+      h(
+        "div",
+        { class: "sg" },
+        seg(
+          "Provider",
+          ["cloudflare", "quad9", "custom"].map((k) => [k, PRO[k]]),
+          p,
+          choosePrimary,
+          "pv",
+        ),
+      ),
+      own
+        ? h(
+            "div",
+            { class: "ow", "data-id": "own" + REV },
+            text("up_cip", "Address", { ph: "9.9.9.9", max: 15 }),
+            text("up_cip2", "Second address, if there is one", { max: 15 }),
+            text("up_cname", "Name on its certificate", { ph: "dns.example.com", max: 253 }),
+          )
+        : null,
+      h(
+        "ul",
+        { class: "set" },
+        pick(
+          "up_sec",
+          "If it doesn’t answer",
+          "Asked instead",
+          ["cloudflare", "quad9", "custom", "none"].filter((k) => k !== p).map((k) => [k, PRO[k]]),
+        ),
+        sw("up_plain", "If encryption fails", "Keep the internet working, not encrypted"),
       ),
     ),
-    own
-      ? h(
-          "div",
-          { class: "ow", "data-id": "own" + REV },
-          text("up_cip", "Address", { ph: "9.9.9.9", max: 15 }),
-          text("up_cip2", "Second address, if there is one", { max: 15 }),
-          text("up_cname", "Name on its certificate", { ph: "dns.example.com", max: 253 }),
-        )
-      : null,
     h(
       "ul",
       { class: "set" },
-      pick(
-        "up_sec",
-        "If it doesn’t answer",
-        "Asked instead",
-        ["cloudflare", "quad9", "custom", "none"].filter((k) => k !== p).map((k) => [k, PRO[k]]),
-      ),
-      sw("up_plain", "If encryption fails", "Keep the internet working, not encrypted"),
       row(
         "Connections",
         [
@@ -868,8 +881,8 @@ const careCard = () =>
             ),
             row(
               "Restore",
-              "From a backup file",
-              sm("Choose", () => restore("re"), { k: "re", l: "Restore a backup" }),
+              follows() ? "Only on the main blocker while this one follows it" : "From a backup file",
+              follows() ? null : sm("Choose", () => restore("re"), { k: "re", l: "Restore a backup" }),
             ),
           ],
       row(
@@ -914,7 +927,7 @@ const keyRow = () =>
         CF.key
           ? CF.key_used < 0
             ? "Not used since the last start"
-            : `Last used ${CF.key_used < 60 ? "less than a minute" : span(CF.key_used)} ago`
+            : "Last used " + agoW(CF.key_used)
           : "Shows the numbers in Home Assistant and similar programs",
         CF.key
           ? sm("Manage", () => manageKey("ky"), { k: "ky", l: "Manage the read-only key" })
@@ -936,8 +949,9 @@ const createKey = (k) =>
     ],
     k,
   );
-async function newKey(data, x, k) {
-  const r = await post("/api/key/new", data);
+// A key that the blocker says only once. then(key) shows it. kind: what has to be read again.
+async function newSecret(path, data, kind, then) {
+  const r = await post(path, data);
   let key = "";
   try {
     if (r.ok) key = JSON.parse(r.text).key || "";
@@ -947,14 +961,23 @@ async function newKey(data, x, k) {
   await settle(r);
   if (!S || !CF) return false; // the session has ended
   if (r.ok && !key) toast(plain(""), null, 1);
-  await fresh("conf");
-  if (!key) return r.status === 409 ? (x(), true) : false;
-  if (CF) CF.key = true;
-  draw();
-  x();
-  showKey(key, k);
+  await fresh(kind);
+  if (!S) return false;
+  if (key) then(key);
+  // 409: there is one by now, so this question is over.
+  return !!key || r.status === 409;
 }
-function showKey(key, k) {
+const newKey = async (data, x, k) => {
+  const ok = await newSecret("/api/key/new", data, "conf", (v) => {
+    x();
+    CF.key = true;
+    draw();
+    showKey(v, k, "Your read-only key", " Copy it into the program that shows the numbers.", guide());
+  });
+  if (ok) x();
+  return ok;
+};
+function showKey(key, k, title, text, more) {
   let safe = 0;
   const box = h(
     "textarea",
@@ -964,16 +987,16 @@ function showKey(key, k) {
       rows: 2,
       autocomplete: "off",
       spellcheck: "false",
-      "aria-label": "Read-only key",
+      "aria-label": "Key",
     },
     key,
   );
   return sheet(
-    "Your read-only key",
-    [B("It is shown only now."), " Copy it into the program that shows the numbers."],
+    title,
+    [B("It is shown only now."), text],
     (x, leave) => [
       box,
-      guide(),
+      more,
       two(
         "Done",
         btn(
@@ -1207,86 +1230,91 @@ function detailsCard() {
       h(
         "div",
         {},
+        copied(),
         h("h3", {}, "Clock and restarts"),
-        h(
-          "ul",
-          { class: "set" },
-          row(
-            "Time zone",
-            S.timeSynced ? "It is " + ti(S.now.slice(11)) + " there" : "The clock isn’t set yet",
-            sel(
+        lock(
+          h(
+            "ul",
+            { class: "set" },
+            row(
               "Time zone",
-              [...TZ.map((z) => [z[1], z[0]]), ["", "Written by hand"]],
-              known ? tz : "",
-              (v) => {
-                st.ownTz = !v;
-                if (v) edit("tz", v);
-                else draw();
-              },
-              "tz",
-              "lt",
+              S.timeSynced ? "It is " + ti(S.now.slice(11)) + " there" : "The clock isn’t set yet",
+              sel(
+                "Time zone",
+                [...TZ.map((z) => [z[1], z[0]]), ["", "Written by hand"]],
+                known ? tz : "",
+                (v) => {
+                  st.ownTz = !v;
+                  if (v) edit("tz", v);
+                  else draw();
+                },
+                "tz",
+                "lt",
+              ),
             ),
-          ),
-          known
-            ? null
-            : h(
-                "li",
-                { "data-id": "tz" + REV },
-                fld({
-                  id: "ptz",
-                  label: "POSIX time zone",
-                  val: tz,
-                  max: 47,
-                  hint: "<+03>-3 is 3 hours ahead of UTC: the sign is turned around.",
-                  oninput: (e) => edit("tz", e.target.value.trim()),
-                }),
-              ),
-          pick(
-            "rb_mode",
-            "Planned restart",
+            known
+              ? null
+              : h(
+                  "li",
+                  { "data-id": "tz" + REV },
+                  fld({
+                    id: "ptz",
+                    label: "POSIX time zone",
+                    val: tz,
+                    max: 47,
+                    hint: "<+03>-3 is 3 hours ahead of UTC: the sign is turned around.",
+                    oninput: (e) => edit("tz", e.target.value.trim()),
+                  }),
+                ),
+            pick(
+              "rb_mode",
+              "Planned restart",
+              mode === "off"
+                ? "Only when it needs to"
+                : rb.next
+                  ? `Next: ${WD[rb.nextDay]}, ${ti(rb.next.slice(11))}`
+                  : "Planned once the clock is set",
+              [
+                ["off", "Never"],
+                ["daily", "Every day"],
+                ["weekly", "Every week"],
+              ],
+            ),
+            mode === "weekly"
+              ? pick(
+                  "rb_day",
+                  "On",
+                  null,
+                  [1, 2, 3, 4, 5, 6, 0].map((i) => [i, WD[i]]),
+                )
+              : null,
             mode === "off"
-              ? "Only when it needs to"
-              : rb.next
-                ? `Next: ${WD[rb.nextDay]}, ${ti(rb.next.slice(11))}`
-                : "Planned once the clock is set",
-            [
-              ["off", "Never"],
-              ["daily", "Every day"],
-              ["weekly", "Every week"],
-            ],
+              ? null
+              : h(
+                  "li",
+                  { "data-id": "rt" + REV },
+                  fld({
+                    id: "rbt",
+                    label: "At",
+                    type: "time",
+                    val: cur("rb_time"),
+                    oninput: (e) => e.target.value && edit("rb_time", e.target.value),
+                  }),
+                ),
           ),
-          mode === "weekly"
-            ? pick(
-                "rb_day",
-                "On",
-                null,
-                [1, 2, 3, 4, 5, 6, 0].map((i) => [i, WD[i]]),
-              )
-            : null,
-          mode === "off"
-            ? null
-            : h(
-                "li",
-                { "data-id": "rt" + REV },
-                fld({
-                  id: "rbt",
-                  label: "At",
-                  type: "time",
-                  val: cur("rb_time"),
-                  oninput: (e) => e.target.value && edit("rb_time", e.target.value),
-                }),
-              ),
         ),
         h("h3", {}, "Devices that go around the blocker"),
-        h(
-          "ul",
-          { class: "set" },
-          sw("ff_canary", "Firefox", "Keep it from using its own DNS"),
-          sw("icloud", "iCloud Private Relay", "Turn it off in this network"),
-          sw(
-            "priv_rev",
-            "Names at home",
-            "Answer .lan, .internal and home.arpa here instead of asking the provider",
+        lock(
+          h(
+            "ul",
+            { class: "set" },
+            sw("ff_canary", "Firefox", "Keep it from using its own DNS"),
+            sw("icloud", "iCloud Private Relay", "Turn it off in this network"),
+            sw(
+              "priv_rev",
+              "Names at home",
+              "Answer .lan, .internal and home.arpa here instead of asking the provider",
+            ),
           ),
         ),
       ),
@@ -1294,23 +1322,29 @@ function detailsCard() {
         "div",
         {},
         h("h3", {}, "Lookups"),
+        lock(
+          h(
+            "ul",
+            { class: "set" },
+            pick("blk_ttl", "Devices remember a blocked answer", "Short: allowing a site works sooner", [
+              [0, "Not at all"],
+              [5, "5 seconds"],
+              [10, "10 seconds"],
+              [30, "30 seconds"],
+              [60, "1 minute"],
+              [300, "5 minutes"],
+              [900, "15 minutes"],
+              [3600, "1 hour"],
+            ]),
+            sw("up_doh", "DNS over HTTPS", "If port 853 is closed"),
+            sw("up_cdoh", "Your own server speaks it too", "DNS over HTTPS at the same name"),
+            sw("pad", "Hide the length of lookups", "Padding, RFC 8467"),
+            sw("ad", "Pass on the DNSSEC mark", "Tells devices that an answer was checked"),
+          ),
+        ),
         h(
           "ul",
           { class: "set" },
-          pick("blk_ttl", "Devices remember a blocked answer", "Short: allowing a site works sooner", [
-            [0, "Not at all"],
-            [5, "5 seconds"],
-            [10, "10 seconds"],
-            [30, "30 seconds"],
-            [60, "1 minute"],
-            [300, "5 minutes"],
-            [900, "15 minutes"],
-            [3600, "1 hour"],
-          ]),
-          sw("up_doh", "DNS over HTTPS", "If port 853 is closed"),
-          sw("up_cdoh", "Your own server speaks it too", "DNS over HTTPS at the same name"),
-          sw("pad", "Hide the length of lookups", "Padding, RFC 8467"),
-          sw("ad", "Pass on the DNSSEC mark", "Tells devices that an answer was checked"),
           pick("log", "Messages on the serial console", null, [
             [0, "Errors"],
             [1, "Warnings"],
@@ -1365,6 +1399,7 @@ function settings() {
     careCard(),
     accessCard(),
     boxCard(),
+    followCard(),
     detailsCard(),
     h(
       "p",

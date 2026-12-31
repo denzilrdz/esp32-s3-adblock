@@ -1,0 +1,335 @@
+// A second blocker that copies the first. "main": this one is copied, "follower": this one copies, and what is
+// copied can only be changed on the main blocker. FO: /api/follow, {err: status} without it.
+let FO = null,
+  JOIN = 0; // closes the dialog that waits for the main blocker's first answer
+const follows = () => !!S && S.follow === "follower",
+  pair = () => (FO && FO.follow) || null,
+  // Not stored yet: a restart ends it. It goes on asking after a refusal, until it is stopped.
+  pairing = () => !!(pair() && pair().connecting),
+  joining = () => pairing() && pair().state === "connecting",
+  agoW = (s) => (s < 60 ? "less than a minute" : span(s)) + " ago",
+  // Only an address becomes a link.
+  mainLink = (t) =>
+    pair() && /^[\w.-]+$/.test(pair().address || "")
+      ? h(
+          "a",
+          {
+            class: "lk",
+            href: "http://" + pair().address + "/",
+            target: "_blank",
+            rel: "noopener noreferrer",
+          },
+          t || pair().address,
+        )
+      : t || "the main blocker";
+// The settings that are copied, by their names in /api/config.
+const COPIED = /^(up_|pad$|ad$|blk_ttl|icloud|ff_canary|priv_rev|tz$|rb_|qlog|help$|cname|rebind)/;
+// Said in each part that can't be changed here, and where it can be.
+const copied = () =>
+  follows() ? sub("Copied from the ", mainLink("main blocker"), ". Change it there.") : null;
+// Greys out what is in it.
+const lock = (...k) =>
+  follows() ? h("fieldset", { class: "lock", disabled: true }, k) : k.length > 1 ? k : k[0];
+const saidF = (t) => sentence(t.replace(/firmware/g, "version").replace(/\brewrite/g, "redirect"));
+
+async function readFollow() {
+  const was = FO;
+  try {
+    FO = await get("/api/follow");
+  } catch (e) {
+    if (e.status) FO ||= { err: e.status };
+    throw e;
+  }
+  const a = was && was.follow,
+    b = FO.follow;
+  // Something was copied, or the role changed: what this page knows is old.
+  if (S && (S.follow !== FO.role || (a && b && b.changedAgo != null && !(b.changedAgo >= a.changedAgo)))) {
+    S.follow = FO.role;
+    LAST.full = LAST.conf = LAST.prof = 0;
+  }
+  if (!follows()) return;
+  for (const k of Object.keys(ED)) if (COPIED.test(k)) delete ED[k];
+  if (!JOIN) return;
+  JOIN();
+  toast(`This blocker follows ${b.address} now`);
+}
+async function tellFollow(path, data, good) {
+  const r = await act("/api/follow/" + path, data, good);
+  if (S) await fresh("follow");
+  return r.ok && !r.bad;
+}
+
+// ---- on the main blocker
+const askKey = (k, anew) =>
+  ask(
+    anew ? "Make a new key?" : "Let another blocker copy this one?",
+    [
+      anew ? "The old key ends for every blocker that follows this one. Each needs the new one. " : null,
+      "Whoever has the key can read your sites, device names and profiles.",
+    ],
+    anew ? "Make a new key" : "Make the key",
+    () => newSecret("/api/follow/key", {}, "follow", (v) => pairKey(v, k)),
+    k,
+    anew,
+  );
+const pairKey = (v, k) =>
+  showKey(v, k, "Key for the second blocker", [
+    " Enter it on the second blocker, under Settings, together with the address of this one: ",
+    B(S.ip),
+    ".",
+  ]);
+function mainPart(m) {
+  const q = m.seen;
+  return [
+    say(
+      B("Another blocker can copy this one."),
+      " ",
+      q ? `${q.host} (${q.ip}) asked ${agoW(q.ago)}.` : "No other blocker has asked since the last start.",
+    ),
+    m.storageReset
+      ? tip(
+          "bad",
+          "warn",
+          "The storage of this blocker was started again after the key was made, so nobody gets a copy. Check your sites, names and profiles, then make a new key.",
+        )
+      : q && q.refused
+        ? tip(
+            "bad",
+            "warn",
+            "This blocker couldn’t give it a copy, because its storage or lists can’t be read.",
+          )
+        : null,
+    sub(
+      "If the second one is lost or stolen, or before you give this one away, withdraw the key. Resetting the blocker with its button doesn’t do that.",
+    ),
+    fill(),
+    acts(
+      btn("New key", () => askKey("fk1", 1), { k: "fk1" }),
+      btn(
+        "Withdraw the key",
+        () =>
+          ask(
+            "Withdraw the key?",
+            "No blocker can follow this one any more. The other one keeps what it has copied.",
+            "Withdraw the key",
+            () => tellFollow("key/remove", {}, "The key is withdrawn"),
+            "fk2",
+            1,
+          ),
+        { k: "fk2" },
+      ),
+    ),
+  ];
+}
+
+// ---- on the second one
+// It stays open until the main blocker has answered. Closing it before that ends the attempt.
+function followForm(k) {
+  let on = 0,
+    wrong,
+    d;
+  const start = async (address, key) => {
+    on = wrong = 0;
+    if (pairing()) await post("/api/follow/stop", {});
+    const r = await post("/api/follow/start", { address, key });
+    if (r.status === 401) return signedOut();
+    if (!r.ok) {
+      wrong = /key|typing/.test(r.text) ? "fk" : "fa";
+      return void bad($("form", d).elements[wrong], saidF(r.text));
+    }
+    on = 1;
+    JOIN = () => d.close();
+    await fresh("follow");
+  };
+  d = sheet(
+    "Follow another blocker",
+    "Both have to be in the same home network and have version 1.0.0 or newer. An address that stays the same is best.",
+    (x) => {
+      const wait = on && joining();
+      return form(
+        (el) => {
+          const a = el.fa.value.trim(),
+            key = el.fk.value.trim();
+          if (!a) return bad(el.fa, "Enter its address, like 192.168.1.53.");
+          if (!key) return bad(el.fk, "Enter the key that the main blocker has shown.");
+          ask(
+            "Replace what is on this blocker?",
+            [
+              "Your sites, paused devices, names, lasting redirects, profiles and most settings are ",
+              B("replaced by those of the main blocker"),
+              ". This can’t be undone. The blocker may restart once, and websites won’t load for about 10 seconds. ",
+              h("button", { type: "button", class: "lk", onclick: backup }, "Save a backup first"),
+            ],
+            "Replace and follow",
+            () => start(a, key),
+            () => wrong || "fg",
+            1,
+          );
+        },
+        on && pairing() && !wait ? tip("bad", "warn", saidF(pair().text)) : null,
+        fld({ id: "fa", label: "Address of the main blocker", ph: "192.168.1.53", max: 64, clear: 1 }),
+        fld({ id: "fk", label: "Its key", ph: "XXXX-XXXX-…", max: 80, clear: 1 }),
+        h(
+          "p",
+          { class: "sub", role: "status" },
+          wait ? "Asking the main blocker. This can take half a minute." : "",
+        ),
+        two(
+          "Cancel",
+          h("button", { class: "btn main", disabled: !!wait, "data-k": "fg" }, wait ? "Asking…" : "Follow"),
+          x,
+        ),
+      );
+    },
+    k,
+    1,
+    () => {
+      JOIN = 0;
+      if (on && st.ph === "in" && !follows()) void tellFollow("stop", {});
+    },
+  );
+}
+const stopIt = () =>
+  ask(
+    "Stop following?",
+    "Everything that was copied stays, and you can change it here again. Later changes on the main blocker don’t arrive any more.",
+    "Stop following",
+    () => tellFollow("stop", {}, "This blocker is on its own now"),
+    "fs1",
+  );
+function followPart(p) {
+  const ok = p.state === "ok",
+    first = p.state === "connecting";
+  return [
+    say(
+      B(ok ? "Up to date." : first ? "Asking the main blocker." : "Not up to date."),
+      ` This blocker copies `,
+      mainLink(),
+      ". ",
+      p.okAgo == null ? "No copy yet since the last start." : `Last copy ${agoW(p.okAgo)}.`,
+    ),
+    ok || first
+      ? null
+      : tip(
+          "bad",
+          "warn",
+          saidF(p.text),
+          /^(wrong_key|main_reset)$/.test(p.state)
+            ? " To enter it, stop following, then set it up again with the new key."
+            : "",
+          p.state === "main_empty"
+            ? h(
+                "p",
+                { class: "gap" },
+                sm(
+                  "Copy anyway",
+                  () =>
+                    ask(
+                      "Copy an empty blocker?",
+                      "This removes all sites, paused devices, names, lasting redirects and profiles on this blocker.",
+                      "Copy anyway",
+                      () => tellFollow("now", { empty: 1 }, "Asking the main blocker"),
+                      "fe",
+                      1,
+                    ),
+                  { k: "fe" },
+                ),
+              )
+            : null,
+        ),
+    p.mainUploaded
+      ? sub(
+          "The main blocker uses a list file that somebody uploaded. That isn’t copied: upload the same file here, under Blocking.",
+        )
+      : null,
+    sub(
+      "Changes there arrive within 5 minutes. The daily list update and a planned restart happen about 90 minutes later than there, so that the two never stop together. Before you give this blocker away, stop following: resetting it with its button doesn’t do that.",
+    ),
+    fill(),
+    acts(
+      btn(
+        "Copy now",
+        work("Asking", () => tellFollow("now", {}, "Asking the main blocker")),
+        { k: "fn1" },
+      ),
+      btn("Stop following", stopIt, { k: "fs1" }),
+    ),
+  ];
+}
+function followCard() {
+  if (!S.follow) return null;
+  const p = pair();
+  return h(
+    "section",
+    { class: "card x6", "data-id": "fw", "data-k": "fw", tabindex: -1 },
+    head("Second blocker"),
+    !FO
+      ? grey(54, 88, 70)
+      : FO.err
+        ? say("This can’t be shown right now. Trying again by itself.")
+        : FO.role === "main" && FO.main
+          ? mainPart(FO.main)
+          : FO.role === "follower" && p
+            ? followPart(p)
+            : pairing()
+              ? [
+                  joining()
+                    ? say(B("Asking the main blocker"), " at ", p.address, ".")
+                    : tip("bad", "warn", saidF(p.text)),
+                  acts(
+                    btn(
+                      "Cancel",
+                      work("Stopping", () => tellFollow("stop", {})),
+                      { k: "fc" },
+                    ),
+                  ),
+                ]
+              : [
+                  say(
+                    "With two blockers, websites still load when one is off. The second one copies the first, so you change things in one place only.",
+                  ),
+                  h(
+                    "ul",
+                    { class: "set" },
+                    row(
+                      "1. On the main blocker",
+                      "Make a key there. It is shown once",
+                      sm("Make a key", () => askKey("fw1"), {
+                        k: "fw1",
+                        l: "Make a key for a second blocker",
+                      }),
+                    ),
+                    row(
+                      "2. On the second one",
+                      "Enter the address of the main one, and the key",
+                      sm("Follow", () => followForm("fw2"), { k: "fw2", l: "Follow another blocker" }),
+                    ),
+                  ),
+                  sub("Your router has to give out both addresses as DNS servers."),
+                ],
+  );
+}
+// After a login: a reset with the button doesn't end it, so whoever has the blocker now has to know.
+function pairNote() {
+  if (!st.pair || !/^(main|follower)$/.test(S.follow || "")) return null;
+  const p = pair();
+  return note(
+    "f",
+    0,
+    "info",
+    S.follow === "main"
+      ? [
+          B("Another blocker can copy this one."),
+          " It gets your sites, device names and profiles. ",
+          link("Look in Settings", "settings", { to: "fw" }),
+        ]
+      : [
+          B("This blocker follows another one"),
+          p ? [", ", mainLink()] : "",
+          ". Sites, names and profiles come from there. Change them there. ",
+          p && !/^(ok|connecting)$/.test(p.state) ? saidF(p.text) + " " : "",
+          link("Look in Settings", "settings", { to: "fw" }),
+        ],
+    sm("OK", () => go("pair", 0), { k: "fo" }),
+  );
+}

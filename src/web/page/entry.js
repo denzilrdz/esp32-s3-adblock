@@ -367,7 +367,7 @@ async function begin() {
 // Whoever sits here next must not find names and devices in this page.
 function forget() {
   endCheck();
-  S = HI = HL = CF = JB = WY = TR = PR = HP = null;
+  S = HI = HL = CF = JB = WY = TR = PR = HP = FO = null;
   RQ.clear();
   Object.assign(st, { open: "", dopen: "", q: "", dq: "", rq: "", dev: "", busy: 0, lost: 0 });
   Object.assign(LG, { rows: [], reset: null });
@@ -404,6 +404,7 @@ async function login(el, b) {
   }
   S = null;
   st.lock = 0;
+  st.pair = 1;
   if (r.text === "setup") {
     st.code = F.value;
     st.ph = "own";

@@ -121,8 +121,8 @@ function rulesCard() {
   const R = S.rules,
     p = S.rulesState,
     // What can't be read completely can't be changed either. The notes say so.
-    fixed = { block: p.blockIncomplete, allow: p.allowIncomplete },
-    gaps = p.skipped || p.timedIncomplete || fixed.block || fixed.allow,
+    fixed = { block: p.blockIncomplete || follows(), allow: p.allowIncomplete || follows() },
+    gaps = p.skipped || p.timedIncomplete || p.blockIncomplete || p.allowIncomplete,
     all = [
       ...R.allowUntil.map((x) => [
         x.d,
@@ -141,6 +141,7 @@ function rulesCard() {
     h("span", { id: "rules" }),
     head("Allowed and blocked sites"),
     ruleNotes(),
+    copied(),
     all.length > 12 || q || inUse("rq")
       ? fld({
           id: "rq",
@@ -175,7 +176,7 @@ function rulesCard() {
         )
       : gaps
         ? null
-        : say("None yet. Allow a site that the blocklist breaks, or block one more."),
+        : say("None yet.", follows() ? "" : " Allow a site that the blocklist breaks, or block one more."),
     q && !hit.length ? sub("No site fits.") : null,
     cut.length < hit.length ? acts(sm(`Show all ${f(hit.length)}`, () => go("all", 1), { k: "ra" })) : null,
     fixed.block && fixed.allow
@@ -248,7 +249,7 @@ function redirect(r, k) {
   // A timed one stays timed, rounded up to the next choice; it never turns into "Always" by itself.
   const left = r && (r.s || (r.wait && 3600));
   let sure = "",
-    m = left ? (FOR.find(([v]) => v * 60 >= left) || FOR[8])[0] : 0;
+    m = left ? (FOR.find(([v]) => v * 60 >= left) || FOR[8])[0] : follows() ? 60 : 0;
   sheet(
     r ? "Change this redirect" : "Add a redirect",
     r ? null : "Give something at home a short name, or send a name somewhere else.",
@@ -298,7 +299,7 @@ function redirect(r, k) {
           "div",
           { class: "fr" },
           h("span", { class: "lab" }, "How long"),
-          sel("How long", FOR, m, (v) => (m = +v), "rm"),
+          sel("How long", follows() ? FOR.slice(1) : FOR, m, (v) => (m = +v), "rm"),
         ),
         two("Cancel", submit("Save"), x),
       ),
@@ -340,6 +341,7 @@ function redirectsCard() {
       "Short names for things at home. Experts call them DNS rewrites.",
       w.max ? ` ${w.items.length} of ${w.max} in use.` : "",
     ),
+    copied(),
     lost
       ? h(
           "div",
@@ -351,7 +353,7 @@ function redirectsCard() {
             B("Some of your redirects couldn’t be read."),
             " Nothing can be added or removed now.",
           ),
-          sm("Keep what can be read", mendRedirects, { k: "re0" }),
+          follows() ? null : sm("Keep what can be read", mendRedirects, { k: "re0" }),
         )
       : null,
     w.items.length
@@ -362,7 +364,7 @@ function redirectsCard() {
             row(
               r.d,
               `${r.t}, ${lasts(r)}`,
-              lost
+              lost || (follows() && !r.s && !r.wait)
                 ? null
                 : h(
                     "div",
@@ -669,11 +671,13 @@ const lockedCard = () =>
       row(
         "Daily list update",
         S.blocklist.time ? `Every day at ${ti(S.blocklist.time)}` : "",
-        sm(
-          "Change",
-          work("Opening", () => listSource("ls")),
-          { k: "ls", l: "Change when the list is updated" },
-        ),
+        follows()
+          ? null
+          : sm(
+              "Change",
+              work("Opening", () => listSource("ls")),
+              { k: "ls", l: "Change when the list is updated" },
+            ),
       ),
     ),
   );
@@ -694,7 +698,7 @@ function updatesCard() {
       row(
         "Blocklist",
         b.source === "uploaded" ? "Your own file" : listName(b.url) || "From another address",
-        sm("Choose", () => pickList("pk"), { k: "pk", l: "Choose a blocklist" }),
+        follows() ? null : sm("Choose", () => pickList("pk"), { k: "pk", l: "Choose a blocklist" }),
       ),
       row(
         "Newest version",
@@ -720,7 +724,7 @@ function updatesCard() {
               { k: "un" },
             ),
       ),
-      old
+      old && !follows()
         ? row(
             "Keep the old one",
             "Stops trying to load the new list",
@@ -736,13 +740,16 @@ function updatesCard() {
         b.source === "uploaded"
           ? "Off while your own file is in use. “Update now” goes back to the web."
           : (b.url ? hostOf(b.url) : "No address set") + (b.time ? `, every day at ${ti(b.time)}` : ""),
-        sm(
-          "Change",
-          work("Opening", () => listSource("ls")),
-          { k: "ls", l: "Change where the list comes from" },
-        ),
+        follows()
+          ? null
+          : sm(
+              "Change",
+              work("Opening", () => listSource("ls")),
+              { k: "ls", l: "Change where the list comes from" },
+            ),
       ),
     ),
+    copied(),
     fill(),
     h(
       "div",

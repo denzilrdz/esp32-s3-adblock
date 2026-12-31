@@ -87,7 +87,7 @@ class DashboardScriptTest(unittest.TestCase):
             for href in re.findall(r"\bhref: ([^,}\n]*[^,}\s])", code):
                 self.assertRegex(
                     href,
-                    r'^("#" \+ [kv]|"https://[^"]+"|S\.updateUrl \+ "lists-license\.txt"|u\.release|RB\.to|URL\.createObjectURL\(.*)$',
+                    r'^("#" \+ [kv]|"https://[^"]+"|S\.updateUrl \+ "lists-license\.txt"|u\.release|RB\.to|"http://" \+ pair\(\)\.address \+ "/"|URL\.createObjectURL\(.*)$',
                 )
             self.assertNotRegex(code, r"""["']on\w+["']""")
         # The two that come from a reply.
@@ -102,7 +102,7 @@ class DashboardScriptTest(unittest.TestCase):
     Date.now = () => now;
     globalThis.setTimeout = (fn, ms) => { tick = fn; delay = ms; return 1 };
     globalThis.clearTimeout = () => { tick = null };
-    const location = {}, window = globalThis;
+    const location = {}, window = globalThis, joining = () => false;
     globalThis.scrollY = 0;
     const flush = () => new Promise(r => setImmediate(r));
     globalThis.fetch = async path => {
@@ -569,7 +569,7 @@ class DashboardScriptTest(unittest.TestCase):
             """const card = (c, ...x) => h('section', {}, x), head = t => h('h2', {}, t),
                  say = (...x) => h('p', {}, x), row = (t, x, b) => h('li', {}, t, ' ', x, b),
                  btn = t => h('button', {}, t), sm = btn, rnd = (i, l) => h('button', {}, l),
-                 work = (_, fn) => fn, dropRow = work, acts = (...x) => h('div', {}, x);""",
+                 work = (_, fn) => fn, dropRow = work, follows = () => false, copied = () => null, acts = (...x) => h('div', {}, x);""",
             part("blocking.js", "const FOR = [", "// ---- keeping the list up to date"),
             r"""
         S = {_at: 0, rewrites: {max: 64, items: [{d: 'nas.home', t: '192.168.1.20', k: 'ipv4', s: 0, wait: false},

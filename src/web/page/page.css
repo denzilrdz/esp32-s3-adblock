@@ -351,6 +351,14 @@ nav a:active {
   cursor: default;
   pointer-events: none;
 }
+.lock {
+  display: contents;
+}
+.lock .seg,
+.lock .sel {
+  opacity: 0.42;
+  pointer-events: none;
+}
 .ring {
   width: 18px;
   height: 18px;

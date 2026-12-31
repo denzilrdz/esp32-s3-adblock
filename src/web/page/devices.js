@@ -136,24 +136,26 @@ const broken1 = (path, what, text, q, lost, done) =>
     0,
     "warn",
     [B(what + " couldn’t be read,"), " " + text],
-    sm(
-      "Start again",
-      () =>
-        ask(
-          q,
-          lost,
+    follows()
+      ? null
+      : sm(
           "Start again",
-          async () => {
-            const r = await post(`/api/${path}/reset`, {});
-            LAST.prof = 0;
-            await settle(r);
-            if (r.ok && !r.bad) toast(done && /the rest is lost/.test(r.text) ? done : plain(r.text));
-          },
-          "z" + path,
-          1,
+          () =>
+            ask(
+              q,
+              lost,
+              "Start again",
+              async () => {
+                const r = await post(`/api/${path}/reset`, {});
+                LAST.prof = 0;
+                await settle(r);
+                if (r.ok && !r.bad) toast(done && /the rest is lost/.test(r.text) ? done : plain(r.text));
+              },
+              "z" + path,
+              1,
+            ),
+          { k: "z" + path },
         ),
-      { k: "z" + path },
-    ),
   );
 const damaged = () => [
   S.devicesIncomplete &&
@@ -292,7 +294,7 @@ function devicesPage() {
             ),
           ),
           // Pauses can't be saved then, and the blocker refuses them.
-          noStore() || S.bansIncomplete
+          noStore() || S.bansIncomplete || follows()
             ? null
             : rnd(
                 d.off ? "play" : "pause",
@@ -310,7 +312,7 @@ function devicesPage() {
                 ? row(
                     "Name",
                     d.name || (S.devicesIncomplete ? "Not known" : "None yet"),
-                    noStore() || S.devicesIncomplete
+                    noStore() || S.devicesIncomplete || follows()
                       ? null
                       : sm(d.name ? "Rename" : "Name", () => nameIt(d), {
                           k: "n" + d.ip,
@@ -322,6 +324,7 @@ function devicesPage() {
               c ? profRow(d) : null,
               c ? hwRow(d) : null,
               c ? row("Since the last start", many(c.blocked + c.allowed, "lookup", "lookups")) : null,
+              follows() ? h("li", {}, copied()) : null,
               CF && CF.qlog === "full" && !d.ip.includes(":")
                 ? row(
                     "Activity",
