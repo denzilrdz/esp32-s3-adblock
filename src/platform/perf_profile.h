@@ -5,9 +5,9 @@
 #include <esp_timer.h>
 
 #include <atomic>
-#include <cstdio>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace platform {
 namespace perf {
@@ -54,11 +54,10 @@ class HeapStage {
     heap_caps_get_info(&internal, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     heap_caps_get_info(&psram, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     char line[256];
-    const int n = snprintf(line, sizeof(line),
-                           "[perf] %s %s internal=%zu largest=%zu min=%zu psram=%zu largest=%zu min=%zu\r\n",
-                           label_, phase, internal.total_free_bytes, internal.largest_free_block,
-                           internal.minimum_free_bytes, psram.total_free_bytes, psram.largest_free_block,
-                           psram.minimum_free_bytes);
+    const int n = snprintf(
+        line, sizeof(line), "[perf] %s %s internal=%zu largest=%zu min=%zu psram=%zu largest=%zu min=%zu\r\n",
+        label_, phase, internal.total_free_bytes, internal.largest_free_block, internal.minimum_free_bytes,
+        psram.total_free_bytes, psram.largest_free_block, psram.minimum_free_bytes);
     writeLine(line, n, sizeof(line));
   }
   const char* label_;
@@ -68,7 +67,7 @@ class HeapStage {
 }  // namespace perf
 }  // namespace platform
 
-#define ADBLOCK_PERF_SAMPLE(var, label)         \
+#define ADBLOCK_PERF_SAMPLE(var, label)          \
   static std::atomic<uint32_t> var##_counter{0}; \
   ::platform::perf::Sample var(label, var##_counter)
 #define ADBLOCK_PERF_HEAP(var, label) ::platform::perf::HeapStage var(label)
