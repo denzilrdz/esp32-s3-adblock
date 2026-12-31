@@ -7,6 +7,7 @@
 #include <string>
 
 #include "auth/auth.h"
+#include "auth/read_key.h"
 #include "fakes/fake_clock.h"
 #include "fakes/fake_random.h"
 #include "fakes/mem_kv_store.h"
@@ -396,6 +397,106 @@ static void test_cookie_value_parsing() {
   TEST_ASSERT_FALSE(auth::cookieValue("ab_session=toolong", "ab_session", tiny, sizeof(tiny)));
 }
 
+using Key = char[auth::ReadKey::kLength + 1];
+
+static void test_read_key_is_random_and_stored_only_as_a_hash() {
+  auth::ReadKey k(kv, fakeClock);
+  TEST_ASSERT_FALSE(k.exists());
+  for (const char* none : {"", "ab_", "ab_0000000000000000000000000000000000000000"})
+    TEST_ASSERT_FALSE(k.verify(none));
+  TEST_ASSERT_FALSE(k.verify(nullptr));
+  for (uint32_t v : {0x01234567u, 0x89abcdefu, 0u, 0xffffffffu, 0xau}) fakeRandom.push(v);
+  Key key;
+  TEST_ASSERT_TRUE(k.make(fakeRandom, key));
+  TEST_ASSERT_EQUAL_STRING("ab_0123456789abcdef00000000ffffffff0000000a", key);  // all 160 bits
+  uint8_t raw[64];
+  size_t len = 0;
+  TEST_ASSERT_TRUE(kv.getBlob(auth::ReadKey::kStoreKey, raw, sizeof(raw), len));
+  TEST_ASSERT_EQUAL_size_t(util::kSha256Size, len);
+  TEST_ASSERT_TRUE(std::string(reinterpret_cast<char*>(raw), len).find("0123") == std::string::npos);
+  TEST_ASSERT_TRUE(k.verify(key));
+  TEST_ASSERT_TRUE(auth::ReadKey(kv, fakeClock).verify(key));  // after a restart
+}
+
+static void test_read_key_wrong_ones_are_refused() {
+  auth::ReadKey k(kv, fakeClock);
+  Key key;
+  TEST_ASSERT_TRUE(k.make(fakeRandom, key));
+  const std::string right = key;
+  for (size_t i = 0; i < right.size(); i++) {
+    std::string wrong = right;
+    wrong[i] = wrong[i] == '1' ? '2' : '1';
+    TEST_ASSERT_FALSE(k.verify(wrong.c_str()));
+  }
+  TEST_ASSERT_FALSE(k.verify(right.substr(1).c_str()));
+  TEST_ASSERT_FALSE(k.verify((right + "0").c_str()));
+  TEST_ASSERT_FALSE(k.verify((right + " ").c_str()));
+  TEST_ASSERT_TRUE(k.verify(right.c_str()));
+}
+
+static void test_read_key_replace_and_remove() {
+  auth::ReadKey k(kv, fakeClock);
+  Key a, b;
+  TEST_ASSERT_TRUE(k.make(fakeRandom, a));
+  TEST_ASSERT_TRUE(k.make(fakeRandom, b));
+  TEST_ASSERT_FALSE(k.verify(a));
+  TEST_ASSERT_TRUE(k.verify(b));
+  kv.failWrites = true;
+  Key c = "untouched";
+  TEST_ASSERT_FALSE(k.make(fakeRandom, c));  // not saved: the one before stays, and none is shown
+  TEST_ASSERT_EQUAL_STRING("untouched", c);
+  TEST_ASSERT_FALSE(k.remove());
+  TEST_ASSERT_TRUE(k.verify(b));
+  kv.failWrites = false;
+  TEST_ASSERT_TRUE(k.remove());
+  TEST_ASSERT_FALSE(k.exists());
+  TEST_ASSERT_FALSE(k.verify(b));
+  TEST_ASSERT_FALSE(auth::ReadKey(kv, fakeClock).exists());
+  TEST_ASSERT_TRUE(k.remove());
+  // Overwritten, but then the erase fails: what is left is no key, also after a restart.
+  TEST_ASSERT_TRUE(k.make(fakeRandom, a));
+  kv.failAfter = kv.writes + 1;
+  TEST_ASSERT_TRUE(k.remove());
+  TEST_ASSERT_EQUAL_size_t(1, kv.size());
+  TEST_ASSERT_FALSE(auth::ReadKey(kv, fakeClock).exists());
+  TEST_ASSERT_FALSE(auth::ReadKey(kv, fakeClock).verify(a));
+}
+
+static void test_read_key_says_when_it_was_used() {
+  auth::ReadKey k(kv, fakeClock);
+  Key key;
+  TEST_ASSERT_TRUE(k.make(fakeRandom, key));
+  TEST_ASSERT_EQUAL_INT32(-1, k.usedSecondsAgo());
+  TEST_ASSERT_FALSE(k.verify("wrong"));
+  TEST_ASSERT_EQUAL_INT32(-1, k.usedSecondsAgo());
+  TEST_ASSERT_TRUE(k.verify(key));
+  fakeClock.advanceMs(61500);
+  TEST_ASSERT_EQUAL_INT32(61, k.usedSecondsAgo());
+  TEST_ASSERT_TRUE(k.make(fakeRandom, key));
+  TEST_ASSERT_EQUAL_INT32(-1, k.usedSecondsAgo());
+}
+
+// A password change keeps the key: Home Assistant goes on.
+static void test_read_key_survives_a_password_change_and_is_no_password() {
+  auth::PasswordStore s(kv, fakeRandom, "admin", "initial-secret-123");
+  auth::ReadKey k(kv, fakeClock);
+  Key key;
+  TEST_ASSERT_TRUE(k.make(fakeRandom, key));
+  TEST_ASSERT_TRUE(s.change("initial-secret-123", "another good one", nullptr));
+  TEST_ASSERT_TRUE(auth::ReadKey(kv, fakeClock).verify(key));
+  TEST_ASSERT_FALSE(s.verify("admin", key));
+  TEST_ASSERT_FALSE(k.verify("another good one"));
+}
+
+static void test_bearer_header() {
+  TEST_ASSERT_EQUAL_STRING("abc", auth::bearerKey("Bearer abc"));
+  TEST_ASSERT_EQUAL_STRING("abc", auth::bearerKey("bearer  abc"));
+  TEST_ASSERT_EQUAL_STRING("", auth::bearerKey("Bearer "));
+  for (const char* other : {"", "Bearer", "Basic YWRtaW46eA==", "abc", " Bearer abc"})
+    TEST_ASSERT_NULL(auth::bearerKey(other));
+  TEST_ASSERT_NULL(auth::bearerKey(nullptr));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_placeholder_password_never_authenticates);
@@ -420,5 +521,11 @@ int main(int, char**) {
   RUN_TEST(test_sessions_expire_when_idle_and_after_max_age);
   RUN_TEST(test_new_login_replaces_least_recently_used_session);
   RUN_TEST(test_cookie_value_parsing);
+  RUN_TEST(test_read_key_is_random_and_stored_only_as_a_hash);
+  RUN_TEST(test_read_key_wrong_ones_are_refused);
+  RUN_TEST(test_read_key_replace_and_remove);
+  RUN_TEST(test_read_key_says_when_it_was_used);
+  RUN_TEST(test_read_key_survives_a_password_change_and_is_no_password);
+  RUN_TEST(test_bearer_header);
   return UNITY_END();
 }

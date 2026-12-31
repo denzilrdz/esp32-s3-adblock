@@ -144,7 +144,7 @@ void resetNetwork(hal::IKeyValueStore& kv) {
 bool resetAccess(hal::IKeyValueStore& kv) {
   switch (portal::resetAccess(kv, wifiKv())) {
     case portal::ResetResult::kFailed:
-      Serial.println("[ERROR] BOOT held, but the login can't be erased (NVS error): nothing was changed");
+      Serial.println("[ERROR] BOOT held, but the login can't be erased (NVS error): all stays");
       return false;
     case portal::ResetResult::kUnfinished:
       Serial.println("[ERROR] BOOT held: login erased, Wi-Fi or static IP not yet; the next start retries");
