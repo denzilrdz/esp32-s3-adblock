@@ -38,7 +38,7 @@ constexpr std::string_view kHead =
     ".nt{display:flex;background:var(--in);border:2px solid var(--err);border-radius:24px;padding:14px "
     "16px;margin-top:12px}.nt svg{flex:none;margin:1px 11px 0 0;color:var(--err)}"
     ".nt.i{border-color:var(--e)}.nt.i svg{color:var(--ink)}"
-    "h1,.nt div,.nw span,.st div,.h,.bt{min-width:0;overflow-wrap:anywhere;word-break:break-word}"
+    "h1,.c p,.nt div,.nw span,.st div,.h,.bt{min-width:0;overflow-wrap:anywhere;word-break:break-word}"
     ".nt div,.nw span,.st div{flex:1}"
     ".bt{-webkit-appearance:none;appearance:none;display:block;width:100%;min-height:50px;border-radius:"
     "25px;border:1px solid transparent;background:var(--ink);color:var(--card);font:inherit;font-weight:500;"
@@ -437,7 +437,8 @@ void Flow::renderPress(Html& out) const {
   out.raw("<div class=c><p>Press the <b>BOOT</b> button on the blocker once to finish. It will join <b>");
   name(out, pendingSsid_);
   out.raw(
-         "</b>.</p><p class=h style=\"margin:12px 0 0\">A short press, and not the button marked RST. Until "
+         "</b>.</p><p class=h style=\"margin:12px 0 0\">This shows that you are at the blocker, and not "
+         "somebody nearby who joined this network. A short press, and not the button marked RST. Until "
          "then nothing is saved. You have ")
       .number(secondsLeft())
       .raw(

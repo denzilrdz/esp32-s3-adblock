@@ -27,7 +27,7 @@ struct LightColor {
   bool operator==(const LightColor& o) const { return r == o.r && g == o.g && b == o.b; }
 };
 // At most 5 % of full brightness: it may stand in a bedroom.
-constexpr LightColor kLightWorking{0, 6, 2};
+constexpr LightColor kLightWorking{0, 6, 0};
 constexpr LightColor kLightPaused{8, 4, 0};
 constexpr LightColor kLightProblem{12, 0, 0};
 
