@@ -117,6 +117,8 @@ class DashboardPageTest(unittest.TestCase):
         self.assertEqual(external_loads(page), [])
         self.assertNotIn("innerHTML", page)
         self.assertIn("textContent", page)
+        self.assertIn("b.lastWifiReason", page)
+        self.assertNotIn("b.wifiReason", page)
         scripts = inline_scripts(page)
         self.assertEqual(len(scripts), 1)
         with tempfile.TemporaryDirectory() as d:
