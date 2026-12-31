@@ -126,7 +126,8 @@ const hwRow = (d) =>
   );
 // Saved things that can't be read completely: nothing can be changed until the owner starts again with
 // what is left. what: their names in the first sentence.
-const broken1 = (path, what, text, q, lost) =>
+// done: what is left to do then, if something was lost.
+const broken1 = (path, what, text, q, lost, done) =>
   note(
     path,
     0,
@@ -143,7 +144,7 @@ const broken1 = (path, what, text, q, lost) =>
             const r = await post(`/api/${path}/reset`, {});
             LAST.prof = 0;
             await settle(r);
-            if (r.ok && !r.bad) toast(plain(r.text));
+            if (r.ok && !r.bad) toast(done && /the rest is lost/.test(r.text) ? done : plain(r.text));
           },
           "z" + path,
           1,
@@ -166,7 +167,8 @@ const damaged = () => [
       "Some pauses",
       "so a device you paused may be online again. Pausing and resuming don’t work until this is solved. Restart the blocker first, under Settings. If this stays, start again with the pauses that are left.",
       "Start again with the pauses that are left?",
-      "Devices shown as paused here stay paused. All others are online: pause them again afterwards.",
+      "Devices shown as paused here stay paused. All others are online. A pause may also be on the wrong device: look through the list afterwards.",
+      "Done. Look through your devices: pause again what is missing, and resume what is paused by mistake.",
     ),
 ];
 function devicesPage() {

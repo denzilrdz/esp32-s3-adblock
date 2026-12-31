@@ -1019,6 +1019,7 @@ class DashboardLogicTest(unittest.TestCase):
           [{by: 'safe_search', outcome: 'rewritten'}, 'Kids gets it with safe search.'], [{by: 'safe_search'}, 'It has no safe search, so it is blocked for Kids.'],
           [{by: 'private_relay'}, 'Apple’s Private Relay is off for Kids, because lookups would get past the limits.'],
         ]) { assert.equal(text(because(w(y))), t); const a = words([whyActs(w(y))].flat().filter(Boolean)); assert.deepEqual(a, y.by === 'private_relay' ? [] : ['Go to profiles'], y.by) }
+        assert.match(text(because(w({by: 'none', outcome: 'forwarded', bansIncomplete: true}))), /Not on any list.* A pause may be missing or on the wrong device, because the saved pauses can’t be read\./);
         // The reason of then has gone: first what the log knows, then what holds now, and nothing to press.
         const all1 = (o, y) => { const x = {id: 'x', r: {n: 'a.example', ip: '192.168.1.12', o, t: NOW}, data: {profile: 'Kids', ...y}}, t = why(x); assert.deepEqual(words(t), ['Close'], o + y.by); return text(t.querySelector('.say')) };
         for (const [o, y, t] of [
@@ -1037,6 +1038,7 @@ class DashboardLogicTest(unittest.TestCase):
         at('home'); JB = R; const t = text(justBlocked('all')); assert.doesNotMatch(t, /a\.example/); assert.match(t, /b\.example/);
         // Pausing blocking leaves the limits.
         S.family = {profiles: 1}; pauseBox(); assert.match(text(dialog()), /Bedtimes and limits of profiles stay on/); dialog().close(); S.family = {profiles: 0}; pauseBox(); assert.doesNotMatch(text(dialog()), /profiles/); dialog().close();
+        for (const [c, b] of [['bans_incomplete', 'Restart'], ['rewrites_incomplete', 'Show'], ['profiles_incomplete', 'Restart']]) assert.equal(text(fixBtn(c, issWords(c)[2])), b);
         for (const c of ['profiles_incomplete']) { S.storage = 'unreadable'; HL = {issues: [c]}; assert.ok(!issues().includes(c)); S.storage = 'ok'; assert.ok(issues().includes(c)) }
         at('settings'); draw(); assert.match(page(), /device names, pauses and profiles\. No passwords/); restore('re'); assert.match(text(dialog()), /replaces what is here:.*pauses and profiles/);
         """)
@@ -1046,7 +1048,8 @@ class DashboardLogicTest(unittest.TestCase):
         const off = {clients: C.map((c, i) => ({...c, banned: !i})), bansIncomplete: true}; home1({}, off);
         assert.match(page(), /Some pauses couldn’t be read, so a device you paused may be online again\./); assert.ok(!words().some(w => /^(Pause|Resume) (Sam|Laptop|192)/.test(w))); assert.ok(words().includes('Pause the internet of Kids'));
         press(document.body, 'Start again'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /shown as paused here stay paused\. All others are online/); assert.equal(text(document.activeElement), 'Cancel');
-        reply = () => [200, 'started again with the bans that could be read; the rest is lost']; await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT, [['/api/bans/reset', {}]]); assert.match(said(), /Started again with the pauses that could be read; the rest is lost\./);
+        reply = () => [200, 'started again with the bans that could be read; the rest is lost']; await press(dialog(), 'Start again'); await flush(); assert.deepEqual(SENT, [['/api/bans/reset', {}]]); assert.match(said(), /Look through your devices: pause again what is missing, and resume what is paused by mistake\./);
+        home1({}, off); press(document.body, 'Start again'); reply = () => [200, 'the saved bans could be read completely this time; none is lost']; await press(dialog(), 'Start again'); await flush(); assert.match(said(), /The saved pauses could be read completely this time; none is lost\./);
         const w = {id: 'x', r: {n: 'a.example', ip: '192.168.1.12', o: 'p', t: NOW}, data: {by: 'ban', outcome: 'banned'}}; assert.deepEqual(words([whyActs(w)]), ['Go to Devices']); S.bansIncomplete = false; assert.deepEqual(words([whyActs(w)]), ['Resume Sam']);
         assert.doesNotMatch(home1({}, {bansIncomplete: true, storage: 'unreadable'}), /Some pauses/); assert.doesNotMatch(home1(), /Some pauses/); assert.ok(words().includes('Pause Sam'));
         """)

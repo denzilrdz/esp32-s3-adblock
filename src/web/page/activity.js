@@ -88,9 +88,12 @@ function because({ data: y, r }) {
     return "Your own sites are switched off after a failed start, so only the blocklist decides.";
   const who = B(y.profile),
     // Not another word about a name that isn't blocked: a limit may be missing.
-    less = y.profilesIncomplete
-      ? " Limits of this device may be missing, because the saved profiles can’t be read."
-      : "";
+    less = [
+      y.profilesIncomplete &&
+        " Limits of this device may be missing, because the saved profiles can’t be read.",
+      y.bansIncomplete &&
+        " A pause may be missing or on the wrong device, because the saved pauses can’t be read.",
+    ];
   const t = {
     none:
       r.o === "m"
