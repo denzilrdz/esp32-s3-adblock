@@ -567,8 +567,9 @@ async function sendUpdate(file, { ver, allow, dl } = {}) {
     (/^(This file is(n't signed| for another| made for)|This version is older|The signature).*(?= Nothing changed\.$)/.exec(
       r.text,
     ) || [])[0];
+  // Also for one that couldn't be checked now: a download isn't replaced by a file from somewhere.
+  U.dl = dl && /^The signature|^This /.test(r.text);
   if (no) {
-    U.dl = dl;
     U.redo = !dl && allow !== "unsigned" && /^The signature doesn.t match/.test(no) && file;
     return refused([
       no,

@@ -908,18 +908,21 @@ class DashboardLogicTest(unittest.TestCase):
           ["This file is made for a newer version: this one can't check its signature. Nothing changed.", /made for a newer version/], [NOSIG, /isn't signed by the project/]]) {
           await pick1('new.bin', signed('1.3.0')); reply = () => [400, a]; await go1('Install'); assert.match(shown1(), words); assert.ok(!button(G.refused(), 'Install anyway'), a);
         }
+        // It couldn't be checked: that says nothing about the file, so there is no question, only another try.
+        await pick1('new.bin', signed('1.3.0')); reply = () => [507, "The signature couldn't be checked, probably because memory is short. Nothing changed; try again."]; await go1('Install'); assert.match(shown1(), /couldn't be checked.*try again\./); assert.ok(!button(G.refused(), 'Install anyway')); assert.ok(button(G.refused(), 'Choose another file'));
         // Somebody chose to install it anyway, and it is still refused: not the same question again.
         await pick1('mine.bin', image()); reply = () => [400, BADSIG]; await go1('Install anyway'); assert.ok(!button(G.refused(), 'Install anyway'));
         """)
 
     def test_a_download_never_gets_around_the_signature(self):
         self.run_page(self.SIGNED + r"""
-        for (const a of [NOSIG, BADSIG]) {
-          at('settings'); S.signedUpdates = true; const b = image(); UP = {state: 'new', version: '1.3.0', firmware: 'f.bin', size: b.length, sha256: sha256(b)}; reply = () => [400, a];
+        const NOCHECK = "The signature couldn't be checked, probably because memory is short. Nothing changed; try again.";
+        for (const [code, a] of [[400, NOSIG], [400, BADSIG], [507, NOCHECK]]) {
+          at('settings'); S.signedUpdates = true; const b = image(); UP = {state: 'new', version: '1.3.0', firmware: 'f.bin', size: b.length, sha256: sha256(b)}; reply = () => [code, a];
           const was = globalThis.fetch; globalThis.fetch = async p => { let n = 0; return {ok: true, body: {getReader: () => ({read: async () => n++ ? {done: true} : {done: false, value: b}, cancel: async () => 0})}} };
           await fetchUpdate(); globalThis.fetch = was; await flush();
           assert.deepEqual(SENT.map(x => x[0]), ['/api/firmware']); assert.equal(st.ph, 'refused');
-          assert.match(text(G.refused()), /Nothing changedYour current version.*(signed it|by the project)\. Try again later\./);
+          assert.match(text(G.refused()), /Nothing changedYour current version.*((signed it|by the project)\. Try again later\.|couldn't be checked.*try again\.)/);
           for (const w of ['Install anyway', 'Choose another file']) assert.ok(!button(G.refused(), w), w); assert.ok(button(G.refused(), 'Back to the dashboard'));
         }
         """)
@@ -1194,8 +1197,8 @@ class DashboardLogicTest(unittest.TestCase):
         for (const [state, cls] of [['wait_main', 'inf'], ['wait_trial', 'inf'], ['main_busy', 'inf'], ['memory', 'inf'], ['no_answer', 'bad']]) assert.ok(inside(c1({state, text: 'x'}), '.note')[0].classList.has(cls), state);
         await press(c1(), 'Copy now'); await flush(); assert.deepEqual(SENT, [['/api/follow/now', {}]]);
         // An empty main blocker: only after a question.
-        const c = c1({state: 'main_empty', text: 'the main blocker has no rules, devices, rewrites or profiles, and this one does, so nothing was copied'}); press(c, 'Copy anyway'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /removes all sites, paused devices, names, lasting redirects and profiles on this blocker/); assert.equal(text(document.activeElement), 'Cancel');
-        await press(dialog(), 'Copy anyway'); await flush(); assert.deepEqual(SENT, [['/api/follow/now', {empty: 1}]]); assert.ok(!button(c1(), 'Copy anyway'));
+        const c = c1({state: 'main_empty', text: 'the main blocker has no rules, devices, rewrites or profiles, and this one does, so nothing was copied; check that you haven\'t mixed up the two'}); assert.match(text(c), /mixed up the two\. If so, stop following, then set it up the other way round\./); assert.ok(button(c, 'Stop following')); press(c, 'Copy the empty lists too'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /removes all sites, paused devices, names, lasting redirects and profiles on this blocker/); assert.equal(text(document.activeElement), 'Cancel');
+        await press(dialog(), 'Copy the empty lists too'); await flush(); assert.deepEqual(SENT, [['/api/follow/now', {empty: 1}]]); assert.ok(!button(c1(), 'Copy the empty lists too'));
         // A new key only fits after stopping.
         for (const state of ['wrong_key', 'main_reset']) assert.match(text(c1({state, text: 'x'})), /stop following, then set it up again with the new key/i);
         press(c1(), 'Stop following'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Everything that was copied stays/); GET['/api/follow'] = () => ({role: 'none'}); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({follow: 'none'}); await press(dialog(), 'Stop following'); await flush(); assert.deepEqual(SENT, [['/api/follow/stop', {}]]); assert.equal(S.follow, 'none'); assert.doesNotMatch(text(page()), COPY);

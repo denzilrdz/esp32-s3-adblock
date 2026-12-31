@@ -246,18 +246,20 @@ function followPart(p) {
           saidF(p.text),
           /^(wrong_key|main_reset)$/.test(p.state)
             ? " To enter it, stop following, then set it up again with the new key."
-            : "",
+            : p.state === "main_empty"
+              ? " If so, stop following, then set it up the other way round."
+              : "",
           p.state === "main_empty"
             ? h(
                 "p",
                 { class: "gap" },
                 sm(
-                  "Copy anyway",
+                  "Copy the empty lists too",
                   () =>
                     ask(
-                      "Copy an empty blocker?",
+                      "Copy the empty lists?",
                       "This removes all sites, paused devices, names, lasting redirects and profiles on this blocker.",
-                      "Copy anyway",
+                      "Copy the empty lists too",
                       () => tellFollow("now", { empty: 1 }, "Asking the main blocker"),
                       "fe",
                       1,
@@ -291,7 +293,7 @@ function followCard() {
   const p = pair();
   return h(
     "section",
-    { class: "card x6", "data-id": "fw", "data-k": "fw", tabindex: -1 },
+    { class: "card all", "data-id": "fw", "data-k": "fw", tabindex: -1 },
     head("Second blocker"),
     !FO
       ? grey(54, 88, 70)
