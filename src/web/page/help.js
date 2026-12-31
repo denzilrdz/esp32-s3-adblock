@@ -18,13 +18,22 @@ const helpOn = () => !!(S && S.help && S.help.on),
   // It may also point to a device at home, which a rule would open too: as long as such names are refused, or
   // nobody knows whether they are.
   risky = (a) => unclear(a) && !(CF && CF.rebind === false),
+  // An hour runs, and for good the blocker allows it only once it can see where the name leads.
+  shutIn = (a) => !!a.noAnswer && a.by === "allow_until" && !(CF && CF.rebind === false),
+  // How long it is still open, in seconds, or 0 if the page doesn't know.
+  openFor = (a) =>
+    Math.max(
+      0,
+      ...S.rules.allowUntil.filter((x) => a.name === x.d || a.name.endsWith("." + x.d)).map((x) => x.s),
+    ) -
+    (Date.now() - S._at) / 1000,
   // What a rule can do for it: "both", only "always" as an hour runs already, or nothing.
   ruled = (a) =>
     a.limited
       ? ""
       : unclear(a) || (a.outcome === "blocked" && a.by === "blocklist")
         ? "both"
-        : a.by === "allow_until"
+        : a.by === "allow_until" && !shutIn(a)
           ? "always"
           : "",
   // The device behind an address and hardware address, if it is still the same one.
@@ -195,6 +204,10 @@ function rqWhy(a) {
     ];
   if (a.by === "no_address")
     return "Your DNS provider seems to block this site: it answers without a real address. A rule here can’t change that.";
+  if (shutIn(a)) {
+    const s1 = openFor(a);
+    return `Open for ${s1 > 0 ? span(s1) + " more" : "a while already"}. The blocker can’t see right now where this name leads, so it can’t be allowed for good. Answer when that time is over.`;
+  }
   if (ruled(a) && S.rulesState.blockIncomplete)
     return [
       "Nothing can be allowed now, because some sites you blocked couldn’t be read. ",

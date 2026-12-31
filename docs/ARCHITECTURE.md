@@ -968,7 +968,9 @@ which address.
   after 0.34 to 0.53 s). It is no proof: some browsers connect to 0.0.0.0, where a computer's own web
   server on port 80 answers, and an HTTP proxy looks names up itself. A fetch that fails proves nothing.
 - **With two blockers the other one may get part of the lookups**, or all of them. The page can't tell that
-  from a foreign DNS server, so while `follow` is `main` or `follower` it never advises to remove one.
+  from a foreign DNS server, so with two it never advises to remove one. `follow: "main"` only means that a key exists:
+  a second blocker counts if it asked in the last 30 minutes (`main.seen`, read just before the verdict). Otherwise
+  the page names both cases and gives no green tick.
 - **The zone is `check.<host of UPDATE_BASE_URL>`**, so a fork uses its own. Only names below it
   are special; the host itself (updates, blocklists) resolves as ever. An IP address as the
   host (local test builds) means no check: 503.

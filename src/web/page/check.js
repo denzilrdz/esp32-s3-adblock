@@ -93,13 +93,22 @@ async function askCheck(me) {
       if (!(HI && HI.you)) await ASK.hist();
     }
   } catch {}
-  return TR === me && S ? { ...verdict(r, all, ...was), via: r.via, same: r.same, v: 1 } : null;
+  // Is there really a second blocker? From now as well: an old answer doesn't count.
+  let two = "";
+  if (S && S.follow === "main")
+    try {
+      await ASK.follow();
+      two = twin();
+    } catch {}
+  else if (S) two = twin();
+  return TR === me && S ? { ...verdict(r, all, ...was, two), via: r.via, same: r.same, v: 1 } : null;
 }
-function verdict(r, all, elsewhere, open) {
+// two: the other blocker, "" without one.
+function verdict(r, all, elsewhere, open, two) {
   const n = r.seen,
     some = `${n} of ${all} test lookups arrived.`,
-    // With two blockers a device may ask either: that is how the owner set it up.
-    two = twin(),
+    // There is a key for a second one, but it hasn't asked lately: nobody can tell whether it exists.
+    maybe = !two && S.follow === "main",
     also = n === all && elsewhere,
     // Why the device at this address has no internet now, "" if it has.
     off = (ip) => {
@@ -129,6 +138,11 @@ function verdict(r, all, elsewhere, open) {
       t: "No lookups arrived here",
       x: `They may all have gone to ${two}. Check there too. If none arrive there either, this browser uses another DNS server. Common causes: secure DNS in the browser, a VPN, or iCloud Private Relay.`,
     };
+  if (!n && maybe)
+    return {
+      t: "No lookups arrived here",
+      x: "If you have a second blocker, they may all have gone there: check there too. If not, this browser uses another DNS server. Common causes: secure DNS in the browser, a VPN, iCloud Private Relay, or a DNS server set in the router.",
+    };
   if (!n)
     return {
       bad: 1,
@@ -148,7 +162,13 @@ function verdict(r, all, elsewhere, open) {
   if (!r.blocking) return but("blocking is off", "Ads are not blocked until you turn it on again.");
   if (!S.blocklist.entries)
     return but("there is no blocklist", "Nothing is blocked except by your own rules. Update the blocklist.");
+  // With two blockers a device may ask either: that is how the owner set it up.
   const part = two && (n < all || also || open);
+  if (maybe && (n < all || also))
+    return {
+      t: "Another DNS server may answer too",
+      x: `${some} Some went to another DNS server${n < all ? "" : " as well"}. If that is your second blocker, all is well. If you have only this one, remove the other server from the router or this device.${limits}`,
+    };
   if (n < all && !two)
     return {
       bad: 1,

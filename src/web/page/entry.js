@@ -932,6 +932,7 @@ function checklist() {
         twin()
           ? `As the second DNS, enter only the address of ${twin()}. With any other, devices go around both.`
           : "Leave the second DNS empty, or devices go around the blocker.",
+        S.follow === "main" && !twin() ? " Only if you have a second blocker, enter its address there." : "",
         " Reserve this address for the blocker too, so that it stays the same.",
       ),
       btn("Done, next step", go({ a: 1, open: 1 }), { cls: "main wd" }),

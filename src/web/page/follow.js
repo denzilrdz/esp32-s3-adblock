@@ -47,15 +47,21 @@ const givesUp = () =>
   S.follow === "main"
     ? " A second blocker may still have the full list. Save a backup there before you go on. It gets nothing more from here until you make a new key."
     : "";
-// What the other one of two blockers is called on this one, "" without one.
-const twin = () => (S.follow === "main" ? "your second blocker" : follows() ? "the main blocker" : "");
+// Followers ask every 5 minutes. A key alone doesn't mean that there is one.
+const RECENT = 1800;
+// What the other one of two blockers is called on this one, "" without one, or as long as nobody knows.
+const twin = () => {
+  if (follows()) return "the main blocker";
+  const q = S.follow === "main" && FO && FO.main && FO.main.seen;
+  return q && q.ago + (Date.now() - FO.at) / 1000 <= RECENT ? "your second blocker" : "";
+};
 // Devices may use either of two blockers, and a pause isn't copied.
 const onBoth = (t) => (S.follow === "main" || follows() ? " " + t : "");
 
 async function readFollow() {
   const was = FO;
   try {
-    FO = await get("/api/follow");
+    FO = { ...(await get("/api/follow")), at: Date.now() };
   } catch (e) {
     if (e.status) FO ||= { err: e.status };
     throw e;

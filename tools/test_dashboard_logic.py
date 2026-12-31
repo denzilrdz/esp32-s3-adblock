@@ -705,9 +705,24 @@ class DashboardLogicTest(unittest.TestCase):
             ['blocking off, also elsewhere', {answer: () => ({...six, blocking: false}), reach: yes}, 'Lookups arrive, but blocking is off', /6 of 6 test lookups arrived\.$/, 'bad'],
             ['no DNS', {answer: () => ({seen: 0}), stats: {dnsRunning: false}}, 'The blocker isn’t answering lookups', /no internet/, 'bad'],
           ]) {
-            const id = role + ', ' + name; at('home'); HI = aHist([]); GET['/api/stats'] = () => { const s = aStats({...o.stats, follow: role}); s.blocklist.entries ??= 5; return s };
+            const id = role + ', ' + name; at('home'); HI = aHist([]); FO = null; GET['/api/follow'] = () => ({role, main: {seen: {ago: 1790, ip: '192.168.1.6', host: 'x'}}}); GET['/api/stats'] = () => { const s = aStats({...o.stats, follow: role}); s.blocklist.entries ??= 5; return s };
             await run(o); assert.equal(TR.t, title, id); typeof words === 'string' ? assert.equal(TR.x, words, id) : assert.match(TR.x, words, id); assert.equal(TR.ok ? 'ok' : TR.bad ? 'bad' : '', kind, id); assert.doesNotMatch(TR.x, /remove|second DNS/i, id);
           }
+        // A key alone is no second blocker: no OK, and no plain advice to remove anything either.
+        for (const [way, answer] of [['none yet', {role: 'main', main: {seen: null}}], ['long ago', {role: 'main', main: {seen: {ago: 1810}}}], ['refused', 503], ['silent', new TypeError('x')]])
+          for (const [name, o, title, words, kind] of [
+            ['all', {answer: () => six}, 'Lookups reach the blocker', /^All 6 test lookups from this browser arrived\.$/, 'ok'],
+            ['some', {answer: () => ({seen: 4}), reach: yes}, 'Another DNS server may answer too', /^4 of 6 test lookups arrived\. Some went to another DNS server\. If that is your second blocker, all is well\. If you have only this one, remove the other server/, ''],
+            ['also elsewhere', {answer: () => six, reach: i => i === 3}, 'Another DNS server may answer too', /^6 of 6 .*another DNS server as well\. If that is your second blocker/, ''],
+            ['a fetch never ends', {answer: () => six, reach: i => i ? false : null}, 'Couldn’t tell for sure', /isn’t clear/, ''],
+            ['none', {answer: () => ({seen: 0}), reach: yes}, 'No lookups arrived here', /^If you have a second blocker, they may all have gone there: check there too\. If not, this browser uses another/, ''],
+          ]) {
+            // What the page knew before doesn't count when it can't be read now.
+            const id = way + ', ' + name; at('home'); HI = aHist([]); FO = {role: 'main', main: {seen: {ago: 5}}, at: NOW}; GET['/api/follow'] = () => answer; GET['/api/stats'] = () => { const s = aStats({follow: 'main'}); s.blocklist.entries ??= 5; return s };
+            await run(o); assert.equal(TR.t, title, id); assert.match(TR.x, words, id); assert.equal(TR.ok ? 'ok' : TR.bad ? 'bad' : '', kind, id);
+          }
+        // Its age goes on counting while the page is open.
+        S.follow = 'main'; FO = {main: {seen: {ago: 1700}}, at: NOW}; assert.ok(twin()); FO.at = NOW - 200000; assert.equal(twin(), '');
         // Older firmware: no button any more. A session that ended leads to the login.
         at('home'); await run({start: [404, 'not found']}); assert.equal(TR, null); draw(); assert.ok(!button(document.querySelector('#app'), 'Check this device')); st.nochk = 0;
         at('home'); await run({start: [401, '']}); assert.equal(st.ph, 'login'); assert.equal(TR, null);
@@ -721,9 +736,9 @@ class DashboardLogicTest(unittest.TestCase):
         GET['/api/stats'] = () => aStats({clients: []}); GET['/api/history'] = today(['192.168.1.31']);
         open(); await go({answer: () => ({seen: 0})}); assert.match(page(), /No lookups arrived/); assert.match(page(), /No other device has asked the blocker yet/); assert.match(page(), /1 of 2 done/);
         // The steps go by the same verdict, and don't undo what two blockers need.
-        for (const [role, second, some] of [['none', /Leave the second DNS empty/, /Only some lookups/], ['main', /As the second DNS, enter only the address of your second blocker/, /That is fine/], ['follower', /As the second DNS, enter only the address of the main blocker/, /That is fine/]]) {
-          GET['/api/stats'] = () => aStats({clients: [], follow: role, blocklist: {...aStats().blocklist, entries: 5}}); open(); S.follow = role; CK.open = 0; draw(); assert.match(page(), second); if (role !== 'none') assert.doesNotMatch(page(), /Leave the second/);
-          open(); S.follow = role; draw(); await go({answer: () => ({seen: 3})}); assert.match(page(), some); assert.equal(!!CK.b, role !== 'none', role);
+        for (const [role, second, some, seen] of [['none', /Leave the second DNS empty/, /Only some lookups/], ['main', /As the second DNS, enter only the address of your second blocker/, /That is fine/, {ago: 60}], ['main', /Leave the second DNS empty.*Only if you have a second blocker, enter its address there/, /If you have only this one/, null], ['follower', /As the second DNS, enter only the address of the main blocker/, /That is fine/]]) {
+          GET['/api/stats'] = () => aStats({clients: [], follow: role, blocklist: {...aStats().blocklist, entries: 5}}); GET['/api/follow'] = () => ({role, main: {seen}}); open(); S.follow = role; FO = {role, main: {seen}, at: NOW}; CK.open = 0; draw(); assert.match(page(), second); if (/^As/.test(second.source)) assert.doesNotMatch(page(), /Leave the second/);
+          open(); S.follow = role; draw(); await go({answer: () => ({seen: 3})}); assert.match(page(), some); assert.equal(!!CK.b, /fine/.test(some.source), role);
         }
         GET['/api/stats'] = () => aStats({clients: []});
         // Others do, this browser doesn't: the router is fine, this device isn't.
@@ -1775,6 +1790,17 @@ class DashboardLogicTest(unittest.TestCase):
         const next = async (asks, paused = []) => { GET['/api/help'] = () => ({on: true, max: 16, asks, paused}); await fresh('help') };
         const helpSent = () => SENT.filter(x => x[0] === '/api/help/answer').map(x => x[1]);
     """
+
+    def test_a_request_while_an_hour_runs_and_nobody_sees_where_it_leads(self):
+        self.run_page(self.HELP + r"""
+        const row1 = async (rebind, d, s, o) => { const R = {block: [], allow: [], allowUntil: [{d, s}]}; await helps([aRequest({outcome: 'forwarded', by: 'allow_until', noAnswer: true, ...o})], {rules: R}); CF = {...aConfig(), help: true, rebind}; S._at = Date.now(); draw(); return items()[0] };
+        // Neither rule: the server refuses both. How long it is open is said.
+        for (const rebind of [true, undefined]) for (const d of ['shop.example', 'example']) { const li = await row1(rebind, d, 1500); assert.deepEqual(acts1(li), ['Tell them to try again', 'No']); assert.match(text(li), /Open for 25 minutes more\. The blocker can’t see right now where this name leads, so it can’t be allowed for good\. Answer when that time is over\./) }
+        assert.match(text(await row1(true, 'op.example', 1500)), /Open for a while already\. The blocker can’t see/);
+        // As before without the protection, or if the blocker sees where it leads.
+        assert.deepEqual(acts1(await row1(false, 'shop.example', 1500)), ['Always allow', 'Tell them to try again', 'No']);
+        assert.deepEqual(acts1(await row1(true, 'shop.example', 1500, {noAnswer: undefined})), ['Always allow', 'Tell them to try again', 'No']);
+        """)
 
     def test_a_request_that_may_point_into_the_home(self):
         self.run_page(self.HELP + r"""
