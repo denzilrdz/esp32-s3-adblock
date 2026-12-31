@@ -474,6 +474,7 @@ file back, on the same board after an erase or on a second board:
 - The same goes for a DNS server of its own that the file brings: whoever runs it sees every lookup and can
   change the answers, so only restore files you know. And for new or changed redirects, as one is enough to
   send a site to a wrong address: the dashboard names all of them, those that lead out of your network first.
+- If the power goes during a restore, a part may be restored and a part not. Restore the same file again.
 - Changing the upstream DNS restarts the device; everything else applies at once.
 - Scripts: `curl -u admin:<password> http://s3adblock.local/api/settings/export -o settings.json`
   and `curl -u admin:<password> -H 'X-Requested-With: adblock' -F f=@settings.json http://s3adblock.local/api/settings/import`.
@@ -967,7 +968,7 @@ who can see it:
   few of the names being looked up at that moment. The dashboard shows only its technical
   summary, without names; reading the rest takes the blocker in hand.
 - **In a backup file:** settings, the blocklist's address, rules, banned devices and device
-  names (with their addresses) and permanent DNS rewrites. Not in it: passwords, Wi-Fi details, the blocker's name and a static IP.
+  names (with their addresses), profiles with their devices, and permanent DNS rewrites. Not in it: passwords, Wi-Fi details, the blocker's name and a static IP.
 - **Cloudflare or Quad9**, or the DNS provider you set, receive the lookups that the blocker
   can't answer itself. They are encrypted, so your internet provider can't read them. It can
   still see that you use such a provider, and which servers your devices then connect to.

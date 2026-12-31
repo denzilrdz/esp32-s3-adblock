@@ -15,7 +15,7 @@ you can find out why a site is blocked, and bans stay with a device. Version 1.0
 **If you set up the Wi-Fi with version 0.2.2 to 0.10.0, read _Security_ first:** a short check shows
 whether you have to do something.
 
-Update from the dashboard (_Device → Check for updates_). Your password, Wi-Fi, settings, rules,
+Update from the dashboard (_Device → Firmware → Download & install_). Your password, Wi-Fi, settings, rules,
 bans and rewrites stay.
 
 What is different after the update, without you doing anything:
