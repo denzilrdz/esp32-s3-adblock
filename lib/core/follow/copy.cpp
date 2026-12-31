@@ -1,6 +1,7 @@
 #include "follow/copy.h"
 
 #include <cstring>
+#include <initializer_list>
 
 #include "util/sha256.h"
 
@@ -136,15 +137,6 @@ bool sameProfiles(const family::ProfileTablePtr& in, const family::ProfileTableP
   return true;
 }
 
-bool sameSettings(const config::AppConfig& a, const config::AppConfig& b) {
-  char x[128], y[128];
-  for (const char* k : kCopied) {
-    if (!config::fieldText(a, k, x, sizeof(x)) || !config::fieldText(b, k, y, sizeof(y))) return false;
-    if (strcmp(x, y) != 0) return false;
-  }
-  return true;
-}
-
 }  // namespace
 
 bool copiedSetting(const char* key) {
@@ -195,18 +187,27 @@ void adapt(config::Backup& in, const config::AppConfig& own) {
   in.settings = next;
 }
 
+bool sameCopied(const config::AppConfig& a, const config::AppConfig& b) {
+  char x[128], y[128];
+  for (const char* k : kCopied) {
+    if (!config::fieldText(a, k, x, sizeof(x)) || !config::fieldText(b, k, y, sizeof(y))) return false;
+    if (strcmp(x, y) != 0) return false;
+  }
+  return true;
+}
+
 uint32_t differences(const config::Backup& in, const config::Backup& own) {
   uint32_t d = 0;
-  if (!sameSettings(in.settings, own.settings)) d |= bit(Part::kSettings);
-  if (in.blocklistUrl != own.blocklistUrl) d |= bit(Part::kListUrl);
+  if (!sameCopied(in.settings, own.settings)) d |= partBit(Part::kSettings);
+  if (in.blocklistUrl != own.blocklistUrl) d |= partBit(Part::kListUrl);
   if (in.blocklistHour != own.blocklistHour || in.blocklistMinute != own.blocklistMinute)
-    d |= bit(Part::kListTime);
+    d |= partBit(Part::kListTime);
   if (!sameList(in.blockRules, own.blockRules) || !sameList(in.allowRules, own.allowRules))
-    d |= bit(Part::kRules);
-  if (!sameBans(in.bans, own.bans)) d |= bit(Part::kBans);
-  if (!sameNames(in.names, own.names)) d |= bit(Part::kNames);
-  if (!sameRewrites(in.rewrites, own.rewrites)) d |= bit(Part::kRewrites);
-  if (!sameProfiles(in.profiles, own.profiles)) d |= bit(Part::kProfiles);
+    d |= partBit(Part::kRules);
+  if (!sameBans(in.bans, own.bans)) d |= partBit(Part::kBans);
+  if (!sameNames(in.names, own.names)) d |= partBit(Part::kNames);
+  if (!sameRewrites(in.rewrites, own.rewrites)) d |= partBit(Part::kRewrites);
+  if (!sameProfiles(in.profiles, own.profiles)) d |= partBit(Part::kProfiles);
   return d;
 }
 

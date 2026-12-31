@@ -465,6 +465,19 @@ RewriteStatus RewriteTable::remove(const char* domain, const char* target) {
   return RewriteStatus::kRemoved;
 }
 
+bool RewriteTable::permanentAt(const char* domain, const char* target) const {
+  char d[kRewriteTextMax + 1], t[kRewriteTextMax + 1];
+  uint8_t dLen, tLen;
+  bool wildcard;
+  TargetKind kind;
+  uint8_t addr[16];
+  if (parseRewriteDomain(domain, d, dLen, wildcard) != RewriteStatus::kAdded ||
+      parseRewriteTarget(target, kind, addr, t, tLen) != RewriteStatus::kAdded)
+    return false;
+  const int i = find(d, dLen, wildcard, kind);
+  return i >= 0 && entries_[i].permanent();
+}
+
 bool RewriteTable::findGroup(const char* name, size_t len, uint64_t nowMs, bool waiting, int& v4, int& v6,
                              int& alias) const {
   v4 = v6 = alias = -1;

@@ -1646,7 +1646,10 @@ class RouteAccessTest(unittest.TestCase):
         # Totals: with a login or the read-only key. No other route may ever be here.
         "GET /metrics": "kReadKey",
         "GET /api/summary": "kReadKey",
+        # Another blocker: a sealed request instead of a login (lib/core/follow).
+        "POST /api/follow/pull": "kPublic",
         # Reading, with a login.
+        "GET /api/follow": "kRead",
         "GET /api/help": "kRead",
         "GET /api/stats": "kRead",
         "GET /api/stats/settings": "kRead",
@@ -1693,6 +1696,11 @@ class RouteAccessTest(unittest.TestCase):
         "POST /api/profiles/device": "kAuth",
         "POST /api/profiles/reset": "kAuth",
         "POST /api/settings/import": "kAuth",
+        "POST /api/follow/key": "kAuth",
+        "POST /api/follow/key/remove": "kAuth",
+        "POST /api/follow/start": "kAuth",
+        "POST /api/follow/stop": "kAuth",
+        "POST /api/follow/now": "kAuth",
         "POST /api/firmware": "kAuth",
     }
     # The first thing in a handler. Uploads ask at the start (test_uploads) and at the end.
@@ -1750,6 +1758,114 @@ class RouteAccessTest(unittest.TestCase):
             self.assertNotIn(key, found)
             found[key] = self.access(self.handler(called.group(1)) if called else body)
         self.assertEqual(found, self.ACCESS)
+
+    # While this board follows another one, what is copied can't be changed here. A new route that
+    # changes something belongs into one of these two lists. LOCKED: the line that asks, which comes
+    # before anything else but the login; for some routes only a part is copied.
+    EDIT = "if (!mayEdit()) return;"
+    LOCKED = {
+        "POST /api/config": "if (!follow::sameCopied(*ctx_.config, next) && !mayEdit()) return;",
+        "POST /api/rules/add": "if (!timed && (add || !allow || ctx_.blocklist->lastingRule(true, d)) "
+        "&& !mayEdit()) return;",
+        "POST /api/rules/remove": "if (!timed && (add || !allow || ctx_.blocklist->lastingRule(true, d)) "
+        "&& !mayEdit()) return;",
+        "POST /api/rewrites/add": 'if (((add && s.arg("m") == "0") || '
+        "ctx_.rewrites->permanentAt(d, t)) && !mayEdit()) return;",
+        "POST /api/rewrites/remove": 'if (((add && s.arg("m") == "0") || '
+        "ctx_.rewrites->permanentAt(d, t)) && !mayEdit()) return;",
+        "POST /api/rewrites/reset": EDIT,
+        "POST /api/clients/ban": EDIT,
+        "POST /api/devices/set": EDIT,
+        "POST /api/devices/reset": EDIT,
+        "POST /api/bans/reset": EDIT,
+        "POST /api/blocklist/settings": EDIT,
+        "POST /api/profiles": EDIT,
+        "POST /api/profiles/remove": EDIT,
+        "POST /api/profiles/device": EDIT,
+        "POST /api/profiles/reset": EDIT,
+        "POST /api/settings/import": EDIT,
+    }
+    # Its own (Wi-Fi, password, firmware, the follow settings), or it ends by itself.
+    FREE = {
+        "POST /api/password",
+        "POST /api/rules/load",
+        "POST /api/help/answer",  # "always" goes through addAllowRule(), see below
+        "POST /api/help/clear",
+        "POST /api/check/start",
+        "POST /api/log/clear",
+        "POST /api/blocking/pause",
+        "POST /api/blocking/resume",
+        "POST /api/blocklist/update",
+        "POST /api/blocklist/upload",
+        "POST /api/cache/flush",
+        "POST /api/upstreams/test",
+        "POST /api/wifi/forget",
+        "POST /api/selftest",
+        "POST /api/reboot",
+        "POST /api/storage/reset",
+        "POST /api/profiles/pause",
+        "POST /api/follow/key",
+        "POST /api/follow/key/remove",
+        "POST /api/follow/start",
+        "POST /api/follow/stop",
+        "POST /api/follow/now",
+        "POST /api/firmware",
+    }
+    # What changes something, in the handlers that ask.
+    CHANGES = (
+        r"config::save\(|config::parseBackup\(|->(?:add|remove|toggleBan|setName|startAgain|setUrl|setTime"
+        r"|put|assign|addRule|removeRule|addTimedAllow)\(|addAllowRule\("
+    )
+
+    def test_a_follower_changes_nothing_that_is_copied(self):
+        changing = {k for k, v in self.ACCESS.items() if v.startswith("kAuth")}
+        self.assertEqual(changing, self.LOCKED.keys() | self.FREE)
+        self.assertFalse(self.LOCKED.keys() & self.FREE)
+        names = dict(
+            re.findall(
+                r'route\(\s*"([\w/]+)", HTTP_POST, \[this\]\(\) \{ (handle\w+)\(',
+                self.src,
+            )
+        )
+        for key, line in self.LOCKED.items():
+            with self.subTest(route=key):
+                body = " ".join(self.handler(names[key.split()[1]]).split())
+                self.assertEqual(body.count("mayEdit()"), 1)
+                self.assertIn(line, body)
+                self.assertIsNone(re.search(self.CHANGES, body[: body.index(line)]))
+        # The answers of the help page make allow rules too.
+        body = re.search(
+            r"\nint Dashboard::addAllowRule\([^)]*\) \{\n(.*?)\n\}\n", self.src, re.S
+        )[1]
+        self.assertTrue(
+            body.lstrip().startswith(
+                "if (!seconds && ctx_.follow && ctx_.follow->locked()) {"
+            )
+        )
+
+    def test_every_change_makes_a_follower_ask_again(self):
+        """The main board keeps the revision of its copy until somebody logged in has posted something:
+        in check(), which every such route goes through."""
+        body = self.src[self.src.index("Dashboard::check(Access access) {") :]
+        body = body[: body.index("\n}\n")]
+        line = "if (access != Access::kRead && ctx_.follow) ctx_.follow->changed();"
+        self.assertIn(line, body)
+        self.assertNotIn(
+            "return", body[body.index(line) :].split("return {true, 200")[0]
+        )
+
+    def test_the_request_of_another_blocker(self):
+        begin = " ".join(self.src.split())
+        self.assertIn(
+            'route( "/api/follow/pull", HTTP_POST, [this]() { handleFollowPull(); }, nullptr, 1024);',
+            begin,
+        )
+        body = self.handler("handleFollowPull")
+        self.assertLess(body.index("!util::isPrivateIpv4(from)"), body.index("->pull("))
+        # The key is in one answer and never in a log line.
+        self.assertEqual(self.src.count('{\\"key\\":'), 1)
+        for call in re.findall(r"log->log\((.*?)\);", self.src, re.S):
+            self.assertNotRegex(call, r'[,(] *key\b|arg\("(?:key|m)"\)')
 
     def test_routes_are_added_in_one_place(self):
         # begin() is what test_every_route() reads: none may be added anywhere else or another way.
@@ -2700,6 +2816,7 @@ class PendingUpdateTest(unittest.TestCase):
     version at any restart before that. Every restart that somebody asked for waits."""
 
     MAIN, DASH = "src/main.cpp", "src/web/dashboard.cpp"
+    FOLLOW = "src/web/dashboard_follow.cpp"
     # Every way to a restart in src/. A new one belongs into one of these two lists.
     # (file, where its code starts, the call, the exact lines that ask and what follows them,
     #  what must not run before those lines)
@@ -2773,6 +2890,15 @@ class PendingUpdateTest(unittest.TestCase):
             "  if (restart && !mayRestart()) return;\n",
             "config::save(|setUrl(|setTime(|applyLive(|*ctx_.config = ",
         ),
+        # follow::Follower asks FollowBoard::restartAllowed() before it saves anything (test_follow);
+        # this is the last look, in the same call.
+        (
+            FOLLOW,
+            "void Dashboard::followTick() {",
+            'saveAndRestart("settings copied from the main blocker")',
+            "\n  if (restart && board.restartAllowed()) ",
+            "",
+        ),
         # Asked when the file starts: it would overwrite the version to go back to.
         (
             DASH,
@@ -2843,6 +2969,13 @@ class PendingUpdateTest(unittest.TestCase):
                 before = part[: part.index(ask)]
                 for word in filter(None, later.split("|")):
                     self.assertNotIn(word, before)
+
+    def test_a_follower_asks_the_same(self):
+        self.assertIn(
+            "bool restartAllowed() override { return !d_.ctx_.health || "
+            "d_.ctx_.health->restartAllowed(); }",
+            self.code(self.FOLLOW),
+        )
 
     def test_only_the_check_ends_the_trial(self):
         main = self.code(self.MAIN)

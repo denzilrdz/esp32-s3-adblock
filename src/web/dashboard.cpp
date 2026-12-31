@@ -233,6 +233,12 @@ bool Dashboard::mayRestart() {
   return false;
 }
 
+bool Dashboard::mayEdit() {
+  if (!ctx_.follow || !ctx_.follow->locked()) return true;
+  sendText(409, follow::kLocked);
+  return false;
+}
+
 void Dashboard::saveAndRestart(const char* why) {
   if (ctx_.beforeRestart) ctx_.beforeRestart();
   delay(500);
@@ -355,6 +361,8 @@ Dashboard::Check Dashboard::check(Access access) {
   }
   if (ctx_.passwords->mustChange() && access == Access::kAuth)
     return {false, 403, "set a dashboard password first"};
+  // Something that a follower gets may change now. Here, so that no route can be forgotten.
+  if (access != Access::kRead && ctx_.follow) ctx_.follow->changed();
   owner_.loggedIn();  // counts once the request is over (requestEnded())
   return {true, 200, ""};
 }
@@ -493,6 +501,14 @@ void Dashboard::begin() {
     sendText(200, "rebooting");
     saveAndRestart("Reboot button (dashboard)");
   });
+  route("/api/follow", HTTP_GET, [this]() { handleFollow(); });
+  route("/api/follow/key", HTTP_POST, [this]() { handleFollowKey(); });
+  route("/api/follow/key/remove", HTTP_POST, [this]() { handleFollowKeyRemove(); });
+  route("/api/follow/start", HTTP_POST, [this]() { handleFollowStart(); });
+  route("/api/follow/stop", HTTP_POST, [this]() { handleFollowStop(); });
+  route("/api/follow/now", HTTP_POST, [this]() { handleFollowNow(); });
+  route(  // another blocker, without a login: only a sealed request gets an answer
+      "/api/follow/pull", HTTP_POST, [this]() { handleFollowPull(); }, nullptr, 1024);
   route("/api/storage/reset", HTTP_POST, [this]() { handleStorageReset(); });
   route("/api/settings/export", HTTP_GET, [this]() { handleExport(); });
   route(
@@ -620,7 +636,8 @@ void Dashboard::handleStats() {
   j << "],\"devicesIncomplete\":" << b(ctx_.clients->devices().namesIncomplete())
     << ",\"bansIncomplete\":" << b(ctx_.clients->devices().bansIncomplete())
     << ",\"family\":{\"profiles\":" << profiles.size() << ",\"incomplete\":" << b(profiles.incomplete())
-    << "},\"help\":{\"on\":" << b(helpOn()) << ",\"waiting\":" << helpWaiting() << "}";
+    << "},\"help\":{\"on\":" << b(helpOn()) << ",\"waiting\":" << helpWaiting() << "},\"follow\":\""
+    << (ctx_.follow ? ctx_.follow->role() : "none") << "\"";
   if (live) j << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
@@ -737,6 +754,7 @@ diag::HealthInput Dashboard::healthInput() {
   in.profilesIncomplete = ctx_.profiles->store().incomplete();
   in.bansIncomplete = ctx_.clients->devices().bansIncomplete();
   in.rewritesIncomplete = ctx_.rewrites && ctx_.rewrites->incomplete();
+  in.followStale = ctx_.follow && ctx_.follow->stale();
   if (const HealthSources* h = ctx_.health) {
     in.fsKnown = h->fsKnown.load();
     in.fsUsedPct = h->fsUsedPct.load();
@@ -809,6 +827,7 @@ void Dashboard::handleSetConfig() {
     sendText(400, why);
     return;
   }
+  if (!follow::sameCopied(*ctx_.config, next) && !mayEdit()) return;
   const bool restart = config::requiresRestart(*ctx_.config, next);
   if (restart && !mayRestart()) return;
   const bool newIp = !config::sameAddressing(ctx_.config->ip, next.ip);
@@ -937,6 +956,7 @@ void Dashboard::handleRule(bool add) {
     sendText(400, "client must be an IPv4 address of your network");
     return;
   }
+  if (!timed && (add || !allow || ctx_.blocklist->lastingRule(true, d)) && !mayEdit()) return;
   String msg;
   int code;
   if (add && allow)
@@ -948,6 +968,10 @@ void Dashboard::handleRule(bool add) {
 }
 
 int Dashboard::addAllowRule(const String& domain, uint32_t seconds, uint32_t client, String& msg) {
+  if (!seconds && ctx_.follow && ctx_.follow->locked()) {  // the help page's answers come here too
+    msg = follow::kLocked;
+    return 409;
+  }
   bool thisRunOnly = false;
   const rules::RuleProblems before = ctx_.blocklist->ruleProblems();
   const rules::RuleStatus st = seconds ? ctx_.blocklist->addTimedAllow(domain, seconds, thisRunOnly)
@@ -1018,6 +1042,7 @@ void Dashboard::handleRewrite(bool add) {
     sendText(400, "too long");
     return;
   }
+  if (((add && s.arg("m") == "0") || ctx_.rewrites->permanentAt(d, t)) && !mayEdit()) return;
   rules::RewriteStatus st;
   bool writeFailed = false;
   if (add) {
@@ -1045,6 +1070,7 @@ void Dashboard::handleRewrite(bool add) {
 // The way out while the stored rewrites can't be read: edits are refused until then.
 void Dashboard::handleRewritesReset() {
   if (!guard(Access::kAuth)) return;
+  if (!mayEdit()) return;
   if (!ctx_.rewrites) {
     sendText(503, "rewrites unavailable");
     return;
@@ -1105,6 +1131,7 @@ int deviceError(clients::DeviceStatus st, bool storage, const char*& text) {
 
 void Dashboard::handleBan() {
   if (!guard(Access::kAuth)) return;
+  if (!mayEdit()) return;
   clients::DeviceKey who;
   if (!readDevice(who)) return;
   bool banned = false;
@@ -1123,6 +1150,7 @@ void Dashboard::handleBan() {
 
 void Dashboard::handleDevice() {
   if (!guard(Access::kAuth)) return;
+  if (!mayEdit()) return;
   clients::DeviceKey who;
   if (!readDevice(who)) return;
   WebServer& s = *ctx_.server;
@@ -1159,6 +1187,7 @@ void Dashboard::handleDevice() {
 // The way out while the stored bans or names can't be read: edits are refused until then.
 void Dashboard::handleDevicesReset(bool bans) {
   if (!guard(Access::kAuth)) return;
+  if (!mayEdit()) return;
   if (!storageOk()) {
     sendText(507, kNoStorage);
     return;
@@ -1193,6 +1222,7 @@ void Dashboard::handlePause() {
 
 void Dashboard::handleBlocklistSettings() {
   if (!guard(Access::kAuth)) return;
+  if (!mayEdit()) return;
   WebServer& s = *ctx_.server;
   // Checked before the URL is saved: a different URL replaces the list.
   uint8_t h = 0, m = 0;
@@ -1510,8 +1540,6 @@ void Dashboard::handleFirmwareUploadDone() {
 
 // ---- settings file (config/backup.h) ----------------------------------------------
 
-namespace {
-
 // Puts the rules, bans, names, permanent rewrites and profiles into `b`. A backup with half a list would
 // replace the good one when it is imported: returns the names of those that can't be loaded completely.
 // Rewrites, names and profiles that can't be read don't count: the file goes out without that
@@ -1544,7 +1572,13 @@ String collectLists(const DashboardContext& ctx, config::Backup& b, bool& comple
   return missing;
 }
 
-}  // namespace
+void collectSettings(const DashboardContext& ctx, config::Backup& b) {
+  b.settings = *ctx.config;
+  const app::BlocklistStatus bl = ctx.blocklist->status();
+  if (bl.url != app::BlocklistManager::defaultUrl()) b.blocklistUrl = bl.url.c_str();  // "" = default
+  b.blocklistHour = bl.hour;
+  b.blocklistMinute = bl.minute;
+}
 
 void Dashboard::handleExport() {
   if (!guard(Access::kRead)) return;
@@ -1566,11 +1600,7 @@ void Dashboard::handleExport() {
     leftOut(b.rewrites != nullptr, "rewrites");
     leftOut(b.names != nullptr, "device names");
     leftOut(b.profiles != nullptr, "profiles");
-    b.settings = *ctx_.config;
-    const app::BlocklistStatus bl = ctx_.blocklist->status();
-    if (bl.url != app::BlocklistManager::defaultUrl()) b.blocklistUrl = bl.url.c_str();  // "" = default
-    b.blocklistHour = bl.hour;
-    b.blocklistMinute = bl.minute;
+    collectSettings(ctx_, b);
 
     const time_t now = time(nullptr);
     struct tm tmv;
@@ -1701,6 +1731,7 @@ void Dashboard::handleImportDone() {
     sendText(importErrorCode_, String("nothing changed: ") + importError_);
     return;
   }
+  if (!mayEdit()) return;
   if (!buf || len == 0) {
     sendText(400, "no settings file received (or it is empty)");
     return;

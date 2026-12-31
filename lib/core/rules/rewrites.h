@@ -88,6 +88,8 @@ class RewriteTable {
   // (loopingAlias()).
   RewriteStatus addFromFile(const char* domain, const char* target);
   RewriteStatus remove(const char* domain, const char* target);
+  // Whether add() or remove() with these two would replace or remove a permanent one.
+  bool permanentAt(const char* domain, const char* target) const;
   void clear() { count_ = 0; }
 
   // `qname`: lowercase, no trailing dot (dns::Query::qname). Follows aliases through

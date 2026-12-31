@@ -119,6 +119,7 @@ class BlocklistManager final : public update::IListInstaller {
   // Export: null if the list can't be read, or no memory (`why`).
   rules::RuleListPtr completeRules(bool allow, rules::RuleStatus& why);
   rules::RuleListPtr rules(bool allow) const { return rules_.list(allow); }
+  bool lastingRule(bool allow, const String& domain) const;  // in that list, not a timed one
   rules::RuleProblems ruleProblems() const { return rules_.problems(); }
   // Allow rules that end by themselves. `thisRunOnly`: no clock yet, so a restart ends it.
   rules::RuleStatus addTimedAllow(const String& domain, uint32_t seconds, bool& thisRunOnly);

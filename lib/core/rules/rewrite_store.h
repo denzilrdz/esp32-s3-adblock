@@ -39,6 +39,7 @@ class RewriteStore {
   bool explain(const dns::Query& q, dns::RewriteAnswer& out, char* rule, size_t cap) const;
   size_t count() const { return count_; }
   size_t list(RewriteView* out, size_t max) const;
+  bool permanentAt(const char* domain, const char* target) const;  // RewriteTable::permanentAt()
   // The file was not read to its end: edits are refused, what could be read applies.
   bool incomplete() const { return incomplete_; }
 

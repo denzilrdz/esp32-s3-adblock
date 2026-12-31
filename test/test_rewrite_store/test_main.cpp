@@ -409,6 +409,20 @@ static void test_why_names_the_entry() {
   TEST_ASSERT_EQUAL_STRING("*.lan.home", rule);
 }
 
+// What a follower may not change: a name that has a permanent entry.
+static void test_a_permanent_entry_at_a_name() {
+  Rig r;
+  r.store.begin();
+  TEST_ASSERT_EQUAL(RewriteStatus::kAdded, r.add("nas.home", "192.168.1.10", 0));
+  TEST_ASSERT_EQUAL(RewriteStatus::kAdded, r.add("tmp.home", "192.168.1.11", 10));
+  TEST_ASSERT_TRUE(r.store.permanentAt("nas.home", "192.168.1.10"));
+  TEST_ASSERT_TRUE(r.store.permanentAt("NAS.home.", "192.168.1.99"));  // it would be replaced
+  TEST_ASSERT_FALSE(r.store.permanentAt("nas.home", "fd00::1"));       // another kind
+  TEST_ASSERT_FALSE(r.store.permanentAt("tmp.home", "192.168.1.11"));
+  TEST_ASSERT_FALSE(r.store.permanentAt("*.nas.home", "192.168.1.10"));
+  TEST_ASSERT_FALSE(r.store.permanentAt("", ""));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_changes_are_saved_and_come_back);
@@ -429,5 +443,6 @@ int main() {
   RUN_TEST(test_files_of_older_firmware);
   RUN_TEST(test_a_file_that_is_too_large_is_a_damaged_file);
   RUN_TEST(test_why_names_the_entry);
+  RUN_TEST(test_a_permanent_entry_at_a_name);
   return UNITY_END();
 }

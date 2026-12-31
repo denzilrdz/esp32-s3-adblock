@@ -190,6 +190,19 @@ def seeds():
             "no_room": b"\x10" + mdns("s3adblock.local"),
             "other": b"\x20" + mdns("other.local"),
         },
+        "follow": {
+            "address": b"\0\0http://s3adblock.local/",
+            "ip": b"\0\x00192.168.1.5",
+            "key": b"\x01\x000000-0000-0000-0000-0000-0000-0000",
+            "request": b"\x02\0" + (b"ABF\x01" + bytes(12 + 120 + 16)).hex().encode(),
+            "reply": b"\x03\0ABF\x01"
+            + bytes(12)
+            + b"\x02"
+            + bytes(79)
+            + b"{}"
+            + bytes(16),
+            "http": b"\x04\x20HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd",
+        },
         "portal": {
             "join": b"\x90\x0a486f6d65\n\n\nHome",
             "wifi": b"\x91\x0a486f6d65\n\n12345678\nHome",

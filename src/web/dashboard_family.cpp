@@ -106,6 +106,7 @@ void Dashboard::sendProfileError(Status st, const char* why) {
 
 void Dashboard::handleProfileSet() {
   if (!profilesWritable()) return;
+  if (!mayEdit()) return;
   char why[160] = "";
   uint8_t id = 0;
   Status st = Status::kNoMemory;
@@ -144,6 +145,7 @@ bool Dashboard::readProfileId(uint8_t& id, String& was, const char*& expected) {
 
 void Dashboard::handleProfileRemove() {
   if (!profilesWritable()) return;
+  if (!mayEdit()) return;
   uint8_t id;
   String was;
   const char* expected;
@@ -183,6 +185,7 @@ void Dashboard::handleProfilePause() {
 
 void Dashboard::handleProfileDevice() {
   if (!profilesWritable()) return;
+  if (!mayEdit()) return;
   uint8_t id;
   String was;
   const char* expected;
@@ -202,6 +205,7 @@ void Dashboard::handleProfileDevice() {
 // The way out while the stored profiles can't be read: edits are refused until then.
 void Dashboard::handleProfilesReset() {
   if (!profilesWritable()) return;
+  if (!mayEdit()) return;
   using Result = family::ProfileStore::StartAgain;
   switch (ctx_.profiles->startAgain()) {
     case Result::kNotNeeded: sendText(409, "not needed: the saved profiles were read completely"); break;

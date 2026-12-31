@@ -43,6 +43,9 @@ class RewriteManager {
     platform::LongLockGuard file(fileLock_);
     return store_.remove(domain.c_str(), target.c_str(), writeFailed);
   }
+  bool permanentAt(const String& domain, const String& target) const {
+    return store_.permanentAt(domain.c_str(), target.c_str());
+  }
   rules::RewriteTablePtr permanent(bool& noMemory) {
     platform::LongLockGuard file(fileLock_);
     return store_.permanent(noMemory);

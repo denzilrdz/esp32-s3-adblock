@@ -32,6 +32,7 @@
 #include "diag/query_log.h"
 #include "diag/restart.h"
 #include "diag/storage.h"
+#include "follow/service.h"
 #include "hal/clock.h"
 #include "hal/kv_store.h"
 #include "hal/logger.h"
@@ -87,6 +88,7 @@ struct DashboardContext {
   diag::History* history = nullptr;    // the same
   help::HelpDesk* help = nullptr;      // null: no memory for it at boot
   diag::DnsCheck* check = nullptr;     // null: no memory for its lock at boot
+  follow::Service* follow = nullptr;   // null: no memory for its lock at boot
   auth::PasswordStore* passwords = nullptr;
   auth::LoginGuard* logins = nullptr;
   auth::SessionStore* sessions = nullptr;
@@ -111,6 +113,11 @@ struct DashboardContext {
 #endif
 };
 
+// What a settings file and a follower get (dashboard.cpp): the rules, bans, names, permanent rewrites
+// and profiles go into `b`. Returns the names of those that can't be loaded completely.
+String collectLists(const DashboardContext& ctx, config::Backup& b, bool& complete, bool& noMemory);
+void collectSettings(const DashboardContext& ctx, config::Backup& b);
+
 constexpr const char* kBeingChecked =
     "the new firmware is still being checked, so nothing was changed; try again in a few minutes";  // with
                                                                                                     // 409
@@ -128,6 +135,8 @@ class Dashboard {
     uploading_.store(false);
     owner_.requestEnded(millis());
   }
+  // Web task, after each request: takes over what the main blocker has sent (follow::Follower).
+  void followTick();
   // Another task: the owner has used this image's dashboard (evidence for diag::otaVerdict()).
   bool ownerAnswered() const { return owner_.seen(); }
 
@@ -171,6 +180,7 @@ class Dashboard {
   bool mayRestart();                     // false: refused and answered (restartAllowed())
   void saveAndRestart(const char* why);  // after the answer was sent
   bool storageOk() const { return !ctx_.health || ctx_.health->storage == diag::StorageState::kOk; }
+  bool mayEdit();         // false: this board follows another one; refused and answered
   void uploadProgress();  // feeds both watchdogs while one upload runs in handleClient()
   template <typename Write>
   size_t pacedWrite(Write write);  // an upload's flash write, after a rest (util::WritePacer)
@@ -221,6 +231,16 @@ class Dashboard {
   String allowedText(const String& domain, uint32_t client);  // dashboard_why.cpp
   void handleCheckStart();                                    // dashboard_check.cpp
   void handleCheck();                                         // dashboard_check.cpp
+  // dashboard_follow.cpp
+  class FollowBoard;
+  void sendSaid(const follow::Said& said);
+  void handleFollow();
+  void handleFollowKey();
+  void handleFollowKeyRemove();
+  void handleFollowStart();
+  void handleFollowStop();
+  void handleFollowNow();
+  void handleFollowPull();
   // dashboard_help.cpp
   bool helpOn() const;
   size_t helpWaiting() const;

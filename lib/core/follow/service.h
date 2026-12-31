@@ -31,8 +31,12 @@ class Service {
 
   // Copied things can't be edited here: 409 with kLocked.
   bool locked() const { return follower_.on(); }
+  bool stale() const { return follower_.stale(); }
   const char* role() const { return follower_.on() ? "follower" : source_.hasKey() ? "main" : "none"; }
   void changed() { source_.changed(); }
+  uint32_t retryAfterSeconds(uint32_t clientIp) { return source_.retryAfterSeconds(clientIp); }
+  // Between two requests; true: restart now for what was copied (Follower::tick()).
+  bool tick(IBoard& board) { return follower_.tick(board); }
 
   Said makeKey(IBoard& board, char (&key)[kKeyText]);
   Said removeKey();

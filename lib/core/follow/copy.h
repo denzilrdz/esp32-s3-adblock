@@ -26,7 +26,7 @@ enum class Part : uint8_t {
   kProfiles,
 };
 constexpr size_t kParts = 8;
-constexpr uint32_t bit(Part p) {
+constexpr uint32_t partBit(Part p) {
   return 1u << static_cast<unsigned>(p);
 }
 
@@ -61,6 +61,9 @@ uint32_t shiftMinutes(uint32_t listMinute, uint32_t rebootMinute, bool reboots);
 // Makes `in`, as it was parsed from the main board, into what this board should have: only the
 // copied settings, the rest as in `own`, and the two times shifted.
 void adapt(config::Backup& in, const config::AppConfig& own);
+
+// Whether the copied settings are the same.
+bool sameCopied(const config::AppConfig& a, const config::AppConfig& b);
 
 // Parts of `in` (adapted) that differ from `own`, as bits. What a board finds out by itself doesn't
 // count: the last address of a device, or the MAC of one that was chosen by address.

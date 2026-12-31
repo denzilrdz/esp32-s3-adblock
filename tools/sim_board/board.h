@@ -100,7 +100,7 @@ class Board final : public follow::IBoard {
   }
   bool save(follow::Part part, const config::Backup& b) override {
     if (beforeSave && !beforeSave(part)) return false;
-    saved |= follow::bit(part);
+    saved |= follow::partBit(part);
     switch (part) {
       case follow::Part::kSettings:
         if (!config::save(kv, b.settings)) return false;
@@ -158,7 +158,7 @@ class Board final : public follow::IBoard {
 
   bool storage = true, trial = false, uploaded = false;
   std::function<bool(follow::Part)> beforeSave;  // false: this part can't be saved
-  uint32_t saved = 0;                            // parts, as follow::bit()
+  uint32_t saved = 0;                            // parts, as follow::partBit()
   int collected = 0;
 
  private:

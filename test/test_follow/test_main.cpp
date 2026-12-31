@@ -561,7 +561,7 @@ void test_an_edit_arrives_and_only_what_changed_is_saved() {
   p.main.rule("b.example");
   p.pass(300);
   TEST_ASSERT_TRUE(p.second.has("b.example"));
-  TEST_ASSERT_EQUAL(follow::bit(Part::kRules), p.second.b->saved);
+  TEST_ASSERT_EQUAL(follow::partBit(Part::kRules), p.second.b->saved);
   // A device that got another address by itself is no change.
   p.main.name(ip(20), "Phone");
   p.pass(300);
@@ -1126,6 +1126,50 @@ void test_settings_that_cannot_be_saved_stop_the_rest() {
   TEST_ASSERT_TRUE(p.second.has("b.example"));
 }
 
+void test_a_restart_that_cannot_be_remembered_waits() {
+  Pair p;
+  p.main.rule("a.example");
+  p.pair();
+  p.main.set("blk_ttl", "77");
+  p.second.b->beforeSave = [&](Part part) {
+    // NVS is full after the settings.
+    if (part == Part::kRules) p.second.kv.failWrites = true;
+    return true;
+  };
+  p.main.rule("b.example");
+  TEST_ASSERT_FALSE(p.pass(300));
+  p.expect(Note::kNotSaved);
+  p.second.kv.failWrites = false;
+  TEST_ASSERT_TRUE(p.now());  // the settings are there already, the restart isn't forgotten
+}
+
+// The power fails after each change of the settings storage.
+void test_power_cut_in_the_settings_storage() {
+  for (size_t writes = 0; writes < 60; writes++) {
+    Pair p;
+    p.main.rule("a.example");
+    p.pair();
+    p.main.set("blk_ttl", "77");
+    p.main.set("help", "true");
+    p.main.b->hour = 7;
+    p.main.rule("b.example");
+    p.second.kv.failAfter = p.second.kv.writes + writes;
+    const bool restart = p.pass(300);
+    p.second.kv.failAfter = SIZE_MAX;
+    p.second.boot();
+    if (p.pass(300)) p.second.boot();
+    p.pass(300);
+    p.expect(Note::kNone);
+    TEST_ASSERT_EQUAL(77, p.second.b->config.blockedTtl);
+    TEST_ASSERT_TRUE(p.second.b->config.helpPage && p.second.has("b.example"));
+    if (restart) {
+      TEST_ASSERT_TRUE(writes > 2);
+      return;
+    }
+  }
+  TEST_FAIL_MESSAGE("never done");
+}
+
 // The power fails after each step of taking over a copy: the next start finishes it.
 void test_power_cut_while_a_copy_is_taken_over() {
   for (size_t stop = 0; stop < 40; stop++) {
@@ -1289,6 +1333,8 @@ int main() {
   RUN_TEST(test_never_two_restarts_for_the_same);
   RUN_TEST(test_what_cannot_be_saved_is_tried_less_and_less_often);
   RUN_TEST(test_settings_that_cannot_be_saved_stop_the_rest);
+  RUN_TEST(test_a_restart_that_cannot_be_remembered_waits);
+  RUN_TEST(test_power_cut_in_the_settings_storage);
   RUN_TEST(test_power_cut_while_a_copy_is_taken_over);
   RUN_TEST(test_no_memory_on_the_follower);
   RUN_TEST(test_stale_after_a_day);

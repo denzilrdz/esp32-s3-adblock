@@ -164,7 +164,8 @@ class Follower {
   Note note_ = Note::kNone;
   uint8_t failures_ = 0;  // copies in a row that couldn't be saved
   bool everOk_ = false, changed_ = false, hasRestartMark_ = false;
-  bool restarted_ = false;  // the mark was there at boot
+  bool restarted_ = false;    // the mark was there at boot
+  bool restartOwed_ = false;  // for settings that are saved
   uint64_t okMs_ = 0, changedMs_ = 0, lostTriedMs_ = 0;
   int64_t lostSince_ = 0;
   bool mainUploaded_ = false;

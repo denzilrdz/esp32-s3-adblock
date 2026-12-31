@@ -373,6 +373,11 @@ rules::RuleStatus BlocklistManager::removeRule(bool allow, const String& domain)
   return rules_.remove(allow, {d.c_str(), d.length()});
 }
 
+bool BlocklistManager::lastingRule(bool allow, const String& domain) const {
+  String d;
+  return normalise(domain, d) && rules(allow)->contains({d.c_str(), d.length()});
+}
+
 rules::RuleStatus BlocklistManager::addTimedAllow(const String& domain, uint32_t seconds, bool& thisRunOnly) {
   thisRunOnly = false;
   String d;

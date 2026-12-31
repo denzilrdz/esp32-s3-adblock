@@ -142,7 +142,7 @@ void Follower::start(const char (&address)[kMaxAddress + 1], const PairingKey& k
   note_ = Note::kConnecting;
   failures_ = 0;
   takeEmpty_ = false;
-  everOk_ = changed_ = mainUploaded_ = false;
+  everOk_ = changed_ = mainUploaded_ = restartOwed_ = false;
   mainVersion_[0] = 0;
   okMs_ = clock_.monotonicMs();
   util::TextBlock old;  // freed after the lock
@@ -390,8 +390,8 @@ Note Follower::take(IBoard& board, const Result& r, bool& restart) {
   }
   uint8_t digest[util::kSha256Size];
   digestOf(in.settings, digest);
-  const bool needsRestart =
-      (todo & bit(Part::kSettings)) && config::requiresRestart(board.settings(), in.settings);
+  const bool needsRestart = restartOwed_ || ((todo & partBit(Part::kSettings)) &&
+                                             config::requiresRestart(board.settings(), in.settings));
   if (needsRestart) {
     // Before anything is changed: a part of a copy must not wait for the rest.
     if (!board.restartAllowed()) return Note::kWaitTrial;
@@ -399,21 +399,16 @@ Note Follower::take(IBoard& board, const Result& r, bool& restart) {
     // These settings were saved, this board restarted for them, and they are different again: the
     // flash doesn't keep them. Never a second restart for the same.
     if (restarted_ && knownRestart(digest)) return Note::kNotSaved;
-    if (!kv_.setBlob(kRestartKey, digest, sizeof(digest))) return Note::kNotSaved;
-    hasRestartMark_ = true;
-  } else if (hasRestartMark_ && !(todo & bit(Part::kSettings)) && kv_.erase(kRestartKey)) {
+  } else if (hasRestartMark_ && !(todo & partBit(Part::kSettings)) && kv_.erase(kRestartKey)) {
     hasRestartMark_ = restarted_ = false;  // they are there: the restart did its work
   }
 
   uint32_t failed = 0;
   for (size_t i = 0; i < kParts; i++) {
     const auto part = static_cast<Part>(i);
-    if (!(todo & bit(part)) || board.save(part, in)) continue;
-    failed |= bit(part);
-    if (part != Part::kSettings) continue;
-    // As with a settings file: nothing after them. And no restart, so there is none to remember.
-    if (needsRestart && kv_.erase(kRestartKey)) hasRestartMark_ = false;
-    return Note::kNotSaved;
+    if (!(todo & partBit(part)) || board.save(part, in)) continue;
+    failed |= partBit(part);
+    if (part == Part::kSettings) return Note::kNotSaved;  // as with a settings file: nothing after them
   }
   if (todo) {
     changed_ = true;
@@ -421,7 +416,14 @@ Note Follower::take(IBoard& board, const Result& r, bool& restart) {
     log_.log(failed ? LogLevel::kError : LogLevel::kInfo, kTag, "copied from the main blocker: parts %02x%s",
              static_cast<unsigned>(todo & ~failed), failed ? ", some could not be saved" : "");
   }
-  restart = needsRestart;
+  if (needsRestart) {
+    // Not before the settings are saved: a power cut in between must not look like a restart that
+    // didn't help. Without the mark no restart, as nothing would stop a second one.
+    restart = kv_.setBlob(kRestartKey, digest, sizeof(digest));
+    restartOwed_ = !restart;
+    if (!restart) return Note::kNotSaved;
+    hasRestartMark_ = true;
+  }
   return failed ? Note::kNotSaved : Note::kNone;
 }
 

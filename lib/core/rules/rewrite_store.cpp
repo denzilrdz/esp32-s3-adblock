@@ -95,6 +95,12 @@ size_t RewriteStore::list(RewriteView* out, size_t max) const {
   return table_->list(out, max, clock_.monotonicMs());
 }
 
+bool RewriteStore::permanentAt(const char* domain, const char* target) const {
+  if (!table_) return false;
+  Guard g(lock_);
+  return table_->permanentAt(domain, target);
+}
+
 RewriteStatus RewriteStore::add(const char* domain, const char* target, uint32_t minutes, bool& writeFailed) {
   writeFailed = false;
   if (!table_) return RewriteStatus::kFull;
