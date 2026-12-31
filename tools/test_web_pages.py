@@ -1577,6 +1577,11 @@ class QueryLogTest(unittest.TestCase):
         # BADVERS (16) doesn't fit the reply's header: the code is passed along.
         self.assertIn("out, n, errorRcode)", block)
 
+    def test_a_down_upstream_shows_if_it_will_be_tried_again(self):
+        dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        stats = self.body(dash, "void Dashboard::handleStats()")
+        self.assertRegex(stats, r'\\"retryDue\\":" << b\(u\.retryDue\)')
+
     def test_the_time_in_the_queue_counts(self):
         # During an outage lookups failed after up to 14 s: the deadline began at submit().
         src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
