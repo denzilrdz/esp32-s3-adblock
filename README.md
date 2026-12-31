@@ -49,8 +49,8 @@ blocker is unplugged, websites stop loading until it is back. [All limits](#limi
 - **When a site breaks, you can fix it.** The dashboard shows what was blocked and why, and allows it
   for an hour or for good. If you like, the family gets a page to ask you.
   [What was blocked, in the demo](https://denzilrdz.github.io/esp32-s3-adblock/demo/#activity)
-- **It keeps itself up to date.** A new blocklist arrives every night. New firmware is one click, and a
-  version that doesn't start properly is undone by itself.
+- **It keeps itself up to date.** A new blocklist arrives every night. New firmware is one click. The
+  blocker checks that it comes from this project, and undoes a version that doesn't start properly.
 
 ## Contents
 
@@ -64,7 +64,7 @@ blocker is unplugged, websites stop loading until it is back. [All limits](#limi
 - [Using it](#configuration): [redirects](#dns-rewrites) · [devices](#device-names-and-bans) ·
   [profiles](#profiles-for-some-devices) · [help page](#help-page) ·
   [why is this blocked?](#why-is-this-blocked) · [stricter lists](#stricter-blocklists) ·
-  [backup](#backup-and-restore)
+  [button and light](#button-and-light) · [backup](#backup-and-restore) · [a second blocker](#a-second-blocker)
 - [For scripts and monitoring](#for-scripts-and-monitoring)
 - [Privacy](#privacy)
 - [Updating firmware](#updating-firmware)
@@ -226,12 +226,15 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
   [stricter ones](#stricter-blocklists) have about 261,000 and 398,000, and
   [your own](#your-own-blocklist) can have up to 900,000 (above about 550,000, [a new list may be slower until a
   restart](#your-own-blocklist)). A listed domain also blocks its subdomains.
+- **Trackers behind another name.** Some sites hide a tracker behind a name of their own. The blocker looks
+  [where a name leads](#names-that-lead-somewhere-else) and blocks it too.
 - **Your own allowed and blocked sites.** You allow a site for an hour or for good; scripts can choose
   1 minute to 24 hours.
 - **A new list every night** at 02:00 local time (you can change that). An unchanged list isn't
   downloaded again (ETag), and a bad download never replaces the working one. A list you upload yourself
   stays until you go back to the URL.
-- **Pause** blocking for everyone, from the dashboard.
+- **Pause** blocking for everyone, from the dashboard or, if you like, with the [button on the
+  board](#button-and-light).
 
 **Your family's devices**
 
@@ -263,20 +266,27 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
   dashboard tests every DNS server with one click.
 - **[Backup](#backup-and-restore)**: settings, rules, lasting redirects, devices and profiles in one JSON file, for the same
   or a new board. A file with an error changes nothing.
+- **[A second blocker](#a-second-blocker)** can copy the first one, so that the internet goes on when one is
+  unplugged.
+- **[Home Assistant and Prometheus](docs/HOME_ASSISTANT.md)** can show its numbers, with a key that only reads
+  totals.
+- **[A light](#button-and-light)** on the board can show whether all is well.
 - **[Scheduled reboot](#scheduled-reboot)**, if you want one: every day or once a week, never twice in a day and
   never right after a start.
 - **Secure by default:** password chosen during the Wi-Fi setup and stored as a hash, login lockout, CSRF
-  and DNS-rebinding checks, list downloads over HTTPS only, DNS answers for your own network only.
+  and DNS-rebinding checks, list downloads over HTTPS only, [signed updates](#updating-firmware), DNS answers for your own network only.
+  If you switch it on, websites can't use a public name to [reach devices in your
+  home](#names-that-lead-somewhere-else).
 
 ## Limitations
 
 - **Your home needs the blocker to be on.** Devices look up every site through it. If it is
   unplugged or broken, websites stop loading until it is back or you set your router's DNS
-  back to automatic. See [No internet at home?](#no-internet-at-home)
+  back to automatic. [A second blocker](#a-second-blocker) helps. See [No internet at home?](#no-internet-at-home)
 - **Bedtimes and blocked services** hold in your Wi-Fi only, and there are ways around them:
   [what profiles can't do](#profiles-for-some-devices).
-- **A tracker behind another name isn't caught:** some sites hide one behind a name of their own (a CNAME). The
-  same holds for services and sites that a profile blocks.
+- **A tracker on the site's own server isn't caught.** If a site runs it there, or passes the data on from there, it
+  looks like the site itself. DNS can't see it.
 - **It isn't a virus scanner.** It stops lookups of names on its list, nothing else.
 - **YouTube and similar ads** come from the same domains as the videos: DNS can't
   block them without breaking the site.
@@ -293,18 +303,23 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 
 From the projects' own pages and code, read on 31 December 2026:
 
-|                              | **esp32-s3-adblock**                            | [Pi-hole](https://docs.pi-hole.net/)                                                                                       | [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome)                                                                                                                                                | [esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock), the original |
-| ---------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Runs on                      | an ESP32-S3 board (N16R8)                       | [a computer with Linux](https://docs.pi-hole.net/main/prerequisites/), such as a Raspberry Pi: 512 MB of RAM, 2 GB of disk | a computer with Linux, macOS, FreeBSD or [Windows](https://adguard-dns.io/kb/adguard-home/getting-started/), such as a [Raspberry Pi](https://adguard-dns.io/kb/adguard-home/raspberry-pi/), or in Docker | an ESP32-C3 board, without PSRAM                                                |
-| To keep up to date           | the firmware, one click                         | the operating system and Pi-hole                                                                                           | the operating system, and AdGuard Home: [one click, except in Docker, Home Assistant and Snap](https://adguard-dns.io/kb/adguard-home/getting-started/#update)                                            | the firmware, by upload                                                         |
-| Encrypted lookups            | built in (DNS-over-TLS, DNS-over-HTTPS)         | with a second program, such as [dnscrypt-proxy](https://docs.pi-hole.net/guides/dns/dnscrypt-proxy/)                       | [built in](https://github.com/AdguardTeam/AdGuardHome#comparison-pi-hole) (DNS-over-TLS, DNS-over-HTTPS, DNSCrypt)                                                                                        | no                                                                              |
-| Size of the blocklist        | up to 900,000 names                             | no limit named                                                                                                             | no limit named                                                                                                                                                                                            | about 250,000; 537,000 without firmware updates over Wi-Fi                      |
-| Rules by device              | profiles, with bedtimes and services to block   | [groups](https://docs.pi-hole.net/group_management/) with their own lists and rules; times aren't mentioned                | [settings for each device](https://adguard-dns.io/kb/adguard-home/configuration/): services to block, safe search, parental protection; a schedule for blocked services is in the general settings        | ban a device                                                                    |
-| Names for things at home     | redirects, for good or for a time               | [yes, for good](https://docs.pi-hole.net/ftldns/configfile/)                                                               | [yes, for good](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                                    | not named                                                                       |
-| History                      | names until a restart, hourly totals for 8 days | names, [91 days](https://docs.pi-hole.net/ftldns/configfile/) unless you change it                                         | names, from [an hour to a year](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                    | counts per device                                                               |
-| Answer cache                 | yes                                             | yes                                                                                                                        | [yes](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                                              | planned                                                                         |
-| DHCP server                  | no                                              | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | [yes](https://github.com/AdguardTeam/AdGuardHome#comparison-pi-hole)                                                                                                                                      | an idea for later                                                               |
-| Devices can ask it over IPv6 | no                                              | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | [yes](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                                              | no                                                                              |
+|                                       | **esp32-s3-adblock**                                        | [Pi-hole](https://docs.pi-hole.net/)                                                                                       | [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome)                                                                                                                                                | [esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock), the original |
+| ------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Runs on                               | an ESP32-S3 board (N16R8)                                   | [a computer with Linux](https://docs.pi-hole.net/main/prerequisites/), such as a Raspberry Pi: 512 MB of RAM, 2 GB of disk | a computer with Linux, macOS, FreeBSD or [Windows](https://adguard-dns.io/kb/adguard-home/getting-started/), such as a [Raspberry Pi](https://adguard-dns.io/kb/adguard-home/raspberry-pi/), or in Docker | an ESP32-C3 board, without PSRAM                                                |
+| To keep up to date                    | the firmware, one click                                     | the operating system and Pi-hole                                                                                           | the operating system, and AdGuard Home: [one click, except in Docker, Home Assistant and Snap](https://adguard-dns.io/kb/adguard-home/getting-started/#update)                                            | the firmware, by upload                                                         |
+| Encrypted lookups                     | built in (DNS-over-TLS, DNS-over-HTTPS)                     | with a second program, such as [dnscrypt-proxy](https://docs.pi-hole.net/guides/dns/dnscrypt-proxy/)                       | [built in](https://github.com/AdguardTeam/AdGuardHome#comparison-pi-hole) (DNS-over-TLS, DNS-over-HTTPS, DNSCrypt)                                                                                        | no                                                                              |
+| Size of the blocklist                 | up to 900,000 names                                         | no limit named                                                                                                             | no limit named                                                                                                                                                                                            | about 250,000; 537,000 without firmware updates over Wi-Fi                      |
+| Rules by device                       | profiles, with bedtimes and services to block               | [groups](https://docs.pi-hole.net/group_management/) with their own lists and rules; times aren't mentioned                | [settings for each device](https://adguard-dns.io/kb/adguard-home/configuration/): services to block, safe search, parental protection; a schedule for blocked services is in the general settings        | ban a device                                                                    |
+| Names for things at home              | redirects, for good or for a time                           | [yes, for good](https://docs.pi-hole.net/ftldns/configfile/)                                                               | [yes, for good](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                                    | not named                                                                       |
+| History                               | names until a restart, hourly totals for 8 days             | names, [91 days](https://docs.pi-hole.net/ftldns/configfile/) unless you change it                                         | names, from [an hour to a year](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                    | counts per device                                                               |
+| Trackers behind another name          | blocked                                                     | [blocked](https://docs.pi-hole.net/ftldns/configfile/#cnamedeepinspect)                                                    | [blocked](https://adguard-dns.io/kb/adguard-home/faq/)                                                                                                                                                    | not named                                                                       |
+| Public names that point into the home | refused, if you switch it on                                | no setting of its own; [an extra line](https://docs.pi-hole.net/ftldns/configfile/#dnsmasq_lines) for dnsmasq can do it    | refused, if you add [a filter for it](https://github.com/AdguardTeam/AdGuardHome/issues/102)                                                                                                              | not named                                                                       |
+| A second one with the same rules      | built in                                                    | not named                                                                                                                  | with [another project](https://github.com/bakito/adguardhome-sync); built in is [asked for](https://github.com/AdguardTeam/AdGuardHome/issues/8151)                                                       | not named                                                                       |
+| Home Assistant                        | shows the numbers, [set up by hand](docs/HOME_ASSISTANT.md) | [an integration](https://www.home-assistant.io/integrations/pi_hole/), which can also pause blocking                       | [an integration](https://www.home-assistant.io/integrations/adguard/), which can also switch protection off                                                                                               | not named                                                                       |
+| Prometheus                            | built in                                                    | not yet: [in work](https://github.com/pi-hole/FTL/pull/2943)                                                               | no: [asked for](https://github.com/AdguardTeam/AdGuardHome/issues/516)                                                                                                                                    | not named                                                                       |
+| Answer cache                          | yes                                                         | yes                                                                                                                        | [yes](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                                              | planned                                                                         |
+| DHCP server                           | no                                                          | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | [yes](https://github.com/AdguardTeam/AdGuardHome#comparison-pi-hole)                                                                                                                                      | an idea for later                                                               |
+| Devices can ask it over IPv6          | no                                                          | [yes](https://github.com/pi-hole/pi-hole)                                                                                  | [yes](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                                              | no                                                                              |
 
 Pi-hole and AdGuard Home can do more and remember more: good choices if a server runs at home anyway. This project
 is for homes without one. For Pi-hole, encrypted lookups without a second program are [in its development
@@ -340,10 +355,16 @@ simulated with test versions of the firmware, and a computer pressed **BOOT** ov
 
 <!-- GAP, fill in before v1.0.0 is tagged, with measured results only:
      1. the long run (how long, restarts, memory);
-     2. the update from 0.10.0 (what was kept). -->
+     2. the update from 0.10.0 (what was kept);
+     3. on the board: the button, the light, several access points, signed updates (also 0.10.0 taking the
+        signed file), names that lead somewhere else, the read-only key, a second blocker.
+     Also check the menu names (Settings → ...) of these features against the finished dashboard. -->
 
 Earlier versions were also tested there with hidden networks and a wrong Wi-Fi password, failover to Quad9, plain DNS
 as a last resort on and off, the daily list update, and the automatic rollback of a bad update.
+
+**A second blocker** was tested with a simulated board, a program on a computer that uses the same code. Two real
+boards have not run side by side, let alone for weeks.
 
 No other board and not every router was tested: please
 [report what doesn't work](https://github.com/denzilrdz/esp32-s3-adblock/issues).
@@ -372,7 +393,8 @@ For `a.b.ads.example.com` the device checks the name and each parent down to
 `example.com`, so one list entry blocks a whole subtree. Your allowlist
 wins over your custom blocklist and over the main list; redirects and a device's profile come before all three. Blocked `A` queries get
 `0.0.0.0`, `AAAA` gets `::`, and anything else (including the `HTTPS` records modern
-browsers ask for) gets an empty answer, never NXDOMAIN.
+browsers ask for) gets an empty answer, never NXDOMAIN. An answer from the DNS provider or the cache is looked at
+as well: if a CNAME in it leads to a blocked name, the name you asked for is blocked.
 
 **Rewrites.** A rewrite answers a name with your own address before the blocklist is
 consulted (it also works while blocking is paused; banned devices stay blocked). An IP
@@ -483,6 +505,29 @@ file back, on the same board after an erase or on a second board:
 - Changing the upstream DNS restarts the device; everything else applies at once.
 - Scripts: `curl -u admin:<password> http://s3adblock.local/api/settings/export -o settings.json`
   and `curl -u admin:<password> -H 'X-Requested-With: adblock' -F f=@settings.json http://s3adblock.local/api/settings/import`.
+
+### A second blocker
+
+With one blocker, no internet works while it is unplugged. A second one can take over, and it copies the
+first, so you change things in one place.
+
+1. Install the second board like the first, and give it [another name](#device-hostname).
+2. On the first one, the main blocker, make a key for a second blocker. It is shown once.
+3. On the second one, enter the main blocker's address and the key. Its own rules, devices, profiles and
+   most settings are **replaced**: there is no undo, so make a backup first if you need them.
+4. Give your router **both** addresses as DNS servers ([router guide](docs/ROUTER_SETUP.md)).
+
+- **It asks every 5 minutes.** Until then a change may not work yet, as devices use either blocker. Its
+  daily list update and planned restart run at least 90 minutes later, so that the two don't restart together.
+- **Is the main blocker gone?** The second goes on with what it has, and warns after 24 hours.
+- **Changes are made on the main blocker only.** The second still lets you pause blocking, or allow a site for a time.
+- **Not copied:** Wi-Fi, passwords, keys, name and address of the blocker, pauses, rules that end by
+  themselves, the log, and a list file you uploaded (upload it there too).
+- **The copy is encrypted**, but whoever has the key can read your rules, device names and profiles. Is the
+  second blocker lost or given away? Withdraw the key on the main one. The reset with **BOOT** doesn't end the pairing.
+- Several can follow one, but not in a chain. All need version 1.0.0 or newer.
+
+So far this was tested with a [simulated second board](#hardware), not with two real ones over weeks.
 
 ### Scheduled reboot
 
@@ -739,9 +784,13 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
 
 - `by` names what decides: `local` (names the board always answers itself), `ban`,
   `rewrite`, `paused`, `allow`, `allow_until`, `block` (your own rules), `blocklist`,
-  `private` (`.lan` and the like), `own` (the board's own lookups) or `none`. `rule` is the
+  `private` (`.lan` and the like), `own` (the board's own lookups), `rebind` (a public name that points into your
+  home) or `none`. `rule` is the
   domain that matched, and `next` what would decide without it: a name can be in your own
   block rules and on the blocklist. Add `client=192.168.1.20` to include that device's ban.
+- `leadsTo`: the name itself isn't blocked, but it [leads](#names-that-lead-somewhere-else) to this name, which `by` and `rule`
+  are about; with `rebind` it is the address. `"noAnswer":true`: the blocker has no answer for the name in memory, so it
+  can't say where it leads. It sends no lookup to find out.
 - `s` is the time in seconds, 60 to 86400; without it the rule stays for good. It covers
   subdomains, like every rule. Up to 32 at a time; `/api/rules/remove` (`list=allow`, `d`)
   ends one early. The answer says what now applies, also when a rewrite or a ban (with
@@ -753,6 +802,44 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d list=allow -d d=ads.e
   dashboard has a button that loads them). Rules with an end are off with them.
 - `"profilesIncomplete":true`: the saved profiles couldn't be read completely, so a limit may be missing.
 - `"bansIncomplete":true`: the same for the saved bans, so a ban may be missing or on the wrong device.
+
+### Names that lead somewhere else
+
+Two checks look at where a name leads, not only at the name. Both are under _Settings → Technical details_.
+
+**Disguised trackers** (on). A site can give a tracker a name of its own, such as `metrics.shop.example`, that only
+leads to `tracker.example`. If that is blocked, by the list, your own rules or a profile, the site's name is blocked too, and
+_Activity_ says where it led. **Does a site stop working?** Allow its name there. What a profile blocks stays blocked
+for its devices: allow it in the profile. The first 16 names of an answer are checked.
+
+**Names that point into your home** (off). A website can use a public name that points to an address like `192.168.1.1` to reach
+your router or other devices through your browser ("DNS rebinding"). The blocker can refuse such names.
+
+- **Before you switch it on:** a public name of your own for a device at home, such as a home server or
+  `fritz.box`, stops working until you allow it. The same goes for Tailscale names (`ts.net`), if this blocker looks them up.
+- Your redirects, names such as `nas.home` or `nas.lan`, and Plex go on working.
+- It stays on while blocking is paused. It doesn't recognise the public IPv6 addresses of your own devices.
+
+### Button and light
+
+Both are off until you switch them on.
+
+**A short press of BOOT pauses ad blocking** for everybody at home for 5 minutes; another one ends any pause.
+Bedtimes, profiles and paused devices stay as they are. Keep it short, up to a second: holding it for 10 seconds is the
+[reset](#forgot-the-dashboard-password). Anyone who can touch the blocker can do this. It does nothing in the first 10 seconds after
+a start, while the blocklist is updated, and after 6 pauses in 10 minutes.
+
+**The light on the board** goes by its rhythm:
+
+| Light                | Meaning                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------- |
+| Steady green         | It works                                                                               |
+| Slow yellow blinking | Blocking is paused                                                                     |
+| Quick red blinking   | A problem: no Wi-Fi, no DNS provider, no blocklist, or its storage or DNS doesn't work |
+
+You can also have it light up for problems only. **It may stay dark although all is well:** not every board has this
+light, some need a solder bridge marked _RGB_, and on newer DevKitC-1 boards it is on pin 38 instead of 48 (you can
+choose). On some boards red and green are swapped.
 
 ### Stricter blocklists
 
@@ -794,6 +881,12 @@ uploaded after the update to a newer version: upload it again, or a daily update
 
 Most of this is on the dashboard too; you need it only for tools of your own.
 
+### Home Assistant and Prometheus
+
+Both can show how much is blocked, whether lookups are encrypted and whether something is wrong. Make a read-only key in
+the dashboard and follow **[the guide](docs/HOME_ASSISTANT.md)**, which has everything to copy. The key opens
+`/api/summary` and `/metrics`, nothing else: totals only, no devices or names. You can't pause blocking from there.
+
 ### Counters for the charts
 
 `GET /api/history` (login needed) returns the totals of each hour of the last 8 days, and for
@@ -834,7 +927,8 @@ curl -u admin:<password> 'http://s3adblock.local/api/log?outcome=blocked&limit=2
 | `limit`   | at most this many, 1 to 100 (default 50)                                                |
 
 The answer lists `records`, newest first, each with `seq`, `ageMs`, `client`, `name`,
-`qtype` (the DNS type number), `outcome`, `rcode` and `ms` (time to answer). When `reset`
+`qtype` (the DNS type number), `outcome`, `rcode` and `ms` (time to answer). A record can have `by` and
+`leadsTo`: the name was blocked because of [where it leads](#names-that-lead-somewhere-else). When `reset`
 changes, the log was cleared or the board restarted: start again without `since`.
 `available` is `false` if the board had no memory for the log.
 
@@ -930,7 +1024,7 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 | `heap_low`                | Largest free RAM block under 32 KB (a new TLS connection may fail)                         |
 | `crashed`                 | The last restart was a crash or watchdog reset                                             |
 | `clock_unsynced`          | Clock still not synced 10 min after boot                                                   |
-| `wifi_weak`               | Wi-Fi signal below -80 dBm                                                                 |
+| `wifi_weak`               | Wi-Fi signal below -80 dBm for some minutes, until it is above -75 dBm                     |
 | `dns_slow`                | Answers took over 200 ms on average (5 min, at least 20 answers)                           |
 | `socket_pressure`         | 14 or more of the 16 network sockets in use                                                |
 | `queries_dropped`         | 10 or more queries discarded or refused in the last 10 minutes                             |
@@ -944,6 +1038,7 @@ minutes) is `null` right after boot, `tempC` is `null` if the sensor can't be re
 | `dns_down`                | The blocker doesn't answer lookups at all; it tries to start again every 10 seconds        |
 | `profiles_incomplete`     | The saved profiles could not be read completely: limits of devices may be missing          |
 | `bans_incomplete`         | The saved bans could not be read completely: a banned device may be online again           |
+| `follow_stale`            | This blocker follows another one and has had no copy from it for a day                     |
 | `rewrites_incomplete`     | The saved DNS rewrites could not be read completely: some may not apply                    |
 
 With `storage_unreadable`, `storage` in `/api/stats` says more. `unreadable`: nothing on it was erased.
@@ -974,8 +1069,11 @@ who can see it:
 - **After a crash:** a technical crash record, which also survives a restart. It can contain a
   few of the names being looked up at that moment. The dashboard shows only its technical
   summary, without names; reading the rest takes the blocker in hand.
+- **For whoever has the read-only key,** if you made one: [totals](docs/HOME_ASSISTANT.md) without names or devices. They
+  still show when much is looked up, so roughly when somebody is at home.
+- **On a second blocker,** if you set one up: a copy of your rules, devices, profiles and most settings.
 - **In a backup file:** settings, the blocklist's address, rules, banned devices and device
-  names (with their addresses), profiles with their devices, and permanent DNS rewrites. Not in it: passwords, Wi-Fi details, the blocker's name and a static IP.
+  names (with their addresses), profiles with their devices, and permanent DNS rewrites. Not in it: passwords, keys, Wi-Fi details, the blocker's name and a static IP.
 - **Cloudflare or Quad9**, or the DNS provider you set, receive the lookups that the blocker
   can't answer itself. They are encrypted, so your internet provider can't read them. It can
   still see that you use such a provider, and which servers your devices then connect to.
@@ -1002,8 +1100,15 @@ Tell the people in your home that lookups are logged.
   `factory-…` image, which is for first installs; the board rejects it). Settings, Wi-Fi
   and the blocklist are kept. v0.1.0 can't update itself this way: install v0.1.1 or
   later over USB once (see the [changelog](CHANGELOG.md)).
+- **A file without this project's signature,** such as your own build or version 0.10.0 and older: _Use a file_ takes it after a
+  question. Did you get it from somebody else? Then don't install it.
 - **Over the network:** set `OTA_PASS` (10+ characters) in `secrets.h`, then
   `pio run -e esp32s3 -t upload --upload-port s3adblock.local --upload-protocol espota --upload-flags="--auth=<OTA_PASS>"`.
+
+**Signed updates:** the blocker itself checks that an update from the dashboard was signed by this project and is meant for its
+kind of board. A changed file is refused, even if it came from the project's own download page. Not covered: the
+web installer and USB, updates with `OTA_PASS`, and the update from 0.10.0 or older, which can't check signatures.
+Forks sign with keys of their own (`tools/make_signing_keys.sh`), or build without any.
 
 New firmware has to prove itself: it is kept once Wi-Fi is up, DNS runs and the dashboard answers, for a
 minute. If it crashes, the device goes back to the previous version at once. Without Wi-Fi or DNS it does so after 5
@@ -1048,7 +1153,7 @@ contact your internet provider.
 ### Forgot the dashboard password?
 
 Reset it with the **BOOT** button on the board. No computer is needed. This removes the
-password, the Wi-Fi details and a static IP. Rules, device names, banned devices, lists and all
+password, the read-only key, the Wi-Fi details and a static IP. Rules, device names, banned devices, lists and all
 other settings stay.
 
 1. While the blocker is running, hold **BOOT** (not **RST**) for 10 seconds, then let go. Let go
@@ -1083,6 +1188,9 @@ the reset, as at the [first start](#3-log-in-to-the-dashboard).
 | Router set, but nothing is blocked                     | Devices keep their old DNS setting until they reconnect: turn Wi-Fi off and on on each one (wired: unplug the cable for a moment), or restart the router.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | The setup page doesn't open                            | Stay on the `S3-AdBlock-XXXX` Wi-Fi, even if the phone says it has no internet, and open `http://192.168.4.1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | New router or new Wi-Fi password                       | While the blocker is running, hold **BOOT** for 10 seconds, then let go. The setup network opens again, and you choose a new dashboard password there and press **BOOT** once at the end. Rules and other settings stay, but a static IP is removed. Still get into the dashboard? _Settings → Network → Wi-Fi → Change_ does the same and keeps the password. Afterwards, check that the blocker still has the address your router uses as DNS. With a new router, do [step 4](#4-point-your-network-at-it) again and check your [bans](#device-names-and-bans): some count for an IP address. |
+| A site stopped working                                 | Look for its name under _Activity → Blocked_ and allow it. It can be one that [leads to a tracker](#names-that-lead-somewhere-else).                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| No internet, and you have a repeater or a mesh         | With several access points of one name the blocker joins the strongest when it starts, and stays there while the connection works. A repeater without internet can be the strongest: switch it off, then restart the blocker.                                                                                                                                                                                                                                                                                                                                                                   |
+| Weak Wi-Fi signal                                      | Move the blocker closer to the router or an access point, then restart it, so that it chooses again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | No setup network after a power cut                     | That is intended. Once the blocker has joined a network, it waits for that one and tries again every 5 to 30 seconds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Dashboard says **Lookups are not encrypted right now** | Ports 853 and 443 to 1.1.1.1/9.9.9.9 fail from your network. Check with `kdig @1.1.1.1 +tls example.com` from a computer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | A standby upstream shows **down**                      | Usually left over from a short outage: standbys are only used when the active one fails. Select _Settings → DNS provider → Connections → Show_, then _Test all_.                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -1118,7 +1226,7 @@ Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
 ## Roadmap
 
 Planned (details in [ARCHITECTURE.md §15](docs/ARCHITECTURE.md#15-platform-notes-and-roadmap)):
-signed firmware images, DNS over IPv6, an optional DHCP server, and certificate date
+DNS over IPv6, an optional DHCP server, and certificate date
 checks.
 
 ## Support

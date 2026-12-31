@@ -58,7 +58,7 @@ internet.
 Best: tell the router's DHCP server to give your devices the blocker as their DNS server.
 
 1. Set **LAN → DHCP server → Primary DNS** to the blocker's address.
-2. Leave the secondary DNS **empty**. With a public one such as 8.8.8.8, devices skip the
+2. Leave the secondary DNS **empty**, unless you have a [second blocker](../README.md#a-second-blocker): then enter its address. With a public one such as 8.8.8.8, devices skip the
    blocker whenever they like.
 3. **Reconnect every device:** turn Wi-Fi off and on on phones, computers, TVs and consoles. On
    wired devices, unplug the network cable for a moment. Restarting the router usually does it
