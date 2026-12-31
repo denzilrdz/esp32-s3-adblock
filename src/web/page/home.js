@@ -390,16 +390,18 @@ function shares(q, [b, ...L]) {
   return [pc(b, q), ...v].map((n, i) => ([b, ...L][i] && !n ? "<1" : n) + "%");
 }
 // Are most of these `o` others lookups without an answer? The board counts those since its start, not by the
-// hour, so all others of the hours before are taken off: they may have been some of them.
+// hour, so all others of the hours before are taken off: they may have been some of them. The board's own
+// lookups are in that number too, but not in the hours, so it can be a little too high.
+// 2: all of them. 1: most.
 function unanswered(o) {
   let n = S.dns.servfail;
   if (M) {
-    if (S.uptimeSec > 7.9 * 86400) return false; // the hours don't go back that far
+    if (S.uptimeSec > 7.9 * 86400) return 0; // the hours don't go back that far
     const day = HI.now - 86400;
     for (const [t, q, b, m, s] of HI.hours)
       if (t <= day && t + 3600 > HI.now - S.uptimeSec) n -= q - b - m - s;
   }
-  return n > o / 2;
+  return n >= o ? 2 : n > o / 2 ? 1 : 0;
 }
 function arcs() {
   const d = S.dns,
@@ -413,6 +415,7 @@ function arcs() {
           s: Math.max(0, Math.min(d.forwarded, d.queries - d.blocked - d.cacheHits - d.local - d.servfail)),
         },
     o = Math.max(0, T.q - T.b - T.m - T.s),
+    all = unanswered(o),
     other = o && (o >= T.q / 100 || !(T.s + T.m)),
     v = [
       ["Blocked", T.b, "var(--a1)", "s-or"],
@@ -487,9 +490,11 @@ function arcs() {
     ),
     other
       ? sub(
-          unanswered(o)
-            ? `Other: mostly lookups that got no answer. The rest are names the blocker answers itself${M ? ", redirects and devices you paused" : " and redirects"}.`
-            : `Other: names the blocker answers itself, redirects${M ? ", devices you paused" : ""} and lookups without an answer.`,
+          all > 1
+            ? "Other: lookups that got no answer."
+            : all
+              ? `Other: mostly lookups that got no answer. The rest are names the blocker answers itself${M ? ", redirects and devices you paused" : " and redirects"}.`
+              : `Other: names the blocker answers itself, redirects${M ? ", devices you paused" : ""} and lookups without an answer.`,
         )
       : null,
   );

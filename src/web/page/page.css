@@ -1038,9 +1038,10 @@ dialog h2 {
   font-weight: 400;
   font-size: 17px;
 }
-/* the rest has no arc of its own, so it has the grey behind them */
-.arc .s-in {
-  background: var(--track);
+/* the rest has no arc of its own: an empty box, to be seen in every colour */
+.arc .sw.s-in {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--sub);
 }
 .arc + .sub {
   margin-top: 8px;

@@ -1170,7 +1170,7 @@
         const { hostname, ...settings } = st.cfg;
         const out = {
           hostname,
-          format: "adblock-settings",
+          format: "esp32-s3-adblock-settings",
           version: 1,
           settings,
           blocklist: { url: st.bl.url, time: st.bl.time },
