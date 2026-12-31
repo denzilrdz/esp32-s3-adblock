@@ -433,7 +433,11 @@ console.log(JSON.stringify([a, b, re.source, re.flags, t, n, c, d, e, f(1), list
         # colours opened in the corner because another file also had a place().
         names = []
         for f in sorted(PAGE.glob("*.js")):
-            names += re.findall(r"^(?:async )?function\*? ?([\w$]+)", f.read_text(encoding="utf-8"), re.M)
+            names += re.findall(
+                r"^(?:async )?function\*? ?([\w$]+)",
+                f.read_text(encoding="utf-8"),
+                re.M,
+            )
         self.assertGreater(len(names), 100)
         self.assertEqual(sorted({n for n in names if names.count(n) > 1}), [])
 
