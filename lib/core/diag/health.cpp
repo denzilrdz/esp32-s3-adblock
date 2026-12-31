@@ -45,6 +45,7 @@ HealthReport evaluateHealth(const HealthInput& in) {
   if (in.profilesIncomplete) r.issues |= kIssueProfilesIncomplete;
   if (in.bansIncomplete) r.issues |= kIssueBansIncomplete;
   if (in.rewritesIncomplete) r.issues |= kIssueRewritesIncomplete;
+  if (in.followStale) r.issues |= kIssueFollowStale;
   return r;
 }
 
@@ -79,6 +80,7 @@ const char* healthIssueCode(uint32_t issue) {
     case kIssueBansIncomplete: return "bans_incomplete";
     case kIssueRewritesIncomplete: return "rewrites_incomplete";
     case kIssueBlocklistOnFlash: return "blocklist_on_flash";
+    case kIssueFollowStale: return "follow_stale";
     default: return nullptr;
   }
 }

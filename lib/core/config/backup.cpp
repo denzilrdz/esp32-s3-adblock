@@ -36,42 +36,6 @@ bool isKey(const char* key) {
   return false;
 }
 
-// Current value of a settings key as text (the form setField() accepts).
-bool fieldText(const AppConfig& c, const char* key, char* out, size_t cap) {
-  auto put = [&](const char* s) { return static_cast<size_t>(snprintf(out, cap, "%s", s)) < cap; };
-  auto num = [&](unsigned v) { return static_cast<size_t>(snprintf(out, cap, "%u", v)) < cap; };
-  if (!strcmp(key, "up_pri")) return put(providerName(c.primary));
-  if (!strcmp(key, "up_sec")) return put(providerName(c.secondary));
-  if (!strcmp(key, "up_doh")) return num(c.dohFallback);
-  if (!strcmp(key, "up_plain")) return num(c.plainFallback);
-  if (!strcmp(key, "up_cip")) return put(c.customIp);
-  if (!strcmp(key, "up_cip2")) return put(c.customIp2);
-  if (!strcmp(key, "up_cname")) return put(c.customName);
-  if (!strcmp(key, "up_cdoh")) return num(c.customDoh);
-  if (!strcmp(key, "pad")) return num(c.padding);
-  if (!strcmp(key, "ad")) return num(c.passAd);
-  if (!strcmp(key, "blk_ttl")) return num(c.blockedTtl);
-  if (!strcmp(key, "ff_canary")) return num(c.firefoxCanary);
-  if (!strcmp(key, "icloud")) return num(c.icloudRelay);
-  if (!strcmp(key, "priv_rev")) return num(c.privateReverse);
-  if (!strcmp(key, "help")) return num(c.helpPage);
-  if (!strcmp(key, "btn_pause")) return num(c.buttonPause);
-  if (!strcmp(key, "led")) return put(diag::lightModeName(c.light));
-  if (!strcmp(key, "led_pin")) return num(c.lightPin);
-  if (!strcmp(key, "cname")) return num(c.checks.cname);
-  if (!strcmp(key, "rebind")) return num(c.checks.rebind);
-  if (!strcmp(key, "tz")) return put(c.timezone);
-  if (!strcmp(key, "log")) return num(c.logLevel);
-  if (!strcmp(key, "rb_mode")) return put(sched::rebootModeName(c.reboot.mode));
-  if (!strcmp(key, "rb_day")) return num(c.reboot.weekday);
-  if (!strcmp(key, "qlog")) return put(diag::queryLogLevelName(c.queryLog));
-  if (!strcmp(key, "rb_time")) {
-    return static_cast<size_t>(snprintf(out, cap, "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u)) <
-           cap;
-  }
-  return false;
-}
-
 void hhmm(char (&out)[6], uint8_t h, uint8_t m) {
   snprintf(out, sizeof(out), "%02u:%02u", h % 24u, m % 60u);
 }
@@ -494,6 +458,41 @@ class Parser {
 
 }  // namespace
 
+bool fieldText(const AppConfig& c, const char* key, char* out, size_t cap) {
+  auto put = [&](const char* s) { return static_cast<size_t>(snprintf(out, cap, "%s", s)) < cap; };
+  auto num = [&](unsigned v) { return static_cast<size_t>(snprintf(out, cap, "%u", v)) < cap; };
+  if (!strcmp(key, "up_pri")) return put(providerName(c.primary));
+  if (!strcmp(key, "up_sec")) return put(providerName(c.secondary));
+  if (!strcmp(key, "up_doh")) return num(c.dohFallback);
+  if (!strcmp(key, "up_plain")) return num(c.plainFallback);
+  if (!strcmp(key, "up_cip")) return put(c.customIp);
+  if (!strcmp(key, "up_cip2")) return put(c.customIp2);
+  if (!strcmp(key, "up_cname")) return put(c.customName);
+  if (!strcmp(key, "up_cdoh")) return num(c.customDoh);
+  if (!strcmp(key, "pad")) return num(c.padding);
+  if (!strcmp(key, "ad")) return num(c.passAd);
+  if (!strcmp(key, "blk_ttl")) return num(c.blockedTtl);
+  if (!strcmp(key, "ff_canary")) return num(c.firefoxCanary);
+  if (!strcmp(key, "icloud")) return num(c.icloudRelay);
+  if (!strcmp(key, "priv_rev")) return num(c.privateReverse);
+  if (!strcmp(key, "help")) return num(c.helpPage);
+  if (!strcmp(key, "btn_pause")) return num(c.buttonPause);
+  if (!strcmp(key, "led")) return put(diag::lightModeName(c.light));
+  if (!strcmp(key, "led_pin")) return num(c.lightPin);
+  if (!strcmp(key, "cname")) return num(c.checks.cname);
+  if (!strcmp(key, "rebind")) return num(c.checks.rebind);
+  if (!strcmp(key, "tz")) return put(c.timezone);
+  if (!strcmp(key, "log")) return num(c.logLevel);
+  if (!strcmp(key, "rb_mode")) return put(sched::rebootModeName(c.reboot.mode));
+  if (!strcmp(key, "rb_day")) return num(c.reboot.weekday);
+  if (!strcmp(key, "qlog")) return put(diag::queryLogLevelName(c.queryLog));
+  if (!strcmp(key, "rb_time")) {
+    return static_cast<size_t>(snprintf(out, cap, "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u)) <
+           cap;
+  }
+  return false;
+}
+
 size_t backupTextSize(const Backup& b) {
   size_t n = 4096;  // everything but the rules and rewrites
   for (const rules::RuleListPtr* l : {&b.blockRules, &b.allowRules})
@@ -524,6 +523,7 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) 
   char text[128];
   for (size_t i = 0; i < kKeyCount; i++) {
     const char* k = kKeys[i];
+    if (meta.keep && !meta.keep(k)) continue;
     if (!fieldText(b.settings, k, text, sizeof(text))) continue;
     w.key(k);
     switch (kindOf(k)) {

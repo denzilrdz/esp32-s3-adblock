@@ -480,7 +480,7 @@ static void test_json_has_exactly_the_allowed_fields() {
   worst.otaPending = true;
   worst.otaRolledBack = true;
   worst.rulesSkipped = worst.rulesIncomplete = worst.profilesIncomplete = true;
-  worst.bansIncomplete = worst.rewritesIncomplete = true;
+  worst.bansIncomplete = worst.rewritesIncomplete = worst.followStale = true;
   worst.storageOk = false;
   worst.dnsRunning = false;
   HealthInput worstUnsynced = worst;
@@ -639,17 +639,23 @@ static void test_dns_that_is_not_running() {
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueDnsDown, issuesOf(in));
 }
 
+static void test_a_follower_without_a_copy_for_a_day() {
+  HealthInput in = healthy();
+  in.followStale = true;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueFollowStale, issuesOf(in));
+}
+
 static void test_new_issue_codes_are_appended_in_order() {
   // Monitors already parse the v0.7 codes: their bits and names must never move.
   TEST_ASSERT_EQUAL_STRING("wifi_weak", diag::healthIssueCode(1u << 9));
   const char* added[] = {
-      "dns_slow",         "socket_pressure",     "queries_dropped",   "fs_low",
-      "temp_high",        "task_stalled",        "ota_rolled_back",   "rules_off",
-      "rules_incomplete", "storage_unreadable",  "dns_down",          "profiles_incomplete",
-      "bans_incomplete",  "rewrites_incomplete", "blocklist_on_flash"};
-  TEST_ASSERT_EQUAL(10 + 15, diag::kHealthIssueCount);
+      "dns_slow",         "socket_pressure",     "queries_dropped",    "fs_low",
+      "temp_high",        "task_stalled",        "ota_rolled_back",    "rules_off",
+      "rules_incomplete", "storage_unreadable",  "dns_down",           "profiles_incomplete",
+      "bans_incomplete",  "rewrites_incomplete", "blocklist_on_flash", "follow_stale"};
+  TEST_ASSERT_EQUAL(10 + 16, diag::kHealthIssueCount);
   TEST_ASSERT_NULL(diag::healthIssueCode(1u << diag::kHealthIssueCount));
-  for (size_t i = 0; i < 15; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
+  for (size_t i = 0; i < 16; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
 }
 
 // --- inputs: rolling average, drop window, boot counters -----------------------------
@@ -846,6 +852,7 @@ int main(int, char**) {
   RUN_TEST(test_custom_rules_that_do_not_apply);
   RUN_TEST(test_storage_that_cannot_be_read);
   RUN_TEST(test_dns_that_is_not_running);
+  RUN_TEST(test_a_follower_without_a_copy_for_a_day);
   RUN_TEST(test_new_issue_codes_are_appended_in_order);
   RUN_TEST(test_latency_ring_average_and_window);
   RUN_TEST(test_latency_ring_keeps_the_last_256);

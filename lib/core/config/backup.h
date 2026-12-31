@@ -68,7 +68,12 @@ struct BackupMeta {
   const char* firmware = "";
   const char* hostname = "";
   const char* exported = "";  // local time, e.g. "2026-11-07 14:02"
+  // Which settings go into the file; null: all. For a second blocker (follow/copy.h).
+  bool (*keep)(const char* key) = nullptr;
 };
+
+// Current value of one of config::kKeys as text, in the form that setField() takes.
+bool fieldText(const AppConfig& c, const char* key, char* out, size_t cap);
 
 // A blocklist URL as the dashboard and a settings file may set it: "" (the built-in
 // default) or https:// with no spaces, control or non-ASCII characters, at most

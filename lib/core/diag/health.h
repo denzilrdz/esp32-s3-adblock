@@ -46,8 +46,9 @@ enum HealthIssue : uint32_t {
   kIssueBansIncomplete = 1u << 22,
   kIssueRewritesIncomplete = 1u << 23,
   kIssueBlocklistOnFlash = 1u << 24,
+  kIssueFollowStale = 1u << 25,
 };
-constexpr size_t kHealthIssueCount = 25;
+constexpr size_t kHealthIssueCount = 26;
 
 // The last successful blocklist update may be this old (the daily run plus a day of
 // failed retries); one second more is stale.
@@ -144,6 +145,7 @@ struct HealthInput {
   bool otaRolledBack = false;
   bool rulesSkipped = false;        // rules::RuleProblems
   bool rulesIncomplete = false;     // either list, or the timed ones
+  bool followStale = false;         // follow::Follower::stale(): nothing copied for a day
   bool storageOk = true;            // diag::StorageState::kOk
   bool dnsRunning = true;           // false: port 53 is closed, main.cpp tries again every 10 s
   bool profilesIncomplete = false;  // limits of devices may be missing
