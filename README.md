@@ -247,6 +247,9 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 - **Profiles for some devices**: put the children's devices in a profile with bedtimes, blocked
   services (YouTube, TikTok, Roblox and 20 more), safe search and rules of its own, or pause their
   internet. See [what it can and can't do](#profiles-for-some-devices).
+- **Help page for the family** (off by default): when a site doesn't work, anybody at home can pause ad
+  blocking for their own device for 5 minutes, or ask you to unblock the site. See
+  [Help page](#help-page).
 - **Encrypted upstream DNS**: DNS-over-TLS to Cloudflare (1.1.1.1) and Quad9
   (9.9.9.9) by fixed IP, certificates verified, TLS sessions resumed; DNS-over-HTTPS
   fallback; plain DNS only as a last resort (and you can switch that off).
@@ -606,6 +609,45 @@ If the saved profiles can't be read (`"family":{"incomplete":true}` in `/api/sta
 missing. Restart the board first. `POST /api/profiles/reset` starts again with those that could be read;
 the others are lost. With `storage_unreadable` in `/api/health` as well, no limits are in effect at all and
 that reset is refused (507): see `storage_unreadable` under [Troubleshooting](#troubleshooting).
+
+### Help page
+
+`http://s3adblock.local/help` is a small page for people at home who don't have the dashboard password. On it they can
+
+- **pause ad blocking for their own device** for 5 minutes, 4 times an hour. Your own block rules and the
+  limits of a profile stay on;
+- **ask you to unblock a site**. The request waits for you, with the device and the site. You allow the site for
+  1 hour or for good, or say no. "Allow" opens it for all devices, as every allow rule, and only works if
+  the block list blocks that site.
+
+It is **off** until you switch it on:
+
+```bash
+curl -u admin:<password> -H 'X-Requested-With: adblock' -d help=1 http://s3adblock.local/api/config
+```
+
+A device with a profile can only ask, unless you allow the pause in that profile (`helpPause`). All other
+devices can pause.
+
+The page needs no login, so everybody in your network can use it. Know this before you switch it on:
+
+- **Programs can press the button too.** Malware on a device could pause the block list for that device, up to 20 minutes
+  an hour.
+- **Devices behind a second router share one address.** The blocker can't tell them apart: a pause
+  by one holds for all of them, and so does the limit of 4.
+- **A new hardware address is a new device**, without a profile and with new pauses. See _Private Wi-Fi
+  address_ [above](#profiles-for-some-devices).
+- **Never forward the blocker's port in your router.** The page only answers private addresses and refuses the
+  router's own one, but the blocker isn't made to be reached from the internet.
+- **Name your devices.** Half of the 16 places for requests are kept for devices with a name or a profile, so that a
+  strange device can't take them all.
+
+Requests are kept in memory only: a restart removes them, and they are never in the log or in a settings file. A request that nobody
+answers goes after 24 hours (2 hours for a device without a name or profile).
+
+Scripts: `GET /api/help` lists the requests and paused devices, `POST /api/help/answer` (`id`, `name`,
+`answer` = `hour`, `always`, `no` or `done`) answers one, and `POST /api/help/clear` removes all, or
+with `unknown=1` only those of devices without a name or profile.
 
 ### Why is this blocked?
 

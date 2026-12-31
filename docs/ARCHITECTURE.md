@@ -137,6 +137,8 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               client_directory.*  the devices seen since boot; who has which address now
               device_store.*      the three together, for the DNS tasks and the dashboard (§5.9)
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
+  help/       help_desk.{h,cpp}   pauses and requests of the help page; help_page.* its rules,
+                                  words and JSON; list_pause.h for the DNS path (§5.12)
   family/     profiles.{h,cpp}    profiles of some devices: rules, order, /profiles.txt (§5.11)
               profile_store.{h,cpp}  the table with its file; starts and ends bedtimes
               profile_json.{h,cpp}  one form for the API and the settings file
@@ -750,6 +752,7 @@ that the DNS service wouldn't answer.
   | `private_relay`        | iCloud Private Relay, which every profile turns off            |                        | null   |
   | `rewrite`              | a DNS rewrite (§5.7)                                           | the entry, with `*.`   | yes    |
   | `paused`               | blocking is paused                                             |                        | yes    |
+  | `device_pause`         | the list is paused for this device (§5.12), `secondsLeft`      |                        | yes    |
   | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name in the rule   | yes    |
   | `block`                | a custom block rule                                            | the name in the rule   | yes    |
   | `blocklist`            | the main list (which of its sources had the name isn't known)  | the listed name/parent | null   |
@@ -949,7 +952,7 @@ through that is blocked for everyone.
    search, wherever it leads: that is the owner's own choice;
 7. nothing: as for everyone. A DNS rewrite also answers a name that step 3 allows.
 
-Pausing the blocker (§6) doesn't open any of these: that button is for ads. Names that the device
+Pausing the blocker (§6) or one device (§5.12) doesn't open any of these: those buttons are for ads. Names that the device
 answers itself (§5.5) come before all of it.
 
 - **Bedtimes** are weekdays of the start, a start and an end; an end that isn't later is on the next
@@ -1003,6 +1006,46 @@ answers itself (§5.5) come before all of it.
 - **New devices are at "Everyone".** A setting "new devices get the profile …" would need an entry for
   every device that is at Everyone today (there is room for 96), and a TV or router that changes its
   address would suddenly be limited.
+
+### 5.12 Help page (`/help`)
+
+For people at home without the dashboard password: pause the block list for the own device for 5
+minutes, or ask the owner to unblock a site. Setting `help`, off by default; also off while no
+dashboard password is set. `lib/core/help` has the logic (`HelpDesk`: the tables; `help_page.*`: rules,
+words, JSON; `list_pause.h`: the question of the DNS path), `src/web/dashboard_help.cpp` the HTTP part,
+`src/web/help/` the page.
+
+| Route                                    | Login | What                                                            |
+| ---------------------------------------- | ----- | --------------------------------------------------------------- |
+| `GET /help`                              | no    | the page; off: 403 and a short page without a script            |
+| `GET /help/state?k=<key>`                | no    | the own address, its pause, and the requests made with this key |
+| `POST /help/pause` (`on`)                | no    | 1 starts, 0 ends the pause of the device that asks              |
+| `POST /help/ask` (`d`, `k`)              | no    | a request for site `d`                                          |
+| `GET /api/help`                          | yes   | requests, oldest first, and paused devices                      |
+| `POST /api/help/answer` (`id`,`name`, …) | yes   | `hour`, `always`: also an allow rule; `no`, `done`: only a word |
+| `POST /api/help/clear` (`unknown`)       | yes   | removes all, or only those of devices without a name or profile |
+
+- **The pause** skips the main list only (`Matcher::blocks(…, rulesOnly)`): bans, everything of §5.11, rewrites
+  and the owner's block rules stay. Those rules are a decision about a name, the list is a guess about
+  ads. Answers live 60 s at most meanwhile, so ads are gone again a minute after it.
+- **Asked again at every lookup** (`help::listPaused()`): is the device behind this address still the one that paused, and does its
+  profile still allow it (`helpPause`, line `h <id>` in `/profiles.txt`, default no; without a profile yes)? A device whose MAC isn't
+  known yet can't start one. While the profiles can't be read completely nobody has a pause.
+- **Hot path:** nobody paused costs one atomic read. Otherwise a short lock over at most 32 entries. No
+  allocation.
+- **An answer** is checked when it is given, not when it was asked for (`help::mayAllow()`): `hour` and `always` only if the main list blocks the
+  name itself at that moment, and never if an own block rule or a limit of the profile is in play, also for a name below it. The
+  rule is saved first; if that fails the request stays open. What the dashboard shows about a name leaves out pauses,
+  bedtimes and bans (`help::LastingSources`): a site must not look open because the device has just paused the list.
+- **Limits:** 4 pauses and 5 requests per device and hour, 2 waiting per device, 16 requests, 32 devices with
+  a count in each of two tables. Devices without a name or profile get half of the places at most. Nothing that
+  waits or counts is pushed out. A device is recognised by MAC or address, whichever matches. Requests wait 24 hours, those
+  of unknown devices 2; answered ones stay an hour.
+- **All of it is in RAM** (9 KB, PSRAM). No route without a login writes to flash or to the log.
+- **The key** is random, made by the page at the first request, and kept in that browser. Without it
+  `/help/state` lists no requests, so two people at one device don't see each other's.
+- **Shared addresses:** behind a repeater the IP addresses still differ. Behind a second router all devices are one: they share the
+  pause. The address of the network's own router gets nothing, as it may stand for anybody.
 
 ---
 
@@ -1923,6 +1966,15 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
 - **`/api/check`** (§5.10) needs a login, and only the address that started a check gets its
   result. The one-time names hold nothing but a random id. Floods of such names are answered
   like any other query, but no counter shows them.
+- **Help page** (§5.12): the only routes without a login that change something. `check()` in this order: headers (no-store, CORP
+  same-origin, nosniff, no frames), Host, switched on, private address, and for POST the CSRF checks. A
+  refusal looks the same to another site whether the page is on or off. Bodies up to 512 bytes. Its
+  script has the dashboard's origin, so the dashboard's rules hold: text only, script by hash, `connect-src 'self'`, and
+  nothing is read from the page's address.
+  **Accepted:** malware on a device can pause the list for that device for 20 minutes an hour (it could also
+  use another DNS server); devices behind a second router share a pause; a host with many addresses can
+  take the half of the places for unknown devices, 2 hours at a time; the list of shared endings
+  that can't be asked for (`co.uk`, `github.io`) is incomplete.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of
   fields (`diag::writeHealthJson()`; a native test fails on any other key): an
@@ -2154,6 +2206,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                               |
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                 |
 | Profiles (§5.11): 8 profiles, 96 devices                                    | 36 KB; an edit briefly needs 75 KB more, an export up to 96 KB                                                                                                                                                        |
+| Help page (§5.12): 16 requests, 2 × 32 devices                              | 9 KB                                                                                                                                                                                                                  |
 | Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                                  |
 | Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)           |
 | Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                         |

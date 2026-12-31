@@ -87,6 +87,9 @@ update,** or a daily update replaces it.
   go on while ad blocking is paused. They don't work over mobile data or a VPN; the README says what
   else they can't do.
 - `/api/why`, the query log and `/api/health` (`profiles_incomplete`) know about profiles.
+- **Help page** at `/help`, off by default: without the dashboard password, people at home can pause ad blocking for their own device
+  for 5 minutes, or ask you to unblock a site. Profiles, bans and your own block rules stay on. The README
+  says what to know before you switch it on.
 - **"Is it working?"** checks whether the browser you use really asks the blocker, also while blocking is
   paused. If its lookups go around the blocker, it asks GitHub Pages for six random names.
 - **New Wi-Fi setup pages**, dark or light like your phone. They can search again without a

@@ -5,7 +5,7 @@ description: Design system and rules for every web page of the project - the das
 
 # Web UI
 
-Three pages (plus a demo of the dashboard). All are hand-written HTML/CSS/vanilla JS with
+Four pages (plus a demo of the dashboard). All are hand-written HTML/CSS/vanilla JS with
 **no external resources** (no CDN, web fonts from elsewhere, frameworks), because the CSPs
 forbid them, the setup portal has no internet, and the dashboard lives in flash.
 
@@ -13,6 +13,7 @@ forbid them, the setup portal has no internet, and the dashboard lives in flash.
 | ------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Dashboard    | `src/web/page/`         | CSP: only the page's own two small scripts (by hash) and what they load (`'strict-dynamic'`), no `'unsafe-inline'` for scripts. Budgets below.                                                                                                                                            |
 | Setup portal | `lib/core/portal/`      | Opened by phones' captive mini-browsers (iOS CNA: little JS): **must work without JS**. Written in pieces through `portal::Html`; every name through `text()`.                                                                                                                            |
+| Help page    | `src/web/help/`         | `/help`, no login, same origin as the dashboard: CSP with the hash of its one script, no `'strict-dynamic'`. One document, at most 6 KB gzip, in the look of the setup pages. Every state of `pauseStateName()` needs a text in `help.js`.                                                |
 | Installer    | `installer/index.html`  | CSP `script-src 'self'`: **no inline script**. `__VERSION__` is filled in by `tools/build_site.sh`. esp-web-tools vendored and hash-checked. `404.html`.                                                                                                                                  |
 | Demo         | `installer/demo/api.js` | The dashboard on Pages at `/demo/`, built by `tools/build_demo.py` (scripts and font as files next to it, CSP `script-src 'self'`). `api.js` loads first and answers `/api/*` in the browser with simulated traffic: **a new dashboard endpoint or field needs a matching answer there**. |
 

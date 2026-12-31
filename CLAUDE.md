@@ -56,7 +56,7 @@ on. Flashing and ports: skill `build-flash`; tests on a real board: skill `board
 
 ```
 lib/core/      portable C++17 logic, NO Arduino/IDF headers (tested natively)
-  dns/ blocklist/ rules/ cache/ upstream/ sched/ update/ config/ auth/ clients/ family/ diag/ portal/
+  dns/ blocklist/ rules/ cache/ upstream/ sched/ update/ config/ auth/ help/ clients/ family/ diag/ portal/
   hal/ util/     (portal/ = the Wi-Fi setup pages, ARCHITECTURE.md §9.1)
 src/           ESP32-only: main.cpp (composition root), platform/ (HAL impls: TLS,
                transports, LittleFS, NVS, HTTP), tasks/ (DNS service tasks),
