@@ -61,8 +61,10 @@ function steady() {
     a.px = Math.max(a.px || 0, e.offsetHeight || 0);
     e.style.minHeight = a.px + "px";
   }
-  const now = new Map(L.flatMap((e) => $$(".acts button", e)).map((e) => [e.dataset.k, String(spot(e))]));
-  if (SEEN && [...now].some(([k, at]) => SEEN.get(k) !== at)) HOLD = Date.now() + 1000;
+  const now = new Map(L.flatMap((e) => $$(".acts button", e)).map((e) => [e.dataset.k, spot(e)]));
+  // Heights are fractions, so a place can be rounded another way without having moved.
+  if (SEEN && [...now].some(([k, at]) => !SEEN.has(k) || at.some((n, i) => Math.abs(n - SEEN.get(k)[i]) > 2)))
+    HOLD = Date.now() + 1000;
   SEEN = now;
 }
 // The Devices page is opened: what was answered before is over.

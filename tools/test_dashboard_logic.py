@@ -1268,6 +1268,8 @@ class DashboardLogicTest(unittest.TestCase):
           if (!(s.rulesState || {}).timedIncomplete) assert.equal(await tap(0, 'No'), 0, JSON.stringify(s)); NOW += 1100; assert.equal(await tap(0, 'No'), 1) }
         // Nothing changed, or a row only lost its buttons: no rest.
         await helps(B1); await next(B1); assert.equal(await tap(1, 'No'), 1); await helps(B1); await next([aRequest({state: 'no'}), B1[1]]); assert.equal(await tap(1, 'No'), 1);
+        // Heights are fractions: a place that is only rounded another way hasn't moved.
+        await helps(B1); let off = 0; const top1 = Object.getOwnPropertyDescriptor(El.prototype, 'offsetTop').get; Object.defineProperty(El.prototype, 'offsetTop', {get() { return top1.call(this) + off }, configurable: true}); for (const [d, n] of [[1, 1], [0, 1], [12, 0]]) { off = d; draw(); assert.equal(await tap(1, 'No'), n, 'moved by ' + d) } NOW += 1100; off = 0;
         // Another width: measured anew.
         await helps(B1); await next([aRequest({by: 'block'}), B1[1]]); const tall = items()[0].offsetHeight; innerWidth = 800; refit(); assert.ok(items()[0].offsetHeight < tall); innerWidth = 390; lay(0);
         // The question "Always allow this site?" has no rest, as it was opened on purpose. It closes when the request is over.
