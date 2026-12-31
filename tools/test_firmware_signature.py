@@ -109,7 +109,8 @@ def in_terminal(cmd, answers, env=None):
             break
         out += got
         if re.search(
-            rb"(?i)(password|pass phrase|passphrase)[^\r\n]*:\s*$", out[seen:]
+            rb"(?i)(password|pass phrase|passphrase|type \"yes\")[^\r\n]*:\s*$",
+            out[seen:],
         ):
             seen = len(out)
             time.sleep(0.05)
@@ -427,14 +428,14 @@ class SignatureTest(unittest.TestCase):
         self.assertNotIn(PASS, out)
         self.assertNotIn(PRIVATE, out)
         self.assertEqual(self.repo.pub("main").stat().st_mode & 0o777, 0o644)
-        cmd = re.search(r"openssl pkey -in '(.*)' \| gh secret set (.*)", out)
-        self.assertEqual(
-            cmd.group(2).strip(),
-            "FIRMWARE_SIGNING_KEY --env release-signing --repo someone/their-blocker",
+        self.assertIn(
+            "gh secret set FIRMWARE_SIGNING_KEY --env release-signing"
+            " --repo someone/their-blocker ||",
+            out,
         )
 
         def secret(text):
-            file = re.search(r"openssl pkey -in '(.*)' \|", text).group(1)
+            file = re.search(r"openssl pkey -in (.*?)\) &&", text).group(1)
             # Not "pkey -passin": OpenSSL 4.1.1 asks the terminal all the same.
             return openssl("pkcs8", "-in", file, "-passin", f"pass:{PASS}")
 
@@ -487,6 +488,85 @@ class SignatureTest(unittest.TestCase):
         code, out = self.keys_script("--none")
         self.assertEqual(code, 0, out)
         self.assertFalse(fs.has_keys(self.repo.root / "signing"))
+
+    def test_an_empty_passphrase_is_refused(self):
+        before = [self.repo.pub(r).read_text() for r in fs.ROLES]
+        for answers in (["", ""], [PASS] * 3 + ["", ""]):
+            code, out = self.keys_script(self.repo.keys, answers=answers)
+            self.assertEqual(code, 1, out)
+            self.assertIn("at least 5 random words", out)
+            self.assertIn("signing/ is unchanged", out)
+            self.assertEqual([self.repo.pub(r).read_text() for r in fs.ROLES], before)
+            # The first key of the second round is complete, and named as of no use.
+            left = list(self.repo.keys.iterdir())
+            self.assertEqual(len(left), len(answers) // 4)
+            for f in left:
+                self.assertIn(str(f), out)
+
+    def test_the_printed_command_sets_a_secret_only_with_the_right_passphrase(self):
+        folder = self.repo.keys.parent / "the owner's keys"
+        code, out = self.keys_script(folder, answers=[PASS] * 6)
+        self.assertEqual(code, 0, out)
+        cmd = re.search(r"^ *(k=.*unset k)\s*$", out, flags=re.M).group(1)
+        fake = self.repo.keys.parent / "bin"
+        fake.mkdir()
+        stored = fake / "stored"
+        (fake / "gh").write_text(f'#!/bin/sh\ncat > "{stored}"\n')
+        (fake / "gh").chmod(0o755)
+        env = {"PATH": f"{fake}:{os.environ['PATH']}"}
+        for shell in (["bash", "--norc"], ["zsh", "-f"]):
+            if not shutil.which(shell[0]):
+                continue
+            _, out = in_terminal([*shell, "-c", cmd], ["mistyped"], env)
+            self.assertIn("The secret was NOT set.", out)
+            self.assertFalse(stored.exists(), out)
+            _, out = in_terminal([*shell, "-c", cmd], [PASS], env)
+            self.assertNotIn("NOT set", out)
+            self.assertEqual(
+                public(stored.read_bytes()), self.repo.pub("main").read_text()
+            )
+            stored.unlink()
+
+    def test_rotating_twice_without_a_release_needs_a_yes(self):
+        code, out = self.keys_script(self.repo.keys, answers=[PASS] * 6)
+        self.assertEqual(code, 0, out)
+        self.repo.commit("v1.0.0")
+        code, out = self.keys_script("--rotate", self.repo.keys, answers=[PASS] * 4)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('Type "yes"', out)
+        before = [self.repo.pub(r).read_text() for r in fs.ROLES]
+        for answer in ("", "y"):
+            code, out = self.keys_script("--rotate", self.repo.keys, answers=[answer])
+            self.assertEqual(code, 1, out)
+            self.assertIn("not in the last release, v1.0.0", out)
+            self.assertEqual([self.repo.pub(r).read_text() for r in fs.ROLES], before)
+        code, out = self.keys_script(
+            "--rotate", self.repo.keys, answers=["yes"] + [PASS] * 4
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.repo.pub("main").read_text(), before[1])
+        # Without tags nobody can tell.
+        self.repo.git("tag", "-d", "v0.10.0", "v1.0.0")
+        code, out = self.keys_script("--rotate", self.repo.keys, answers=["no"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("git fetch --tags", out)
+
+    def test_stopped_between_the_two_public_keys(self):
+        (self.repo.root / "signing/.spare.tmp").mkdir()  # the second write fails
+        code, out = self.keys_script(self.repo.keys, answers=[PASS] * 6)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("Undo it with: git checkout signing", out)
+        for f in self.repo.keys.iterdir():
+            self.assertIn(str(f), out)
+
+    def test_a_folder_in_a_repository_is_not_even_created(self):
+        for folder in (self.repo.root / "a/b", self.repo.root / ".git/keys"):
+            code, out = self.keys_script(folder)
+            self.assertEqual(code, 1, out)
+            self.assertIn("inside a git repository", out)
+            self.assertFalse(
+                folder.exists() or folder.parent.name == "a" and folder.parent.exists()
+            )
 
     def test_the_script_uploads_nothing(self):
         text = (ROOT / "tools/make_signing_keys.sh").read_text(encoding="utf-8")
