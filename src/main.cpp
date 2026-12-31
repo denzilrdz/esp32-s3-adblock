@@ -23,6 +23,7 @@
 #include "app/app_policy.h"
 #include "app/blocklist_manager.h"
 #include "app/clients.h"
+#include "app/diagnostics.h"
 #include "app/rewrites.h"
 #include "auth/auth.h"
 #include "config/config.h"
@@ -85,7 +86,9 @@ auth::LoginGuard gLogins(gClock);
 auth::SessionStore gSessions(gClock, gRandom);
 web::Dashboard* gDashboard = nullptr;
 diag::RestartInfo gRestart;
-web::HealthSources gHealth;  // GET /api/health extras (dashboard.h)
+app::Diagnostics gDiagnostics;
+bool gDiagnosticsReady = false;  // set in setup, before publishing the web task
+web::HealthSources gHealth;      // GET /api/health extras (dashboard.h)
 // queries_dropped: udpDropped + rateLimited over the last 10 min, sampled every minute.
 diag::RiseWindow gDropWindow(10 * 60 * 1000);
 // Scheduled reboot (Settings): the plan changes in the web task, due() runs in loop().
@@ -597,6 +600,27 @@ void recordBootForHealth() {
   if (gHealth.otaRolledBack) Serial.println("[boot] a firmware update was rolled back");
 }
 
+// Read existing counters: no work is added to the DNS hot path.
+diag::DiagnosticSample diagnosticSample() {
+  diag::DiagnosticSample s;
+  s.wifiDisconnects = gWifiDisconnects.load();
+  s.wifiReason = gWifiReason.load();
+  s.heapMin = ESP.getMinFreeHeap();
+  if (platform::havePsram()) s.psramMin = ESP.getMinFreePsram();
+  if (gDns) {
+    const auto us = gDns->upstreams();
+    uint64_t failures = 0;
+    for (size_t i = 0; i < us.count; ++i) failures += us.status[i].stats.failed;
+    s.upstreamFailures = failures > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(failures);
+  }
+  if (gBlocklist) {
+    const auto bl = gBlocklist->health();
+    s.blocklistFailures = bl.updateFailures;
+    s.blocklistFailure = bl.lastFailure;
+  }
+  return s;
+}
+
 // Once a minute in the maintenance task: what GET /api/health shouldn't compute per
 // request. The LittleFS usage scan walks the file system's blocks (flash reads), so it
 // runs only every 10 minutes: usage changes only when a list or rule file is written.
@@ -654,6 +678,7 @@ void setup() {
   if (!LittleFS.begin(true)) Serial.println("[ERROR] LittleFS failed");
   if (!gKv.begin()) Serial.println("[ERROR] NVS failed");
   recordBootForHealth();
+  gDiagnosticsReady = gDiagnostics.begin(gKv, gHealth.bootCount, gRestart);
   config::load(gKv, gConfig);
   if (gIpTrial.onBoot(gConfig)) Serial.println("[boot] static IP not confirmed by a login: using DHCP");
   snprintf(gHostname, sizeof(gHostname), "%s", gConfig.hostname);
@@ -718,6 +743,10 @@ void setup() {
   ctx.hostname = gHostname;
   ctx.version = FW_VERSION;
   ctx.health = &gHealth;
+  if (gDiagnosticsReady) {
+    ctx.diagnostics = []() { return gDiagnostics.snapshot(diagnosticSample()); };
+    ctx.diagnosticCheckpointOk = []() { return gDiagnostics.checkpointOk(); };
+  }
   ctx.applyLive = applyLiveConfig;
   gDashboard = new web::Dashboard(ctx);
   gDashboard->begin();
@@ -777,6 +806,7 @@ void loop() {
   if (lastHealthSample == 0 || millis() - lastHealthSample > 60000) {
     lastHealthSample = millis() | 1;
     sampleHealthMinutely();
+    if (gDiagnosticsReady) gDiagnostics.checkpoint(gKv, diagnosticSample(), millis());
   }
   // Keep update requests pending until local DNS and independent Wi-Fi recovery
   // are available; otherwise a long download could delay the next startup attempt.

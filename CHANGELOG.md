@@ -32,6 +32,12 @@ All notable changes to this project are documented here. The format follows
   without sleeping while submissions are queued, and avoid stale-descriptor and
   full-buffer reads in the TCP listener.
 
+### Changed
+
+- Extend Device health with diagnostics for the latest eight boots: restart reasons,
+  Wi-Fi disconnect events, upstream DNS and blocklist update failures, and historical
+  minimum heap and PSRAM. View or export a login-protected JSON report from the dashboard.
+
 ## [0.10.0] - 2026-12-26
 
 Setup no longer needs the serial console, and the board can have a static IP. Update from

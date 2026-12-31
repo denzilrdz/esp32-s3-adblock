@@ -108,6 +108,10 @@ def build(out: pathlib.Path, version: str) -> None:
     )
     swap("<title>AdBlock</title>", "<title>AdBlock dashboard demo</title>")
     swap("</style>", BANNER_CSS + "</style>")
+    swap(
+        "<a href=/diagnostics id=diagLink>Diagnostics &amp; export report</a>",
+        "<span class=hint>Diagnostic history is available on a connected device.</span>",
+    )
     swap("<body data-auth=wait>", "<body data-auth=wait>" + BANNER)
 
     api = (ROOT / "installer/demo/api.js").read_text(encoding="utf-8")

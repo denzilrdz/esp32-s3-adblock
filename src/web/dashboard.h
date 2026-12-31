@@ -21,6 +21,7 @@
 #include "auth/auth.h"
 #include "config/backup.h"
 #include "config/config.h"
+#include "diag/history.h"
 #include "diag/liveness.h"
 #include "diag/restart.h"
 #include "hal/clock.h"
@@ -67,7 +68,9 @@ struct DashboardContext {
   const hal::IClock* clock = nullptr;
   const char* hostname = "";
   const char* version = "";
-  HealthSources* health = nullptr;                          // GET /api/health extras (null: left at defaults)
+  HealthSources* health = nullptr;  // GET /api/health extras (null: left at defaults)
+  std::function<diag::DiagnosticHistory()> diagnostics;
+  std::function<bool()> diagnosticCheckpointOk;
   std::function<void(const config::AppConfig&)> applyLive;  // timezone, log level
   std::function<void()> alive;  // web task progress during long uploads (software watchdog)
   std::function<bool(util::CivilTime&)> nextReboot;  // scheduled reboot, local time
@@ -113,6 +116,7 @@ class Dashboard {
   void handleStats();
   void handleStatsSettings();
   void handleHealth();
+  void handleDiagnostics();
   void handleGetConfig();
   void handleSetConfig();
   void handleLogin();
