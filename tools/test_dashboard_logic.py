@@ -1606,7 +1606,7 @@ class DashboardLogicTest(unittest.TestCase):
     def test_a_backup_with_other_redirects_says_so_first(self):
         self.run_page(r"""
         const back = async (now, file, there = now) => {
-          document.querySelectorAll('dialog').forEach(d => d.close()); at('settings'); const with1 = l => aStats({rewrites: {max: 64, items: l.map(([d, t, o]) => ({d, t, k: 'ipv4', s: 0, wait: false, ...o}))}});
+          document.querySelectorAll('dialog').forEach(d => d.close()); at('settings'); const with1 = l => aStats({rewrites: {max: 64, incomplete: !!l.incomplete, items: l.map(([d, t, o]) => ({d, t, k: 'ipv4', s: 0, wait: false, ...o}))}});
           S = with1(now); GET['/api/stats'] = () => there === 503 ? 503 : with1(there); reply = () => [200, 'imported 1 rewrite']; SENT.length = 0; restore('re');
           inside(dialog(), 'input')[0].onchange({target: {files: [new File([JSON.stringify(Array.isArray(file) ? {rewrites: file.map(([name, answer]) => ({name, answer}))} : file)], 'b.json')]}}); await flush(); return text(dialog());
         };
@@ -1639,6 +1639,12 @@ class DashboardLogicTest(unittest.TestCase):
         // Wrong types: the blocker refuses the whole file and says why. Nothing here gets stuck on them.
         for (const rewrites of [{}, 'x', 5, true, [null], [5], [[]], [{}], [{name: 5, answer: '1.2.3.4'}], [{name: 'a.home', answer: {toString: 1, valueOf: 1}}], [{Name: 'a.home', Answer: '1.2.3.4'}]]) { await back([NAS], {rewrites}); assert.deepEqual(SENT, sent, JSON.stringify(rewrites)) }
         await back([NAS], {settings: {up_pri: 'custom', up_cip: {toString: 1, valueOf: 1}}, rewrites: null}); assert.deepEqual(SENT, sent);
+        // The blocker couldn't read all of its own: a backup is what repairs that. What it can't name now counts as new.
+        const some1 = Object.assign([NAS], {incomplete: true});
+        assert.equal(named(await back(some1, [NAS, BANK])), 'bank.example leads to 203.0.113.9'); await press(dialog(), 'Restore'); await flush(); assert.deepEqual(SENT, sent);
+        await back(some1, [NAS]); assert.deepEqual(SENT, sent);
+        // Only a time for the list keeps its address, also in a file that asks about something else.
+        for (const [file, re] of [[{rewrites: [{name: 'bank.example', answer: '203.0.113.9'}]}, asks], [{settings: {up_pri: 'custom', up_cip: '203.0.113.9', up_cname: 'dns.evil.example'}}, /another DNS server/]]) { t = await back([], {...file, blocklist: {time: '02:00'}}); assert.match(t, re); assert.doesNotMatch(t, /blocklist then/); assert.deepEqual(SENT, []) }
         // Changed in another browser since; and if that can't be read, nothing is sent, not even the same ones.
         assert.equal(named(await back([BANK], [BANK], [])), 'bank.example leads to 203.0.113.9');
         for (const l of [[BANK], [NAS]]) { t = await back([NAS], l, 503); assert.match(t, /Nothing changed\./); assert.deepEqual(SENT, []) }
