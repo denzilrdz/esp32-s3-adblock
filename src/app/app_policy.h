@@ -11,14 +11,15 @@
 #include "app/rewrites.h"
 #include "diag/why.h"
 #include "dns/query_policy.h"
+#include "help/list_pause.h"
 
 namespace app {
 
 class AppPolicy final : public dns::IQueryPolicy, private dns::IPolicySources {
  public:
   AppPolicy(ClientTable& clients, const family::ProfileStore& profiles, BlocklistManager& blocklist,
-            RewriteManager& rewrites)
-      : clients_(clients), profiles_(profiles), blocklist_(blocklist), rewrites_(rewrites) {}
+            RewriteManager& rewrites, help::HelpDesk* help)
+      : clients_(clients), profiles_(profiles), blocklist_(blocklist), rewrites_(rewrites), help_(help) {}
 
   dns::Decision decide(const dns::Query& q, uint32_t clientIpv4, dns::RewriteAnswer& rewrite) override {
     return dns::decidePolicy(*this, q, clientIpv4, rewrite);
@@ -31,8 +32,11 @@ class AppPolicy final : public dns::IQueryPolicy, private dns::IPolicySources {
   }
   bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override { return rewrites_.resolve(q, out); }
   bool blockingOn() override { return clients_.blockingOn(); }
-  bool listed(const dns::Query& q) override {
-    return blocklist_.matcher().match(q.qname, q.qnameLen) == blocklist::MatchResult::kBlocked;
+  bool listPaused(uint32_t ip, uint8_t profile) override {
+    return help_ && help::listPaused(*help_, clients_.devices(), profiles_, ip, profile);
+  }
+  bool listed(const dns::Query& q, bool rulesOnly) override {
+    return blocklist_.matcher().blocks(q.qname, q.qnameLen, rulesOnly);
   }
   void record(uint32_t ip, bool blocked) override { clients_.record(ip, blocked); }
 
@@ -40,6 +44,7 @@ class AppPolicy final : public dns::IQueryPolicy, private dns::IPolicySources {
   const family::ProfileStore& profiles_;
   BlocklistManager& blocklist_;
   RewriteManager& rewrites_;
+  help::HelpDesk* help_;  // null: no memory for it
 };
 
 // What AppPolicy reads, for GET /api/why (web task): the same matcher, rewrites, bans, profiles
@@ -47,8 +52,8 @@ class AppPolicy final : public dns::IQueryPolicy, private dns::IPolicySources {
 class WhySources final : public diag::IWhySources {
  public:
   WhySources(ClientTable& clients, const family::ProfileStore& profiles, BlocklistManager& blocklist,
-             RewriteManager& rewrites)
-      : clients_(clients), profiles_(profiles), blocklist_(blocklist), rewrites_(rewrites) {}
+             RewriteManager& rewrites, help::HelpDesk* help)
+      : clients_(clients), profiles_(profiles), blocklist_(blocklist), rewrites_(rewrites), help_(help) {}
 
   bool whyBanned(uint32_t ip) override { return clients_.isBanned(ip); }
   dns::FamilyStep whyFamily(const dns::Query& q, uint32_t ip, dns::RewriteAnswer& out,
@@ -60,6 +65,11 @@ class WhySources final : public diag::IWhySources {
     return rewrites_.explain(q, out, rule, sizeof(rule));
   }
   bool whyBlockingOn() override { return clients_.blockingOn(); }
+  uint32_t whyListPaused(uint32_t ip) override {
+    return help_
+               ? help::listPaused(*help_, clients_.devices(), profiles_, ip, clients_.devices().profileOf(ip))
+               : 0;
+  }
   bool whyRulesOff() override { return blocklist_.ruleProblems().skipped; }
   bool whyProfilesIncomplete() override { return profiles_.incomplete(); }
   bool whyBansIncomplete() override { return clients_.devices().bansIncomplete(); }
@@ -72,6 +82,7 @@ class WhySources final : public diag::IWhySources {
   const family::ProfileStore& profiles_;
   BlocklistManager& blocklist_;
   RewriteManager& rewrites_;
+  help::HelpDesk* help_;
 };
 
 }  // namespace app

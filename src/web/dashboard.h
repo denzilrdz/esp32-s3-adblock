@@ -31,6 +31,7 @@
 #include "hal/clock.h"
 #include "hal/kv_store.h"
 #include "hal/logger.h"
+#include "help/help_desk.h"
 #include "platform/psram.h"
 #include "platform/rtos.h"
 #include "tasks/dns_service.h"
@@ -72,6 +73,7 @@ struct DashboardContext {
   app::DnsService* dns = nullptr;
   diag::QueryLog* queryLog = nullptr;  // never null once set up; may be unavailable
   diag::History* history = nullptr;    // the same
+  help::HelpDesk* help = nullptr;      // null: no memory for it at boot
   diag::DnsCheck* check = nullptr;     // null: no memory for its lock at boot
   auth::PasswordStore* passwords = nullptr;
   auth::LoginGuard* logins = nullptr;

@@ -398,6 +398,7 @@ void test_the_file_round_trip() {
   Profile p = profile("Kids");
   p.safeSearch = true;
   p.youtube = YoutubeMode::kModerate;
+  p.helpPause = true;
   p.services = bit(Service::kTiktok) | bit(Service::kAi);
   p.pausedUntil = family::kUntilEnded;
   p.addBedtime({0x3E, 21 * 60, 7 * 60});
@@ -413,6 +414,7 @@ void test_the_file_round_trip() {
   TEST_ASSERT_EQUAL_STRING(
       "profiles 1\n"
       "p 1 1 1 -1 Kids\n"
+      "h 1\n"
       "s 1 tiktok\n"
       "s 1 ai\n"
       "b 1 62 1260 420\n"
@@ -431,7 +433,7 @@ void test_the_file_round_trip() {
       "p 1 0 0 0 Kids\np 1 0 0 0 Twice\np 2 0 0 0 kids\np 3 0 0 0 Everyone\np 9 0 0 0 X\np 4 2 0 0 X\n"
       "p 5 0 0 -2 X\nx\n\n+ 1 nodots\n+ 7 a.com\ns 1 nothing\nb 1 0 1 2\nb 1 1 1440 2\nd 1 - - - -\nd 1 zz - "
       "- -\n"
-      "d 1 - 10.0.0.1\nd 0 - 10.0.0.1 - -\nd 1 - 127.0.0.1 - -\n- 1 last.com";
+      "d 1 - 10.0.0.1\nd 0 - 10.0.0.1 - -\nd 1 - 127.0.0.1 - -\nh 1 0\n- 1 last.com";
   const family::ProfileTablePtr v = family::makeProfileTable(HeapMemory::get());
   TEST_ASSERT_FALSE(v->parse(odd.data(), odd.size()));
   TEST_ASSERT_EQUAL_STRING("profiles 1\np 1 0 0 0 Kids\n- 1 last.com\n", text(*v).c_str());
@@ -447,6 +449,7 @@ void test_a_full_table_fits_its_file() {
       name += "\xF0\x9F\x98" + std::string(1, static_cast<char>(c ? 0x80 : 0x80 + i));
     Profile p = profile(name);
     p.services = family::kAllServices;
+    p.helpPause = true;
     p.pausedUntil = 999999999999;
     for (int b = 0; b < 8; b++) p.addBedtime({0x7F, 1439, 1438});
     for (int r = 0; r < 64; r++)

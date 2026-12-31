@@ -41,8 +41,9 @@ enum class WhyLayer : uint8_t {
   kService,  // a blocked service
   kSafeSearch,
   kPrivateRelay,  // iCloud Private Relay is off for every profile
+  kDevicePause,   // the main list is paused for the device that asks (help/help_desk.h)
 };
-constexpr int kWhyLayers = 18;
+constexpr int kWhyLayers = 19;
 const char* whyLayerName(WhyLayer l);  // as in the answer: "none", "own", "local", ...
 
 constexpr size_t kWhyNameMax = rules::kMaxRuleDomain;
@@ -66,7 +67,8 @@ class IWhySources {
   }
   virtual bool whyRewrite(const dns::Query& q, dns::RewriteAnswer& out, char (&rule)[kWhyRuleText]) = 0;
   virtual bool whyBlockingOn() = 0;
-  virtual bool whyRulesOff() = 0;  // rules::RuleProblems::skipped
+  virtual uint32_t whyListPaused(uint32_t /*clientIpv4*/) { return 0; }  // seconds left
+  virtual bool whyRulesOff() = 0;                                        // rules::RuleProblems::skipped
   virtual bool whyProfilesIncomplete() = 0;
   virtual bool whyBansIncomplete() = 0;
   virtual WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& trace) = 0;
@@ -76,7 +78,7 @@ struct WhyVerdict {
   QueryOutcome outcome = QueryOutcome::kForwarded;  // kForwarded: from the cache or upstream
   WhyLayer layer = WhyLayer::kNone;
   char rule[kWhyRuleText] = {0};  // the name in the rule or list that matched, or ""
-  uint32_t secondsLeft = 0;       // kTimedAllow
+  uint32_t secondsLeft = 0;       // kTimedAllow, kDevicePause
   // The layers of a profile:
   uint8_t profileId = 0;
   char profile[clients::kMaxNameBytes + 1] = {0};
@@ -114,7 +116,8 @@ template <typename Buffer>
 void writeWhyVerdict(util::CompactJson<Buffer>& j, const WhyVerdict& v) {
   j << "\"outcome\":\"" << outcomeName(v.outcome) << "\",\"by\":\"" << whyLayerName(v.layer) << "\"";
   if (v.rule[0]) j << ",\"rule\":" << util::JsonQuoted{v.rule, strlen(v.rule)};
-  if (v.layer == WhyLayer::kTimedAllow) j << ",\"secondsLeft\":" << v.secondsLeft;
+  if (v.layer == WhyLayer::kTimedAllow || v.layer == WhyLayer::kDevicePause)
+    j << ",\"secondsLeft\":" << v.secondsLeft;
   if (!v.profileId) return;
   j << ",\"profileId\":" << uint32_t{v.profileId}
     << ",\"profile\":" << util::JsonQuoted{v.profile, strlen(v.profile)};

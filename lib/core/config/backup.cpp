@@ -20,8 +20,8 @@ namespace {
 enum class Kind { kText, kBool, kNumber };
 
 Kind kindOf(const char* key) {
-  static const char* const bools[] = {"up_doh", "up_plain",  "up_cdoh", "pad",
-                                      "ad",     "ff_canary", "icloud",  "priv_rev"};
+  static const char* const bools[] = {"up_doh",    "up_plain", "up_cdoh",  "pad", "ad",
+                                      "ff_canary", "icloud",   "priv_rev", "help"};
   static const char* const numbers[] = {"blk_ttl", "log", "rb_day"};
   for (const char* k : bools)
     if (!strcmp(k, key)) return Kind::kBool;
@@ -54,6 +54,7 @@ bool fieldText(const AppConfig& c, const char* key, char* out, size_t cap) {
   if (!strcmp(key, "ff_canary")) return num(c.firefoxCanary);
   if (!strcmp(key, "icloud")) return num(c.icloudRelay);
   if (!strcmp(key, "priv_rev")) return num(c.privateReverse);
+  if (!strcmp(key, "help")) return num(c.helpPage);
   if (!strcmp(key, "tz")) return put(c.timezone);
   if (!strcmp(key, "log")) return num(c.logLevel);
   if (!strcmp(key, "rb_mode")) return put(sched::rebootModeName(c.reboot.mode));

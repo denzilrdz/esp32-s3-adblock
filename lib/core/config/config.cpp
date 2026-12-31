@@ -162,6 +162,8 @@ SetResult setField(AppConfig& c, const char* key, const char* raw) {
     ok = parseBool(v, c.icloudRelay);
   else if (!strcmp(key, "priv_rev"))
     ok = parseBool(v, c.privateReverse);
+  else if (!strcmp(key, "help"))
+    ok = parseBool(v, c.helpPage);
   else if (!strcmp(key, "tz"))
     ok = copyIf(c.timezone, v, validTimezone(v));
   else if (!strcmp(key, "log")) {
@@ -208,7 +210,8 @@ const char* fieldError(const char* key) {
   if (!key) return "Unknown setting.";
   for (const auto& t : kTexts)
     if (!strcmp(key, t.key)) return t.text;
-  for (const char* k : {"up_doh", "up_plain", "up_cdoh", "pad", "ad", "ff_canary", "icloud", "priv_rev"})
+  for (const char* k :
+       {"up_doh", "up_plain", "up_cdoh", "pad", "ad", "ff_canary", "icloud", "priv_rev", "help"})
     if (!strcmp(key, k)) return "This setting can only be on (1) or off (0).";
   return "Unknown setting.";
 }
@@ -239,8 +242,8 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
                             "rb_time", "hostname", "ip_mode", "ip_addr", "ip_mask",  "ip_gw", "qlog"};
   for (const char* k : textKeys)
     if (kv.getString(k, buf, sizeof(buf))) setField(c, k, buf);
-  const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad", "ad",    "blk_ttl",
-                           "ff_canary", "icloud",   "priv_rev", "log", "rb_day"};
+  const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad", "ad",     "blk_ttl",
+                           "ff_canary", "icloud",   "priv_rev", "log", "rb_day", "help"};
   for (const char* k : u32Keys) {
     uint32_t v;
     if (kv.getU32(k, v)) {
@@ -269,7 +272,8 @@ bool save(hal::IKeyValueStore& kv, const AppConfig& c) {
             kv.setU32("up_plain", c.plainFallback) && kv.setU32("up_cdoh", c.customDoh) &&
             kv.setU32("pad", c.padding) && kv.setU32("ad", c.passAd) && kv.setU32("blk_ttl", c.blockedTtl) &&
             kv.setU32("ff_canary", c.firefoxCanary) && kv.setU32("icloud", c.icloudRelay) &&
-            kv.setU32("priv_rev", c.privateReverse) && kv.setU32("log", c.logLevel);
+            kv.setU32("priv_rev", c.privateReverse) && kv.setU32("log", c.logLevel) &&
+            kv.setU32("help", c.helpPage);
   char hhmm[6];
   snprintf(hhmm, sizeof(hhmm), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
   ok = ok && kv.setString("rb_mode", sched::rebootModeName(c.reboot.mode)) &&
@@ -282,7 +286,7 @@ bool save(hal::IKeyValueStore& kv, const AppConfig& c) {
 
 const char* const kKeys[] = {"up_pri",  "up_sec", "up_doh",  "up_plain", "up_cip",    "up_cip2", "up_cname",
                              "up_cdoh", "pad",    "ad",      "blk_ttl",  "ff_canary", "icloud",  "priv_rev",
-                             "tz",      "log",    "rb_mode", "rb_day",   "rb_time",   "qlog"};
+                             "tz",      "log",    "rb_mode", "rb_day",   "rb_time",   "qlog",    "help"};
 const size_t kKeyCount = sizeof(kKeys) / sizeof(kKeys[0]);
 
 bool requiresRestart(const AppConfig& a, const AppConfig& b) {

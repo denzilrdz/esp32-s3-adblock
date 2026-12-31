@@ -70,8 +70,11 @@ class IPolicySources {
   }
   // False leaves `out` as it is: it may have the answer of safe search.
   virtual bool rewrite(const Query& q, RewriteAnswer& out) = 0;
-  virtual bool blockingOn() = 0;            // false while blocking is paused
-  virtual bool listed(const Query& q) = 0;  // custom allow > custom block > main list
+  virtual bool blockingOn() = 0;  // false while blocking is paused
+  // The device has paused the main list for itself (help/help_desk.h).
+  virtual bool listPaused(uint32_t /*clientIpv4*/, uint8_t /*profile*/) { return false; }
+  // custom allow > custom block > main list. `rulesOnly`: what the main list blocks doesn't count.
+  virtual bool listed(const Query& q, bool rulesOnly) = 0;
   virtual void record(uint32_t clientIpv4, bool blocked) = 0;
 };
 
@@ -84,7 +87,8 @@ class IPolicySources {
 //     allows it: a limit never loosens anything;
 //  4. DNS rewrites, also while blocking is paused, and before the lists;
 //  5. the blocking pause;
-//  6. the lists, unless the profile allows the name.
+//  6. the lists, unless the profile allows the name. While the device has paused the main list for
+//     itself on the help page, only the owner's rules: a page without a login undoes none of them.
 // `clientIpv4` is in network byte order.
 inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clientIpv4,
                              RewriteAnswer& rewrite) {
@@ -101,6 +105,9 @@ inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clien
     d.maxTtl = kProfileTtl;
     family = src.family(q, profile, rewrite);
   }
+  // What it gets meanwhile must not outlast the pause by much.
+  const bool listPaused = src.listPaused(clientIpv4, profile);
+  if (listPaused) d.maxTtl = kProfileTtl;
   d.byProfile = family != FamilyStep::kNone && family != FamilyStep::kAllowed;
   if (family == FamilyStep::kPaused || family == FamilyStep::kBlocked || family == FamilyStep::kRefused) {
     d.action = family == FamilyStep::kPaused    ? PolicyAction::kPause
@@ -112,7 +119,7 @@ inline Decision decidePolicy(IPolicySources& src, const Query& q, uint32_t clien
   } else if (family == FamilyStep::kNoSafeSearch) {
     d.action = PolicyAction::kBlock;
   } else if (family != FamilyStep::kAllowed && family != FamilyStep::kRewriteAllowed && src.blockingOn() &&
-             src.listed(q)) {
+             src.listed(q, listPaused)) {
     d.action = PolicyAction::kBlock;
     d.byProfile = false;
   } else if (d.byProfile) {

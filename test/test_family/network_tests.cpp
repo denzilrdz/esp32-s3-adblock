@@ -13,6 +13,7 @@
 #include "fakes/mem_file_system.h"
 #include "family/profile_store.h"
 #include "family_tests.h"
+#include "help/list_pause.h"
 
 using clients::DeviceStore;
 using family::ProfileStore;
@@ -380,6 +381,100 @@ void test_a_restart_in_the_middle_of_a_bedtime() {
   ASSERT_SAME(dns::FamilyStep::kNone, ask());
 }
 
+// ---- The pause on the help page: asked again at every lookup
+
+struct Lock final : hal::ILock {
+  void lock() override {}
+  void unlock() override {}
+};
+
+struct HelpHome : Home {
+  Lock lock;
+  help::HelpDesk desk{clock, lock};
+  HelpHome() { desk.setOn(true); }
+  static uint32_t ip(int at) { return ipOf("192.168.1." + std::to_string(at)); }
+  help::PauseResult pause(int at) {  // as the page, without its own checks
+    help::Visitor v;
+    devices->whoIs(ip(at), v.key);
+    uint32_t wait;
+    return desk.pause(v, wait);
+  }
+  bool paused(int at) { return help::listPaused(desk, *devices, *profiles, ip(at), again(at)) > 0; }
+  void mayPause(bool yes) {
+    family::Profile p = profile("Kids");
+    p.id = kids;
+    p.helpPause = yes;
+    ASSERT_SAME(Status::kOk, profiles->put(p, kids));
+  }
+};
+
+void test_a_pause_asks_the_profile_at_every_lookup() {
+  HelpHome h;
+  h.ask(20, 1);
+  h.pause(20);
+  TEST_ASSERT_TRUE(h.paused(20));
+  h.choose(h.kids, "192.168.1.20");  // allows none
+  TEST_ASSERT_FALSE(h.paused(20));
+  h.mayPause(true);
+  TEST_ASSERT_TRUE(h.paused(20));
+  h.mayPause(false);
+  TEST_ASSERT_FALSE(h.paused(20));
+}
+
+// A child's tablet at a new address, before anybody knows that it is the tablet.
+void test_a_device_that_is_not_recognised_yet_has_no_pause() {
+  using Known = DeviceStore::Known;
+  HelpHome h;
+  h.ask(20, 1);
+  h.choose(h.kids, "192.168.1.20");
+  clients::DeviceKey k;
+  ASSERT_SAME(Known::kUnseen, h.devices->whoIs(HelpHome::ip(40), k));
+  TEST_ASSERT_EQUAL(0, h.ask(40, 0));
+  ASSERT_SAME(Known::kNotYet, h.devices->whoIs(HelpHome::ip(40), k));
+  h.pause(40);
+  TEST_ASSERT_FALSE(h.paused(40));
+  h.clock.advanceMs(DeviceStore::kRetryMs);
+  TEST_ASSERT_EQUAL(h.kids, h.ask(40, 1));
+  ASSERT_SAME(Known::kYes, h.devices->whoIs(HelpHome::ip(40), k));
+  TEST_ASSERT_FALSE(h.paused(40));
+}
+
+void test_behind_another_router_a_pause_goes_by_address() {
+  HelpHome h;
+  for (int i = 0; i < DeviceStore::kQuickTries; i++) {
+    h.ask(50, 0);
+    h.clock.advanceMs(DeviceStore::kRetryMs);
+  }
+  h.pause(50);
+  TEST_ASSERT_TRUE(h.paused(50));
+  // Now a device of this network has the address: the pause wasn't its own.
+  h.clock.advanceMs(DeviceStore::kRecheckMs);
+  h.ask(50, 7);
+  TEST_ASSERT_FALSE(h.paused(50));
+}
+
+void test_a_pause_goes_along_and_not_to_the_next_device() {
+  HelpHome h;
+  h.ask(20, 1);
+  h.pause(20);
+  TEST_ASSERT_EQUAL(0, h.ask(33, 1));
+  TEST_ASSERT_TRUE(h.paused(33));
+  h.clock.advanceMs(DeviceStore::kRecheckMs);
+  h.ask(20, 2);
+  TEST_ASSERT_FALSE(h.paused(20));
+}
+
+void test_no_pause_while_limits_may_be_missing() {
+  HelpHome h;
+  const std::string damaged = "profiles 1\nnonsense\n";
+  h.fs.put(kFile, MemFileSystem::Bytes(damaged.begin(), damaged.end()));
+  h.boot();
+  TEST_ASSERT_TRUE(h.profiles->incomplete());
+  h.ask(20, 1);
+  h.pause(20);
+  TEST_ASSERT_FALSE(h.paused(20));
+}
+
 }  // namespace
 
 void runNetworkTests() {
@@ -392,4 +487,9 @@ void runNetworkTests() {
   RUN_TEST(test_an_import_with_a_mac_that_devices_share);
   RUN_TEST(test_what_is_learned_counts_for_clients_that_are_known);
   RUN_TEST(test_a_restart_in_the_middle_of_a_bedtime);
+  RUN_TEST(test_a_pause_asks_the_profile_at_every_lookup);
+  RUN_TEST(test_a_device_that_is_not_recognised_yet_has_no_pause);
+  RUN_TEST(test_behind_another_router_a_pause_goes_by_address);
+  RUN_TEST(test_a_pause_goes_along_and_not_to_the_next_device);
+  RUN_TEST(test_no_pause_while_limits_may_be_missing);
 }

@@ -35,6 +35,8 @@ class Input {
         ok = r_.readString(name, sizeof(name), &n) && accept(p_.setName(name, n), name);
       } else if (!strcmp(key, "safeSearch")) {
         ok = r_.readBool(p_.safeSearch);
+      } else if (!strcmp(key, "helpPause")) {
+        ok = r_.readBool(p_.helpPause);
       } else if (!strcmp(key, "youtube")) {
         ok = youtube();
       } else if (!strcmp(key, "services")) {
@@ -219,6 +221,8 @@ void writeKeys(util::JsonWriter& w, const ProfileTable& t, const Profile& p) {
   w.value(p.name, p.nameLen);
   w.key("safeSearch");
   w.value(p.safeSearch);
+  w.key("helpPause");
+  w.value(p.helpPause);
   w.key("youtube");
   w.value(kYoutubeModes[static_cast<size_t>(p.youtube) % 3]);
   w.key("services");

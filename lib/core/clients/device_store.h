@@ -117,8 +117,12 @@ class DeviceStore {
   void record(uint32_t ip, bool blocked);
 
   // Views, any task.
-  bool isBanned(uint32_t ip);                   // only looks: GET /api/why
-  uint8_t profileOf(uint32_t ip);               // the same
+  bool isBanned(uint32_t ip);      // only looks: GET /api/why
+  uint8_t profileOf(uint32_t ip);  // the same
+  // The device behind an address, as recognised by now. kNotYet: it can still turn out to be one
+  // that is known by its MAC. After kQuickTries it goes by address (behind another router).
+  enum class Known : uint8_t { kUnseen, kNotYet, kYes };
+  Known whoIs(uint32_t ip, DeviceKey& out);
   bool seen(size_t i, SeenDevice& out);         // since boot, one at a time; false: no more
   bool describe(uint32_t ip, DeviceView& out);  // the device that has this address; false: unknown
   // One at a time: first those seen since boot, then the others with a name or ban. Start with

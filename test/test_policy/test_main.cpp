@@ -34,13 +34,18 @@ class FakeSources final : public dns::IPolicySources {
     calls.push_back("blockingOn");
     return !paused;
   }
-  bool listed(const dns::Query&) override {
-    calls.push_back("listed");
-    return isListed;
+  bool listPaused(uint32_t client, uint8_t id) override {
+    TEST_ASSERT_EQUAL(profile, id);
+    return client == pausedFor;
+  }
+  bool listed(const dns::Query&, bool rulesOnly) override {
+    calls.push_back(rulesOnly ? "rules" : "listed");
+    return (isListed && !rulesOnly) || isRule;
   }
   void record(uint32_t, bool blocked) override { recorded.push_back(blocked); }
 
-  bool isBanned = false, hasRewrite = false, paused = false, isListed = false;
+  bool isBanned = false, hasRewrite = false, paused = false, isListed = false, isRule = false;
+  uint32_t pausedFor = 0;
   uint8_t profile = 0;
   dns::FamilyStep step = dns::FamilyStep::kNone;
   std::vector<std::string> calls;
@@ -100,6 +105,31 @@ static void test_rewrite_beats_the_lists_and_applies_while_paused() {
   src.paused = true;
   TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kRewrite), static_cast<int>(decide(kLan)));
   for (const std::string& c : src.calls) TEST_ASSERT_TRUE(c != "listed");
+}
+
+// The pause that somebody makes on the help page: the list only, for one device, and what the
+// device gets meanwhile is soon forgotten.
+static void test_a_pause_for_one_device() {
+  src.pausedFor = kLan;
+  src.isListed = true;
+  dns::Decision d = decision(kLan);
+  TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kForward), static_cast<int>(d.action));
+  TEST_ASSERT_EQUAL_UINT32(60, d.maxTtl);
+  d = decision(ip(192, 168, 68, 51));
+  TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kBlock), static_cast<int>(d.action));
+  TEST_ASSERT_EQUAL_UINT32(dns::kAnyTtl, d.maxTtl);
+  src.isRule = true;
+  TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kBlock), static_cast<int>(decide(kLan)));
+  // No limit goes.
+  src.isRule = false;
+  src.profile = 3;
+  for (const auto step : {dns::FamilyStep::kPaused, dns::FamilyStep::kBlocked, dns::FamilyStep::kRefused,
+                          dns::FamilyStep::kNoSafeSearch}) {
+    src.step = step;
+    TEST_ASSERT_TRUE(decide(kLan) != PolicyAction::kForward);
+  }
+  src.isBanned = true;
+  TEST_ASSERT_EQUAL(static_cast<int>(PolicyAction::kBan), static_cast<int>(decide(kLan)));
 }
 
 static void test_the_profile_comes_after_a_ban_and_before_the_rest() {
@@ -307,6 +337,7 @@ int main(int, char**) {
   RUN_TEST(test_unlisted_name_is_forwarded);
   RUN_TEST(test_ban_beats_everything);
   RUN_TEST(test_rewrite_beats_the_lists_and_applies_while_paused);
+  RUN_TEST(test_a_pause_for_one_device);
   RUN_TEST(test_the_profile_comes_after_a_ban_and_before_the_rest);
   RUN_TEST(test_safe_search_does_not_open_what_is_blocked_for_everyone);
   RUN_TEST(test_a_rewrite_for_everyone_beats_safe_search_but_no_other_limit);

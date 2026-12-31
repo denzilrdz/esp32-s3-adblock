@@ -301,6 +301,7 @@ size_t ProfileTable::serialize(char* out, size_t cap) const {
     const unsigned id = p.id;
     l.add("p %u %d %u %lld %s\n", id, p.safeSearch ? 1 : 0, static_cast<unsigned>(p.youtube),
           static_cast<long long>(p.pausedUntil), p.name);
+    if (p.helpPause) l.add("h %u\n", id);
     for (size_t s = 0; s < kServiceCount; s++)
       if (p.services & (1u << s)) l.add("s %u %s\n", id, serviceId(s));
     for (size_t b = 0; b < p.bedtimes; b++)
@@ -356,6 +357,11 @@ bool ProfileTable::parseLine(const char* text, size_t len) {
   }
   if (at < 0) return false;
   Profile& p = profiles_[at];
+  if (kind == "h") {
+    if (!line.empty() || p.helpPause) return false;
+    p.helpPause = true;
+    return true;
+  }
   if (kind == "s") return p.addService(line.data(), line.size()) == Status::kOk;
   if (kind == "+" || kind == "-") return p.addRule(kind == "+", line.data(), line.size()) == Status::kOk;
   if (kind == "b") {
@@ -519,6 +525,7 @@ dns::FamilyStep explain(const Profile& p, const Closed& closed, const char* name
                         dns::RewriteAnswer& rewrite, Explained& out) {
   out.closure = closed;
   if (out.skip != Closure::By::kNothing && out.skip == closed.by) out.closure = closed.other;
+  if (out.skipClosed) out.closure = Closure{};
   out.id = p.id;
   memcpy(out.profile, p.name, p.nameLen + size_t{1});
   return judge(p, out.closure.by, name, len, rewrite, &out.trace);

@@ -56,7 +56,8 @@ std::string write(const ProfileTable& t, const family::Profile& p) {
 }
 
 const char kKids[] =
-    "{\"name\":\"Kids\",\"safeSearch\":true,\"youtube\":\"strict\",\"services\":[\"tiktok\",\"ai\"],"
+    "{\"name\":\"Kids\",\"safeSearch\":true,\"helpPause\":true,\"youtube\":\"strict\",\"services\":["
+    "\"tiktok\",\"ai\"],"
     "\"bedtimes\":[{\"days\":[0,1,6],\"from\":\"21:00\",\"to\":\"07:05\"}],\"allow\":[\"school.example\"],"
     "\"block\":[\"games.example\"],\"devices\":[\"02:00:00:00:00:0a\",\"192.168.1.20\"]}";
 
@@ -79,7 +80,7 @@ void test_an_edit_changes_what_it_names() {
   TEST_ASSERT_FALSE(read.in->hasDevices);
   TEST_ASSERT_EQUAL(1, read.in->ignored);
   TEST_ASSERT_EQUAL_STRING(
-      "{\"name\":\"Kids\",\"safeSearch\":true,\"youtube\":\"strict\",\"services\":[],"
+      "{\"name\":\"Kids\",\"safeSearch\":true,\"helpPause\":true,\"youtube\":\"strict\",\"services\":[],"
       "\"bedtimes\":[{\"days\":[0,1,6],\"from\":\"21:00\",\"to\":\"07:05\"}],\"allow\":[\"school.example\"],"
       "\"block\":[\"games.example\"],\"devices\":[]}",
       write(*t, read.in->profile).c_str());

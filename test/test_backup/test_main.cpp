@@ -161,6 +161,16 @@ static void test_every_key_is_settable() {
   }
 }
 
+static void test_a_file_without_the_help_page_leaves_the_setting() {
+  AppConfig on;
+  on.helpPage = true;
+  Backup out;
+  TEST_ASSERT_TRUE(parse(wrap("\"settings\":{\"blk_ttl\":42}"), out, nullptr, 0, on));
+  TEST_ASSERT_TRUE(out.settings.helpPage);
+  TEST_ASSERT_TRUE(parse(wrap("\"settings\":{\"blk_ttl\":42}"), out));
+  TEST_ASSERT_FALSE(out.settings.helpPage);
+}
+
 // ---- rule domains ---------------------------------------------------------------
 
 static void test_rule_domain_normalisation() {
@@ -214,6 +224,7 @@ static Backup sample() {
   config::setField(b.settings, "blk_ttl", "300");
   config::setField(b.settings, "tz", "CET-1CEST,M3.5.0,M10.5.0/3");
   config::setField(b.settings, "log", "3");
+  config::setField(b.settings, "help", "1");
   config::setField(b.settings, "rb_mode", "weekly");
   config::setField(b.settings, "rb_day", "0");
   config::setField(b.settings, "rb_time", "04:30");
@@ -238,6 +249,7 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"format\": \"esp32-s3-adblock-settings\""));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"pad\": false"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"blk_ttl\": 300"));
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"help\": true"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"192.168.1.50\""));
   TEST_ASSERT_NULL(strstr(text.c_str(), "pass"));  // never any password field
   for (size_t i = 0; i < config::kKeyCount; i++) {
@@ -255,6 +267,7 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_TRUE(in.settings.reboot == out.settings.reboot);
   TEST_ASSERT_EQUAL_STRING(in.settings.timezone, out.settings.timezone);
   TEST_ASSERT_EQUAL(in.settings.logLevel, out.settings.logLevel);
+  TEST_ASSERT_TRUE(out.settings.helpPage);
   TEST_ASSERT_EQUAL_STRING(in.blocklistUrl.c_str(), out.blocklistUrl.c_str());
   TEST_ASSERT_EQUAL(3, out.blocklistHour);
   TEST_ASSERT_EQUAL(15, out.blocklistMinute);
@@ -856,6 +869,7 @@ static void test_profiles_round_trip_without_their_pauses() {
   family::Profile p;
   p.setName("Zoë", 4);
   p.safeSearch = true;
+  p.helpPause = true;
   p.addService("tiktok", 6);
   p.addBedtime({0x3E, 21 * 60, 7 * 60});
   p.addRule(true, "school.example", 14);
@@ -873,6 +887,7 @@ static void test_profiles_round_trip_without_their_pauses() {
   TEST_ASSERT_EQUAL_STRING(text.c_str(), write(out).c_str());
   TEST_ASSERT_EQUAL(1, out.profiles->profileOf(d));
   TEST_ASSERT_EQUAL_INT64(0, out.profiles->at(0).pausedUntil);
+  TEST_ASSERT_TRUE(out.profiles->at(0).helpPause);
   // Missing: the device keeps its own. Empty: none.
   TEST_ASSERT_TRUE(parse(wrap("\"bans\":[]"), out));
   TEST_ASSERT_FALSE(out.hasProfiles);
@@ -880,6 +895,7 @@ static void test_profiles_round_trip_without_their_pauses() {
   TEST_ASSERT_TRUE(out.hasProfiles && out.profiles && out.profiles->size() == 0);
   TEST_ASSERT_TRUE(parse(wrap("\"profiles\":[{\"name\":\"K\",\"services\":[\"later\"],\"new\":1}]"), out));
   TEST_ASSERT_EQUAL(2, out.ignoredKeys);
+  TEST_ASSERT_FALSE(out.profiles->at(0).helpPause);  // a file from before the help page
   expectError(wrap("\"profiles\":[{\"name\":\"K\"},{\"name\":\"k\"}]"), "profiles: \"k\": there is already");
   expectError(wrap("\"profiles\":[{\"name\":\"K\",\"youtube\":\"off\"}]"), "profiles: \"youtube\" is any");
   expectError(wrap("\"profiles\":[{\"name\":7}]"), "profiles: ");
@@ -1099,6 +1115,7 @@ int main(int, char**) {
   RUN_TEST(test_blocklist_url_rules_are_shared_with_the_dashboard);
   RUN_TEST(test_reboot_settings_survive_nvs_round_trip);
   RUN_TEST(test_every_key_is_settable);
+  RUN_TEST(test_a_file_without_the_help_page_leaves_the_setting);
   RUN_TEST(test_static_ip_is_neither_exported_nor_restored);
   RUN_TEST(test_hostname_is_not_restored_from_backup);
   RUN_TEST(test_rule_domain_normalisation);

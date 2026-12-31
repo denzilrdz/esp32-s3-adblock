@@ -1,6 +1,6 @@
 // libFuzzer target: the small rule files read back from flash and the names typed on
 // the dashboard: DNS rewrites, timed allow rules, banned clients, device names, custom rule domains, names
-// for GET /api/why, reboot mode.
+// for GET /api/why and the help page, reboot mode.
 
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +12,7 @@
 #include "clients/device_list.h"
 #include "diag/why.h"
 #include "dns/rewrite_reply.h"
+#include "help/help_page.h"
 #include "rules/rewrites.h"
 #include "rules/rule_domain.h"
 #include "rules/timed_allow.h"
@@ -101,6 +102,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         if (end == std::string::npos) end = text.size();
         (void)rules::normaliseRuleDomain(text.data() + start, end - start, out, sizeof(out));
         (void)diag::whyName(text.data() + start, end - start, out, sizeof(out));
+        uint64_t key;  // the help page, open to everybody in the network
+        (void)help::parseKey(text.data() + start, end - start, key);
+        if (help::parseSite(text.data() + start, end - start, out)) {
+          char again[sizeof(out)];  // what is shown and set as a rule is in normal form
+          if (!rules::normaliseRuleDomain(out, strlen(out), again, sizeof(again)) || strcmp(out, again))
+            abort();
+        }
         start = end + 1;
       }
       break;

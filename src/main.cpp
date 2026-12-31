@@ -87,6 +87,7 @@ app::BlocklistManager* gBlocklist = nullptr;
 app::RewriteManager* gRewrites = nullptr;
 app::ProfileManager* gProfiles = nullptr;
 app::AppPolicy* gPolicy = nullptr;
+help::HelpDesk* gHelp = nullptr;   // null if there was no memory for it or its lock
 diag::DnsCheck* gCheck = nullptr;  // null if there was no memory for its lock
 app::DnsService* gDns = nullptr;
 diag::QueryLog* gQueryLog = nullptr;      // never null once setup() has made it
@@ -178,6 +179,7 @@ void applyLiveConfig(const config::AppConfig& c) {
   tzset();
   if (gProfiles) gProfiles->timeZoneChanged();
   gLog.setLevel(static_cast<hal::LogLevel>(c.logLevel));
+  if (gHelp) gHelp->setOn(c.helpPage);
   if (gQueryLog) gQueryLog->setLevel(c.queryLog);           // a stricter level erases the log
   if (gHistory) gHistory->counters().setLevel(c.queryLog);  // and today's names and devices
   platform::LockGuard g(gRebootMutex);
@@ -780,7 +782,15 @@ void setup() {
   gClients.begin(gHistory, &gProfiles->store());
   gRewrites = new app::RewriteManager(gFs, gClock, gLog);
   gRewrites->begin();
-  gPolicy = new app::AppPolicy(gClients, gProfiles->store(), *gBlocklist, *gRewrites);
+  static platform::HalLock helpLock;
+  void* const helpRoom = helpLock.ensure() ? platform::allocLarge(sizeof(help::HelpDesk)) : nullptr;
+  if (helpRoom) {
+    gHelp = new (helpRoom) help::HelpDesk(gClock, helpLock);
+    gHelp->setOn(gConfig.helpPage);
+  } else {
+    gLog.log(hal::LogLevel::kError, "boot", "no memory for the help page: it stays off");
+  }
+  gPolicy = new app::AppPolicy(gClients, gProfiles->store(), *gBlocklist, *gRewrites, gHelp);
 
   WiFi.setHostname(gHostname);  // before starting Wi-Fi, for the DHCP hostname
   if (!web::connectWifi(gConfig.ip, gKv))
@@ -808,6 +818,7 @@ void setup() {
   ctx.dns = gDns;
   ctx.queryLog = gQueryLog;
   ctx.history = &gHistory->counters();
+  ctx.help = gHelp;
   ctx.check = gCheck;
   ctx.beforeRestart = []() { gHistory->saveNow(); };
   ctx.passwords = gPasswords;

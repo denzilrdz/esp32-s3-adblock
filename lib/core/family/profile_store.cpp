@@ -123,6 +123,14 @@ bool ProfileStore::describe(uint8_t id, char (&name)[clients::kMaxNameBytes + 1]
   return true;
 }
 
+bool ProfileStore::mayPauseList(uint8_t id) const {
+  if (incomplete_) return false;
+  if (id == kEveryoneId) return true;
+  Guard g(lock_);
+  const int at = table_ ? table_->indexOf(id) : -1;
+  return at >= 0 && table_->at(static_cast<size_t>(at)).helpPause;
+}
+
 ProfileTablePtr ProfileStore::copy(Status* why) const {
   const ProfileTablePtr c = table_ ? makeProfileTable(memory_, table_.get()) : nullptr;
   if (why) *why = !c ? Status::kNoMemory : incomplete_ ? Status::kNotLoaded : Status::kOk;

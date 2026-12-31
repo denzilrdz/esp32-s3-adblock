@@ -15,7 +15,7 @@ namespace {
 bool explainNow(const DashboardContext& ctx, const String& typed, uint32_t client, diag::WhyReport& r) {
   char name[diag::kWhyNameMax + 1];
   if (!diag::whyName(typed.c_str(), typed.length(), name, sizeof(name))) return false;
-  app::WhySources sources(*ctx.clients, ctx.profiles->store(), *ctx.blocklist, *ctx.rewrites);
+  app::WhySources sources(*ctx.clients, ctx.profiles->store(), *ctx.blocklist, *ctx.rewrites, ctx.help);
   return diag::explain(sources, name, client, ctx.dns->localZones(), r);
 }
 

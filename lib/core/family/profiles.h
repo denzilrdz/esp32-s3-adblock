@@ -10,6 +10,7 @@
 // mistaken for another line:
 //   profiles 1
 //   p <id> <safe search 0|1> <YouTube 0|1|2> <paused until: Unix time, 0 no, -1 until ended> <name>
+//   h <id>                may pause the block list on the help page
 //   s <id> <service id>
 //   b <id> <days as bits, 1 = Sunday> <start minute> <end minute>
 //   + <id> <domain>      allowed        - <id> <domain>      blocked
@@ -71,6 +72,7 @@ struct Profile {
   bool safeSearch = false;
   YoutubeMode youtube = YoutubeMode::kAny;
   uint32_t services = 0;    // blocked ones, bits of family::Service
+  bool helpPause = false;   // its devices may pause the block list for themselves (lib/core/help)
   int64_t pausedUntil = 0;  // Unix time, 0 = not paused, kUntilEnded
   uint8_t bedtimes = 0;
   Bedtime bedtime[kMaxBedtimes];
@@ -226,6 +228,7 @@ struct Explained {
   // In: what to leave out.
   Trace trace;
   Closure::By skip = Closure::By::kNothing;
+  bool skipClosed = false;  // a pause and a bedtime
   // Out:
   uint8_t id = kEveryoneId;
   char profile[clients::kMaxNameBytes + 1] = {0};

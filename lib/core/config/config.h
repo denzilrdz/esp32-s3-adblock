@@ -39,6 +39,7 @@ struct AppConfig {
   bool firefoxCanary = true;
   bool icloudRelay = false;
   bool privateReverse = true;
+  bool helpPage = false;  // "help": /help, without a login (lib/core/help), applied live
   char timezone[48] = "UTC0";
   uint8_t logLevel = 2;                                       // 0 error .. 3 debug
   sched::RebootPlan reboot;                                   // scheduled reboot, off by default

@@ -241,6 +241,17 @@ uint8_t DeviceStore::profileOf(uint32_t ip) {
   return profileFor(e ? e->key : key);
 }
 
+DeviceStore::Known DeviceStore::whoIs(uint32_t ip, DeviceKey& out) {
+  out = DeviceKey{};
+  out.ip = ip;
+  if (!t_ || ClientEntry::isStandIn(ip)) return Known::kUnseen;
+  Guard g(lock_);
+  const ClientEntry* e = t_->clients.find(ip);
+  if (!e) return Known::kUnseen;
+  out = e->key;
+  return e->key.hasMac || e->misses >= kQuickTries ? Known::kYes : Known::kNotYet;
+}
+
 bool DeviceStore::seen(size_t i, SeenDevice& out) {
   if (!t_) return false;
   Guard g(lock_);

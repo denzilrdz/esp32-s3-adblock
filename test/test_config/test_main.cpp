@@ -88,7 +88,7 @@ static void test_every_setting_has_a_plain_error_text() {
   const char* keys[] = {"hostname", "ip_mode",  "ip_addr",   "ip_mask", "ip_gw",    "up_pri",  "up_sec",
                         "up_doh",   "up_plain", "up_cip",    "up_cip2", "up_cname", "up_cdoh", "pad",
                         "ad",       "blk_ttl",  "ff_canary", "icloud",  "priv_rev", "tz",      "log",
-                        "rb_mode",  "rb_day",   "rb_time",   "qlog"};
+                        "rb_mode",  "rb_day",   "rb_time",   "qlog",    "help"};
   const std::string tooLong(200, 'x');  // no setting takes this
   for (const char* k : keys) {
     AppConfig c;
@@ -128,6 +128,8 @@ static void test_round_trip_through_nvs() {
   config::setField(c, "up_sec", "cloudflare");
   config::setField(c, "blk_ttl", "42");
   config::setField(c, "icloud", "1");
+  TEST_ASSERT_FALSE(c.helpPage);  // reachable without a login: only if the owner wants it
+  config::setField(c, "help", "true");
   config::setField(c, "tz", "UTC0");
   TEST_ASSERT_TRUE(config::save(kv, c));
   AppConfig back;
@@ -135,6 +137,7 @@ static void test_round_trip_through_nvs() {
   TEST_ASSERT_EQUAL(static_cast<int>(Provider::kQuad9), static_cast<int>(back.primary));
   TEST_ASSERT_EQUAL_UINT32(42, back.blockedTtl);
   TEST_ASSERT_TRUE(back.icloudRelay);
+  TEST_ASSERT_TRUE(back.helpPage);
   TEST_ASSERT_EQUAL_STRING("UTC0", back.timezone);
   TEST_ASSERT_FALSE(config::requiresRestart(c, back));
 }

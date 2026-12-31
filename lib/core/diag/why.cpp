@@ -59,7 +59,8 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
     switch (verdict_.layer) {
       case WhyLayer::kBan:
       case WhyLayer::kRewrite:
-      case WhyLayer::kPaused: skip_ = verdict_.layer; return true;
+      case WhyLayer::kPaused:
+      case WhyLayer::kDevicePause: skip_ = verdict_.layer; return true;
       case WhyLayer::kAllowRule:
       case WhyLayer::kTimedAllow: skipAllow_ = offset_; return true;
       case WhyLayer::kBlockRule: skipBlock_ = offset_; return true;
@@ -131,7 +132,11 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
     verdict_.layer = WhyLayer::kPaused;
     return false;
   }
-  bool listed(const dns::Query& q) override {
+  bool listPaused(uint32_t client, uint8_t) override {
+    pauseLeft_ = skip_ == WhyLayer::kDevicePause ? 0 : src_.whyListPaused(client);
+    return pauseLeft_ != 0;
+  }
+  bool listed(const dns::Query& q, bool rulesOnly) override {
     blocklist::MatchTrace trace;
     trace.skipAllow = skipAllow_;
     trace.skipBlock = skipBlock_;
@@ -148,6 +153,11 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
     offset_ = trace.offset;
     snprintf(verdict_.rule, sizeof(verdict_.rule), "%s", q.qname + trace.offset);
     if (m.result != blocklist::MatchResult::kBlocked) return false;
+    if (rulesOnly && trace.source == blocklist::MatchSource::kMainList) {
+      verdict_.layer = WhyLayer::kDevicePause;
+      verdict_.secondsLeft = pauseLeft_;
+      return false;
+    }
     verdict_.profileId = 0;  // for everyone, also if safe search was next
     verdict_.profile[0] = 0;
     return true;
@@ -160,6 +170,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
   uint32_t client_ = 0;
   bool askedPolicy_ = false, askedBan_ = false;
   size_t offset_ = 0;
+  uint32_t pauseLeft_ = 0;
   WhyLayer skip_ = WhyLayer::kNone;
   size_t skipAllow_ = blocklist::MatchTrace::kNoRule;
   size_t skipBlock_ = blocklist::MatchTrace::kNoRule;
@@ -199,6 +210,7 @@ const char* whyLayerName(WhyLayer l) {
     case WhyLayer::kService: return "service";
     case WhyLayer::kSafeSearch: return "safe_search";
     case WhyLayer::kPrivateRelay: return "private_relay";
+    case WhyLayer::kDevicePause: return "device_pause";
   }
   return "?";
 }
@@ -316,7 +328,8 @@ void describeAfterAllow(const WhyReport& r, char* out, size_t cap) {
     case WhyLayer::kProfileAllow: snprintf(out, cap, "%s is allowed for %s", name, v.profile); break;
     case WhyLayer::kNone:
     case WhyLayer::kOwnLookup:
-    case WhyLayer::kPaused: snprintf(out, cap, "%s is not blocked", name); break;
+    case WhyLayer::kPaused:
+    case WhyLayer::kDevicePause: snprintf(out, cap, "%s is not blocked", name); break;
   }
 }
 

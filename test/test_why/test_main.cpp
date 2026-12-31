@@ -17,6 +17,7 @@
 #include "diag/why.h"
 #include "fakes/heap_memory.h"
 #include "family/services.h"
+#include "help/help_page.h"
 #include "rules/rewrites.h"
 #include "rules/timed_allow.h"
 
@@ -99,8 +100,10 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
     return rewrites->resolve(q.qname, q.qnameLen, now, out);
   }
   bool blockingOn() override { return pause.blockingOn(now); }
-  bool listed(const dns::Query& q) override {
-    return matcher.match(q.qname, q.qnameLen) == blocklist::MatchResult::kBlocked;
+  uint32_t listPausedFor = 0;
+  bool listPaused(uint32_t c, uint8_t) override { return c && c == listPausedFor; }
+  bool listed(const dns::Query& q, bool rulesOnly) override {
+    return matcher.blocks(q.qname, q.qnameLen, rulesOnly);
   }
   void record(uint32_t, bool) override { counted++; }
 
@@ -121,6 +124,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
            rewrites->matchedBy(q.qname, q.qnameLen, now, rule, sizeof(rule));
   }
   bool whyBlockingOn() override { return pause.blockingOn(now); }
+  uint32_t whyListPaused(uint32_t c) override { return c && c == listPausedFor ? 240 : 0; }
   bool whyRulesOff() override { return rulesOff; }
   bool whyProfilesIncomplete() override { return profilesIncomplete; }
   bool whyBansIncomplete() override { return bansIncomplete; }
@@ -603,6 +607,51 @@ static void test_text_after_allowing() {
   TEST_ASSERT_EQUAL_STRING(longest.substr(2).c_str(), t.c_str() + t.size() - 251);
 }
 
+static void test_a_pause_of_the_device() {
+  Board b;
+  b.setList({"ads.example.com"});
+  b.block = {"casino.example"};
+  b.publish();
+  b.listPausedFor = kPhone;
+  auto r = b.why("ads.example.com", kPhone);
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kDevicePause, "ads.example.com");
+  TEST_ASSERT_TRUE(json(r).find("\"by\":\"device_pause\",\"rule\":\"ads.example.com\",\"secondsLeft\":240") !=
+                   std::string::npos);
+  TEST_ASSERT_TRUE(r.hasNext);
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads.example.com");
+  // Nothing else changes: other devices, the owner's rules, a name that isn't blocked.
+  expect(b.why("ads.example.com", ip(10, 0, 0, 1)).now, QueryOutcome::kBlocked, WhyLayer::kBlocklist,
+         "ads.example.com");
+  expect(b.why("casino.example", kPhone).now, QueryOutcome::kBlocked, WhyLayer::kBlockRule, "casino.example");
+  expect(b.why("example.org", kPhone).now, QueryOutcome::kForwarded, WhyLayer::kNone, "");
+}
+
+// What the owner decides about on a request (lib/core/help): not the state of the moment.
+static void test_what_holds_apart_from_pauses_bedtimes_and_bans() {
+  Board b;
+  b.setList({"ads.example.com"});
+  b.publish();
+  b.addProfile();
+  b.profile.services = bit(family::Service::kYoutube);
+  static_cast<family::Closure&>(b.closed) = closure(family::Closure::By::kPause, 0, "");
+  b.closed.other = closure(family::Closure::By::kBedtime, 0, "");
+  b.bans.insert(kPhone);
+  b.pause.pause(b.now, 0);
+  b.listPausedFor = kPhone;
+  help::LastingSources lasting(b);
+  const auto why = [&](const char* name) {
+    diag::WhyReport r;
+    TEST_ASSERT_TRUE(diag::explain(lasting, name, kPhone, b.zones, r));
+    return r.now;
+  };
+  expect(why("ads.example.com"), QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads.example.com");
+  TEST_ASSERT_EQUAL(200, help::mayAllow("ads.example.com", why("ads.example.com"), nullptr).code);
+  TEST_ASSERT_TRUE(help::isLimited(why("www.youtube.com")));
+  TEST_ASSERT_EQUAL_STRING("The limits of Kids block it. Change them, then answer: try again.",
+                           help::mayAllow("www.youtube.com", why("www.youtube.com"), nullptr).text);
+  expect(why("example.org"), QueryOutcome::kForwarded, WhyLayer::kNone, "");
+}
+
 // The point of the report: whatever the rules, it says what a query gets.
 static void test_agrees_with_real_queries() {
   const std::vector<std::string> names = {
@@ -644,6 +693,7 @@ static void test_agrees_with_real_queries() {
         b.closed.other = closure(family::Closure::By::kBedtime, 0, "");
     }
     if (chance(20)) b.pause.pause(b.now, 0);
+    if (chance(40)) b.listPausedFor = kPhone;
     if (chance(30)) b.bans.insert(kPhone);
     b.zones.privateReverse = chance(80);
     b.zones.icloudPrivateRelay = chance(50);
@@ -668,6 +718,7 @@ static void test_agrees_with_real_queries() {
       case WhyLayer::kBan: b.bans.erase(kPhone); break;
       case WhyLayer::kRewrite: b.rewrites->clear(); break;  // the whole layer
       case WhyLayer::kPaused: b.pause.resume(); break;
+      case WhyLayer::kDevicePause: b.listPausedFor = 0; break;
       case WhyLayer::kAllowRule: erase(b.allow); break;
       case WhyLayer::kTimedAllow:
         erase(b.allow);  // the test gives a name both kinds; on the device it has one
@@ -733,6 +784,8 @@ int main(int, char**) {
   RUN_TEST(test_says_that_limits_may_be_missing);
   RUN_TEST(test_says_that_a_ban_may_be_missing);
   RUN_TEST(test_text_after_allowing);
+  RUN_TEST(test_a_pause_of_the_device);
+  RUN_TEST(test_what_holds_apart_from_pauses_bedtimes_and_bans);
   RUN_TEST(test_agrees_with_real_queries);
   return UNITY_END();
 }

@@ -55,6 +55,12 @@ class Matcher {
 
   // `name`: lowercase, no trailing dot. Allocation-free.
   MatchResult match(const char* name, size_t len, MatchTrace* trace = nullptr) const;
+  // `rulesOnly`: what the main list blocks doesn't count.
+  bool blocks(const char* name, size_t len, bool rulesOnly) const {
+    MatchTrace t;
+    return match(name, len, rulesOnly ? &t : nullptr) == MatchResult::kBlocked &&
+           !(rulesOnly && t.source == MatchSource::kMainList);
+  }
 
  private:
   const IndexHolder& index_;

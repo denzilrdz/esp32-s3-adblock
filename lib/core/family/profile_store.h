@@ -77,6 +77,9 @@ class ProfileStore final : public clients::IDeviceProfiles {
   Closed closed(size_t index) const;  // of the profile at this place in the table
   // Its name, and why it has no internet. False: there is none (any more), "" and kNothing.
   bool describe(uint8_t id, char (&name)[clients::kMaxNameBytes + 1], Closure& now) const;
+  // Whether its devices may pause the block list on the help page. Not while limits may be missing:
+  // then nobody knows which devices have a profile.
+  bool mayPauseList(uint8_t id) const;
   // Not all of the file could be read: limits may be missing. It stays as it is, and edits are
   // refused, until it can be read again, startAgain() or replaceAll().
   bool incomplete() const { return incomplete_; }
