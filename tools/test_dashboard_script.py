@@ -49,7 +49,8 @@ def part(name: str, start: str, end: str) -> str:
 
 
 UI = part("ui.js", "const NS", "// ---- icons") + "const ic = (k) => s('svg');"
-DATA = source("data.js")
+# How often the requests of the help page are asked for is in help.js.
+DATA = source("data.js") + "\n" + source("help.js")
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")

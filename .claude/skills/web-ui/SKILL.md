@@ -32,7 +32,7 @@ wrong line into the page and run them: something has to fail.
 `tools/web_page.py` into one scope (so names must be unique): `ui.js` (DOM, motion, colour
 menu), `data.js` (asking the blocker, time, words; no drawing), `parts.js` (cards, fields,
 dialogs), `entry.js` (login, restart, update, first steps), `check.js` ("Is it working?"), `home.js`, `activity.js`,
-`family.js` (profiles, shown on Devices), `devices.js`, `blocking.js`, `settings.js`, `main.js` (page change, start).
+`family.js` (profiles, shown on Devices), `help.js` (requests of the help page, shown on Devices), `devices.js`, `blocking.js`, `settings.js`, `main.js` (page change, start).
 
 `tools/embed_page.py` minifies and gzips them into a generated `page_gz.h`. Three files go out:
 
@@ -135,6 +135,9 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   any more what the user saw: also where a device is now, if the change takes it out of another profile (`place()`). A refused read (503) counts as failed, although the page still has the older answer.
 - A form that takes a while to fill in gives `sheet()` its `changed()`: then taps beside it do nothing, and Cancel
   and Escape ask first.
+- Requests of the help page (`help.js`): anybody at home can send one, so nothing opens by itself (only the number in the
+  menu), new ones come at the end, and no row goes away or shrinks while the page is open. "Always" asks again and
+  names the site; long names wrap with the end in bold (`nm()`). Offer a rule only if the blocklist itself blocks the name.
 - Profiles (`family.js`): show the blocker's `untilText`, never a time converted from `until`; always send `was`
   (the name as it was read). `was` only protects against another name:
   the form compares each field that it sends with the blocker's (`clash()`). It sends only what was changed. After a

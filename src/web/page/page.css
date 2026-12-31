@@ -627,6 +627,51 @@ nav a {
     transform 0.32s var(--e),
     width 0.32s var(--e);
 }
+.bdg {
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 7px);
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--a1);
+  color: var(--o1);
+  font-size: 12px;
+  line-height: 19px;
+  text-align: center;
+}
+.rq li {
+  padding: 18px 0 20px;
+  border-bottom: 1px solid var(--track);
+  outline-offset: 4px;
+}
+.rq li:last-child {
+  border: 0;
+  padding-bottom: 0;
+}
+.rq .n {
+  display: block;
+  font-size: 19px;
+  line-height: 1.25;
+}
+.rq .n span {
+  color: var(--sub);
+  font-weight: 300;
+}
+.rq .n b,
+.rq .sub b {
+  font-weight: 500;
+}
+.rq .sub {
+  margin-top: 4px;
+}
+.rq .acts {
+  margin-top: 12px;
+}
+.rq .off > * {
+  opacity: 0.62;
+}
 nav .mk {
   top: 5px;
   bottom: 5px;
@@ -2437,6 +2482,10 @@ details > ul > li {
   }
   nav .i {
     display: none;
+  }
+  .bdg {
+    position: static;
+    margin: 0 -7px 0 7px;
   }
   .card {
     padding: 28px 30px 30px;

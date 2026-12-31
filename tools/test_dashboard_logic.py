@@ -937,7 +937,7 @@ class DashboardLogicTest(unittest.TestCase):
         // Each difference by its name, a site that changed sides only once, and many of them in short.
         const base = {services: ['tiktok'], youtube: 'any', safeSearch: false, allow: ['a.example', 'b.example'], block: ['c.example'], bedtimes: []};
         for (const [o, t, more = ''] of [
-          [{services: ['xbox', 'youtube']}, 'YouTube and Xbox are blocked; TikTok isn’t blocked any more'], [{youtube: 'strict'}, 'YouTube is strictly filtered'], [{safeSearch: true}, 'safe search is on'],
+          [{services: ['xbox', 'youtube']}, 'YouTube and Xbox are blocked; TikTok isn’t blocked any more'], [{youtube: 'strict'}, 'YouTube is strictly filtered'], [{safeSearch: true}, 'safe search is on'], [{helpPause: true}, 'its devices may pause ad blocking on the help page'],
           [{allow: ['b.example'], block: ['a.example', 'c.example']}, 'a.example is blocked'], [{block: []}, 'c.example isn’t blocked any more'], [{allow: ['a.example']}, 'b.example isn’t allowed any more'], [{allow: ['a.example', 'b.example', ...'defghi'].map(x => x)}, 'd, e, f, g, and 2 more are allowed'],
           [{bedtimes: [{days: [0, 1, 2, 3, 4], from: '21:00', to: '07:00'}]}, 'bedtime: Sun to Thu, 9:00 PM to 7:00 AM'], [{bedtimes: [{days: [0, 1, 2, 3, 4], from: '21:00', to: '07:00'}, {days: [6], from: '01:00', to: '07:00'}]}, 'bedtimes: Sun to Thu, 9:00 PM to 7:00 AM and Night from Fri to Sat, 1:00 AM to 7:00 AM'],
           [{devices: ['192.168.1.31']}, 'Laptop was added; Sam and 192.168.1.20 were removed', ' If you replace it, Laptop goes back to Everyone, without limits.'], [{devices: ['192.168.1.12', '192.168.1.20']}, ''],
@@ -1122,6 +1122,107 @@ class DashboardLogicTest(unittest.TestCase):
         at('home'); S.rewrites = {max: 64, items: [], incomplete: true}; fixBtn('rewrites_incomplete', 'Show').onclick({preventDefault() {}}); assert.equal(st.v, 'blocking'); assert.match(text(document.activeElement), /^Some of your redirects couldn’t be read/); assert.equal(El.shown, document.activeElement);
         for (const c of ['profiles_incomplete']) { S.storage = 'unreadable'; HL = {issues: [c]}; assert.ok(!issues().includes(c)); S.storage = 'ok'; assert.ok(issues().includes(c)) }
         at('settings'); draw(); assert.match(page(), /device names, pauses and profiles\. No passwords/); restore('re'); assert.match(text(dialog()), /replaces what is here:.*pauses and profiles/);
+        """)
+
+    HELP = FAMILY + r"""
+        const aRequest = (o = {}) => ({id: 1, name: 'shop.example', ip: '192.168.1.12', mac: 'aa:bb:cc:dd:ee:12', ago: 120, state: 'waiting', outcome: 'blocked', by: 'blocklist', ...o});
+        const HELPS = {on: true, waiting: 1}, items = () => inside(document.querySelector('#app'), 'li').filter(l => l.parentElement.at.class === 'rq'), acts1 = l => inside(l, 'button').map(text);
+        // The page is opened with these requests.
+        const helps = async (asks, s = {}, paused = []) => { home1({}, {help: {...HELPS, waiting: asks.filter(waits).length}, ...s}); HP = null; RQ.clear(); GET['/api/help'] = () => ({on: true, max: 16, asks, paused}); CF = {...aConfig(), help: true}; openHelp(); await fresh('help'); return page() };
+        const next = async (asks, paused = []) => { GET['/api/help'] = () => ({on: true, max: 16, asks, paused}); await fresh('help') };
+        const helpSent = () => SENT.filter(x => x[0] === '/api/help/answer').map(x => x[1]);
+    """
+
+    def test_requests_of_the_help_page(self):
+        self.run_page(self.HELP + r"""
+        // What is offered, and why. Only what the blocker would do.
+        for (const [o, s, say1, buttons] of [
+          [{}, {}, /Asked by Sam, 2 minutes ago.*Allowing it holds for everyone at home, and for everything below this name\./, ['Allow for 1 hour', 'Always allow', 'No']],
+          [{by: 'block'}, {}, /You blocked this yourself\. Look under Blocking/, ['Try again', 'No']],
+          // The blocklist has it too, but a rule would not help against the limits.
+          [{limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Try again', 'No']], [{by: 'service', limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Try again', 'No']],
+          [{outcome: 'forwarded', by: 'none'}, {}, /The site itself isn’t blocked, but perhaps something it needs\. See what Sam was refused/, ['Try again', 'No']],
+          [{outcome: 'forwarded', by: 'none'}, {storage: 'unreadable'}, /can’t read its storage, so nothing is blocked/, ['Try again', 'No']], [{}, {storage: 'unreadable'}, /can’t read its storage/, ['Try again', 'No']],
+          [{}, {rulesState: {blockIncomplete: true}}, /Nothing can be allowed now, because some sites you blocked couldn’t be read\. Look under Blocking/, ['Try again', 'No']],
+          [{}, {rulesState: {allowIncomplete: true}}, /for everyone/, ['Allow for 1 hour', 'No']], [{}, {rulesState: {timedIncomplete: true}}, /for everyone/, ['Always allow', 'No']], [{}, {rulesState: {allowIncomplete: true, timedIncomplete: true}}, /for everyone/, ['Try again', 'No']],
+          // Another device has the address by now: no name that would be wrong.
+          [{mac: 'aa:bb:cc:dd:ee:77'}, {}, /Asked by 192\.168\.1\.12,/, ['Allow for 1 hour', 'Always allow', 'No']], [{ip: '192.168.1.99'}, {}, /Asked by Sam,/, ['Allow for 1 hour', 'Always allow', 'No']], [{ip: '192.168.1.99', mac: ''}, {}, /Asked by 192\.168\.1\.99,/, ['Allow for 1 hour', 'Always allow', 'No']],
+        ]) { await helps([aRequest(o)], s); assert.equal(items().length, 1); assert.match(text(items()[0]), say1); assert.deepEqual(acts1(items()[0]), buttons, JSON.stringify([o, s])) }
+        await helps([aRequest({outcome: 'forwarded', by: 'none'})]); CF.qlog = 'anon'; draw(); assert.match(text(items()[0]), /Look in Activity for what was refused/);
+        await helps([aRequest({limited: true})]); press(items()[0], 'Change them'); assert.match(text(dialog()), /Edit “Kids”/); dialog().close();
+        // Nobody asks: no card. The page is off, or older firmware: nothing is asked for either.
+        assert.doesNotMatch(await helps([]), /Requests/); assert.doesNotMatch(await helps([aRequest({state: 'no'})]), /Requests/); assert.equal(wants('home').help, 0); assert.equal(wants('devices').help, 20);
+        for (const help of [undefined, {on: false, waiting: 0}]) { await helps([aRequest()], {help}); assert.doesNotMatch(page(), /Requests/); assert.equal(wants('devices').help, 0) }
+        // No answer yet, or none that helps.
+        home1({}, {help: HELPS}); RQ.clear(); HP = null; draw(); assert.ok(document.querySelector('.wait')); GET['/api/help'] = () => 503; await fresh('help'); assert.match(page(), /Requests.*can’t be shown right now/); assert.ok(!st.busy);
+        // The number in the menu, on every page.
+        const bdg = () => inside(document.querySelector('#app'), '.bdg').map(text); await helps([aRequest(), aRequest({id: 2})]); assert.deepEqual(bdg(), ['2 waiting']); st.v = 'home'; draw(); assert.deepEqual(bdg(), ['2 waiting']); S.help.waiting = 0; draw(); assert.deepEqual(bdg(), []);
+        // Gone after signing out.
+        await helps([aRequest()]); forget(); assert.equal(HP, null); assert.equal(RQ.size, 0);
+        """)
+
+    def test_answering_a_request(self):
+        self.run_page(self.HELP + r"""
+        const done1 = state => { GET['/api/help'] = () => ({on: true, asks: [aRequest({state, ...(state === 'hour' && {left: 3600})}), aRequest({id: 2, name: 'b.example'})], paused: []}) };
+        for (const [word, o, how, reply1, said1, line] of [
+          ['Allow for 1 hour', {}, 'hour', 'shop.example is allowed for 1 h', /^Allowed for 1 hour$/, /Allowed until 4:30 PM/], ['No', {}, 'no', 'answered', /^Answered: no$/, /Answered: no/], ['Try again', {by: 'block'}, 'done', 'answered', /^Answered: try again$/, /Answered: try again/],
+          ['Allow for 1 hour', {}, 'hour', 'rule set, but Sam is banned: every name stays blocked for it', /Rule set, but Sam is paused/, /Allowed until/],
+        ]) {
+          await helps([aRequest(o), aRequest({id: 2, name: 'b.example'})]); quiet(); reply = () => (done1(how), [200, reply1]); await press(items()[0], word); await flush();
+          assert.deepEqual(helpSent(), [{id: 1, name: 'shop.example', answer: how}]); assert.match(document.querySelector('.tst span').textContent, said1);
+          // It stays where it is, without buttons, and the focus is on it.
+          assert.equal(items().length, 2); assert.match(text(items()[0]), line); assert.deepEqual(acts1(items()[0]), []); assert.equal(document.activeElement, items()[0]); assert.ok(acts1(items()[1]).length);
+        }
+        // "Always" is asked once more, names the site, and Cancel has the focus.
+        await helps([aRequest({name: 'a.b.paypal.evil.example'})]); await press(items()[0], 'Always allow'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /Always allow this site\?a\.b\.paypal\.evil\.example and everything below it, for everyone at home\./); assert.equal(text(document.activeElement), 'Cancel');
+        press(dialog(), 'Cancel'); assert.deepEqual(SENT, []); await press(items()[0], 'Always allow'); await press(dialog(), 'Always allow'); await flush(); assert.equal(helpSent()[0].answer, 'always'); assert.ok(!dialog());
+        // Refused: the reason in full, and the request goes on waiting.
+        for (const [r, t] of [[[409, 'You blocked something below this site yourself, and a rule for the site would open it. Look under Blocking.'], /You blocked something below this site yourself/], [[507, 'the storage can\'t be read; nothing changed'], /storage can't be read/], [[409, 'You blocked this yourself. Look under Blocking.'], /You blocked this yourself/], [[404, 'this request is over: load the list again'], /^This request is over\.$/]]) {
+          await helps([aRequest()]); quiet(); reply = () => r; await press(items()[0], 'Allow for 1 hour'); await flush(); assert.match(document.querySelector('.tst span').textContent, t); assert.ok(acts1(items()[0]).length); }
+        // Clearing.
+        await helps([aRequest()]); assert.ok(!words().includes('Clear the requests'));
+        for (const [w, d] of [['Only devices', {unknown: 1}], ['All requests', {}]]) { await helps([aRequest(), aRequest({id: 2})]); press(document.querySelector('#app'), 'Clear the requests'); assert.deepEqual(SENT, []); GET['/api/help'] = () => ({on: true, asks: [], paused: []}); await press(dialog(), w); await flush(); assert.deepEqual(SENT, [['/api/help/clear', d]]); assert.ok(!dialog()); assert.equal(items().length, 2); assert.match(text(items()[1]), /No longer waiting/) }
+        """)
+
+    def test_requests_do_not_move_under_a_finger(self):
+        self.run_page(self.HELP + r"""
+        const names = () => items().map(l => text(l.querySelector('.n')));
+        const a = aRequest({name: 'a.example'}), b = aRequest({id: 2, name: 'b.example'}), c = aRequest({id: 3, name: 'c.example'});
+        await helps([a, b]); items().forEach(l => (l.offsetHeight = 150)); await next([b, c]); assert.deepEqual(names(), ['a.example', 'b.example', 'c.example']); assert.match(text(items()[0]), /No longer waiting/);
+        assert.equal(items()[0].at.style, 'min-height:150px'); await next([b, c]); assert.equal(items()[0].at.style, 'min-height:150px'); assert.equal(items()[1].at.style, undefined);
+        // Answered elsewhere, and one that was never seen waiting.
+        await next([{...b, state: 'no'}, c, aRequest({id: 4, name: 'd.example', state: 'always'})]); assert.deepEqual(names(), ['a.example', 'b.example', 'c.example']); assert.match(text(items()[1]), /Answered: no/);
+        // The page is opened again: only what waits.
+        see('devices')(); assert.deepEqual(names(), ['c.example']); await flush();
+        // After a restart the numbers begin again: another request is another row.
+        await next([aRequest({id: 3, name: 'x.example'})]); assert.deepEqual(names(), ['c.example', 'x.example']);
+        // Buttons that turned into others do nothing for a second.
+        await helps([aRequest({by: 'block'})]); await next([aRequest()]); assert.deepEqual(acts1(items()[0]).slice(0, 1), ['Allow for 1 hour']); await press(items()[0], 'Allow for 1 hour'); assert.deepEqual(SENT, []); NOW += 1100; await press(items()[0], 'Allow for 1 hour'); assert.equal(helpSent().length, 1);
+        // The card doesn't come while a device is open or the page is read further down.
+        await helps([]); assert.equal(wants('devices').help, 20); st.dopen = '192.168.1.12'; assert.equal(wants('devices').help, 0); st.dopen = ''; scrollY = 700; assert.equal(wants('devices').help, 0); await helps([aRequest()]); assert.equal(wants('devices').help, 20); scrollY = 0;
+        """)
+
+    def test_a_device_that_paused_ad_blocking_for_itself(self):
+        self.run_page(self.HELP + r"""
+        const P = [{ip: '192.168.1.31', mac: 'aa:bb:cc:dd:ee:31', left: 240}];
+        assert.match(await helps([], {}, P), /Laptop this deviceAd blocking paused until 3:34 PM\. No lookups/); assert.equal((page().match(/Ad blocking paused/g) || []).length, 1); assert.ok(!words().some(w => /^(pause|resume|end|stop) ad/i.test(w)));
+        assert.doesNotMatch(await helps([], {}, [{...P[0], mac: 'aa:bb:cc:dd:ee:78'}]), /Ad blocking paused/); await helps([], {clients: C.map(c => ({...c, banned: true}))}, P); assert.doesNotMatch(page(), /Ad blocking paused/); assert.match(page(), /Internet paused/);
+        await helps([], {}, P); NOW += 241e3; draw(); assert.doesNotMatch(page(), /Ad blocking paused/);
+        const w = y => ({id: 'x', r: {n: 'a.example', ip: '192.168.1.31', o: 's', t: NOW}, data: {by: 'device_pause', outcome: 'forwarded', secondsLeft: 200, next: {by: 'blocklist', outcome: 'blocked'}, ...y}});
+        assert.equal(text(because(w({}))), 'Ad blocking is paused for this device, from the help page, for 4 more minutes. After that this name is blocked again.'); assert.match(text(because(w({secondsLeft: 20, next: null}))), /for 1 more minute\.$/); assert.ok(!whyActs(w({})));
+        """)
+
+    def test_the_switch_of_the_help_page(self):
+        self.run_page(self.HELP + r"""
+        const at1 = (help, waiting = 0) => { quiet(); at('settings'); S.help = {on: !!help, waiting}; if (help !== undefined) CF.help = help; GET['/api/stats'] = () => aStats({help: S.help}); draw(); return page() }, sw = () => button(document.querySelector('#app'), 'Help page');
+        assert.doesNotMatch(at1(undefined), /Help page/); assert.match(at1(false), /Help pagePeople at home can open it without the password/); assert.doesNotMatch(page(), /\/help/); assert.match(at1(true), /s3adblock\.local\/help or 192\.168\.1\.53\/helpNobody is asking for anything\./); assert.match(at1(true, 2), /2 requests are waiting/);
+        at1(false); await press(sw()); assert.deepEqual(SENT, [['/api/config', {help: 1}]]); assert.equal(CF.help, true);
+        at1(false); reply = () => [403, 'set a dashboard password first']; await press(sw()); assert.equal(CF.help, false); assert.match(said(), /Set a dashboard password first\./);
+        at1(true); await press(sw()); assert.deepEqual(SENT, [['/api/config', {help: 0}]]); at1(true, 1); press(sw()); assert.deepEqual(SENT, []); assert.match(text(dialog()), /requests that are waiting are forgotten/); await press(dialog(), 'Switch off'); await flush(); assert.deepEqual(SENT, [['/api/config', {help: 0}]]); assert.equal(CF.help, false); assert.equal(RQ.size, 0);
+        // In a profile: only sent when it was changed, and never to firmware that doesn't know it.
+        const open1 = (help, o) => { home1({}, {help}, aProfile(o)); press(document.querySelector('#app'), 'Edit the profile Kids'); return dialog() };
+        let d = open1({on: false, waiting: 0}, {helpPause: false}); assert.match(text(d), /Help pageMay not pause ad blocking.*The help page is off/); press(d, 'May pause ad blocking for 5 minutes'); assert.match(text(d), /Help pageMay pause ad blocking/); await save(); assert.deepEqual(sent(), [{helpPause: true, id: 1, was: 'Kids'}]);
+        d = open1(undefined, {}); assert.doesNotMatch(text(d), /Help page/); tick('Xbox', true); await save(); assert.ok(!('helpPause' in sent()[0])); d = open1({on: true, waiting: 0}, {helpPause: true}); assert.doesNotMatch(text(d), /help page is off/); tick('Xbox', true); await save(); assert.ok(!('helpPause' in sent()[0]));
         """)
 
     def test_pauses_that_cannot_be_read_completely(self):

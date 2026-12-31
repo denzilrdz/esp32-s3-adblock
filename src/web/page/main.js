@@ -23,6 +23,7 @@ const page = (v, x) => {
     for (const e of $$("#sq,#rq,#dq")) e.value = "";
     // Two pages show lookups, each its own part of them.
     LAST.log = 0;
+    if (v === "devices") openHelp();
     draw();
     scrollTo(0, 0);
     // The part of the page that this was about.
@@ -64,6 +65,9 @@ const top1 = () =>
           { href: "#" + k, "data-k": "n" + k, "aria-current": st.v === k ? "page" : null, onclick: see(k) },
           ic(k),
           l,
+          k === "devices" && helpOn() && S.help.waiting
+            ? h("span", { class: "bdg tn" }, S.help.waiting, h("span", { class: "sr" }, " waiting"))
+            : null,
         ),
       ),
     ),

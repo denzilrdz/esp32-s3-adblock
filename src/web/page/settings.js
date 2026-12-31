@@ -755,6 +755,7 @@ const accessCard = () =>
         "For this page",
         sm("Change", () => password("pw"), { k: "pw", l: "Change password" }),
       ),
+      helpRow(),
       row(
         "Finish setup",
         "Router and test, step by step",

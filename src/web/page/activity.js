@@ -104,6 +104,11 @@ function because({ data: y, r }) {
     private: ["A name for use at home. ", own],
     ban: [B(label(r.ip)), " is paused, so it gets no answers."],
     rewrite: ["You redirect ", rule, "."],
+    device_pause: [
+      "Ad blocking is paused for this device, from the help page, for ",
+      many(Math.max(1, Math.ceil(y.secondsLeft / 60)), "more minute", "more minutes"),
+      y.next && /^block/.test(y.next.outcome) ? ". After that this name is blocked again." : ".",
+    ],
     paused: "Blocking is off right now, so every name gets an answer.",
     allow: ["You always allow ", rule, covers, "."],
     allow_until: [

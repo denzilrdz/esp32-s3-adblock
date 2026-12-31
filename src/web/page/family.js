@@ -367,7 +367,7 @@ const damagedP = () =>
 // ---- making and changing one. e: what is chosen; only what differs from p is sent, and only if nobody
 // changed the same meanwhile: a limit must not disappear without a word.
 const nz = (v) => JSON.stringify(Array.isArray(v) && typeof v[0] === "string" ? [...v].sort() : v);
-const FIELDS = ["services", "safeSearch", "youtube", "bedtimes", "allow", "block", "devices"];
+const FIELDS = ["services", "safeSearch", "helpPause", "youtube", "bedtimes", "allow", "block", "devices"];
 const SIDE = {
   xbox: "Blocking Xbox also stops signing in to Minecraft, including Minecraft Education.",
   youtube: "Blocking YouTube also stops school videos that come from there.",
@@ -402,6 +402,7 @@ function editP(p) {
       name: "",
       services: [],
       safeSearch: false,
+      helpPause: false,
       youtube: "any",
       allow: [],
       block: [],
@@ -640,6 +641,25 @@ function editP(p) {
               "Other search engines, like Yahoo, Qwant and Yandex, aren’t filtered. Block them under own sites.",
             ),
           ),
+          S.help &&
+            part(
+              "fh",
+              "Help page",
+              e.helpPause ? "May pause ad blocking" : "May not pause ad blocking",
+              set(
+                row(
+                  "May pause ad blocking for 5 minutes",
+                  "This pauses the blocklist, which also stops malware and phishing. Limits, bedtimes and sites you blocked stay on.",
+                  tgl(
+                    e.helpPause,
+                    "May pause ad blocking for 5 minutes",
+                    () => ((e.helpPause = !e.helpPause), again()),
+                    "fhp",
+                  ),
+                ),
+              ),
+              helpOn() ? null : sub("The help page is off. You can switch it on under Settings."),
+            ),
           part("fo", "Own sites", ownSites ? many(ownSites, "site", "sites") : "None", sites()),
           part(
             "fc",
@@ -739,6 +759,8 @@ function diff1(b, a) {
     say1(apps(a.services, b.services), "is", "are", "blocked"),
     say1(apps(b.services, a.services), "isn’t", "aren’t", "blocked any more"),
     a.safeSearch !== b.safeSearch && "safe search is " + (a.safeSearch ? "on" : "off"),
+    !a.helpPause !== !b.helpPause &&
+      `its devices ${a.helpPause ? "may" : "may not"} pause ad blocking on the help page`,
     a.youtube !== b.youtube && "YouTube is " + ytWords(a.youtube),
     nz(a.bedtimes) !== nz(b.bedtimes) &&
       (beds.length ? `${beds.length > 1 ? "bedtimes" : "bedtime"}: ${join1(beds)}` : "there are no bedtimes"),
@@ -829,6 +851,8 @@ async function saveP(e, p, D, el, b, x) {
         name,
         services: e.services,
         safeSearch: e.safeSearch,
+        // Older firmware doesn't know it.
+        ...(S.help && { helpPause: e.helpPause }),
         youtube: e.youtube,
         bedtimes: e.bedtimes.map(({ days, from, to }) => ({ days, from, to })),
         allow: e.allow,

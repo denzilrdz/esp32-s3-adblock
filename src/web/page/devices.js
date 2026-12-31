@@ -221,6 +221,7 @@ function devicesPage() {
       ),
       profs().length ? null : order,
     ),
+    requests(),
     profiles(),
     profs().length && !noStore() ? h("div", { class: "pg sec" }, h("h2", {}, "All devices"), order) : null,
     noStore() ? null : damaged(),
@@ -277,6 +278,7 @@ function devicesPage() {
             h(
               "span",
               { class: "sub tn brk" },
+              pausedTil(d) && !shut(d) ? `Ad blocking paused until ${clk(pausedTil(d))}. ` : null,
               d.off
                 ? "Internet paused"
                 : !inP(d)

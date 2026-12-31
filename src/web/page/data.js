@@ -75,7 +75,7 @@ function plain(t) {
       /^several devices share.*/,
       "Several devices share this hardware address. They can’t be told apart until this one has an address again.",
     )
-    .replace(/(meanwhile): reload the page$/, "$1")
+    .replace(/(meanwhile: reload the page|: load the list again)$/, (x) => (x[0] === ":" ? "" : "meanwhile"))
     .replace(/\bbans\b/g, "pauses")
     .replace("ban list full", "too many paused devices")
     .replace("unban a client", "resume a device")
@@ -123,6 +123,7 @@ const wants = (v) => ({
   // Nothing moves under the finger: no new lines while one is open or the page is scrolled down.
   log: v === "home" ? 60 : v !== "activity" || (LG.key === logKey() && (st.open || scrollY > 600)) ? 0 : 20,
   prof: v === "devices" ? 30 : 0,
+  help: v === "devices" ? helpBeat() : 0,
   // A list that is being loaded is worth a look at every beat, but not for ever.
   live: DL && Date.now() - DL < 36e4 ? 10 : v === "activity" ? 60 : 30,
 });
@@ -162,6 +163,14 @@ const ASK = {
     HL = await get("/api/health");
   },
   log: () => readLog(),
+  help: async () => {
+    try {
+      await readHelp();
+    } catch (e) {
+      if (e.status) HP ||= { err: e.status };
+      throw e;
+    }
+  },
   prof: async () => {
     try {
       PR = await get("/api/profiles");
