@@ -323,11 +323,22 @@ randomly, try another cable or charger. Keep the PCB antenna away from metal.
 
 Everything else you need is in the [quick start](#quick-start).
 
-**What was tested.** The blocker runs every day in the author's home, on an ESP32-S3-DevKitC-1 (N16R8). Tested on
-that board: Wi-Fi setup (also with a hidden network and a wrong password), DNS-over-TLS, blocking,
-bans, profiles with a bedtime, the daily list update and its "not modified" check, failover to Quad9,
-recovery after an internet outage, plain DNS as a last resort on and off, the dashboard, updates over
-Wi-Fi and automatic rollback of a bad one. No other board and not every router was tested: please
+**What was tested** for 1.0, on a real ESP32-S3-DevKitC-1 (N16R8):
+
+- An internet outage of 60 seconds: no lookup waited longer than about 4 seconds for its answer.
+- Profiles: a bedtime that starts and ends on time, and a pause.
+- The help page.
+- Setup, and a password reset with **BOOT**.
+- Updates over Wi-Fi, wrong and slow uploads, and damaged storage.
+
+<!-- GAP, fill in before v1.0.0 is tagged, with measured results only:
+     1. the long run (how long, restarts, memory);
+     2. the update from 0.10.0 (what was kept). -->
+
+Earlier versions were also tested there with hidden networks and a wrong Wi-Fi password, failover to Quad9, plain DNS
+as a last resort on and off, the daily list update, and the automatic rollback of a bad update.
+
+No other board and not every router was tested: please
 [report what doesn't work](https://github.com/denzilrdz/esp32-s3-adblock/issues).
 
 ## How it works
