@@ -1608,6 +1608,49 @@ class RouteAccessTest(unittest.TestCase):
             code,
         )
 
+    def test_help_answers_reach_the_client(self):
+        src = (ROOT / "src/web/dashboard_help.cpp").read_text(encoding="utf-8")
+
+        def body(sig):
+            text = src[src.index(sig) :]
+            return re.sub(r"\s+", " ", text[: text.index("\n}\n")])
+
+        self.assertIn(
+            'if (off) ctx_.server->send_P(c.code, "text/html", '
+            "reinterpret_cast<const char*>(kHelpOffGz), sizeof(kHelpOffGz)); else",
+            body("void Dashboard::handleHelp()"),
+        )
+        self.assertIn(
+            '{ sendText(503, "The blocker is busy. Try again."); return; } '
+            's.send(200, "application/json", body);',
+            body("void Dashboard::handleHelpState()"),
+        )
+        self.assertIn(
+            'if (r.retryS) ctx_.server->sendHeader("Retry-After", String(r.retryS)); '
+            "sendText(r.code, r.text);",
+            body("void Dashboard::sendReply("),
+        )
+        self.assertIn(
+            '{ sendText(503, "not enough memory for the requests"); return; } '
+            'ctx_.server->sendHeader("Cache-Control", "no-store"); '
+            'ctx_.server->send(200, "application/json", body);',
+            body("void Dashboard::handleHelpRequests()"),
+        )
+        self.assertIn(
+            "int storage() override { if (d.storageOk()) return 200; text = kNoStorage; return 507; }",
+            body("void Dashboard::handleHelpAnswer()"),
+        )
+        clear = body("void Dashboard::handleHelpClear()")
+        self.assertIn(
+            'const bool unknown = ctx_.server->arg("unknown") == "1"; '
+            "if (ctx_.help) help::clear(*ctx_.help, Now(ctx_).blocker, unknown);",
+            clear,
+        )
+        self.assertIn(
+            'unknown ? "the requests of devices without a name or profile are gone" : "all',
+            clear,
+        )
+
     def test_a_site_somebody_asks_for_is_never_logged(self):
         files = [ROOT / "src/web/dashboard_help.cpp"]
         files += sorted((ROOT / "lib/core/help").glob("*.*"))
