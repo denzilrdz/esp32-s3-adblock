@@ -111,7 +111,9 @@ Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleLis
 // Nothing blocks the name itself, but where it leads isn't known now.
 bool mayLeadToBlocked(const diag::WhyVerdict& v, bool noAnswer);
 // The same for `a`, also while "1 hour" runs: then what holds after it decides about "always".
-Reply mayAllow(const diag::WhyReport& r, Answer a, const rules::RuleList* ownBlocks);
+// `rebind` (dns::AnswerChecks) on: no "always" without an answer to look at, as the rule would also
+// open an address of the home, for good.
+Reply mayAllow(const diag::WhyReport& r, Answer a, const rules::RuleList* ownBlocks, bool rebind);
 uint32_t minutesOf(uint32_t seconds);  // rounded up
 
 // GET /help/state. `key`: as it came; without a valid one no request is shown.

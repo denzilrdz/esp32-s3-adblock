@@ -333,6 +333,45 @@ void test_a_name_whose_answer_is_gone_can_be_asked_for_and_opened() {
   TEST_ASSERT_EQUAL(200, timed.answer("metrics.example", "always").code);
 }
 
+// The rule would also open an address of the home, and nobody can see whether there is one.
+void test_no_rule_for_good_without_an_answer_while_the_home_is_guarded() {
+  const char* const text =
+      "The blocker can't see right now where this site leads. Allow it for 1 hour, or let the person open "
+      "it again and answer then.";
+  for (const bool cname : {true, false}) {
+    House h;
+    h.checks = {cname, true};
+    const uint32_t phone = h.lookup(20, 1);
+    h.ask(phone, "metrics.example");
+    Reply r = h.answer("metrics.example", "always");
+    TEST_ASSERT_EQUAL(409, r.code);
+    TEST_ASSERT_EQUAL_STRING(text, r.text);
+    TEST_ASSERT_EQUAL(0, h.allowed);
+    TEST_ASSERT_EQUAL(1, h.desk.waiting());
+    TEST_ASSERT_EQUAL(200, h.answer("metrics.example", "hour").code);
+    h.ask(phone, "metrics.example");  // while the hour runs
+    r = h.answer("metrics.example", "always");
+    TEST_ASSERT_EQUAL(409, r.code);
+    TEST_ASSERT_EQUAL_STRING(text, r.text);
+    r = h.answer("metrics.example", "hour");
+    TEST_ASSERT_EQUAL(409, r.code);  // and doesn't advise what is refused
+    TEST_ASSERT_EQUAL_STRING("This site is open for 60 more minutes. Answer when they are over.", r.text);
+    TEST_ASSERT_EQUAL(1, h.allowed);
+  }
+  // A name on the list, as before; but not while an hour shows that nothing is known.
+  House listed;
+  listed.checks.rebind = true;
+  const uint32_t phone = listed.lookup(20, 1);
+  listed.ask(phone, "casino.example");
+  TEST_ASSERT_EQUAL(200, listed.answer("casino.example", "always").code);
+  listed.ask(phone, "shop.example");
+  TEST_ASSERT_EQUAL(200, listed.answer("shop.example", "hour").code);
+  listed.ask(phone, "shop.example");
+  TEST_ASSERT_EQUAL(409, listed.answer("shop.example", "always").code);
+  listed.cached = std::vector<uint8_t>(12, 0);  // looked up again: it doesn't point into the home
+  TEST_ASSERT_EQUAL(200, listed.answer("shop.example", "always").code);
+}
+
 // So that the page offers what the answer above accepts.
 void test_the_list_says_when_nobody_knows_where_a_name_leads() {
   const char* const unknown = "\"outcome\":\"forwarded\",\"by\":\"none\",\"noAnswer\":true}";
@@ -693,6 +732,7 @@ void runServiceTests() {
   RUN_TEST(test_an_answer);
   RUN_TEST(test_a_rule_that_is_not_saved_leaves_the_request);
   RUN_TEST(test_a_name_whose_answer_is_gone_can_be_asked_for_and_opened);
+  RUN_TEST(test_no_rule_for_good_without_an_answer_while_the_home_is_guarded);
   RUN_TEST(test_the_list_says_when_nobody_knows_where_a_name_leads);
   RUN_TEST(test_a_pause_changes_neither_what_the_owner_sees_nor_may);
   RUN_TEST(test_limits_of_the_profile_are_the_devices_own);

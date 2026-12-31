@@ -263,10 +263,15 @@ uint32_t minutesOf(uint32_t seconds) {
   return (seconds + 59) / 60;
 }
 
-Reply mayAllow(const diag::WhyReport& r, Answer a, const rules::RuleList* ownBlocks) {
-  if (r.now.layer != WhyLayer::kTimedAllow || !r.hasNext)
-    return mayAllow(r.name, r.now, ownBlocks, r.noAnswer);
-  Reply may = mayAllow(r.name, r.next, ownBlocks, r.noAnswer);
+Reply mayAllow(const diag::WhyReport& r, Answer a, const rules::RuleList* ownBlocks, bool rebind) {
+  const bool hourRuns = r.now.layer == WhyLayer::kTimedAllow && r.hasNext;
+  const bool notForGood = rebind && r.noAnswer;
+  Reply may = mayAllow(r.name, hourRuns ? r.next : r.now, ownBlocks, r.noAnswer);
+  if (may.code == 200 && a == Answer::kAlways && notForGood)
+    return reply(409,
+                 "The blocker can't see right now where this site leads. Allow it for 1 hour, or let the "
+                 "person open it again and answer then.");
+  if (!hourRuns) return may;
   // Several hours for the same name: nobody sees what holds after the last one.
   const bool another = r.next.layer == WhyLayer::kTimedAllow;
   if (!another && (may.code != 200 || a == Answer::kAlways)) return may;
@@ -275,7 +280,8 @@ Reply mayAllow(const diag::WhyReport& r, Answer a, const rules::RuleList* ownBlo
   may.code = 409;
   snprintf(may.text, sizeof(may.text), "This site is open for %u more minute%s. %s", static_cast<unsigned>(m),
            m == 1 ? "" : "s",
-           another ? "Answer when they are over." : "Always allow it, or answer when they are over.");
+           another || notForGood ? "Answer when they are over."
+                                 : "Always allow it, or answer when they are over.");
   return may;
 }
 

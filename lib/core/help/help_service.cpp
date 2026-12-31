@@ -118,7 +118,7 @@ Reply answerRequest(HelpDesk* desk, const Blocker& b, IOwnRules& rules, const ch
     const std::unique_ptr<diag::WhyReport> report(new (std::nothrow) diag::WhyReport());
     if (!report || !explainLasting(b, r.name, ip, *report))
       return reply(507, "not saved: not enough free memory");
-    const Reply may = mayAllow(*report, a, blocks.get());
+    const Reply may = mayAllow(*report, a, blocks.get(), b.why.whyChecks().rebind);
     if (may.code != 200) return may;
   }
   code = rules.allow(r.name, a == Answer::kHour ? HelpDesk::kHourMs / 1000 : 0, ip);
