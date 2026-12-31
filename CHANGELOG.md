@@ -25,6 +25,9 @@ What is different after the update, without you doing anything:
   memory, needs the login and is gone after a restart. [How to keep
   less](https://github.com/denzilrdz/esp32-s3-adblock#query-log): _Settings → Privacy_.
 - It also counts lookups per hour for 8 days and saves these numbers, without names or devices.
+- Devices without a name show the one they give themselves. For this the blocker listens when a device joins the
+  Wi-Fi, and asks your home network once a minute. [How to switch it
+  off](https://github.com/denzilrdz/esp32-s3-adblock#names-the-blocker-finds).
 - Bans follow the device instead of its IP address, with exceptions, mostly behind repeaters. The new
   dashboard calls a banned device _paused_.
 - Names that end in `.lan`, `.internal` or `home.arpa` are no longer sent on. **If your own DNS
@@ -144,6 +147,9 @@ update,** or a daily update replaces it.
   refuse public names that point to an address in your network. Plex and Synology's direct QuickConnect work
   with it. A home server with a public name needs an allow rule, and so do some programs that reach themselves
   over a public name, such as Dropbox or MEGA. Sites you allow aren't checked.
+- **Devices are recognized by themselves:** one without a name from you shows the name it gives itself and what it
+  seems to be, such as a phone, a TV or a printer. Some devices say nothing, and the kind is often a guess. Your own names
+  always count more, and nothing but the display goes by a found one. There is also a new kind of device, smart home.
 - **Privacy:** _Settings → Privacy_ says what the blocker remembers: everything, no devices, or nothing.
   Scripts can read the lookups (`GET /api/log`) and the counters (`GET /api/history`).
 - **Home Assistant and Prometheus:** with a read-only key they can show how much was blocked and
@@ -223,9 +229,9 @@ For scripts:
   rules are not in use (`rulesState`), whether the storage can be read (`storage`), whether the
   DNS service runs (`dnsRunning`) and how many replies couldn't be sent (`dns.sendFailed`). Also new: a DNS provider that waits to be
   tried again (`retryDue`), each device's name, type and profile (`type`, `profile`, and `key`: whether it goes by hardware or IP
-  address), saved data that couldn't be read completely (`devicesIncomplete`, `bansIncomplete`, `rewrites.incomplete`), and
+  address), what it says about itself (`found`, `foundType`), saved data that couldn't be read completely (`devicesIncomplete`, `bansIncomplete`, `rewrites.incomplete`), and
   the number of profiles and of open requests from the help page (`family`, `help`), and allow rules with an end
-  (`rules.allowUntil`), and the access point (`wifi`: `bssid`, `channel`, `weak`). `/api/config` has `help`, `qlog`,
+  (`rules.allowUntil`), and the access point (`wifi`: `bssid`, `channel`, `weak`). `/api/config` has `find_names`, `help`, `qlog`,
   `btn_pause`, `led`, `led_pin`, `key` and `key_used`.
 - `/api/health` has the new issues `rules_off`, `rules_incomplete`, `profiles_incomplete`, `bans_incomplete`,
   `rewrites_incomplete`, `storage_unreadable`, `dns_down` and `blocklist_on_flash`.

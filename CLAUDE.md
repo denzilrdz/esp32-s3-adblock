@@ -244,6 +244,9 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   `src/platform/mdns_nsec.cpp` adds that through a linker wrap (`tools/mdns_wrap.py`), which stops the
   build at any other mDNS library until the list in that file has been checked. Remove it once the
   component does it itself (espressif/esp-protocols issue #1151, PRs #1160, #1245, #1248).
+- **UDP port 67 is the hotspot's:** ESP-IDF's DHCP server ignores a failed bind, so anything of ours there
+  (`platform::LanListener`) runs as a station only. **No mDNS queries with the component**: its results grow in internal
+  RAM without a limit; ask like `clients::DeviceFinder` (ARCHITECTURE.md §5.9).
 - **Never switch on IPv6 on the station** (`enableIPv6`) without the points in ARCHITECTURE.md §14: the
   web server already listens on `::`.
 - **First boot:** a placeholder/weak `WEB_PASS` never works. The Wi-Fi setup page asks for

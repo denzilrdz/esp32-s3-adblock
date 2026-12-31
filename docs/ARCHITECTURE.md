@@ -144,6 +144,9 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               device_text.{h,cpp} the text forms of names, types, MACs, addresses
               client_directory.*  the devices seen since boot; who has which address now
               device_store.*      the three together, for the DNS tasks and the dashboard (§5.9)
+              discovery.{h,cpp}   names and types from DHCP requests and mDNS answers (§5.9)
+              found_devices.*     the table of them and its file; device_finder.* when to
+                                  listen, ask and save; packet_queue.h packets from lwIP
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
   help/       help_desk.{h,cpp}   pauses and requests of the help page; help_page.* its rules,
                                   words and JSON; help_service.* the two together with devices,
@@ -161,7 +164,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               html.{h,cpp}        HTML in pieces, escaping of network names
               search_gate.h       when "Search again" may use the radio
   hal/        clock.h, random.h, kv_store.h, file_system.h, http_client.h,
-              lock.h, logger.h, aead.h, link.h  hardware-abstraction interfaces
+              lock.h, logger.h, aead.h, link.h, lan_listener.h  hardware-abstraction interfaces
   util/       crc32, sha256 (+HMAC, PBKDF2), civil_time (+weekday, HH:MM), bytes,
               json (settings-file reader/writer), write_pacer (rests between flash writes),
               fixed_writer.h (text into a fixed buffer),
@@ -178,7 +181,8 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               boot_button.h, status_light.* (§8.6),
               signature_check.* (public keys and ECDSA, §9),
               tls_stream.* (mbedTLS + lwIP), transports.* (DoT, DoH, UDP)
-              aes_gcm.h, lan_link.* (following another blocker, §8.7)
+              aes_gcm.h, lan_link.* (following another blocker, §8.7),
+              lan_listener.* (DHCP and mDNS for the names of devices, §5.9)
   tasks/      dns_service.*       dns_io, dns_tcp and dns_up tasks
   app/        blocklist_manager.* list install/update, rules, status
               rewrites.h          rules::RewriteStore in PSRAM with its locks (§5.7)
@@ -949,6 +953,41 @@ one. Nothing a device does removes an entry.
   direction or have no width (except U+200C and U+200D, which Persian and emoji need), and needs one that
   can be seen. The page shows the address next to names that still look alike (`label()`). A name saved by
   firmware that allowed them, also in a settings file, is read without them (`parseSavedDeviceName()`).
+
+#### Found names and types
+
+`clients::DeviceFinder` (setting `find_names`, on by default) finds a name and a type for devices the owner gave
+none. They are **claims**: anybody at home can send them in the name of another device. So they are only shown
+(`found` and `foundType` per device in `/api/stats`, left out when there is none). They never get into
+`/devices.txt`, a ban, a profile, a rule, `/metrics`, `/api/summary`, the settings file or the copy for a second blocker.
+
+- **DHCP.** A device that joins sends a DISCOVER or REQUEST to everybody. `platform::LanListener` has a raw lwIP pcb on
+  port 67 for it (no socket, nothing is ever answered), only as a station: during the setup the port belongs to the
+  hotspot's DHCP server, which doesn't notice if it can't have it. Used are the host name (option 12) and the program
+  (option 60), not the list of options asked for (55): Android's and others' lists change with each version.
+  A request with an option that is cut off, or there twice, is dropped whole. Renewals go to the router alone, so a device
+  is heard when it joins.
+- **mDNS.** One question per minute from a port of our own, for the next of nine services (`kServices`). Answers to such a
+  question come to that port (RFC 6762 §6.7), so nothing is heard of other traffic. An answer counts for 3 s, with the id
+  of the question, from port 5353, and for the device that sent it: one whose A records name only others is a
+  sleep proxy. **Not the mDNS component's own query**: it keeps every address and text it receives in internal RAM until the
+  result is freed, without a limit, and `loop()` can stand still for minutes.
+- **From lwIP's thread** a packet is copied into a queue in PSRAM (`PacketQueue`): 8 of each kind, 16 per second, dropped when
+  full, too large or during a list download. `loop()` takes at most 4 of each kind per round. No DNS task ever takes the
+  lock of the table.
+- **Which name:** each source has a fixed rank, DHCP the lowest, so two sources never take turns. A host name loses its
+  domain, and "Acme-Nova-5" becomes "Acme Nova 5". It passes the rules for saved names; words such as
+  "localhost", "SpotifyConnect" or "android-1a2b3c4d" are no name. A name is never guessed.
+- **Which type** is often a guess, by two small tables (`kWords`, `kClasses`): service or model > word in the name, or a DHCP
+  program that only computers have > "plays Spotify" (speaker) > Android (phone) > embedded Linux and known makes (`smart`).
+  Only a surer one replaces another.
+- **The table** has 96 entries by MAC. An entry whose MAC never asked us for a name can be pushed out by any new one, so
+  a flood of made-up MACs only pushes out its like. A device that did ask pushes out strangers first, then
+  the one not heard for longest. Several devices behind one MAC (`shared`) get nothing from mDNS, and nothing is shown.
+- **`/found.txt`** (`util::SafeFile`): MAC, rank of the name, how sure the type is, type, name. Only devices that asked us for a name, written
+  5 min after the start at the earliest and at most once per hour, if something changed. What can't be read is left out.
+- **Switched off,** nothing is listened to or asked, nothing is shown from that moment, and the next round of `loop()` deletes
+  table and file (tried again every minute, and after a restart).
 
 ### 5.10 "Is it working?" (`POST /api/check/start`, `GET /api/check`)
 
@@ -1731,7 +1770,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **`config::AppConfig`** (`lib/core/config`, validated field by field with
   `setField()` and as a whole with `validate()`): upstream providers and the custom
   DoT server, DoH and plain fallbacks, padding, AD pass-through, blocked TTL, local
-  answer toggles, the answer checks (`cname`, `rebind`, §5.13), time zone (POSIX TZ, default `UTC0`), log level, and the reboot
+  answer toggles, the answer checks (`cname`, `rebind`, §5.13), finding names of devices (`find_names`, §5.9), time zone (POSIX TZ, default `UTC0`), log level, and the reboot
   schedule (`rb_mode`, `rb_day`, `rb_time`), and the query log's privacy level (`qlog`,
   §4.4), the pause with BOOT and the status light (`btn_pause`, `led`, `led_pin`, §8.6). The blocklist URL, update time and source (`bl_src`, §6.3) belong to
   `BlocklistManager` (own NVS keys); rules and bans live in LittleFS files.
@@ -1751,7 +1790,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   `/banned.txt`, `/devices.txt`, `/rewrites.txt`) are written by `util::SafeFile`: write `<file>.new`, close it, read it
   back and compare (resting in between, §4.2), rename `<file>` to `<file>.old`, rename `.new` to `<file>`, delete
   `.old`. A load uses `<file>`, else `.old`, never `.new`, so a power cut at any step
-  leaves the old or the new content, never a truncated file. (Older firmware only knows
+  leaves the old or the new content, never a truncated file. `/found.txt` (§5.9) is written in the same way. (Older firmware only knows
   `<file>`, which is missing just between the two renames.) A rule or ban change is saved
   first and applied second, so a failed save has nothing to undo. For rules, the new list and
   its hashes are built before the save, so a lack of memory also leaves everything as it was
@@ -2044,7 +2083,7 @@ circles. Several boards may follow one main board with the same key.
 
 **What is copied** (`follow/copy.cpp`): custom rules, bans, device names, permanent rewrites, profiles,
 the blocklist's address and the settings in `kCopied`: DNS provider, privacy, time zone, scheduled
-reboot, help page. **Never:** Wi-Fi, passwords, keys, hostname, static IP, log detail, pauses, rules and
+reboot, help page, finding names (`find_names`: off is meant for the home, not for one board). **Never:** names that were found, Wi-Fi, passwords, keys, hostname, static IP, log detail, pauses, rules and
 rewrites with an end, help requests, the query log, counts, the follow settings themselves, and an
 uploaded list file (the reply says that there is one, `mainUploaded`). A new settings key must go into
 `kCopied` or `kOwn`: until then `test_follow` fails, and a main board doesn't send it.
@@ -2478,6 +2517,12 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
     on the board). Half, not less, because a router relaying DNS is one client.
   - After 16 datagrams in a row `dns_io` yields one tick, so a UDP flood can't starve
     `dns_up` and the maintenance task on core 1 into a watchdog reset.
+- **Names that devices give themselves** (§5.9) are hostile input from anybody at home:
+  - The parsers read fixed buffers without allocating, refuse what doesn't fit, and are fuzzed (`discovery`).
+  - **What remains:** a device can appear under the name of another one, and push wrong names and types into the
+    display. It gains nothing else by it. The owner's own name always wins; bans and profiles go by the MAC.
+  - Flash is written at most once per hour, whatever is sent.
+  - The names are private: only `/api/stats` has them, behind the login.
 - **Two blockers** (§8.7):
   - The copy is encrypted and authenticated in both directions. Somebody **without the key** who
     pretends to be the main board, changes or replays answers can only stop the copying (`follow_stale` after a day).
@@ -2646,6 +2691,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Timed allow rules (32 entries × ~290 B, §6.1)                               | 9 KB                                                                                                                                                                                                                                 |
 | Custom rules: text and hashes, both lists full of 253-character names       | up to 0.52 MB; an edit briefly needs another 0.27 MB, an import another 0.65 MB, an export ~0.55 MB (refused if they don't fit). The stats answer makes the rules' JSON while it sends (`rules::RulesJson`)                          |
 | Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                                        |
+| Found names (§5.9): 96 devices, 2 × 8 packets                               | 35 KB; a save briefly another 15 KB                                                                                                                                                                                                  |
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                               |
 | Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                               |
 | `GET /metrics`, `GET /api/summary` (§4.6), only during the answer           | 12 KB, 1.3 KB                                                                                                                                                                                                                        |
@@ -2664,7 +2710,8 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Blocklist download (esp_http_client), or asking the main blocker (§8.7): one task   | 1         |
 | **Total**                                                                           | **12–18** |
 
-Steady state is about 11. The 17–18 worst case needs everything at once (both TCP/53
+Steady state is about 11. The names of devices (§5.9) need none: two raw UDP pcbs of the 16
+(`CONFIG_LWIP_MAX_UDP_PCBS`), which sockets use too. The 17–18 worst case needs everything at once (both TCP/53
 connections busy, a failover TLS session, the 02:00 download, an ArduinoOTA upload and
 a browser burst); then a `socket()` call fails and its user retries (an upstream
 connect counts as a failed attempt). This is why TCP/53 is limited to 2 concurrent

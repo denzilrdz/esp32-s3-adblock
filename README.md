@@ -239,7 +239,8 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
   TikTok, Roblox and 20 more), safe search, rules of their own, or a pause.
 - **[Help page](#help-page)**, off by default: when a site doesn't work, anybody at home can pause ad
   blocking for their own device for 5 minutes, or ask you to unblock the site.
-- **[Names](#device-names-and-bans)** for devices, and a pause for a single one.
+- **[Names](#device-names-and-bans)** for devices, and a pause for a single one. Many devices are
+  [recognized](#names-the-blocker-finds) without you doing anything.
 
 **Lookups**
 
@@ -606,7 +607,7 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
 
 - `ip` or `mac` says which device; it must have asked the board for a name before. `name` has up
   to 32 characters, all of which can be seen; an empty one without `type` removes it. `type` is optional: `phone`,
-  `tablet`, `laptop`, `tv`, `speaker`, `console`, `camera`, `printer`, `watch` or `other`. Up to
+  `tablet`, `laptop`, `tv`, `speaker`, `console`, `camera`, `printer`, `watch`, `smart` (smart home) or `other`. Up to
   96 devices.
 - Names and bans belong to the device's hardware (MAC) address, so they stay when your router
   gives it another IP address. A device that gets the old address is free within 2 seconds. If the board doesn't know
@@ -630,6 +631,27 @@ curl -u admin:<password> -H 'X-Requested-With: adblock' -d ip=192.168.1.23 --dat
   Then look through your bans, both for devices that are missing and for wrong ones.
 - If the saved names can't be read, the dashboard says so (`devicesIncomplete` in `/api/stats`).
   Restart the board first. _Start again_ under _Devices_ (`POST /api/devices/reset`) starts again with those that could be read; the others are lost.
+
+### Names the blocker finds
+
+A device without a name from you shows the one it gives itself, and what kind of device it seems to be.
+A name or kind that you choose always counts more.
+
+- **How:** many devices send a name when they join the Wi-Fi. The blocker also asks your network once a
+  minute who offers one of nine services, such as AirPlay, Chromecast or printing. Nothing of this leaves your home.
+- **Not every device has a name.** Some say nothing, or only that they are an "ESP device" or "Android". A device
+  can take until it joins the Wi-Fi again. Behind a second router or a repeater the blocker often can't tell who it is.
+- **The kind is often a guess:** Android counts as a phone, Windows as a computer, a small Linux device as smart home.
+- **Private addresses:** a phone that uses a new one appears as a new device, and may be listed twice.
+- **It is only what the device says.** Any device at home can claim any name. So a found name changes nothing but
+  the display: no ban, profile or rule goes by it, and it isn't in backups.
+- **To switch it off:** `find_names=0`. That also deletes what was found:
+
+```bash
+curl -u admin:<password> -H 'X-Requested-With: adblock' -d find_names=0 http://s3adblock.local/api/config
+```
+
+In `/api/stats` the found values are `found` and `foundType`, next to your own `name` and `type`.
 
 ### Is it working?
 
@@ -1033,6 +1055,7 @@ who can see it:
 - **On the blocker, also after a restart:** settings, rules, banned devices, the names you
   gave devices (both with MAC and last IP address), DNS rewrites and the Wi-Fi password. Somebody who has the blocker in hand could read out the Wi-Fi password; of the dashboard password it keeps only a hash.
   [Erase the blocker](#stop-using-the-blocker) before you give it away.
+  Also the [names it found](#names-the-blocker-finds) of up to 96 devices, with their MAC addresses, unless you switch that off.
 - **After a crash:** a technical crash record, which also survives a restart. It can contain a
   few names looked up at that moment, which only somebody with the blocker in hand can read.
 - **For whoever has the read-only key,** if you made one: [totals](docs/HOME_ASSISTANT.md) without names or devices. They
