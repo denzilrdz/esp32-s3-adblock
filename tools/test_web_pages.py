@@ -2264,7 +2264,7 @@ class WhyAndTimedAllowTest(unittest.TestCase):
         for name in ("kTimedNotAdded", "kTimedNotRemoved"):
             text = self.dash[self.dash.index(f"constexpr const char* {name}") :]
             text = text[: text.index(";\n")]
-            self.assertIn('press \\"Try again\\" on the Allowlist card', text)
+            self.assertIn('choose \\"Try again\\" on the Blocking page', text)
             self.assertNotIn("import", text.split('"', 1)[1])
 
     def test_timed_rules_are_listed_but_never_exported(self):

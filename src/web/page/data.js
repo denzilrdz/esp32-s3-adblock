@@ -73,7 +73,7 @@ function plain(t) {
     return "That doesn’t look like a web address. Try something like shop.example.";
   t = t
     .replace(/(the )?DNS rewrite|rewrite/g, (x) => (x.startsWith("the") ? "the redirect" : "redirect"))
-    .replace(/press "Try again" on the Allowlist card/, "choose “Try again” on the Blocking page")
+    .replace('"Try again"', "“Try again”")
     .replace(
       /^several devices share.*/,
       "Several devices share this hardware address. They can’t be told apart until this one has an address again.",

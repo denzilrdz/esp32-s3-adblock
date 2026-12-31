@@ -49,10 +49,10 @@ constexpr const char* kNotLoaded =
 // The same for the timed allow rules, which no import replaces.
 constexpr const char* kTimedNotAdded =
     "not saved: the timed allow rules on flash can't be read; "
-    "press \"Try again\" on the Allowlist card, or allow the name for good";
+    "choose \"Try again\" on the Blocking page, or allow the name for good";
 constexpr const char* kTimedNotRemoved =
     "not removed: it may be a timed allow rule, and those can't be read from flash; "
-    "press \"Try again\" on the Allowlist card";
+    "choose \"Try again\" on the Blocking page";
 
 // Where the dashboard's "Check for updates" looks for update.json and the firmware
 // (published to GitHub Pages by release.yml: Pages sends CORS headers, release
@@ -428,7 +428,7 @@ void Dashboard::begin() {
       return;
     }
     ctx_.blocklist->requestUpdate();
-    sendText(200, "update queued; result appears under Blocklist");
+    sendText(200, "update queued; the result appears on the Blocking page");
   });
   route("/api/cache/flush", HTTP_POST, [this]() {
     if (!guard(Access::kAuth)) return;
@@ -438,7 +438,7 @@ void Dashboard::begin() {
   route("/api/upstreams/test", HTTP_POST, [this]() {
     if (!guard(Access::kAuth)) return;
     if (ctx_.dns->startUpstreamTest())
-      sendText(200, "testing every upstream; results appear under Upstream DNS");
+      sendText(200, "testing every upstream; the results appear in Settings, under DNS provider");
     else
       sendText(409, "an upstream test is already running");
   });

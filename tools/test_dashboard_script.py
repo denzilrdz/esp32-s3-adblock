@@ -676,12 +676,14 @@ class DashboardScriptTest(unittest.TestCase):
             for t in texts
         ]
         self.assertGreater(len(texts), 60)
-        self.assertTrue(any("Allowlist card" in t for t in texts))
+        self.assertTrue(
+            any('choose "Try again" on the Blocking page' in t for t in texts)
+        )
         self.run_js(
             UI,
             self.POLL,
             DATA,
-            f"for (const t of {json.dumps(texts)}) assert.doesNotMatch(plain(t), /rewrite|Allowlist/i);",
+            f'for (const t of {json.dumps(texts)}) assert.doesNotMatch(plain(t), /rewrite|"Try|(Allowlist|Upstream DNS|under Blocklist)/i);',
         )
 
     def test_the_firmwares_history_answer_fits(self):
