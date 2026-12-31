@@ -395,8 +395,7 @@ bool matchesQuestion(const uint8_t* msg, size_t len, const Query& q) {
   // twice. Mixed case or compression still uses the original bounded checks.
   const size_t wireLen = q.qnameWireLen;
   size_t end;
-  if (wireLen && len >= kHeaderSize + wireLen + 4 &&
-      memcmp(msg + kHeaderSize, q.qnameWire, wireLen) == 0) {
+  if (wireLen && len >= kHeaderSize + wireLen + 4 && memcmp(msg + kHeaderSize, q.qnameWire, wireLen) == 0) {
     end = kHeaderSize + wireLen;
   } else {
     const size_t qEnd = questionEnd(msg, len);
@@ -470,8 +469,7 @@ size_t finalizeForClient(const uint8_t* answer, size_t len, const Query& q, cons
   // Only over an uncompressed name of the same length (a pointer there would differ).
   if (q.hasQuestion) {
     const size_t wireLen = q.qnameWireLen;
-    if (wireLen && body >= kHeaderSize + wireLen &&
-        memcmp(out + kHeaderSize, q.qnameWire, wireLen) == 0) {
+    if (wireLen && body >= kHeaderSize + wireLen && memcmp(out + kHeaderSize, q.qnameWire, wireLen) == 0) {
       writeQuestionName(q, out + kHeaderSize);
     } else {
       const NameParse np = parseUncompressedName(out, body, kHeaderSize, nullptr, nullptr);
