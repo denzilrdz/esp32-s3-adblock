@@ -182,7 +182,13 @@ class DashboardLogicTest(unittest.TestCase):
           ['rule set, but the DNS rewrite shop.example still answers shop.example', /^Rule set, but the redirect/],
           ['blocking is paused for every name; without the pause: shop.example is always allowed', /^Blocking is paused/],
           ["shop.example is allowed for 1 h; the clock isn't set yet, so a restart ends it", /clock isn't set/],
+          ['shop.example is always allowed; your own block rule example was off after a failed start, and this goes over it', /^Shop\.example is always allowed; your own block rule example was off after a failed start, and this goes over it\.$/],
+          ["shop.example is always allowed; some of your own block rules can't be read, and this may go over one of them", /; some of your own block rules can't be read, and this may go over one of them\.$/],
         ]) assert.match(await site1('allow', answer), words, answer);
+        // The same from Activity.
+        at('activity'); quiet(); reply = () => [200, 'a.example is always allowed; your own block rule example was off after a failed start, and this goes over it'];
+        const box1 = h('div', {}, [whyActs({id: 'x', r: {n: 'a.example', ip: '192.168.1.12', o: 'b', t: NOW}, data: {by: 'blocklist', outcome: 'blocked'}})].flat().filter(Boolean)); GET['/api/why'] = () => ({by: 'allow', rule: 'a.example', outcome: 'forwarded'});
+        await press(box1, 'Always allow'); await flush(); assert.equal(SENT.length, 1); assert.match(document.querySelector('.tst span').textContent, /your own block rule example was off after a failed start, and this goes over it\.$/);
         GET['/api/why'] = () => ({by: 'block', rule: 'shop.example', outcome: 'blocked'});
         assert.match(await site1('block', 'ok'), /^shop.example is blocked now/);
         // Something stronger decides: the site above it is allowed, or blocking is off.
@@ -1218,6 +1224,9 @@ class DashboardLogicTest(unittest.TestCase):
         // Refused: the reason in full, and the request goes on waiting.
         for (const [r, t] of [[[409, 'You blocked something below this site yourself, and a rule for the site would open it. Look under Blocking.'], /You blocked something below this site yourself/], [[507, 'the storage can\'t be read; nothing changed'], /storage can't be read/], [[409, 'You blocked this yourself. Look under Blocking.'], /You blocked this yourself/], [[404, 'this request is over: load the list again'], /^This request is over\.$/]]) {
           await helps([aRequest()]); quiet(); reply = () => r; await press(items()[0], 'Allow for 1 hour'); await flush(); assert.match(document.querySelector('.tst span').textContent, t); assert.ok(acts1(items()[0]).length); }
+        // After a failed start the list didn't know that the owner blocked it. The refusal says so, and the row does then.
+        await helps([aRequest()]); quiet(); reply = () => { GET['/api/help'] = () => ({on: true, asks: [aRequest({by: 'block'})], paused: []}); return [409, 'You blocked this yourself. Change it under Blocking.'] };
+        await press(items()[0], 'Allow for 1 hour'); await flush(); assert.match(document.querySelector('.tst span').textContent, /^You blocked this yourself\. Change it under Blocking\.$/); assert.match(text(items()[0]), /You blocked this yourself\. Look under Blocking/); assert.deepEqual(acts1(items()[0]), ['Try again', 'No']);
         // Clearing.
         await helps([aRequest()]); assert.ok(!words().includes('Clear the requests'));
         for (const [w, d] of [['Only devices', {unknown: 1}], ['All requests', {}]]) { await helps([aRequest(), aRequest({id: 2})]); press(document.querySelector('#app'), 'Clear the requests'); assert.deepEqual(SENT, []); GET['/api/help'] = () => ({on: true, asks: [], paused: []}); await press(dialog(), w); await flush(); assert.deepEqual(SENT, [['/api/help/clear', d]]); assert.ok(!dialog()); assert.equal(items().length, 2); assert.match(text(items()[1]), /No longer waiting/) }
