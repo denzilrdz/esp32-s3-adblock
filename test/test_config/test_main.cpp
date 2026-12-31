@@ -151,13 +151,14 @@ static void test_load_handles_empty_future_and_corrupt_stores() {
   TEST_ASSERT_FALSE(config::load(kv, c));
   kv.setU32("cfg_ver", 1);
   kv.setString("up_pri", "quad9");
-  kv.setString("up_sec", "quad9");  // invalid combination -> defaults
+  kv.setString("up_sec", "quad9");  // impossible: only that is repaired
   AppConfig d;
   TEST_ASSERT_TRUE(config::load(kv, d));
-  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(d.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kQuad9), static_cast<int>(d.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(d.secondary));
 }
 
-static void test_bad_upstreams_do_not_reset_the_hostname() {
+static void test_bad_upstreams_reset_nothing_else() {
   // save() writes key by key: power lost while swapping the upstreams leaves both the same.
   MemKvStore kv;
   kv.setU32("cfg_ver", 1);
@@ -166,12 +167,11 @@ static void test_bad_upstreams_do_not_reset_the_hostname() {
   kv.setString("tz", "CET-1CEST,M3.5.0,M10.5.0/3");
   kv.setString("hostname", "adblock-02");
   AppConfig c;
-  const AppConfig defaults;
   TEST_ASSERT_TRUE(config::load(kv, c));
   TEST_ASSERT_EQUAL_STRING("adblock-02", c.hostname);
-  TEST_ASSERT_EQUAL(static_cast<int>(defaults.primary), static_cast<int>(c.primary));
-  TEST_ASSERT_EQUAL(static_cast<int>(defaults.secondary), static_cast<int>(c.secondary));
-  TEST_ASSERT_EQUAL_STRING(defaults.timezone, c.timezone);
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kQuad9), static_cast<int>(c.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(c.secondary));
+  TEST_ASSERT_EQUAL_STRING("CET-1CEST,M3.5.0,M10.5.0/3", c.timezone);
 }
 
 static void test_restart_needed_only_for_dns_settings() {
@@ -503,18 +503,105 @@ static void test_query_log_level() {
   AppConfig fromOld;
   TEST_ASSERT_TRUE(config::load(old, fromOld));
   TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kFull), static_cast<int>(fromOld.queryLog));
-  // A corrupt upstream pair resets the DNS settings, but must not switch the log back on.
+  // An impossible pair of providers must not switch the log back on.
   kv.setString("up_pri", "quad9");
   kv.setString("up_sec", "quad9");
   AppConfig reset;
   TEST_ASSERT_TRUE(config::load(kv, reset));
-  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(reset.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kQuad9), static_cast<int>(reset.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(reset.secondary));
   TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kOff), static_cast<int>(reset.queryLog));
+}
+
+// Settings that differ from every default, as far as a wrong reset would show.
+static AppConfig ownSettings(Provider primary, Provider secondary) {
+  AppConfig c;
+  c.primary = primary;
+  c.secondary = secondary;
+  c.plainFallback = false;
+  c.dohFallback = false;
+  c.blockedTtl = 42;
+  c.icloudRelay = true;
+  c.queryLog = diag::QueryLogLevel::kOff;
+  strcpy(c.timezone, "GMT0BST");
+  strcpy(c.hostname, "box");
+  return c;
+}
+
+static void assertOwnSettings(const AppConfig& c) {
+  const char* why = nullptr;
+  TEST_ASSERT_TRUE_MESSAGE(config::validate(c, &why), why);
+  AppConfig want = ownSettings(c.primary, c.secondary);
+  strcpy(want.customIp, c.customIp);
+  strcpy(want.customName, c.customName);
+  TEST_ASSERT_FALSE(config::requiresRestart(want, c));  // plain DNS stays off
+  TEST_ASSERT_EQUAL_STRING("GMT0BST", c.timezone);
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kOff), static_cast<int>(c.queryLog));
+}
+
+static void test_a_power_cut_while_the_providers_are_saved() {
+  const Provider kCf = Provider::kCloudflare, kQ9 = Provider::kQuad9, kOwn = Provider::kCustom;
+  const struct {
+    Provider from[2], to[2];
+  } changes[] = {{{kCf, kQ9}, {kQ9, kCf}},  {{kQ9, kCf}, {kCf, kQ9}},   {{kCf, kQ9}, {kOwn, kCf}},
+                 {{kQ9, kCf}, {kCf, kOwn}}, {{kOwn, kQ9}, {kQ9, kOwn}}, {{kCf, Provider::kNone}, {kQ9, kCf}}};
+  for (const auto& ch : changes) {
+    const bool swap =
+        ch.from[0] == ch.to[1] && ch.from[1] == ch.to[0] && ch.from[0] != kOwn && ch.to[0] != kOwn;
+    AppConfig before = ownSettings(ch.from[0], ch.from[1]), after = ownSettings(ch.to[0], ch.to[1]);
+    if (ch.from[0] == kOwn) {
+      strcpy(before.customIp, "9.9.9.11");
+      strcpy(before.customName, "dns.example.net");
+    }
+    if (ch.to[0] == kOwn || ch.to[1] == kOwn) {
+      strcpy(after.customIp, "9.9.9.11");
+      strcpy(after.customName, "dns.example.net");
+    }
+    for (size_t cut = 0; cut <= 30; cut++) {
+      MemKvStore kv;
+      TEST_ASSERT_TRUE(config::save(kv, before));
+      kv.failAfter = kv.writes + cut;
+      const bool saved = config::save(kv, after);
+      TEST_ASSERT_EQUAL(cut == 30, saved && cut == 30);
+      AppConfig c;
+      TEST_ASSERT_TRUE(config::load(kv, c));
+      assertOwnSettings(c);
+      if (cut == 0) TEST_ASSERT_EQUAL(static_cast<int>(ch.from[0]), static_cast<int>(c.primary));
+      if (cut > 0 && ch.to[0] != kOwn)
+        TEST_ASSERT_EQUAL(static_cast<int>(ch.to[0]), static_cast<int>(c.primary));
+      if (cut > 0 && swap) TEST_ASSERT_EQUAL(static_cast<int>(ch.to[1]), static_cast<int>(c.secondary));
+    }
+  }
+}
+
+static void test_impossible_providers_are_repaired() {
+  const struct {
+    const char *primary, *secondary;
+    Provider want[2];
+  } cases[] = {{"none", "none", {Provider::kCloudflare, Provider::kNone}},
+               {"none", "cloudflare", {Provider::kQuad9, Provider::kCloudflare}},
+               {"custom", "custom", {Provider::kCloudflare, Provider::kQuad9}},
+               {"custom", "cloudflare", {Provider::kQuad9, Provider::kCloudflare}},
+               {"cloudflare", "custom", {Provider::kCloudflare, Provider::kQuad9}},
+               {"cloudflare", "none", {Provider::kCloudflare, Provider::kNone}}};  // nothing to repair
+  for (const auto& t : cases) {
+    MemKvStore kv;
+    TEST_ASSERT_TRUE(config::save(kv, ownSettings(Provider::kCloudflare, Provider::kQuad9)));
+    kv.setString("up_pri", t.primary);
+    kv.setString("up_sec", t.secondary);
+    AppConfig c;
+    TEST_ASSERT_TRUE(config::load(kv, c));
+    assertOwnSettings(c);
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(t.want[0]), static_cast<int>(c.primary), t.primary);
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(t.want[1]), static_cast<int>(c.secondary), t.primary);
+  }
 }
 
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_query_log_level);
+  RUN_TEST(test_a_power_cut_while_the_providers_are_saved);
+  RUN_TEST(test_impossible_providers_are_repaired);
   RUN_TEST(test_defaults_match_the_design);
   RUN_TEST(test_field_validation);
   RUN_TEST(test_values_are_trimmed);
@@ -522,7 +609,7 @@ int main(int, char**) {
   RUN_TEST(test_cross_field_validation);
   RUN_TEST(test_round_trip_through_nvs);
   RUN_TEST(test_load_handles_empty_future_and_corrupt_stores);
-  RUN_TEST(test_bad_upstreams_do_not_reset_the_hostname);
+  RUN_TEST(test_bad_upstreams_reset_nothing_else);
   RUN_TEST(test_restart_needed_only_for_dns_settings);
   RUN_TEST(test_device_hostname);
   RUN_TEST(test_default_chain_order);

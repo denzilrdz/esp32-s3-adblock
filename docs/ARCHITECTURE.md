@@ -1595,8 +1595,8 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   `BlocklistManager` (own NVS keys); rules and bans live in LittleFS files.
 - **Storage:** NVS through `IKeyValueStore`, one key per field plus `cfg_ver`
   (schema version; firmware never loads settings written by a newer schema). A
-  combination that fails validation loads as defaults, except the hostname, static IP
-  and query log level. New keys
+  pair of providers that can't be, as a power cut during a save leaves behind, is repaired
+  at the next start, and nothing else is reset. An impossible static IP means DHCP. New keys
   are additive: older settings load with defaults for them.
 - **Dashboard updates:** `POST /api/config` takes form fields named like the NVS keys.
   The batch is validated, saved, and applied live (time zone, log level, reboot

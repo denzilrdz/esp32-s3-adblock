@@ -90,6 +90,18 @@ const ProviderInfo* info(Provider p) {
   }
 }
 
+// A power cut between two writes of save() can leave a pair that validate() refuses, such as the
+// same provider twice after a swap. Only that is replaced, by the other built-in provider: a reset
+// of everything would also allow plain DNS again. In a swap of the two that gives the new pair.
+void repairProviders(AppConfig& c) {
+  const auto usable = [&](Provider p) { return p != Provider::kCustom || (*c.customIp && *c.customName); };
+  const auto other = [](Provider p) {
+    return p == Provider::kCloudflare ? Provider::kQuad9 : Provider::kCloudflare;
+  };
+  if (c.primary == Provider::kNone || !usable(c.primary)) c.primary = other(c.secondary);
+  if (c.secondary == c.primary || !usable(c.secondary)) c.secondary = other(c.primary);
+}
+
 }  // namespace
 
 const char* providerName(Provider p) {
@@ -252,15 +264,7 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
     }
   }
   if (c.ip.enabled && checkStaticIp(c.ip)) c.ip.enabled = false;  // corrupt: DHCP, keep the rest
-  const char* why = nullptr;
-  if (!validate(c, &why)) {  // corrupt combination: fall back to defaults
-    AppConfig d;
-    // Keep the name (setField() only lets a valid one in): the board stays reachable at it.
-    memcpy(d.hostname, c.hostname, sizeof(d.hostname));
-    d.ip = c.ip;              // checked above: clients point their DNS at it
-    d.queryLog = c.queryLog;  // never start logging again on its own
-    c = d;
-  }
+  repairProviders(c);  // setField() has checked everything else, one by one
   return true;
 }
 
