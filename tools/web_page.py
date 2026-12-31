@@ -237,7 +237,9 @@ def help_page(name: str = "index.html") -> str:
     # Before the script and style, in which white space can matter, are put in.
     text = re.sub(r">\s+<", "><", read(name)).replace("// help.js", "{{js}}")
     text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"\s+/>", ">", text)
+    text = re.sub(
+        r"(<(?:meta|input)\b[^>]*?)\s*/>", r"\1>", text
+    )  # not in the logo: SVG needs it
     text = re.sub(r" ?\{\{js\}\} ?", lambda _: small_script(read("help.js")), text)
     text = re.sub(
         r" ?/\* help\.css \*/ ?", lambda _: small_style(read("help.css")), text

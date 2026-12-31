@@ -1056,6 +1056,10 @@ class HelpPageTest(unittest.TestCase):
             self.assertEqual(external_loads(page), [])
             self.assertNotRegex(page, r"help\.(js|css)|\{\{|/\*")
             self.assertIn("prefers-color-scheme:", page.replace(": light", ":"))
+        # An SVG element that isn't closed swallows the next one: half the logo was missing.
+        self.assertEqual(
+            self.page.count("/>"), self.page.count("<circle") + self.page.count("<path")
+        )
         self.assertEqual(len(inline_scripts(self.page)), 1)
         self.assertEqual(inline_scripts(help_page("off.html")), [])
 

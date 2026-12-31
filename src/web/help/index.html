@@ -20,7 +20,12 @@
       </div>
       <h1>Is a site not working?</h1>
       <noscript
-        ><p class="c">This page needs JavaScript. Please tell the owner which site it is.</p></noscript
+        ><style>
+          section {
+            display: none;
+          }
+        </style>
+        <p class="c">This page needs JavaScript. Please tell the owner which site it is.</p></noscript
       >
       <section class="c pn">
         <h2 id="pt">Pause ad blocking</h2>
@@ -29,7 +34,7 @@
         <button id="pp" class="bt" hidden></button>
         <p id="pm" class="m" role="status"></p>
       </section>
-      <section class="c">
+      <section id="ac" class="c">
         <h2>Ask to unblock a site</h2>
         <form id="f" novalidate>
           <label for="d">Address of the site</label>
@@ -51,7 +56,8 @@
         <p class="s">The owner sees which device asks for which site.</p>
         <ul id="al"></ul>
       </section>
-      <p class="s ft"><span id="ip"></span> <a href="/">For the owner: dashboard</a></p>
+      <p class="s ft" id="ip"></p>
+      <p class="s ft"><a href="/">For the owner: dashboard</a></p>
     </main>
     <script>
       // help.js

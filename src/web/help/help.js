@@ -10,7 +10,8 @@
     state = null,
     at = 0, // when the state came, by the clock that no setting changes
     until = 0, // stop asking for answers
-    busy = false,
+    busy = 0, // actions running or waiting
+    last = Promise.resolve(),
     asked = 0;
   try {
     key = localStorage.getItem(KEY) || "";
@@ -69,7 +70,7 @@
       "The owner has paused ad blocking for everyone. If the site still doesn’t work, something else is wrong.",
     nolist: () =>
       "No block list is loaded, so there is nothing to pause. If the site doesn’t work, something else is wrong.",
-    used: (s) => "You have paused 4 times in an hour. You can again in " + minutes(left(s.left)) + ".",
+    used: (s) => "You have paused 4 times in an hour. You can pause again in " + minutes(left(s.left)) + ".",
     denied: () => "This device can’t pause ad blocking. You can still ask below.",
     unseen: () =>
       "This device doesn’t use the blocker directly, so a pause would do nothing. You can still ask below.",
@@ -117,6 +118,7 @@
     $("pp").hidden = !BUTTONS[p];
     $("pp").textContent = BUTTONS[p] || "";
     $("f").hidden = !can;
+    $("ac").hidden = !can && !state.asks.length;
     $("ip").textContent = "This device: " + state.ip + ".";
     $("al").replaceChildren(
       ...state.asks.map((a) => {
@@ -154,11 +156,17 @@
     }
   };
 
-  // One request at a time: the blocker has a single task for all pages.
+  // One request at a time: the blocker has a single task for all pages. A second press of the same
+  // button does nothing; the other button waits for its turn.
   const act = async (id, button, work) => {
-    if (busy) return;
-    busy = true;
-    $(button).setAttribute("aria-disabled", "true");
+    const b = $(button),
+      before = last;
+    if (b.getAttribute("aria-disabled")) return;
+    b.setAttribute("aria-disabled", "true");
+    busy++;
+    let done;
+    last = new Promise((r) => (done = r));
+    await before;
     try {
       say(id, await work());
     } catch (e) {
@@ -166,8 +174,9 @@
     }
     until = performance.now() + 600000;
     await load();
-    $(button).removeAttribute("aria-disabled");
-    busy = false;
+    b.removeAttribute("aria-disabled");
+    busy--;
+    done();
   };
 
   $("pp").onclick = () =>
@@ -179,9 +188,9 @@
     });
   $("f").onsubmit = (e) => {
     e.preventDefault();
+    const d = $("d").value.trim();
+    if (!d) return say("am", "Type the address of the site, like example.com.", true);
     act("am", "ab", async () => {
-      const d = $("d").value.trim();
-      if (!d) throw "Type the address of the site, like example.com.";
       makeKey();
       const text = await call("/help/ask", { d, k: key });
       $("d").value = "";

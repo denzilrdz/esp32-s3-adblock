@@ -143,6 +143,10 @@ input {
   color: var(--ink);
   font: inherit;
 }
+input::placeholder {
+  color: var(--sub);
+  opacity: 1;
+}
 input:focus {
   outline: 0;
   border-color: var(--ink);
@@ -174,11 +178,14 @@ a:focus-visible {
   color: var(--sub);
 }
 .ft {
-  margin-left: 22px;
+  margin: 14px 22px 0;
+}
+.ft + .ft {
+  margin-top: 0;
 }
 a {
   display: inline-block;
-  padding: 11px 0;
+  padding: 12px 0;
   color: inherit;
 }
 li {
