@@ -1317,6 +1317,21 @@ class HelpPageTest(unittest.TestCase):
         await run(30000);
         assert.match($('pm').textContent, /doesn’t answer/);
         """)
+        # The next press has its own answer.
+        self.run_page(r"""
+        let pause = 'ready';
+        state = () => ({ip: '192.168.1.20', pause, ...(pause === 'used' && {left: 1500}), asks: []});
+        PAGE
+        await run(1000);
+        post = () => [0, ''];
+        $('pp').onclick();
+        await run(1000);
+        assert.match($('pm').textContent, /doesn’t answer/);
+        post = () => { pause = 'used'; return [429, 'You have paused 4 times.'] };
+        $('pp').onclick();
+        await run(1000);
+        assert.equal($('pm').textContent, 'You have paused 4 times.');
+        """)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_script_when_asking_takes_too_long(self):
@@ -1349,6 +1364,18 @@ class HelpPageTest(unittest.TestCase):
         await run(1000);
         assert.match($('am').textContent, /doesn’t answer/);  // it didn't arrive
         """)
+        # Nor does another site in the list say that it did, or an old answer for this one.
+        for other in (
+            "{name: 'b.example', state: 'waiting'}",
+            "{name: 'a.example', state: 'no'}",
+        ):
+            self.run_page(page + r"""
+            took = false;
+            asks = [OTHER];
+            ask();
+            await run(1000);
+            assert.match($('am').textContent, /doesn’t answer/);
+            """.replace("OTHER", other))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_script_gives_up_on_a_blocker_that_is_away(self):
@@ -1373,6 +1400,37 @@ class HelpPageTest(unittest.TestCase):
         assert.equal(calls.length, n + 2);
         assert.equal($('pp').textContent, 'Pause for 5 minutes');
         """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_recovers_from_one_failed_look_after_a_long_time(self):
+        for before in (
+            "pause: 'used', left: 1500, asks: []",
+            "pause: 'ready', asks: [{name: 'a.example', state: 'hour', left: 1500}]",
+        ):
+            page = r"""
+            state = () => ({ip: '192.168.1.20', BEFORE});
+            PAGE
+            await run(1490000);
+            const n = calls.length;
+            assert.equal(n, 1);
+            fails = true;
+            """.replace("BEFORE", before)
+            self.run_page(page + r"""
+            await run(20000);
+            assert.equal(calls.length, n + 1);
+            fails = false;
+            state = () => ({ip: '192.168.1.20', pause: 'ready', asks: []});
+            await run(30000);
+            assert.equal($('pp').textContent, 'Pause for 5 minutes');
+            assert.equal(words($('al')).trim(), '');
+            """)
+            self.run_page(page + r"""
+            await run(75000);
+            const m = calls.length;
+            assert.ok(m > n + 1 && m <= n + 8, m - n);
+            await run(3600000);
+            assert.equal(calls.length, m);  // away: quiet after a minute
+            """)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_script_after_a_restart_of_the_blocker(self):
@@ -1444,7 +1502,7 @@ class HelpPageTest(unittest.TestCase):
         };
         const long = 'https://shop.example/' + 'x'.repeat(2000) + '?q=' + 'y'.repeat(2000);
         for (const typed of ['shop.example', ' Shop.Example ', 'shop.example/cart', 'shop.example:8080', 'shop.example?x',
-            'https://user:secret@shop.example:8443/a?b=c#d', 'shop.example/?u=https://other.example/', long])
+            'shop.example.', 'https://shop.example./cart', 'https://user:secret@shop.example:8443/a?b=c#d', 'shop.example/?u=https://other.example/', long])
           assert.equal(await ask(typed), 'shop.example', typed);
         for (const typed of ['bücher.example', 'https://bücher.example/'])
           assert.equal(await ask(typed), 'xn--bcher-kva.example', typed);

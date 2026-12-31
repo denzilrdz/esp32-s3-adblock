@@ -199,7 +199,7 @@
   // Only the host goes to the blocker, in the form that DNS has. "" if there is none.
   const host = (s) => {
     try {
-      return new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : "http://" + s).hostname;
+      return new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : "http://" + s).hostname.replace(/\.$/, "");
     } catch {
       return "";
     }
@@ -271,8 +271,9 @@
     const over =
       ((state.pause === "on" || state.pause === "used") && !left(state.left)) ||
       hours.some(([, a]) => !left(a.left || 0));
-    // After the 10 minutes only until one fails.
-    if (over && performance.now() >= again && (performance.now() < until || !stale)) look();
+    // Also after the 10 minutes, and then for one more, as a single look can fail.
+    if (over && !stale) until = Math.max(until, performance.now() + 60000);
+    if (over && performance.now() >= again && performance.now() < until) look();
   }, 1000);
   setInterval(() => {
     if (
