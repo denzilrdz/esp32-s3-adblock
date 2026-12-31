@@ -694,6 +694,19 @@ class DashboardLogicTest(unittest.TestCase):
         }
         """)
 
+    def test_errors_stay_until_they_are_closed(self):
+        self.run_page(r"""
+        // What a message has started, and whether it still runs after the pointer or the focus went over it.
+        const timers = (...a) => { at('home'); quiet(); DONE.clear(); toast(...a); const e = document.querySelectorAll('.tst').at(-1), n = () => [...DONE].map(t => t.ms);
+          const first = n(); e.onpointerenter(); const over = n(); e.onpointerleave(); return [first, over, n()] };
+        assert.deepEqual(timers('Saved'), [[6000], [], [6000]]);
+        assert.deepEqual(timers('Gone', () => 0), [[8000], [], [8000]]);
+        assert.deepEqual(timers('Copied', null, 0, 1), [[3000], [], [3000]]);
+        for (const small of [0, 1]) assert.deepEqual(timers('It failed', null, 1, small), [[], [], []]);
+        // Only closing it, or a later message, takes it away.
+        const e = document.querySelectorAll('.tst').at(-1); inside(e, 'button').at(-1).onclick(); assert.deepEqual([...DONE].map(t => t.ms), [260]);
+        """)
+
     def test_while_an_update_is_checked_nothing_restarts(self):
         self.run_page(r"""
         const WAIT = 'the new firmware is still being checked, so nothing was changed; try again in a minute';

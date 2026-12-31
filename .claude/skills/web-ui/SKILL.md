@@ -122,7 +122,9 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   that turns down a value the user typed answers 400, not 401.
 - `kids()` leaves forms alone (`_keep`): what is typed stays. A search field stays while it has the
   focus (`inUse()`).
-- Messages: `toast()` puts them into the `.toast` of the open dialog or of the page. Those places
+- No time or counter in the label of a button that sends at once ("No (12 s)"): it changes under the
+  finger, and a screen reader says it again and again. Put it into the text next to the button.
+- Messages: `toast()` puts them into the `.toast` of the open dialog or of the page. Errors stay until they are closed. Those places
   never move, or a screen reader misses what is said in them.
 - What a session has read is dropped in `forget()` (`entry.js`): a new variable that keeps
   answers belongs there.
