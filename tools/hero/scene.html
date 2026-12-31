@@ -1,0 +1,423 @@
+<!doctype html><meta charset="utf-8" />
+<!-- Draws docs/img/hero.webp (?v=hero) and installer/social-preview.png (?v=cover) from pictures of the demo: skill web-ui. -->
+<style>
+  @font-face {
+    font-family: Outfit;
+    src: url(demo/f-d7b24acdcc.woff2);
+    font-weight: 300 500;
+  }
+  * {
+    box-sizing: border-box;
+    margin: 0;
+  }
+  html,
+  body {
+    background: transparent;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+  }</style
+><canvas id="c"></canvas>
+<script>
+  const P = new URLSearchParams(location.search),
+    V = P.get("v") || "hero";
+  const G = Object.assign(
+    { rx: 40, rz: -27, k: 0.82, l1: 74, l2: 46, rh: 26, px: 250, py: 300, pz: 190, kl: 70 },
+    {
+      hero: { W: 1600, H: 1070, x: 690, y: 520, s: 0.76 },
+      cover: { W: 1280, H: 640, x: 850, y: 330, s: 0.485, px: 200, py: 215 },
+    }[V],
+  );
+  for (const k in G) if (P.has(k)) G[k] = +P.get(k);
+  const c = document.getElementById("c"),
+    Q = +(P.get("q") || 2),
+    X = c.getContext("2d");
+  c.width = G.W * Q;
+  c.height = G.H * Q;
+  c.style.width = G.W + "px";
+  c.style.height = G.H + "px";
+  const R = Math.PI / 180,
+    cz = Math.cos(G.rz * R),
+    sz = Math.sin(G.rz * R),
+    cx = Math.cos(G.rx * R),
+    sx = Math.sin(G.rx * R),
+    S = G.s * Q;
+  const at = (x, y, z) =>
+    X.setTransform(
+      S * cz,
+      S * sz * cx,
+      -S * sz,
+      S * cz * cx,
+      G.x * Q + S * (x * cz - y * sz),
+      G.y * Q + S * ((x * sz + y * cz) * cx - z * sx),
+    );
+  // a gradient across the screen for something W x H on the board
+  const lit = (W, H, stops) => {
+    const L = (Math.abs(W * cz) + Math.abs(H * sz)) / 2,
+      g = X.createLinearGradient(W / 2 - cz * L, H / 2 + sz * L, W / 2 + cz * L, H / 2 - sz * L);
+    stops.forEach(([o, k]) => g.addColorStop(o, k));
+    return g;
+  };
+  const rr = (W, H, r) => {
+    X.beginPath();
+    X.roundRect(0, 0, W, H, r);
+  };
+  const slab = (x, y, z, W, H, T, r, side, edge) => {
+    const st = 0.5 / G.s;
+    at(x, y, z);
+    const g = lit(W, H, side);
+    for (let t = 0; t < T; t += st) {
+      at(x, y, z + t);
+      rr(W, H, r);
+      X.fillStyle = g;
+      X.fill();
+    }
+    at(x, y, z + T);
+    rr(W, H, r);
+    X.fillStyle = edge;
+    X.fill();
+  };
+  const face = (I, k, sxx, syy, x, y, z, W, H, r) => {
+    at(x, y, z);
+    X.save();
+    rr(W, H, r);
+    X.clip();
+    X.imageSmoothingQuality = "high";
+    X.drawImage(I, sxx * k, syy * k, W * k, H * k, 0, 0, W, H);
+    X.restore();
+  };
+  const shadow = (x, y, z, W, H, r, o, b) => {
+    X.save();
+    X.filter = `blur(${b * S}px)`;
+    at(x, y, z);
+    rr(W, H, r);
+    X.fillStyle = `rgba(0,0,0,${o})`;
+    X.fill();
+    X.restore();
+  };
+  const fine = (x, y, z, W, H, r, col, lw = 1) => {
+    at(x, y, z);
+    X.beginPath();
+    X.roundRect(lw / 2, lw / 2, W - lw, H - lw, r);
+    X.strokeStyle = col;
+    X.lineWidth = lw;
+    X.stroke();
+  };
+  const cyl = (x, y, z, h, d, [dark, mid, hi, top], cap) => {
+    at(x, y, z);
+    const g = lit(d, d, [
+        [0, dark],
+        [0.45, mid],
+        [0.74, hi],
+        [1, mid],
+      ]),
+      r = d / 2,
+      st = 0.4 / G.s;
+    for (let t = 0; t < h; t += st) {
+      at(x - r, y - r, z + t);
+      X.beginPath();
+      X.arc(r, r, r, 0, 7);
+      X.fillStyle = g;
+      X.fill();
+    }
+    if (!cap) return;
+    const C = r * 0.6;
+    at(x, y, z);
+    for (let t = 0; t < C; t += 0.25) {
+      const q = Math.sqrt(1 - (t / C) ** 2);
+      at(x - r, y - r, z + h + t);
+      X.beginPath();
+      X.arc(r, r, r * q, 0, 7);
+      X.fillStyle =
+        t > C * 0.5
+          ? lit(d, d, [
+              [0, mid],
+              [0.5, top],
+              [1, top],
+            ])
+          : g;
+      X.fill();
+    }
+  };
+  const BLUE = ["#1b339b", "#3b63f5", "#7a97ff", "#88a1ff"],
+    PALE = ["#6b90b6", "#b9dcff", "#eef7ff", "#f6fbff"];
+  const load = (s) =>
+    new Promise((r) => {
+      const i = new Image();
+      i.onload = () => r(i);
+      i.src = s;
+    });
+  (async () => {
+    const [NB, FL, PH] = await Promise.all(
+      ["desk-nobars.png", "desk-flat.png", P.get("ph") || "ph-family.png"].map(load),
+    );
+    await document.fonts.load("300 60px Outfit");
+    await document.fonts.load("500 30px Outfit");
+    if (V === "cover" || P.get("bg")) {
+      X.fillStyle = "#000";
+      X.fillRect(0, 0, c.width, c.height);
+    }
+    const DW = 1269,
+      DH = 1064,
+      B = 14,
+      dx = -DW / 2,
+      dy = -DH / 2,
+      T = 24,
+      Z = T + 1;
+    const metal = [
+      [0, "#0c0e12"],
+      [0.5, "#20242c"],
+      [1, "#414956"],
+    ];
+    if (V !== "cover") {
+      shadow(dx - 10, dy + 30, -46, DW + 40, DH + 10, 60, 0.3, 34);
+    }
+    slab(dx - B, dy - B, 0, DW + 2 * B, DH + 2 * B, T, 42, metal, "#6b7484");
+    at(dx - B + 1.4, dy - B + 1.4, T);
+    rr(DW + 2 * B - 2.8, DH + 2 * B - 2.8, 41);
+    X.fillStyle = "#000";
+    X.fill();
+    face(NB, 3, 0, 0, dx, dy, T, DW, DH, 28);
+    // the label of the chart would stand behind the first column
+    at(dx, dy, T);
+    {
+      const t = document.createElement("canvas").getContext("2d");
+      t.drawImage(NB, 1100 * 3, 250 * 3, 1, 1, 0, 0, 1, 1);
+      const q = t.getImageData(0, 0, 1, 1).data;
+      X.fillStyle = `rgb(${q[0]},${q[1]},${q[2]})`;
+      X.fillRect(568, 276, 330, 36);
+    }
+    const hole = (x, y, W, H, r) => {
+      at(x, y, T);
+      rr(W, H, r);
+      X.fillStyle = "#08090b";
+      X.fill();
+      fine(x, y, T, W, H, r, "#22262e", 1);
+    };
+    const h1 = [dx + 34, dy + 437, 477, 600],
+      h2 = [dx + 954.7, dy + 581.4, 290.3, 465.7];
+    for (const [x, y, W, H] of [h1, h2]) hole(x - 2, y - 2, W + 4, H + 4, 31);
+    // the ring: coloured parts are solid, the tracks stay on the glass
+    const RX = dx + 699.7,
+      RY = dy + 606.4,
+      k = 214 / 200;
+    const arcs = (z, cols) => {
+      [
+        [88, 105],
+        [64, 87.1],
+        [40, 81.6],
+      ].forEach(([r, l], i) => {
+        at(RX, RY, z);
+        X.beginPath();
+        X.arc(100 * k, 100 * k, r * k, Math.PI, Math.PI + l / r);
+        X.lineWidth = 17 * k;
+        X.lineCap = "round";
+        X.strokeStyle = cols[i];
+        X.stroke();
+      });
+    };
+    X.save();
+    X.filter = `blur(${7 * S}px)`;
+    arcs(Z, ["#000", "#000", "#000"]);
+    X.restore();
+    const RH = G.rh ?? 56;
+    at(RX, RY, Z);
+    const side = [
+      ["#1b339b", "#3b63f5"],
+      ["#6b90b6", "#cfe6ff"],
+      ["#8b919c", "#eceef2"],
+    ].map(([a, b]) =>
+      lit(214, 214, [
+        [0, a],
+        [0.55, b],
+        [1, b],
+      ]),
+    );
+    for (let t = 0; t < RH; t += 0.5) arcs(Z + t, side);
+    const pc = document.createElement("canvas");
+    pc.width = pc.height = 40;
+    const pg = pc.getContext("2d");
+    pg.fillStyle = "#fff";
+    pg.fillRect(0, 0, 40, 40);
+    pg.fillStyle = "#14161a";
+    for (let i = -40; i < 80; i += 8) {
+      pg.beginPath();
+      pg.moveTo(i, 0);
+      pg.lineTo(i + 3.6, 0);
+      pg.lineTo(i - 36.4, 40);
+      pg.lineTo(i - 40, 40);
+      pg.fill();
+    }
+    const pat = X.createPattern(pc, "repeat");
+    pat.setTransform(new DOMMatrix().scale(0.75));
+    arcs(Z + RH, ["#4a70ff", "#c6e2ff", pat]);
+    // 24 hours as columns, the farthest first
+    const vals = [
+        [0, 76.24],
+        [23.62, 79.53],
+        [49.04, 86.27],
+        [75.95, 94.68],
+        [86.34, 96.84],
+        [87.83, 96.91],
+        [89.68, 97.38],
+        [91.7, 98.38],
+        [86.66, 96.62],
+        [81.04, 95.06],
+        [67.14, 91.44],
+        [47.85, 87.22],
+        [47.64, 87.42],
+        [48.21, 84.59],
+        [47.2, 86.59],
+        [44.83, 86.82],
+        [47.8, 87.06],
+        [44.54, 84.77],
+        [43.39, 85.75],
+        [36.94, 83.86],
+        [43.99, 87.26],
+        [12.8, 76.11],
+        [3.83, 76.16],
+        [54.31, 89.23],
+      ],
+      K = G.k * 2.7;
+    vals.forEach(([a, b], i) => {
+      at(dx + 572.1 + (i * (1194 - 572.1)) / 23, dy + 318.5 + 118, Z);
+      X.save();
+      X.filter = `blur(${5 * S}px)`;
+      X.fillStyle = "rgba(0,0,0,.8)";
+      X.beginPath();
+      X.arc(4, 22, 11, 0, 7);
+      X.fill();
+      X.restore();
+    });
+    for (let i = 23; i >= 0; i--) {
+      const [a, b] = vals[i],
+        xx = dx + 582.1 + (i * (1194 - 572.1)) / 23,
+        yy = dy + 318.5 + 139,
+        tot = (100 - a) * K,
+        bl = (100 - b) * K;
+      cyl(xx, yy, Z, bl, 19.6, BLUE, 0);
+      cyl(xx, yy, Z + bl, Math.max(tot - bl - 6, 0.5), 19.6, PALE, 1);
+    }
+    // two cards that left the glass
+    const lift = (h, z, r, sxx, syy, side, edge) => {
+      shadow(h[0] + 16, h[1] + 18, Z, h[2] - 20, h[3] - 16, r, 0.85, 16);
+      slab(h[0], h[1], Z + z, h[2], h[3], 10, r, side, edge);
+      face(FL, 3, sxx, syy, h[0], h[1], Z + z + 10.4, h[2], h[3], r);
+    };
+    lift(
+      h2,
+      G.l2 ?? 70,
+      30,
+      954.7,
+      581.4,
+      [
+        [0, "#6386ab"],
+        [1, "#a9cdf0"],
+      ],
+      "#e6f3ff",
+    );
+    lift(
+      h1,
+      G.l1 ?? 120,
+      30,
+      34,
+      437,
+      [
+        [0, "#182d8a"],
+        [1, "#3558dd"],
+      ],
+      "#7390ff",
+    );
+    // the phone
+    const px = G.px,
+      py = G.py,
+      pz = G.pz,
+      pb = 11,
+      PT = 30;
+    shadow(px + 6, py + 30, pz - 90, 390, 844, 66, 0.6, 30);
+    slab(
+      px - pb,
+      py - pb,
+      pz,
+      390 + 2 * pb,
+      844 + 2 * pb,
+      PT,
+      66,
+      [
+        [0, "#171a20"],
+        [0.5, "#3a414d"],
+        [1, "#77808f"],
+      ],
+      "#aab3c2",
+    );
+    at(px - pb + 1.6, py - pb + 1.6, pz + PT);
+    rr(390 + 2 * pb - 3.2, 844 + 2 * pb - 3.2, 65);
+    X.fillStyle = "#000";
+    X.fill();
+    // the status bar pushes the page down a little; the scroll bar of the browser stays out
+    const top = 46;
+    at(px, py, pz + PT);
+    X.save();
+    rr(390, 844, 55);
+    X.clip();
+    X.imageSmoothingQuality = "high";
+    X.drawImage(PH, 0, 0, 372 * 3, (754 - top) * 3, 0, top, 372, 754 - top);
+    X.drawImage(PH, 0, 754 * 3, 372 * 3, 80 * 3, 0, 754, 372, 80);
+    X.fillStyle = "#000";
+    X.fillRect(0, 836, 390, 10);
+    X.restore();
+    at(px + 140, py + 12, pz + PT);
+    rr(110, 27, 14);
+    X.fillStyle = "#0d0f13";
+    X.fill();
+    at(px, py, pz + PT);
+    X.fillStyle = "#fff";
+    X.font = "500 15px Outfit";
+    X.fillText("7:32", 44, 31);
+    const kc = [px + 12, py + top + 12, 355, 324],
+      KZ = pz + PT;
+    at(kc[0], kc[1], KZ);
+    rr(kc[2], kc[3], 30);
+    X.fillStyle = "#050607";
+    X.fill();
+    const kl = G.kl ?? 84;
+    shadow(kc[0] + 8, kc[1] + 14, KZ, kc[2] - 10, kc[3] - 10, 30, 0.9, 13);
+    slab(
+      kc[0],
+      kc[1],
+      KZ + kl,
+      kc[2],
+      kc[3],
+      10,
+      30,
+      [
+        [0, "#15181d"],
+        [1, "#3b424e"],
+      ],
+      "#59616f",
+    );
+    face(PH, 3, 12, 12, kc[0], kc[1], KZ + kl + 10.4, kc[2], kc[3], 30);
+    fine(kc[0], kc[1], KZ + kl + 10.4, kc[2], kc[3], 30, "#4a515d", 1.2);
+    if (V === "cover") {
+      X.setTransform(Q, 0, 0, Q, 0, 0);
+      X.save();
+      X.beginPath();
+      X.arc(80, 84, 22, 0, 7);
+      X.clip();
+      X.drawImage(FL, 24 * 3, 34 * 3, 30 * 3, 30 * 3, 58, 62, 44, 44);
+      X.restore();
+      X.fillStyle = "#fff";
+      X.font = "500 29px Outfit";
+      X.fillText("S3 AdBlock", 116, 94);
+      X.font = "300 66px Outfit";
+      X.letterSpacing = "-1.6px";
+      ["Block ads for", "every device", "at home"].forEach((t, i) => X.fillText(t, 56, 232 + i * 72));
+      X.letterSpacing = "0px";
+      X.font = "300 25px Outfit";
+      X.fillStyle = "#b3b9c4";
+      ["One small ESP32-S3 board", "in a USB charger"].forEach((t, i) => X.fillText(t, 58, 540 + i * 34));
+    }
+    document.title = "done";
+  })();
+</script>

@@ -192,6 +192,12 @@ the demo with headless Chrome at 1280 px, then compress to a 256-colour palette 
 `FASTOCTREE` quantizer (`MEDIANCUT` shifts the colours). Where that draws steps into soft shadows (light theme),
 keep the most frequent colours as they are, median-cut the rest and map each pixel to the nearest one.
 
+The two tilted pictures (`docs/img/hero.webp`, also on the installer, and `installer/social-preview.png`) come from
+`tools/hero/`: serve a folder with `scene.html`, the demo as `demo/` and the pictures of `capture.js` (Playwright;
+it also returns the numbers for `vals`), put the font's name from `demo/` into the scene, open `scene.html?v=hero` (1600 × 1070, scale 2) and `?v=cover`
+(1280 × 640) and take a screenshot with `omitBackground` once the title is `done`. Pillow: hero cropped, 2000 px wide, WebP quality
+86; cover as PNG. The columns are the real numbers of the chart. The link preview is also uploaded by hand in the repository settings.
+
 Headless gotchas: the viewport is never narrower than **500 px** whatever
 `--window-size` says, so set a phone's width with
 `Emulation.setDeviceMetricsOverride` over the DevTools protocol. For a fixed look, set `localStorage` `theme` (`dark`, `light`) and `pal` (`p1`…`p6`) before

@@ -3631,6 +3631,15 @@ class InstallerSiteTest(unittest.TestCase):
             text = (ROOT / ".github/workflows" / wf).read_text(encoding="utf-8")
             self.assertIn("tools/build_site.sh", text, wf)
 
+    def test_pictures_of_the_installer_are_deployed(self):
+        page = (ROOT / "installer/index.html").read_text()
+        script = (ROOT / "tools/build_site.sh").read_text()
+        names = re.findall(r'<img\b[^>]*\bsrc="([^"]+)"', page)
+        self.assertIn("hero.webp", names)
+        for name in names:
+            self.assertTrue((ROOT / "docs/img" / name).is_file(), name)
+            self.assertIn(f'docs/img/{name}" "$site/"', script)
+
     def test_link_preview_image_is_deployed(self):
         html = (ROOT / "installer/index.html").read_text(encoding="utf-8")
         m = re.search(r'property="og:image" content="([^"]+)"', html)

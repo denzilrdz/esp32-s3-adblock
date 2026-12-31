@@ -53,6 +53,7 @@ cp "$root/installer/404.html" "$site/"
 cp "$root/installer/lists-license.txt" "$site/" # of the blocklists next to it
 cp "$root/installer/gpl-3.0.txt" "$site/"
 cp "$root/installer/social-preview.png" "$site/"
+cp "$root/docs/img/hero.webp" "$site/"
 # Dashboard demo: the real page with a simulated device (tools/build_demo.py).
 python3 "$root/tools/build_demo.py" "$site/demo" "$ver"
 cp "$dist/factory-esp32s3-${tag}.bin" "$site/factory-esp32s3.bin"

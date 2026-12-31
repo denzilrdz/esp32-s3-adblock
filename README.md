@@ -33,10 +33,7 @@ looked after.
 blocker is unplugged, websites stop loading until it is back. [All limits](#limitations)
 
 <a href="https://denzilrdz.github.io/esp32-s3-adblock/demo/">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/dashboard-dark.png" />
-  <img src="docs/img/dashboard-light.png" alt="Home page of the dashboard: how many lookups were blocked today compared with yesterday, the last 24 hours as bars, where answers came from, and how long they took" width="100%" />
-</picture>
+<img src="docs/img/hero.webp" alt="The dashboard on a tilted screen, with its charts standing out of the glass: the last 24 hours as columns, blocked today as a graph. In front of it a phone with the limits for the children's devices" width="100%" />
 </a>
 
 - **Limits for the children's devices.** Bedtimes, no TikTok or Roblox, safe search, or a pause right
@@ -429,6 +426,11 @@ Design details, memory budget and threading: [docs/ARCHITECTURE.md](docs/ARCHITE
 
 Everything is on the dashboard at `http://s3adblock.local` (stored in flash/NVS,
 survives updates):
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/dashboard-dark.png" />
+  <img src="docs/img/dashboard-light.png" alt="Home page of the dashboard: how many lookups were blocked today compared with yesterday, the last 24 hours as bars, where answers came from, and how long they took" width="100%" />
+</picture>
 
 - **Home:** how much was blocked today and this week, compared with yesterday, how lookups
   were answered and how long that took, and which devices ask most.
