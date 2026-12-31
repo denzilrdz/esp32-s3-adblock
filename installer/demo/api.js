@@ -176,6 +176,7 @@
       rb_day: 0,
       rb_time: "04:00",
       qlog: "full",
+      help: true,
     };
     const day = new Date(now);
     day.setHours(2, 4, 0, 0);
@@ -209,6 +210,11 @@
         block: ["metrics.roku.com", "telemetry.smart-plug.example"],
         allow: ["s.youtube.com", "click.redditmail.com"],
       },
+      // Requests of the help page: one that can be allowed, one that the limits of Kids block.
+      asks: [
+        ["app-measurement.com", "192.168.1.41", "50:ec:50:0d:77:2a", 26],
+        ["www.tiktok.com", "192.168.1.32", "dc:a6:32:8e:40:bb", 7],
+      ].map(([name, ip, mac, m], i) => ({ id: i + 1, name, ip, mac, at: now - m * MIN, state: "waiting" })),
       allowUntil: [], // {d, end}: allow rules that end by themselves
       profiles: [
         {
@@ -399,12 +405,31 @@
     if (old && "was" in j && j.was !== old.name)
       return [409, "this profile was changed or replaced meanwhile: reload the page"];
     const p = Object.assign(
-      { name: "", safeSearch: false, youtube: "any", services: [], bedtimes: [], allow: [], block: [] },
+      {
+        name: "",
+        safeSearch: false,
+        helpPause: false,
+        youtube: "any",
+        services: [],
+        bedtimes: [],
+        allow: [],
+        block: [],
+      },
       { devices: [], pausedUntil: 0 },
       old,
     );
     if ("allow" in j !== "block" in j) return [400, "allow and block must be sent together"];
-    for (const k of ["name", "safeSearch", "youtube", "services", "bedtimes", "allow", "block", "devices"])
+    for (const k of [
+      "name",
+      "safeSearch",
+      "helpPause",
+      "youtube",
+      "services",
+      "bedtimes",
+      "allow",
+      "block",
+      "devices",
+    ])
       if (k in j) p[k] = j[k];
     p.name = String(p.name).trim();
     if (!p.name || [...p.name].length > 32) return [400, "a profile needs a name of 1 to 32 characters"];
@@ -764,6 +789,67 @@
       .includes(first.by);
     return { name, client, ...first, next: next ? verdict(name, client, now, first) : null };
   }
+  // GET /api/help: the requests of the help page, as they are apart from pauses, bedtimes and bans.
+  function lasting(q, now) {
+    const { profiles, clients, paused } = st;
+    st.profiles = profiles.map((p) => ({ ...p, pausedUntil: 0, bedtimes: [] }));
+    st.clients = clients.map((c) => ({ ...c, banned: false }));
+    st.paused = false;
+    const v = verdict(q.name, q.ip, now);
+    Object.assign(st, { profiles, clients, paused });
+    return v;
+  }
+  const PROFILE_LAYERS = ["profile_block", "service", "safe_search", "private_relay"];
+  function helpAnswer(now) {
+    st.asks = st.asks.filter((q) => now - (q.answered || q.at) < (q.answered ? 60 : 1440) * MIN);
+    return {
+      on: st.cfg.help,
+      max: 16,
+      asks: st.asks.map((q) => {
+        const v = lasting(q, now);
+        return {
+          id: q.id,
+          name: q.name,
+          ip: q.ip,
+          mac: q.mac,
+          ago: Math.floor((now - q.at) / 1000),
+          state: q.state,
+          ...(q.state === "hour" && { left: Math.ceil((q.answered + 60 * MIN - now) / 1000) }),
+          outcome: v.outcome,
+          by: v.by,
+          ...(v.outcome === "blocked" && PROFILE_LAYERS.includes(v.by) && { limited: true }),
+        };
+      }),
+      paused: [],
+    };
+  }
+  function answerHelp(a, now) {
+    const how = a.get("answer"),
+      q = st.asks.find((x) => x.id === Number(a.get("id")) && x.name === a.get("name"));
+    if (!["hour", "always", "no", "done"].includes(how))
+      return [400, "answer must be hour, always, no or done"];
+    if (!q) return [404, "this request is over: load the list again"];
+    if (q.state !== "waiting") return [409, "this request has been answered already"];
+    let msg = "answered";
+    if (how === "hour" || how === "always") {
+      const v = lasting(q, now);
+      if (PROFILE_LAYERS.includes(v.by))
+        return [409, "The limits of " + v.profile + " block it. Change them, then answer: try again."];
+      if (v.by === "block") return [409, "You blocked this yourself. Change it under Blocking."];
+      if (v.by !== "blocklist")
+        return [
+          409,
+          "The blocker doesn't block this site itself, so a rule would change nothing. " +
+            "Look in Activity for what the device was refused.",
+        ];
+      if (how === "always") st.rules.allow.push(q.name);
+      else st.allowUntil.push({ d: q.name, end: now + 60 * MIN });
+      msg = afterAllow(why(q.name, q.ip, now));
+    }
+    q.state = how;
+    q.answered = now;
+    return [200, msg];
+  }
   function afterAllow(r) {
     if (r.by === "paused")
       return (
@@ -914,6 +1000,7 @@
       devicesIncomplete: false,
       bansIncomplete: false,
       family: { profiles: st.profiles.length, incomplete: damaged() },
+      help: { on: st.cfg.help, waiting: st.asks.filter((q) => q.state === "waiting").length },
     };
   }
 
@@ -1065,6 +1152,7 @@
         });
       }
       if (path === "/api/profiles") return json(profilesAnswer(now));
+      if (path === "/api/help") return json(helpAnswer(now));
       if (path === "/api/config") return json(st.cfg);
       if (path === "/api/settings/export") {
         const { hostname, ...config } = st.cfg;
@@ -1328,6 +1416,18 @@
           if (p) p.devices.push(d);
           msg = p ? "the device now belongs to " + p.name : "the device is at Everyone, without limits";
         }
+        break;
+      }
+      case "/api/help/answer":
+        [code, msg] = answerHelp(a, now);
+        break;
+      case "/api/help/clear": {
+        const known = (q) => st.clients.some((c) => c.ip === q.ip && (c.name || profileOf(c)));
+        const unknown = a.get("unknown") === "1";
+        st.asks = unknown ? st.asks.filter(known) : [];
+        msg = unknown
+          ? "the requests of devices without a name or profile are gone"
+          : "all requests are gone";
         break;
       }
       case "/api/profiles/reset":

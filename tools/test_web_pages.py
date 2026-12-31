@@ -2219,6 +2219,17 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
     && settings.blocklist.url === s0.blocklist.url && settings.blocklist.time === s0.blocklist.time
     && settings.blocklist.source === 'url' && live.blocklist.source === 'url'
     && Object.keys(settings.blocklist).length === 3;
+  const help0 = await get('/api/help');
+  const reply = (id, name, answer) => post('/api/help/answer', {id, name, answer});
+  out.help = [help0.on, help0.asks.length, help0.asks.map(q => [q.state, q.outcome, !!q.limited].join()), (await get('/api/stats')).help.waiting];
+  out.helpAnswers = [(await reply(2, 'www.tiktok.com', 'always'))[0], (await reply(1, 'other.example', 'no'))[0],
+    (await reply(1, 'app-measurement.com', 'maybe'))[0], (await reply(1, 'app-measurement.com', 'hour')).join(' '),
+    (await reply(1, 'app-measurement.com', 'no'))[0], (await reply(2, 'www.tiktok.com', 'no'))[0]];
+  const help1 = (await get('/api/help')).asks;
+  out.helpAfter = [help1[0].state, help1[0].left > 3590, help1[1].state, (await get('/api/stats')).help.waiting];
+  await post('/api/help/clear', {unknown: '1'});
+  out.helpCleared = (await get('/api/help')).asks.map(q => q.id);
+  await post('/api/rules/remove', {list: 'allow', d: 'app-measurement.com'});
   out.version = s0.version;
   out.updateUrl = s0.updateUrl;
   out.lastAttempt = s0.blocklist.lastAttempt;
@@ -2597,7 +2608,7 @@ class DemoSiteTest(unittest.TestCase):
             res["profileKeys"],
             [
                 "clock,incomplete,limits,profiles,services,servicesChecked",
-                "allow,bedtimes,block,devices,id,name,safeSearch,services,state,youtube",
+                "allow,bedtimes,block,devices,helpPause,id,name,safeSearch,services,state,youtube",
             ],
         )
         self.assertEqual(res["whyService"][1:], ["blocked", "service", "", "none"])
@@ -2627,7 +2638,7 @@ class DemoSiteTest(unittest.TestCase):
         )
         self.assertEqual(
             res["exportedProfile"],
-            "allow,bedtimes,block,devices,name,safeSearch,services,youtube",
+            "allow,bedtimes,block,devices,helpPause,name,safeSearch,services,youtube",
         )
         self.assertEqual(res["toEveryone"], "the device is at Everyone, without limits")
         self.assertEqual(
@@ -2663,6 +2674,16 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["loggedOutHistory"], 401)
         self.assertEqual(res["loggedOutLog"], 401)
         self.assertEqual(res["firmware"], 400)  # never pretends to flash
+        self.assertEqual(
+            res["help"],
+            [True, 2, ["waiting,blocked,false", "waiting,blocked,true"], 2],
+        )
+        self.assertEqual(
+            res["helpAnswers"],
+            [409, 404, 400, "200 app-measurement.com is allowed for 1 h", 409, 200],
+        )
+        self.assertEqual(res["helpAfter"], ["hour", True, "no", 0])
+        self.assertEqual(res["helpCleared"], [2])
         self.assertEqual(res["xhr"], [400, True, True])
         self.assertTrue(res["rebootReset"])
         self.assertEqual(res["loggedOut"], 401)
