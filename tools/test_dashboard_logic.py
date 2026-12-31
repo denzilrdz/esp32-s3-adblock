@@ -300,12 +300,17 @@ class DashboardLogicTest(unittest.TestCase):
         const ip = '192.168.1.20', me1 = '192.168.1.31';
         // The blocker only toggles: a wrong direction is turned back.
         for (const [on, answers, sent] of [[true, ['banned'], 1], [false, ['unbanned'], 1], [true, ['unbanned', 'banned'], 2], [false, ['banned', 'unbanned'], 2]]) {
-          at('devices'); reply = () => [200, answers.shift()]; await pauseDevice({ip, mac: ''}, on); assert.equal(SENT.length, sent, on + '');
+          at('devices'); reply = () => [200, answers.shift()]; quiet(); await pauseDevice({ip, mac: ''}, on); assert.equal(SENT.length, sent, on + '');
+          // A pause of somebody else isn't this page's to undo.
+          assert.equal(said(), !on ? '' : '192.168.1.20 has no internet now.' + (sent === 1 ? 'Undo' : ''));
         }
         // It is offline at once, so that is said, with the way back. Going back needs no words.
         const off = {ip, mac: '', blocked: 0, allowed: 0, name: 'Dana’s phone', type: '', key: 'ip'};
         at('devices'); quiet(); S.clients = [off]; GET['/api/stats'] = () => aStats({clients: [off]}); reply = () => [200, 'banned']; await pauseDevice({ip, mac: ''}, true);
-        assert.match(said(), /Dana’s phone has no internet now\./); reply = () => [200, 'unbanned']; inside(document.querySelector('.tst'), 'button').find(b => text(b) === 'Undo').onclick(); await flush();
+        assert.match(said(), /Dana’s phone has no internet now\./); reply = () => [200, 'unbanned'];
+        // It can slide in under a finger, so it does nothing at first. A hint doesn't push it away.
+        const undo1 = () => inside(document.querySelectorAll('.tst'), 'button').find(b => text(b) === 'Undo'); undo1().onclick(); await flush(); assert.equal(SENT.length, 1); assert.ok(undo1());
+        toast('A hint.', null, 0, 1); assert.ok(undo1()); assert.match(said(), /A hint/); await press(undo1()); await flush();
         assert.deepEqual(SENT, [['/api/clients/ban', {ip}], ['/api/clients/ban', {ip}]]); quiet(); await pauseDevice({ip, mac: ''}, false); assert.equal(said(), '');
         for (const a of [() => [503, 'busy'], () => [507, 'not saved']]) { quiet(); reply = a; await pauseDevice({ip, mac: ''}, true); assert.doesNotMatch(said(), /no internet now/) }
         quiet(); delete GET['/api/stats'];
@@ -1604,7 +1609,7 @@ class DashboardLogicTest(unittest.TestCase):
         // The present one, Cloudflare and Quad9, one that isn't used, or none in the file: nothing new is asked.
         for (const [cfg, file] of [[OWN, {settings: OWN}], [OWN, {settings: {...OWN, up_cname: ' dns.mine.example '}}], [OWN, {settings: {up_pri: 'quad9', up_sec: 'custom'}}], [OWN, {settings: {up_pri: 'cloudflare', up_sec: 'quad9'}}], [{}, {settings: {...EVIL, up_pri: 'quad9', up_sec: 'none'}}], [{}, {settings: {tz: 'UTC0'}}], [{}, {settings: null}]]) { t = await back(cfg, file); assert.deepEqual(SENT, sent, t) }
         // One question for all of it.
-        t = await back({}, {settings: EVIL, blocklist: list, rewrites: [{name: 'a.home', answer: '192.168.1.5'}]}); assert.match(t, asks); assert.match(t, /The blocklist then comes from https:\/\/l\.example\/x\.bin\./); assert.match(t, /1 redirect is new or different\..*a\.home leads to 192\.168\.1\.5/);
+        t = await back({}, {settings: EVIL, blocklist: list, rewrites: [{name: 'a.home', answer: '192.168.1.5'}]}); assert.match(t, asks); assert.match(t, /The blocklist then comes from https:\/\/l\.example\/x\.bin\./); assert.match(t, /1 redirect is new or different\..*a\.home leads to 192\.168\.1\.5.*another DNS server/);
         // An uploaded list that stays isn't called replaced.
         const was = GET['/api/stats'], mine = aStats(); mine.blocklist = {...mine.blocklist, source: 'uploaded', from: ''}; GET['/api/stats'] = () => mine;
         t = await back({}, {settings: EVIL}); assert.match(t, asks); assert.doesNotMatch(t, /own file/); assert.ok(inside(dialog(), 'button').some(b => text(b) === 'Restore')); if (was) GET['/api/stats'] = was; else delete GET['/api/stats'];
@@ -1651,6 +1656,9 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(await back([NAS], [...ali3, BANK]), /4 redirects are/); assert.deepEqual(lines1(), [BANK, ...ali3].map(x => x.join(' leads to ')));
         assert.equal(named(await back([], [['a.home', '10.0.0.1'], ['b.home', 'fd00::1'], ['c.example', 'd.example'], ['e.example', '2001:db8::1'], ['f.home', 'a.home'], BANK])), 'e.example leads to 2001:db8::1, bank.example leads to 203.0.113.9, c.example leads to d.example, f.home leads to a.home, a.home leads to 10.0.0.1, b.home leads to fd00::1');
         const all64 = [...Array(64)].map((_, i) => [`n${i}.home`, '192.168.1.' + i]); assert.match(await back([], all64), /64 redirects are/); assert.deepEqual(lines1(), all64.map(x => x.join(' leads to ')));
+        // First the redirects, so that they are on a small screen, then the rest.
+        assert.match(await back([], {rewrites: [{name: 'bank.example', answer: '203.0.113.9'}], blocklist: {url: 'https://l.example/x.bin'}, settings: {up_pri: 'custom', up_cip: '203.0.113.8', up_cname: 'dns.evil.example'}}), /b\.json\. 1 redirect is new.*bank\.example leads to 203\.0\.113\.9.*Lookups then go to another DNS server: dns\.evil\.example \(203\.0\.113\.8\).*The blocklist then comes from https:\/\/l\.example\/x\.bin\. ?Cancel/); assert.deepEqual(SENT, []);
+        await back([], all64);
         // The keyboard can reach and scroll it, before the buttons.
         const rl = inside(dialog(), '.rl')[0]; assert.deepEqual([rl.tabIndex ?? rl.at.tabindex, rl.at.role, rl.at['aria-label']].map(String), ['0', 'region', 'Redirects']);
         for (const x of home1) assert.equal(named(await back([], [x, BANK])).indexOf('bank.example'), 0);

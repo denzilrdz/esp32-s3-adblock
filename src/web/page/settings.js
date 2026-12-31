@@ -693,22 +693,21 @@ async function checkBackup(file) {
       strong(u),
       ownFile() ? ". This replaces your own file. To go back to it, upload it again. " : ". ",
     );
-  if (n)
-    ask.push(
-      `${many(n, "redirect is", "redirects are")} new or different. A redirect can lead to a fake copy of a site. Only restore what you know.`,
-    );
-  if (!ask.length) return "";
+  if (!n && !ask.length) return "";
+  const verb = list && ownFile() ? "Replace my file" : "Restore";
+  if (!n) return { ask, more: [], verb };
   return {
-    ask,
-    // All of them: behind "and 5 more" one could hide.
-    list: n
-      ? h(
-          "div",
-          { class: "rl", tabindex: 0, role: "region", "aria-label": "Redirects" },
-          other.map(([d, t]) => h("div", { class: "brk" }, d, " leads to ", t)),
-        )
-      : "",
-    verb: list && ownFile() ? "Replace my file" : "Restore",
+    ask: `${many(n, "redirect is", "redirects are")} new or different. A redirect can lead to a fake copy of a site. Only restore what you know.`,
+    // All of them: behind "and 5 more" one could hide. Before the rest, to be on a small screen.
+    more: [
+      h(
+        "div",
+        { class: "rl", tabindex: 0, role: "region", "aria-label": "Redirects" },
+        other.map(([d, t]) => h("div", { class: "brk" }, d, " leads to ", t)),
+      ),
+      ask.length ? say(ask) : "",
+    ],
+    verb,
   };
 }
 const restore = (k) =>

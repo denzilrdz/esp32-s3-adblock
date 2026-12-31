@@ -59,7 +59,8 @@ const card = (cls, ...k) => h("section", { class: "card " + cls }, k),
       },
       "t" + id,
     ),
-  to = (l, v) => h("a", { class: "rnd", href: "#" + v, "aria-label": l, onclick: see(v) }, ic("go"));
+  to = (l, v) =>
+    h("a", { class: "rnd", href: "#" + v, "aria-label": l, title: l, onclick: see(v) }, ic("go"));
 const table = (cols, rows) =>
   h(
     "div",
@@ -283,7 +284,8 @@ const toastBox = () => $$("dialog[open] .toast").at(-1) || $("#toast");
 // Everything outside an open dialog is out of reach, so each dialog has a place for them of its own. The
 // places themselves never move: a screen reader would miss what is said in one that was just moved.
 function toast(t, undo, err, small) {
-  const box = toastBox();
+  const box = toastBox(),
+    t0 = performance.now(); // it can slide in under a finger
   let TS;
   const shut = () => {
       const had = e.contains(document.activeElement);
@@ -301,13 +303,19 @@ function toast(t, undo, err, small) {
     },
     e = h(
       "div",
-      { class: "tst", role: err ? "alert" : null },
+      { class: undo ? "tst un" : "tst", role: err ? "alert" : null },
       err ? ic("warn") : null,
       h("span", { class: "brk" }, t),
-      undo ? h("button", { type: "button", onclick: () => (shut(), undo()) }, "Undo") : null,
+      undo
+        ? h(
+            "button",
+            { type: "button", onclick: () => performance.now() - t0 > 500 && (shut(), undo()) },
+            "Undo",
+          )
+        : null,
       h("button", { type: "button", "aria-label": "Dismiss", onclick: shut }, ic("x")),
     );
-  for (const o of $$(".tst")) if (!small || !o.matches("[role=alert]")) o.remove();
+  for (const o of $$(".tst")) if (!small || !o.matches("[role=alert],.un")) o.remove();
   box.append(e);
   e.onpointerenter = () => clearTimeout(TS);
   e.onpointerleave = wait;
@@ -591,7 +599,7 @@ addEventListener("beforeunload", (e) => {
 
 // ---- choosing and sending a file
 // o: {label, hint, accept, if check() can ask, out: the button that closes the sheet, and intro: its text,
-// check(file) -> "", what is wrong with it or {ask, list: more below it or "", verb}, send(file, progress, stop) -> error or ""}
+// check(file) -> "", what is wrong with it or {ask, more: what stands below it, verb}, send(file, progress, stop) -> error or ""}
 function drop(o) {
   const L = h("div", { class: "dz", "aria-live": "polite" }),
     pick = async (file) => {
@@ -602,7 +610,7 @@ function drop(o) {
       // The file is fine, but does something that has to be known before.
       L.replaceChildren(
         say(B(file.name), ". ", wrong.ask),
-        wrong.list,
+        ...wrong.more,
         two(
           "Cancel",
           btn(wrong.verb, () => send(file), { cls: "main" }),

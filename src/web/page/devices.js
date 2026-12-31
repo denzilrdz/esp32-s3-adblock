@@ -47,13 +47,14 @@ async function pauseDevice(d, on) {
   const who = label(d.ip),
     send = () => tell("/api/clients/ban", d);
   let r = await send();
-  // Someone else had just done the same: switch it back.
-  if (r.ok && (r.text === "banned") !== on) r = await send();
+  // Someone else had just done the same: switch it back. Then it isn't this page's to undo.
+  const theirs = r.ok && (r.text === "banned") !== on;
+  if (theirs) r = await send();
   if (r.moved) return;
   if (r.status === 401) return signedOut();
   if (isBad(r)) return toast(plain(r.text), null, 1);
   await fresh("full");
-  if (on) toast(`${who} has no internet now.`, () => pauseDevice(d, false));
+  if (on) toast(`${who} has no internet now.`, theirs ? null : () => pauseDevice(d, false));
 }
 const askPause = (d) => (e) =>
   d.off || !(isMe(d.ip) || (d.mac && d.mac === macOf(client(me()))))

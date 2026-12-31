@@ -11,7 +11,8 @@ globalThis.Date = class extends RealDate {
     return NOW;
   }
 };
-Object.defineProperty(globalThis, "performance", { value: { now: () => NOW }, configurable: true });
+let AGE = 0; // how long somebody has waited before their taps
+Object.defineProperty(globalThis, "performance", { value: { now: () => NOW + AGE }, configurable: true });
 const DONE = new Set(); // timers: [fn, at]
 globalThis.setTimeout = (fn, ms = 0, ...a) => {
   const t = { fn: () => fn(...a), ms };
@@ -229,7 +230,10 @@ const inside = (e, q) =>
 const button = (e, words) =>
   inside(e, "button").find((b) => text(b).startsWith(words) || b.at["aria-label"] === words);
 // Somebody who takes their time: what stands on the page has stood there for a while.
-const waited = () => SPOT.forEach((s) => (s.t = -1e9));
+const waited = () => {
+  AGE += 1000;
+  SPOT.forEach((s) => (s.t = -1e9));
+};
 const press = (e, words) => {
   const b = words === undefined ? e : button(e, words);
   assert.ok(b, "no button: " + words);
