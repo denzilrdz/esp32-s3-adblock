@@ -58,7 +58,7 @@ Ports and flashing: skill `build-flash`. Logs, crashes and memory: `debugging`.
    is not enough: a new image is on trial for a minute and can still be rolled back.
 3. Test. Check that `build` in `/api/health` is the commit you mean; `+dirty` = uncommitted changes.
 4. **Flash the owner's image back** with the same tool: `--unsigned` for an own build or v0.10.0 and older,
-   `--older` for a later release that is older than what runs. A new static IP must be confirmed by a login
+   `--older` for a later release that is older than what runs, `--other-key` if the signing keys changed in between. A new static IP must be confirmed by a login
    first (see the BOOT reset below), or the restart ends its trial.
 5. **Restore the settings**:
 

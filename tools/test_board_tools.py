@@ -117,7 +117,7 @@ class BoardUpdate(unittest.TestCase):
     def test_a_missing_signature_is_no_reason_to_skip_the_check(self):
         cut = [SIGNED[:-n] for n in (1, 16, 17, 128, 129)]
         for image in (IMAGE, *cut, SIGNED + b"x", SIGNED[:-128] + SIGNED[-127:]):
-            for options in ([], ["--older"]):
+            for options in ([], ["--older"], ["--other-key"]):
                 rc, out, uploads = self.run_with(
                     [health(7)], image=image, options=options
                 )
@@ -131,8 +131,20 @@ class BoardUpdate(unittest.TestCase):
             self.assertEqual(uploads[0][0], "/api/firmware?allow=unsigned")
             self.assertIn("the signature isn't checked", out)
 
+    def test_a_release_with_a_key_the_board_does_not_know(self):
+        states = [health(7), health(8, True), health(8)]
+        rc, out, uploads = self.run_with(states, image=SIGNED, options=["--other-key"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(uploads[0][0], "/api/firmware?allow=unsigned")
+        self.assertIn("the signature isn't checked (--other-key)", out)
+
     def test_other_options_are_refused(self):
-        for options in (["--unsigned", "--older"], ["--force"], ["--unsigned"] * 2):
+        for options in (
+            ["--unsigned", "--older"],
+            ["--other-key", "--unsigned"],
+            ["--force"],
+            ["--unsigned"] * 2,
+        ):
             rc, _, uploads = self.run_with([health(7)], options=options)
             self.assertEqual((rc, uploads), (2, []))
 

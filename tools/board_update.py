@@ -1,6 +1,6 @@
 """Upload a firmware image over Wi-Fi and wait until the board has decided about it.
 
-usage: python3 tools/board_update.py <host> <netrc-file> <firmware.bin> [--unsigned | --older]
+usage: python3 tools/board_update.py <host> <netrc-file> <firmware.bin> [--unsigned | --other-key | --older]
 
 A new image runs on trial: about a minute without problems and it is marked valid, else the
 board goes back to the one before (ARCHITECTURE.md §9, Rollback). "Uploaded" therefore says
@@ -10,8 +10,11 @@ printed). Every restart stops DNS for ~10 s and clears the query log.
 
 A release has a signature, which the board checks. A file without one is not sent, unless you say
   --unsigned   for a version you built yourself, or 0.10.0 and older: nobody checks who made it
+  --other-key  for a release signed with a key that the running version doesn't know, as when going
+               back after a change of the keys: nobody checks the signature, so take the file from
+               the release page and check it with gh attestation verify
   --older      lets the board take a release that is older than what runs
-Versions up to 0.10.0 check no signature and ignore both.
+Versions up to 0.10.0 check no signature and ignore all of these.
 """
 
 import json
@@ -24,6 +27,7 @@ import firmware_signature
 LIMIT_S = (
     12 * 60
 )  # the slowest rollback is an image stuck in setup(): kOtaBootGuardMs, 10 min
+ALONE = ([], ["--unsigned"], ["--other-key"], ["--older"])  # one option at most
 NEEDED = ("bootCount", "otaPending", "otaRolledBack", "build")
 
 
@@ -87,7 +91,8 @@ def how_to_send(image, options):
     """(query for the upload, "") or (None, why it isn't sent)
 
     A missing signature is never the reason to skip its check: whoever changes a release only
-    has to cut it off. So only the person who starts this can say --unsigned.
+    has to cut it off. So only the person who starts this can say --unsigned. And --other-key
+    doesn't cover a file without a signature.
     """
     try:
         firmware_signature.split(image)
@@ -99,11 +104,14 @@ def how_to_send(image, options):
             return None, "this file has a signature: leave out --unsigned"
         return "?allow=unsigned", ""
     if problem:
+        # Also with --other-key: that is for a file that has a signature.
         return None, (
             f"not sent: {problem}. A release from 1.0.0 on always has one: without it the file "
             "was cut or changed, so download it again. Only for a version you built yourself, "
             "or 0.10.0 and older: --unsigned"
         )
+    if "--other-key" in options:
+        return "?allow=unsigned", ""
     return "?allow=older" if "--older" in options else "", ""
 
 
@@ -134,7 +142,7 @@ def fail(text):
 def main(argv, limit_s=LIMIT_S, pause_s=3):
     options = [a for a in argv[1:] if a.startswith("--")]
     argv = [a for a in argv if a not in options]
-    if len(argv) != 4 or options not in ([], ["--unsigned"], ["--older"]):
+    if len(argv) != 4 or options not in ALONE:
         print(__doc__, file=sys.stderr)
         return 2
     host, netrc, path = argv[1:]
@@ -145,8 +153,8 @@ def main(argv, limit_s=LIMIT_S, pause_s=3):
     allow, problem = how_to_send(image, options)
     if problem:
         return fail(problem)
-    if "--unsigned" in options:
-        print("WARNING: the signature isn't checked (--unsigned)", flush=True)
+    if allow == "?allow=unsigned":
+        print(f"WARNING: the signature isn't checked ({options[0]})", flush=True)
     before, problem = health(host)
     if not before:
         return fail(f"/api/health: {problem}")
