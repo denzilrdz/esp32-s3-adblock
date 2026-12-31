@@ -48,6 +48,7 @@ struct BlocklistStatus {
 struct BlocklistHealth {
   uint32_t entries = 0;
   bool inMemory = false;
+  bool loading = false;  // on its way into memory
   bool timeSynced = false;
   int64_t buildTime = 0;
   int64_t lastAttempt = 0;
@@ -134,6 +135,7 @@ class BlocklistManager final : public update::IListInstaller {
   BlocklistHealth health();
 
  private:
+  bool load(const char* path, const blocklist::Header& header);
   uint32_t runDueUpdate();  // UpdateReport::checkMs, 0 if there was nothing to check
   void logCheckTime(uint32_t ms);
   void record(const update::UpdateReport& r);  // caller holds stateMutex_
@@ -154,6 +156,7 @@ class BlocklistManager final : public update::IListInstaller {
   // Live index metadata and scheduler state are protected by stateMutex_.
   bool inMemory_ = false;
   bool fileBacked_ = false;  // updateLock_ (or boot before tasks start)
+  std::atomic<bool> loading_{false};
   int64_t buildTime_ = 0;
   uint32_t activeCrc_ = 0;
   uint32_t urlRevision_ = 0;

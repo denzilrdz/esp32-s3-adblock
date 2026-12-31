@@ -630,6 +630,7 @@ void Dashboard::handleHealth() {
   in.blockingOn = ctx_.clients->blockingOn();
   in.entries = bl.entries;
   in.inMemory = bl.inMemory;
+  in.listLoading = bl.loading;
   in.updateAttempted = bl.lastAttempt > 0;
   in.lastUpdateOk = bl.lastOk;
   in.listUploaded = bl.uploaded;

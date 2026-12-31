@@ -45,8 +45,9 @@ enum HealthIssue : uint32_t {
   kIssueProfilesIncomplete = 1u << 21,
   kIssueBansIncomplete = 1u << 22,
   kIssueRewritesIncomplete = 1u << 23,
+  kIssueBlocklistOnFlash = 1u << 24,
 };
-constexpr size_t kHealthIssueCount = 24;
+constexpr size_t kHealthIssueCount = 25;
 
 // The last successful blocklist update may be this old (the daily run plus a day of
 // failed retries); one second more is stale.
@@ -129,7 +130,8 @@ struct HealthInput {
   uint32_t crashCount = 0;
   // --- 1 byte ---
   bool blockingOn = true;
-  bool inMemory = false;
+  bool inMemory = false;         // false with entries: read from flash, which blocks too, but slower
+  bool listLoading = false;      // on its way into memory
   bool updateAttempted = false;  // at least one update attempt recorded
   bool lastUpdateOk = false;     // the latest attempt succeeded
   bool listUploaded = false;     // no scheduled updates: never stale or failed, no next run

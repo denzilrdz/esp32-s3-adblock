@@ -431,6 +431,7 @@ const FIX = {
   dns_down: () => restart("idns_down"),
   profiles_incomplete: () => restart("iprofiles_incomplete"),
   bans_incomplete: () => restart("ibans_incomplete"),
+  blocklist_on_flash: () => restart("iblocklist_on_flash"),
   rewrites_incomplete: (e) => see("blocking", { to: "rw" })(e),
   storage_unreadable: () =>
     ask(

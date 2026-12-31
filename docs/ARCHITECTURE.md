@@ -1127,8 +1127,9 @@ words, JSON; `help_service.*`: what is true for the device that asks, and what a
 
 - The whole file is read into one PSRAM buffer and queried in memory, so the DNS hot
   path does no flash I/O. The same format can also be queried straight from the file
-  (`FileIndex`: two small reads per hash); that is only used as a bridge during a
-  swap when PSRAM can't hold the old and the new list at once.
+  (`FileIndex`: two small reads per hash); that is only used during a
+  swap when PSRAM can't hold the old and the new list at once, and until a restart if the new one
+  doesn't fit after that either (§6.3).
 - **Upstream's 40-bit list format is not accepted** (48-bit hashes can't be derived
   from it, the names are not in the file).
 - **Matching:** for `a.b.ads.example.com` we check `a.b.ads.example.com`,
@@ -1315,7 +1316,11 @@ stateDiagram-v2
      acquire/release alone does not make safe).
   5. If PSRAM cannot hold both buffers, the device temporarily switches to the
      file-backed index on the new file, frees the old buffer, loads the new one,
-     then switches back. Blocking never stops.
+     then switches back. Blocking never stops. If the new buffer doesn't fit even then
+     (from about 550k names on: the old list's place is too small, and the buffers
+     allocated after it split the rest), the list stays on flash until a restart, which
+     loads it before those buffers. `/api/stats` has `"inMemory":false`, `/api/health`
+     lists `blocklist_on_flash` (not while loading), and the dashboard offers the restart.
 - A failed download leaves the old list active. If installation fails, restore a
   validated backup, or retain the validated new file when no valid backup exists.
   Clear the HTTP validator so retrying the same list still attempts installation.

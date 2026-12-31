@@ -237,7 +237,8 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 ## Features
 
 - **Network-wide blocking**: up to 900,000 domains held in PSRAM (lookups are served
-  from RAM); a listed domain also blocks its subdomains; your own block and allow rules,
+  from RAM; above about 550,000, an updated list may be read from flash, which is slower, until
+  the next restart); a listed domain also blocks its subdomains; your own block and allow rules,
   also allow rules that end by themselves after 1 minute to 24 hours.
 - **DNS rewrites**: answer a name (or every subdomain with `*.example.com`)
   with an IPv4/IPv6 address or alias it to another domain (CNAME) for 15 minutes to

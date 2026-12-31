@@ -1360,6 +1360,18 @@ class DashboardLogicTest(unittest.TestCase):
         assert.doesNotMatch(home1({}, {bansIncomplete: true, storage: 'unreadable'}), /Some pauses/); assert.doesNotMatch(home1(), /Some pauses/); assert.ok(words().includes('Pause Sam'));
         """)
 
+    def test_a_list_read_from_flash_is_not_a_missing_one(self):
+        self.run_page(r"""
+        const to = (v, bl) => { quiet(); if (dialog()) dialog().close(); at(v); S = {...aStats(), _at: NOW}; Object.assign(S.blocklist, bl); HL = {issues: ['blocklist_on_flash']}; draw(); return text(document.querySelector('#app')) };
+        for (const v of ['home', 'settings']) {
+          const t = to(v, {entries: 700000, inMemory: false});
+          assert.match(t, /The blocklist is read from flash, so answers take longer\./, v); assert.match(t, /Restart the blocker to load it into memory\./, v);
+          assert.doesNotMatch(t, /No blocklist|Almost nothing/, v);
+        }
+        assert.match(to('home', {entries: 700000, inMemory: false}), /700,000names are turned away\./);
+        fixBtn('blocklist_on_flash', issWords('blocklist_on_flash')[2]).onclick({preventDefault() {}}); assert.match(text(dialog()), /Restart/); assert.deepEqual(SENT, []); dialog().close();
+        """)
+
     def test_storage_that_cannot_be_read_is_one_message(self):
         self.run_page(r"""
         const all = {skipped: true, blockIncomplete: true, allowIncomplete: true, timedIncomplete: true}, codes = ['blocklist_empty', 'blocklist_stale', 'rules_off', 'rules_incomplete', 'storage_unreadable', 'wifi_weak'];

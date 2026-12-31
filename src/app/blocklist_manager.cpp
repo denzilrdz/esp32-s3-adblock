@@ -124,6 +124,13 @@ void BlocklistManager::prepareSwap() {
 }
 
 bool BlocklistManager::install(const char* path, const blocklist::Header& h) {
+  loading_.store(true);
+  const bool ok = load(path, h);
+  loading_.store(false);
+  return ok;
+}
+
+bool BlocklistManager::load(const char* path, const blocklist::Header& h) {
   const size_t size = blocklist::fileSizeFor(h.count);
   void* mem = platform::allocLarge(size);
   if (!mem) {
@@ -404,6 +411,7 @@ rules::RuleListPtr BlocklistManager::completeRules(bool allow, rules::RuleStatus
 
 BlocklistHealth BlocklistManager::health() {
   BlocklistHealth h;
+  h.loading = loading_.load();
   platform::LockGuard g(stateMutex_);
   h.entries = holder_.count();
   h.inMemory = inMemory_;

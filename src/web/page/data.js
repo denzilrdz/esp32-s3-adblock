@@ -659,6 +659,11 @@ const ISS = {
     "Restart",
   ],
   rewrites_incomplete: ["Some redirects couldn’t be read.", "The Blocking page says what to do.", "Show"],
+  blocklist_on_flash: [
+    "The blocklist is read from flash, so answers take longer.",
+    "Restart the blocker to load it into memory.",
+    "Restart",
+  ],
   blocklist_stale: ["The blocklist is more than 2 days old.", "Blocking still works.", "Update now"],
   blocklist_update_failed: [
     "The last blocklist update failed.",

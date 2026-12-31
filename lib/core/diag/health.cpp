@@ -13,7 +13,10 @@ namespace diag {
 HealthReport evaluateHealth(const HealthInput& in) {
   HealthReport r;
   if (!in.blockingOn) r.issues |= kIssueBlockingOff;
-  if (in.entries == 0 || !in.inMemory) r.issues |= kIssueBlocklistEmpty;
+  if (in.entries == 0)
+    r.issues |= kIssueBlocklistEmpty;
+  else if (!in.inMemory && !in.listLoading)
+    r.issues |= kIssueBlocklistOnFlash;
   if (in.timeSynced && in.lastSuccessUnix > 0) {
     const int64_t age = in.nowUnix > in.lastSuccessUnix ? in.nowUnix - in.lastSuccessUnix : 0;
     r.successAgeH = static_cast<int32_t>(age / 3600 > INT32_MAX ? INT32_MAX : age / 3600);
@@ -75,6 +78,7 @@ const char* healthIssueCode(uint32_t issue) {
     case kIssueProfilesIncomplete: return "profiles_incomplete";
     case kIssueBansIncomplete: return "bans_incomplete";
     case kIssueRewritesIncomplete: return "rewrites_incomplete";
+    case kIssueBlocklistOnFlash: return "blocklist_on_flash";
     default: return nullptr;
   }
 }

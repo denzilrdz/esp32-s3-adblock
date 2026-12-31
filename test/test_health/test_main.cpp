@@ -111,12 +111,27 @@ static void test_blocking_off() {
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlockingOff, issuesOf(in));
 }
 
-static void test_blocklist_empty_when_no_entries_or_not_loaded() {
+static void test_blocklist_empty_only_without_entries() {
   HealthInput in = healthy();
   in.entries = 0;
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistEmpty, issuesOf(in));
-  in = healthy();
   in.inMemory = false;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistEmpty, issuesOf(in));
+}
+
+// A very large list that found no room in PSRAM blocks as before, only slower. Until 1.0 this was
+// reported as "no blocklist".
+static void test_a_list_read_from_flash_has_its_own_code() {
+  HealthInput in = healthy();
+  in.inMemory = false;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistOnFlash, issuesOf(in));
+  const std::string j = json(in);
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"ok\":false,\"issues\":[\"blocklist_on_flash\"]"));
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"entries\":812345"));
+  // Every update passes through this state for a moment: nothing to restart for.
+  in.listLoading = true;
+  TEST_ASSERT_EQUAL_UINT32(0, issuesOf(in));
+  in.entries = 0;
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistEmpty, issuesOf(in));
 }
 
@@ -478,10 +493,11 @@ static void test_json_has_exactly_the_allowed_fields() {
     TEST_ASSERT_TRUE(r.atEnd());
     TEST_ASSERT_EQUAL_size_t(allowed.size(), seen.size());  // and every one of them
   }
-  // Every issue code can be listed: all of them but clock_unsynced in the worst case
-  // (stale needs a synced clock), clock_unsynced once the clock is lost too.
+  // Every issue code can be listed: all of them but clock_unsynced and blocklist_empty in the worst
+  // case (stale needs a synced clock, a list on flash has entries), these two once both are lost.
   HealthInput unsynced = worst;
   unsynced.timeSynced = false;
+  unsynced.entries = 0;
   const std::string both = json(worst) + json(unsynced);
   TEST_ASSERT_TRUE(json(worst).size() < diag::kHealthJsonCap);
   TEST_ASSERT_TRUE(json(unsynced).size() < diag::kHealthJsonCap);
@@ -625,13 +641,14 @@ static void test_dns_that_is_not_running() {
 static void test_new_issue_codes_are_appended_in_order() {
   // Monitors already parse the v0.7 codes: their bits and names must never move.
   TEST_ASSERT_EQUAL_STRING("wifi_weak", diag::healthIssueCode(1u << 9));
-  const char* added[] = {"dns_slow",         "socket_pressure",    "queries_dropped", "fs_low",
-                         "temp_high",        "task_stalled",       "ota_rolled_back", "rules_off",
-                         "rules_incomplete", "storage_unreadable", "dns_down",        "profiles_incomplete",
-                         "bans_incomplete",  "rewrites_incomplete"};
-  TEST_ASSERT_EQUAL(10 + 14, diag::kHealthIssueCount);
+  const char* added[] = {
+      "dns_slow",         "socket_pressure",     "queries_dropped",   "fs_low",
+      "temp_high",        "task_stalled",        "ota_rolled_back",   "rules_off",
+      "rules_incomplete", "storage_unreadable",  "dns_down",          "profiles_incomplete",
+      "bans_incomplete",  "rewrites_incomplete", "blocklist_on_flash"};
+  TEST_ASSERT_EQUAL(10 + 15, diag::kHealthIssueCount);
   TEST_ASSERT_NULL(diag::healthIssueCode(1u << diag::kHealthIssueCount));
-  for (size_t i = 0; i < 14; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
+  for (size_t i = 0; i < 15; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
 }
 
 // --- inputs: rolling average, drop window, boot counters -----------------------------
@@ -792,7 +809,8 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_healthy_board_has_no_issues);
   RUN_TEST(test_blocking_off);
-  RUN_TEST(test_blocklist_empty_when_no_entries_or_not_loaded);
+  RUN_TEST(test_blocklist_empty_only_without_entries);
+  RUN_TEST(test_a_list_read_from_flash_has_its_own_code);
   RUN_TEST(test_blocklist_stale_boundary_is_48_hours);
   RUN_TEST(test_uploaded_list_is_never_stale_or_failed);
   RUN_TEST(test_stale_waits_48_hours_after_leaving_an_uploaded_list);

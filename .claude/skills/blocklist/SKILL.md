@@ -141,7 +141,8 @@ during a download.
    `BlocklistManager::install()` loads the file into a new PSRAM buffer and
    `IndexHolder::publish()` swaps it in (readers never lock; the old index is freed
    once its reader count is zero). If PSRAM can't hold both, it bridges through a
-   file-backed index.
+   file-backed index. If the new list still doesn't fit (from about 550k names on), it stays
+   there until a restart: `blocklist_on_flash` in `/api/health`, not `blocklist_empty`.
 7. Failure → retry hourly, max 6 times, then wait for the next 02:00. Also for a
    requested run ("Update now", new URL) on a day that already succeeded.
 8. ETag in NVS (`bl_etag`), last result/time in NVS (`bl_res`, `bl_at`); entry

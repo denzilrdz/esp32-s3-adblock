@@ -527,6 +527,20 @@ class DashboardServerTest(unittest.TestCase):
         self.assertRegex(part, r"esp_partition_read\([^;]*\) != ESP_OK\) return false;")
         self.assertRegex(part, r"if \(!p\) return false;")
 
+    def test_a_list_read_from_flash_is_reported_once_it_stays_there(self):
+        # Every update passes through the file for a moment, which isn't worth a warning.
+        manager = (ROOT / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
+        install = manager[manager.index("bool BlocklistManager::install(") :]
+        self.assertRegex(
+            install[: install.index("\n}\n")],
+            r"loading_\.store\(true\);\s+const bool ok = load\(path, h\);\s+loading_\.store\(false\);\s+return ok;",
+        )
+        self.assertIn("h.loading = loading_.load();", manager)
+        health = self.src[self.src.index("void Dashboard::handleHealth()") :]
+        health = health[: health.index("evaluateHealth(")]
+        self.assertIn("in.inMemory = bl.inMemory;", health)
+        self.assertIn("in.listLoading = bl.loading;", health)
+
     def test_damaged_bans_and_redirects_are_reported(self):
         # A paused device was online again after a damaged file, and nothing said so.
         stats = self.src[self.src.index("void Dashboard::handleStats()") :]

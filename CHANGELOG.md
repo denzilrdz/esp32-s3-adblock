@@ -174,6 +174,9 @@ For scripts:
   (#34). An upload during a running update is refused with a message.
 - The previous list is kept until the new one is installed and checked, and a read error on
   flash is no longer taken for a damaged list.
+- A very large list (from about 550,000 names) that has to be read from flash after an update is no
+  longer reported as "No blocklist loaded". It blocks, only slower, and the dashboard offers the restart
+  that loads it into memory. In `/api/health` this is `blocklist_on_flash` instead of `blocklist_empty`.
 - A list URL or update time that can't be saved is reported, also by a settings import.
 - Going back to the default blocklist is only reported as saved once it is.
 - The daily default list no longer shrinks when one of its sources is suddenly almost empty: the last
