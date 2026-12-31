@@ -23,7 +23,8 @@
 //  - Does append_answer() in mdns_send.c write an NSEC now? Then remove all this.
 //  - mdns_networking_lwip.c: mdns_priv_if_write() has the parameters below, only reads `data`,
 //    and every packet leaves through it.
-//  - It is still only called by the mDNS service, one call at a time: `copy` is static.
+//  - Every call still comes with the component's service lock held (mdns_priv_service_lock()):
+//    that is what protects the static `copy`.
 
 extern "C" {
 // The first parameter is mdns_if_t, an enum of the component's private header.
@@ -57,11 +58,12 @@ void setMdnsNsecHost(const char* host) {
 
 }  // namespace platform
 
-// Whatever isn't as expected goes out as it came.
+// Whatever isn't as expected goes out as it came. So does a reply to another port than 5353: that
+// is a plain DNS program, and some (dnspython) refuse a whole reply with a compressed name in NSEC.
 size_t __wrap_mdns_priv_if_write(int tcpip_if, mdns_ip_protocol_t ip_protocol, const esp_ip_addr_t* ip,
                                  uint16_t port, uint8_t* data, size_t len) {
   static uint8_t copy[512];  // our replies have about 200 bytes
-  if (gHost && data && ip_protocol == MDNS_IP_PROTOCOL_V4 && len <= sizeof(copy)) {
+  if (gHost && data && ip_protocol == MDNS_IP_PROTOCOL_V4 && port == 5353 && len <= sizeof(copy)) {
     memcpy(copy, data, len);
     const size_t longer = dns::appendMdnsNsec(copy, len, sizeof(copy), gHost);
     if (longer > len && !hasIpv6("WIFI_STA_DEF") && !hasIpv6("WIFI_AP_DEF"))

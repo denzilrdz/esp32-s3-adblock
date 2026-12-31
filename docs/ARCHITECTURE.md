@@ -2405,6 +2405,9 @@ bytes) to the component's replies that carry our own address, and to nothing els
 private `mdns_priv_if_write()` (`src/platform/mdns_nsec.cpp`) brings it in: no socket, no heap, no task.
 
 - Whatever isn't as expected goes out unchanged, also as soon as the interface has any IPv6 address.
+- Replies to a port other than 5353 stay as they are. Such a question comes from a plain DNS program, and
+  some (dnspython) refuse a whole reply because the name inside the NSEC record is compressed.
+- After a name conflict the component calls itself `s3adblock-2`, and nothing is added for that name.
 - `tools/mdns_wrap.py` compares the library's SHA-256 and stops the build at another one, because a
   linker doesn't notice changed parameters.
 - Android probably still waits about 2 s, by its source: it asks for AAAA only over IPv6 multicast.

@@ -24,7 +24,9 @@ def problem(library):
         return None
     return (
         f"{library} is not the espressif/mdns {VERSION} that src/platform/mdns_nsec.cpp was "
-        "checked against. Go through the list at the top of that file, then set VERSION and "
+        "checked against. If you didn't update the platform, delete the package "
+        "framework-arduinoespressif32-libs and build again. Otherwise go through the list at the "
+        "top of that file, then set VERSION and "
         f"SHA256 in tools/mdns_wrap.py (found {found})."
     )
 

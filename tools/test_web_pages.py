@@ -2398,9 +2398,11 @@ class MdnsNsecTest(unittest.TestCase):
     def test_anything_unexpected_goes_out_as_it_came(self):
         body = self.src[self.src.rindex("size_t __wrap_mdns_priv_if_write(") :]
         self.assertIn(
-            "if (gHost && data && ip_protocol == MDNS_IP_PROTOCOL_V4 && len <= sizeof(copy)) {",
-            body,
+            "if (gHost && data && ip_protocol == MDNS_IP_PROTOCOL_V4 && port == 5353 && "
+            "len <= sizeof(copy)) {",
+            re.sub(r"\s+", " ", body),
         )
+        self.assertIn("static uint8_t copy[512];", body)
         # The component's own buffer stays as it is: only a copy grows.
         self.assertIn("dns::appendMdnsNsec(copy, len, sizeof(copy), gHost)", body)
         self.assertRegex(
@@ -2412,6 +2414,19 @@ class MdnsNsecTest(unittest.TestCase):
             body.rstrip().endswith(
                 "return __real_mdns_priv_if_write(tcpip_if, ip_protocol, ip, port, data, len);\n}"
             )
+        )
+
+    def test_any_ipv6_address_counts(self):
+        start = self.src.index("bool hasIpv6(")
+        body = self.src[start : self.src.index("\n}\n", start)]
+        self.assertEqual(
+            [line.strip() for line in body.splitlines()[3:]],
+            [
+                "if (!n) return false;",
+                "for (int i = 0; i < LWIP_IPV6_NUM_ADDRESSES; i++)",
+                "if (netif_ip6_addr_state(n, i) != IP6_ADDR_INVALID) return true;",
+                "return false;",
+            ],
         )
 
     def test_the_station_has_no_ipv6(self):
