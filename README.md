@@ -640,11 +640,12 @@ A name or kind that you choose always counts more.
 - **How:** many devices send a name when they join the Wi-Fi. The blocker also asks your network once a
   minute who offers one of nine services, such as AirPlay, Chromecast or printing. Nothing of this leaves your home.
 - **Not every device has a name.** Some say nothing, or only that they are an "ESP device" or "Android". A device
-  can take until it joins the Wi-Fi again. Behind a second router or a repeater the blocker often can't tell who it is.
+  can take until it joins the Wi-Fi again. Behind a second router or a repeater the blocker often can't tell who it is,
+  or shows the repeater's name.
 - **The kind is often a guess:** Android counts as a phone, Windows as a computer, a small Linux device as smart home.
 - **Private addresses:** a phone that uses a new one appears as a new device, and may be listed twice.
 - **It is only what the device says.** Any device at home can claim any name. So a found name changes nothing but
-  the display: no ban, profile or rule goes by it, and it isn't in backups.
+  the display: no ban, profile or rule goes by it, and it isn't in backups. Is one wrong? Give the device a name yourself.
 - **To switch it off:** `find_names=0`. That also deletes what was found:
 
 ```bash

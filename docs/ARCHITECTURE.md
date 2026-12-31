@@ -969,25 +969,28 @@ none. They are **claims**: anybody at home can send them in the name of another 
   is heard when it joins.
 - **mDNS.** One question per minute from a port of our own, for the next of nine services (`kServices`). Answers to such a
   question come to that port (RFC 6762 §6.7), so nothing is heard of other traffic. An answer counts for 3 s, with the id
-  of the question, from port 5353, and for the device that sent it: one whose A records name only others is a
-  sleep proxy. **Not the mDNS component's own query**: it keeps every address and text it receives in internal RAM until the
+  of the question, from port 5353, and for the device that sent it: the MAC in front of the packet must be the one that last asked us for a
+  name from that address, as another device can have the address by now. An answer whose A records name only others comes from a
+  sleep proxy. HomeKit and Matter only tell "smart home": a hub answers once for each bridge, with a name each. **Not the mDNS component's own query**: it keeps every address and text it receives in internal RAM until the
   result is freed, without a limit, and `loop()` can stand still for minutes.
 - **From lwIP's thread** a packet is copied into a queue in PSRAM (`PacketQueue`): 8 of each kind, 16 per second, dropped when
-  full, too large or during a list download. `loop()` takes at most 4 of each kind per round. No DNS task ever takes the
+  full, too large or during a list download. What can't be a DHCP request, or has not the id of our question, takes no place. `loop()` takes at most 4 of each kind per round. No DNS task ever takes the
   lock of the table.
-- **Which name:** each source has a fixed rank, DHCP the lowest, so two sources never take turns. A host name loses its
-  domain, and "Acme-Nova-5" becomes "Acme Nova 5". It passes the rules for saved names; words such as
+- **Which name:** each source has a fixed rank, DHCP the lowest, so two sources never take turns. A name loses the
+  usual domain of a home network (`.local`, `.lan`, `.fritz.box`, …), and of a host name "Acme-Nova-5" becomes "Acme Nova 5". It passes the rules for saved names; words such as
   "localhost", "SpotifyConnect" or "android-1a2b3c4d" are no name. A name is never guessed.
 - **Which type** is often a guess, by two small tables (`kWords`, `kClasses`): service or model > word in the name, or a DHCP
   program that only computers have > "plays Spotify" (speaker) > Android (phone) > embedded Linux and known makes (`smart`).
-  Only a surer one replaces another.
-- **The table** has 96 entries by MAC. An entry whose MAC never asked us for a name can be pushed out by any new one, so
-  a flood of made-up MACs only pushes out its like. A device that did ask pushes out strangers first, then
-  the one not heard for longest. Several devices behind one MAC (`shared`) get nothing from mDNS, and nothing is shown.
+  Only a surer one replaces another. If the same source gives another name, its type counts anew. "switch" is no word for a
+  console, as most of them switch a light.
+- **The table** has 96 entries by MAC. 8 places are kept for strangers, MACs that haven't asked us for a name: a new device
+  sends its name before its first lookup. A stranger only pushes out strangers, so a flood of made-up MACs only pushes out its
+  like. A device that did ask pushes out the one of these not heard for longest, if there are 88. Whoever also makes lookups with
+  made-up MACs and addresses can push out real names. Several devices behind one MAC (`shared`) get nothing from mDNS, and nothing is shown.
 - **`/found.txt`** (`util::SafeFile`): MAC, rank of the name, how sure the type is, type, name. Only devices that asked us for a name, written
-  5 min after the start at the earliest and at most once per hour, if something changed. What can't be read is left out.
-- **Switched off,** nothing is listened to or asked, nothing is shown from that moment, and the next round of `loop()` deletes
-  table and file (tried again every minute, and after a restart).
+  5 min after the start at the earliest and at most once per hour, if something changed; also before a planned restart, and once soon after switching off and on. What can't be read is left out.
+- **Switched off,** no packet is taken from that moment, and table and file are deleted at once. The next round of `loop()` closes the
+  ports, and tries again every minute if the file couldn't be deleted.
 
 ### 5.10 "Is it working?" (`POST /api/check/start`, `GET /api/check`)
 
@@ -2521,7 +2524,9 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
   - The parsers read fixed buffers without allocating, refuse what doesn't fit, and are fuzzed (`discovery`).
   - **What remains:** a device can appear under the name of another one, and push wrong names and types into the
     display. It gains nothing else by it. The owner's own name always wins; bans and profiles go by the MAC.
-  - Flash is written at most once per hour, whatever is sent.
+    **A wrong claim stays** until the same source or a better one says something else, also after a restart. One forged
+    answer as a Chromecast is enough. The remedy is a name from the owner, or switching the setting off and on.
+  - Flash is written at most once per hour, whatever is sent (and before planned restarts).
   - The names are private: only `/api/stats` has them, behind the login.
 - **Two blockers** (§8.7):
   - The copy is encrypted and authenticated in both directions. Somebody **without the key** who
