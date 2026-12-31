@@ -2,8 +2,8 @@ name: fuzz
 
 # Coverage-guided fuzzing (libFuzzer + ASan + UBSan) of the lib/core code that reads
 # untrusted input: DNS queries and answers, DoT/DoH framing, blocklist files, settings
-# files and rule files (fuzz/, tools/fuzz.sh). Weekly, and on pull requests that change
-# lib/core. A crash fails the job and uploads the input; replay it locally with
+# files, rule files and the trailer of a firmware (fuzz/, tools/fuzz.sh). Weekly, and on pull
+# requests that change lib/core. A crash fails the job and uploads the input; replay it locally with
 # tools/fuzz.sh <target> 0 <file>.
 on:
   schedule:
@@ -44,6 +44,7 @@ jobs:
             profiles,
             portal,
             mdns_nsec,
+            firmware,
           ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -67,6 +67,13 @@ def mdns(name: str) -> bytes:
     return msg + struct.pack(">HHHIH4B", owner, 1, 0x8001, 120, 4, 192, 168, 1, 53)
 
 
+def signed(image: bytes, last: bytes = b"1") -> bytes:
+    """A firmware file with the trailer of a release (lib/core/update/signature.h)."""
+    der = b"\x30\x44\x02\x20" + bytes(range(32)) + b"\x02\x20" + bytes(range(32))
+    names = b"esp32s3".ljust(16, b"\0") + b"1.0.0".ljust(16, b"\0")
+    return image + names + der.ljust(80, b"\0") + b"S3ADBLOCK-SIG-" + last + b"\n"
+
+
 def seeds():
     a = response("example.com", 1, bytes([93, 184, 216, 34]))
     aaaa = response("example.com", 28, bytes(15) + b"\1", opt=True)
@@ -171,6 +178,12 @@ def seeds():
             "store": b"\x03" + profiles,
             "json": b"\0" + json.dumps(kids).encode(),
             "settings": b"\x02" + json.dumps({**kids, "newer": [1]}).encode(),
+        },
+        "firmware": {
+            "signed": b"\x06" + signed(b"\xe9" + bytes(300)),
+            "only_trailer": b"\x7f" + signed(b""),
+            "later_format": b"\x20" + signed(b"\xe9" * 40, b"2"),
+            "unsigned": b"\x01" + b"\xe9" + bytes(200),
         },
         "mdns_nsec": {
             "own": b"\x20" + mdns("s3adblock.local"),

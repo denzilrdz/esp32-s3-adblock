@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "update/signature.h"
+
 namespace update {
 
 enum class FileKind : uint8_t {
@@ -41,6 +43,8 @@ class FirmwareUpload {
   bool ready() const { return complete_ && !fault_; }  // exactly one file, complete, an update
 
   FirmwareHead head;
+  SignedFile file;
+  Allow allow = Allow::kSigned;
 
  private:
   const char* fault_ = nullptr;
