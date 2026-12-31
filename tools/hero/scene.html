@@ -24,23 +24,23 @@
     V = P.get("v") || "hero";
   const G = Object.assign(
     {
-      rx: 37,
-      rz: -19,
-      k: 0.84,
-      l1: 70,
-      l2: 44,
+      rx: 28,
+      rz: -12,
+      k: 1,
+      l1: 92,
+      l2: 54,
       rh: 26,
       px: 330,
-      py: 250,
+      py: 205,
       pz: 170,
-      kl: 62,
+      kl: 74,
       kx: -104,
       ky: 52,
       ks: 1.06,
     },
     {
-      hero: { W: 1600, H: 1100, x: 690, y: 520, s: 0.76 },
-      cover: { W: 1280, H: 640, x: 846, y: 318, s: 0.475, px: 262, py: 215 },
+      hero: { W: 1600, H: 1200, x: 715, y: 490, s: 0.76 },
+      cover: { W: 1280, H: 640, x: 856, y: 296, s: 0.44, px: 285, py: 175 },
     }[V],
   );
   for (const k in G) if (P.has(k)) G[k] = +P.get(k);
@@ -75,7 +75,20 @@
   };
   const rr = (W, H, r) => {
     X.beginPath();
-    X.roundRect(0, 0, W, H, r);
+    if (r < 44) return X.roundRect(0, 0, W, H, r);
+    // the devices: corners that bend slowly, as an arc looks dented once it is tilted
+    const e = r * 1.5,
+      f = e * 0.34;
+    X.moveTo(e, 0);
+    X.lineTo(W - e, 0);
+    X.bezierCurveTo(W - f, 0, W, f, W, e);
+    X.lineTo(W, H - e);
+    X.bezierCurveTo(W, H - f, W - f, H, W - e, H);
+    X.lineTo(e, H);
+    X.bezierCurveTo(f, H, 0, H - f, 0, H - e);
+    X.lineTo(0, e);
+    X.bezierCurveTo(0, f, f, 0, e, 0);
+    X.closePath();
   };
   const slab = (x, y, z, W, H, T, r, side, edge) => {
     const st = 0.5 / G.s;
@@ -187,20 +200,23 @@
     if (V !== "cover") {
       shadow(dx - 10, dy + 30, -46, DW + 40, DH + 10, 60, 0.3, 34);
     }
+    // one line along the inside of the outline, so that it is equally wide in the corners
     const frame = (x, y, z, W, H, r, f) => {
       at(x, y, z);
+      X.save();
       rr(W, H, r);
-      X.fillStyle = lit(W, H, [
+      X.fillStyle = "#000";
+      X.fill();
+      X.clip();
+      X.lineWidth = 2 * f;
+      X.strokeStyle = lit(W, H, [
         [0, "#4b5362"],
         [0.35, "#8a94a5"],
         [0.6, "#5a6372"],
         [1, "#c3cbd8"],
       ]);
-      X.fill();
-      at(x + f, y + f, z);
-      rr(W - 2 * f, H - 2 * f, r - f);
-      X.fillStyle = "#000";
-      X.fill();
+      X.stroke();
+      X.restore();
     };
     const F = B + 5;
     slab(dx - F, dy - F, 0, DW + 2 * F, DH + 2 * F, T, 48, metal, "#6b7484");
