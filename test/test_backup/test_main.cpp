@@ -225,6 +225,9 @@ static Backup sample() {
   config::setField(b.settings, "tz", "CET-1CEST,M3.5.0,M10.5.0/3");
   config::setField(b.settings, "log", "3");
   config::setField(b.settings, "help", "1");
+  config::setField(b.settings, "btn_pause", "1");
+  config::setField(b.settings, "led", "always");
+  config::setField(b.settings, "led_pin", "38");
   config::setField(b.settings, "rb_mode", "weekly");
   config::setField(b.settings, "rb_day", "0");
   config::setField(b.settings, "rb_time", "04:30");
@@ -250,6 +253,9 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"pad\": false"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"blk_ttl\": 300"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"help\": true"));
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"btn_pause\": true"));
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"led\": \"always\""));
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"led_pin\": 38"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"192.168.1.50\""));
   TEST_ASSERT_NULL(strstr(text.c_str(), "pass"));  // never any password field
   for (size_t i = 0; i < config::kKeyCount; i++) {
@@ -268,6 +274,9 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_EQUAL_STRING(in.settings.timezone, out.settings.timezone);
   TEST_ASSERT_EQUAL(in.settings.logLevel, out.settings.logLevel);
   TEST_ASSERT_TRUE(out.settings.helpPage);
+  TEST_ASSERT_TRUE(out.settings.buttonPause);
+  TEST_ASSERT_TRUE(out.settings.light == diag::LightMode::kAlways);
+  TEST_ASSERT_EQUAL(38, out.settings.lightPin);
   TEST_ASSERT_EQUAL_STRING(in.blocklistUrl.c_str(), out.blocklistUrl.c_str());
   TEST_ASSERT_EQUAL(3, out.blocklistHour);
   TEST_ASSERT_EQUAL(15, out.blocklistMinute);

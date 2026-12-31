@@ -60,6 +60,7 @@ struct HealthSources {
   std::atomic<uint32_t> fsFreeBytes{0};  // LittleFS (6 MB partition: fits 32 bits)
   std::atomic<uint32_t> droppedRise{0};  // udpDropped + rateLimited over the last 10 min
   std::atomic<uint32_t> wifiReconnects{0};
+  std::atomic<bool> wifiWeak{false};                     // diag::WifiSignal, measured by the Wi-Fi supervisor
   uint32_t bootCount = 0;                                // set once in setup()
   uint32_t crashCount = 0;                               // set once in setup()
   bool otaRolledBack = false;                            // set once in setup()

@@ -8,6 +8,7 @@
 
 #include "config/static_ip.h"
 #include "diag/query_log.h"
+#include "diag/status_light.h"
 #include "hal/kv_store.h"
 #include "sched/reboot_schedule.h"
 #include "upstream/transport.h"
@@ -44,6 +45,9 @@ struct AppConfig {
   uint8_t logLevel = 2;                                       // 0 error .. 3 debug
   sched::RebootPlan reboot;                                   // scheduled reboot, off by default
   diag::QueryLogLevel queryLog = diag::QueryLogLevel::kFull;  // qlog (full|anon|off), applied live
+  bool buttonPause = false;                       // "btn_pause": a short press of BOOT pauses, applied live
+  diag::LightMode light = diag::LightMode::kOff;  // "led" (off|problems|always), applied live
+  uint8_t lightPin = diag::kLightPin;             // "led_pin" (48|38), applied live
 };
 
 enum class SetResult { kOk, kUnknownKey, kInvalid };

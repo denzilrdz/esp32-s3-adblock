@@ -3,6 +3,7 @@
 #include <LittleFS.h>
 #include <Update.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <mbedtls/base64.h>
 
 #include <lwip/sockets.h>
@@ -528,7 +529,13 @@ void Dashboard::handleStats() {
   util::CompactJson<String> j(body, 4096);
   j << "{\"version\":" << q(ctx_.version) << ",\"hostname\":" << q(ctx_.hostname);
   if (!live) j << ",\"updateUrl\":" << q(UPDATE_BASE_URL);
-  j << ",\"ip\":" << q(WiFi.localIP().toString()) << ",\"rssi\":" << WiFi.RSSI();
+  wifi_ap_record_t ap = {};
+  const bool joined = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+  char bssid[clients::kMacText] = "";
+  if (joined) clients::formatMac(ap.bssid, bssid);
+  j << ",\"ip\":" << q(WiFi.localIP().toString()) << ",\"rssi\":" << (joined ? ap.rssi : 0)
+    << ",\"wifi\":{\"bssid\":\"" << bssid << "\",\"channel\":" << (joined ? ap.primary : 0)
+    << ",\"weak\":" << b(ctx_.health && ctx_.health->wifiWeak.load()) << "}";
   j << ",\"uptime\":" << q(uptime) << ",\"uptimeSec\":" << up << ",\"heap\":" << ESP.getFreeHeap()
     << ",\"heapMin\":" << ESP.getMinFreeHeap() << ",\"heapBlock\":" << ESP.getMaxAllocHeap()
     << ",\"psram\":" << ESP.getFreePsram() << ",\"temp\":" << static_cast<double>(temperatureRead());
@@ -733,6 +740,7 @@ diag::HealthInput Dashboard::healthInput() {
     in.fsFreeBytes = h->fsFreeBytes.load();
     in.droppedRise = h->droppedRise.load();
     in.wifiReconnects = h->wifiReconnects.load();
+    in.wifiWeak = h->wifiWeak.load();
     in.bootCount = h->bootCount;
     in.crashCount = h->crashCount;
     in.otaRolledBack = h->otaRolledBack;
@@ -767,8 +775,9 @@ void Dashboard::handleGetConfig() {
     << ",\"ip_gw\":" << q(fixed ? String(c.ip.gateway) : WiFi.gatewayIP().toString());
   j << ",\"tz\":" << q(c.timezone) << ",\"log\":" << c.logLevel;
   j << ",\"rb_mode\":" << q(sched::rebootModeName(c.reboot.mode)) << ",\"rb_day\":" << c.reboot.weekday
-    << ",\"help\":" << b(c.helpPage) << ",\"rb_time\":" << q(rbTime)
-    << ",\"qlog\":" << q(diag::queryLogLevelName(c.queryLog));
+    << ",\"help\":" << b(c.helpPage) << ",\"btn_pause\":" << b(c.buttonPause)
+    << ",\"led\":" << q(diag::lightModeName(c.light)) << ",\"led_pin\":" << c.lightPin
+    << ",\"rb_time\":" << q(rbTime) << ",\"qlog\":" << q(diag::queryLogLevelName(c.queryLog));
   // The read-only key: whether there is one, and how many seconds ago it was used (-1: not since the start).
   j << ",\"key\":" << b(ctx_.readKey->exists()) << ",\"key_used\":" << ctx_.readKey->usedSecondsAgo() << "}";
   if (!j.ok()) {

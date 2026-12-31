@@ -5,6 +5,7 @@
 #include <Arduino.h>
 
 #include "util/button_hold.h"
+#include "util/pause_button.h"
 
 namespace platform {
 
@@ -21,6 +22,12 @@ inline bool bootButtonHeld() {
     ready = true;
   }
   return bootButton().tick(digitalRead(0) == LOW, millis());
+}
+
+// The short press that pauses ad blocking: only from loop(), after bootButtonHeld() has set the
+// pin up. Not from the setup, where a short press has another meaning.
+inline bool pauseButtonPressed(util::PauseButton& button) {
+  return button.tick(digitalRead(0) == LOW, millis());
 }
 
 }  // namespace platform

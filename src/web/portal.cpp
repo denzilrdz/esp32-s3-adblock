@@ -20,6 +20,7 @@
 #include "platform/ota_state.h"
 #include "platform/psram.h"
 #include "platform/restart_info.h"
+#include "platform/status_light.h"
 #include "portal/flow.h"
 #include "portal/reset.h"
 #include "portal/saved_wifi.h"
@@ -70,6 +71,7 @@ void waitOrReset(uint32_t ms, hal::IKeyValueStore& kv) {
   const uint32_t t0 = millis();
   do {
     resetIfBootHeld(kv);
+    platform::statusLight().tick(true, false);  // no Wi-Fi: the light says so after 10 s
     delay(50);
   } while (millis() - t0 < ms);
 }
@@ -88,6 +90,10 @@ bool connectWifi(const config::StaticIp& ip, hal::IKeyValueStore& kv) {
   // With a password only WPA2 or better, for every later reconnect too: an open network of
   // the same name is not joined. (Arduino's default, but this must not depend on it.)
   WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
+  // Several access points with this name: look at all channels and take the strongest that is safe
+  // enough, now and after each lost connection. The default takes the first one it hears.
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   if (ip.enabled) {
     IPAddress addr, mask, gateway;
     // The resolver is our own DNS service, as with DHCP (pointResolverToSelf()).
@@ -381,6 +387,7 @@ void driveSearch(portal::Flow& flow, util::ScanEntry* found) {
     server.handleClient();
     driveSearch(*flow, found);
     resetIfBootHeld(kv);
+    platform::statusLight().tick(true, false);
     uint32_t beganMs;
     if (platform::bootButton().takeShortPress(&beganMs)) flow->pressed(beganMs);
     restartIfFinished();

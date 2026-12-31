@@ -85,10 +85,11 @@ static void test_every_setting_has_a_plain_error_text() {
   TEST_ASSERT_EQUAL_STRING("Custom DNS address: enter numbers like 9.9.9.9.", config::fieldError("up_cip"));
   TEST_ASSERT_EQUAL_STRING("Time zone: that isn't a valid setting. Pick a city from the list.",
                            config::fieldError("tz"));
-  const char* keys[] = {"hostname", "ip_mode",  "ip_addr",   "ip_mask", "ip_gw",    "up_pri",  "up_sec",
-                        "up_doh",   "up_plain", "up_cip",    "up_cip2", "up_cname", "up_cdoh", "pad",
-                        "ad",       "blk_ttl",  "ff_canary", "icloud",  "priv_rev", "tz",      "log",
-                        "rb_mode",  "rb_day",   "rb_time",   "qlog",    "help"};
+  const char* keys[] = {"hostname", "ip_mode", "ip_addr",   "ip_mask", "ip_gw",     "up_pri",
+                        "up_sec",   "up_doh",  "up_plain",  "up_cip",  "up_cip2",   "up_cname",
+                        "up_cdoh",  "pad",     "ad",        "blk_ttl", "ff_canary", "icloud",
+                        "priv_rev", "tz",      "log",       "rb_mode", "rb_day",    "rb_time",
+                        "qlog",     "help",    "btn_pause", "led",     "led_pin"};
   const std::string tooLong(200, 'x');  // no setting takes this
   for (const char* k : keys) {
     AppConfig c;
@@ -100,6 +101,24 @@ static void test_every_setting_has_a_plain_error_text() {
   }
   TEST_ASSERT_EQUAL_STRING("Unknown setting.", config::fieldError("wifi_pass"));
   TEST_ASSERT_EQUAL_STRING("Unknown setting.", config::fieldError(nullptr));
+}
+
+static void test_the_light_takes_two_pins_only() {
+  AppConfig c;
+  for (const char* bad : {"35", "36", "37", "0", "19", "43", "304", "294", "-38", "", "38.0", "x"}) {
+    assertSet(SetResult::kInvalid, c, "led_pin", bad);
+    TEST_ASSERT_EQUAL(48, c.lightPin);
+  }
+  assertSet(SetResult::kOk, c, "led_pin", "38");
+  assertSet(SetResult::kInvalid, c, "led", "on");
+  MemKvStore kv;  // a value this version doesn't know
+  TEST_ASSERT_TRUE(config::save(kv, c));
+  kv.setU32("led_pin", 37);
+  kv.setString("led", "party");
+  AppConfig back;
+  TEST_ASSERT_TRUE(config::load(kv, back));
+  TEST_ASSERT_EQUAL(48, back.lightPin);
+  TEST_ASSERT_TRUE(back.light == diag::LightMode::kOff);
 }
 
 static void test_cross_field_validation() {
@@ -130,6 +149,13 @@ static void test_round_trip_through_nvs() {
   config::setField(c, "icloud", "1");
   TEST_ASSERT_FALSE(c.helpPage);  // reachable without a login: only if the owner wants it
   config::setField(c, "help", "true");
+  // An update turns none of these on.
+  TEST_ASSERT_FALSE(c.buttonPause);
+  TEST_ASSERT_TRUE(c.light == diag::LightMode::kOff);
+  TEST_ASSERT_EQUAL(48, c.lightPin);
+  config::setField(c, "btn_pause", "1");
+  config::setField(c, "led", "problems");
+  config::setField(c, "led_pin", "38");
   config::setField(c, "tz", "UTC0");
   TEST_ASSERT_TRUE(config::save(kv, c));
   AppConfig back;
@@ -138,6 +164,16 @@ static void test_round_trip_through_nvs() {
   TEST_ASSERT_EQUAL_UINT32(42, back.blockedTtl);
   TEST_ASSERT_TRUE(back.icloudRelay);
   TEST_ASSERT_TRUE(back.helpPage);
+  TEST_ASSERT_TRUE(back.buttonPause);
+  TEST_ASSERT_TRUE(back.light == diag::LightMode::kProblems);
+  TEST_ASSERT_EQUAL(38, back.lightPin);
+  TEST_ASSERT_FALSE(config::requiresRestart(AppConfig{}, [] {
+    AppConfig on;
+    on.buttonPause = true;
+    on.light = diag::LightMode::kAlways;
+    on.lightPin = 38;
+    return on;
+  }()));
   TEST_ASSERT_EQUAL_STRING("UTC0", back.timezone);
   TEST_ASSERT_FALSE(config::requiresRestart(c, back));
 }
@@ -606,6 +642,7 @@ int main(int, char**) {
   RUN_TEST(test_field_validation);
   RUN_TEST(test_values_are_trimmed);
   RUN_TEST(test_every_setting_has_a_plain_error_text);
+  RUN_TEST(test_the_light_takes_two_pins_only);
   RUN_TEST(test_cross_field_validation);
   RUN_TEST(test_round_trip_through_nvs);
   RUN_TEST(test_load_handles_empty_future_and_corrupt_stores);

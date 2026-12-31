@@ -255,11 +255,11 @@ static void test_clock_unsynced_after_ten_minutes() {
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueClockUnsynced, issuesOf(in));
 }
 
-static void test_wifi_weak_boundary() {
+static void test_wifi_weak_is_not_one_reading() {  // diag::WifiSignal decides (test_board)
   HealthInput in = healthy();
-  in.rssi = -80;
+  in.rssi = -90;
   TEST_ASSERT_EQUAL_UINT32(0, issuesOf(in));
-  in.rssi = -81;
+  in.wifiWeak = true;
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueWifiWeak, issuesOf(in));
 }
 
@@ -269,7 +269,7 @@ static void test_several_issues_at_once() {
   in.lastUpdateOk = false;
   in.lastSuccessUnix = kNow - 72 * 3600;
   in.heapBlock = 1000;
-  in.rssi = -90;
+  in.wifiWeak = true;
   in.resetCause = ResetCause::kTaskWatchdog;
   const HealthReport r = diag::evaluateHealth(in);
   TEST_ASSERT_FALSE(r.ok());
@@ -475,6 +475,7 @@ static void test_json_has_exactly_the_allowed_fields() {
   worst.tempC = 125.5;
   worst.nextUpdateInMin = 0x7FFFFFFF;
   worst.lastResult = "install_failed";
+  worst.wifiWeak = true;
   worst.livenessOk = false;
   worst.otaPending = true;
   worst.otaRolledBack = true;
@@ -823,7 +824,7 @@ int main(int, char**) {
   RUN_TEST(test_heap_low_boundary);
   RUN_TEST(test_crashed_only_for_panics_and_watchdogs);
   RUN_TEST(test_clock_unsynced_after_ten_minutes);
-  RUN_TEST(test_wifi_weak_boundary);
+  RUN_TEST(test_wifi_weak_is_not_one_reading);
   RUN_TEST(test_several_issues_at_once);
   RUN_TEST(test_every_issue_has_a_distinct_code);
   RUN_TEST(test_any_encrypted_healthy);

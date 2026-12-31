@@ -30,7 +30,7 @@ HealthReport evaluateHealth(const HealthInput& in) {
   if (in.heapBlock < kHeapLowBlockBytes) r.issues |= kIssueHeapLow;
   if (isCrash(in.resetCause)) r.issues |= kIssueCrashed;
   if (!in.timeSynced && in.uptimeS > kClockSyncGraceS) r.issues |= kIssueClockUnsynced;
-  if (in.rssi < kWifiWeakBelowDbm) r.issues |= kIssueWifiWeak;
+  if (in.wifiWeak) r.issues |= kIssueWifiWeak;
   if (in.answerSamples >= kDnsSlowMinSamples && in.answerMsAvg > kDnsSlowAboveMs) r.issues |= kIssueDnsSlow;
   if (in.socketsUsed >= kSocketMax - kSocketSpare) r.issues |= kIssueSocketPressure;
   if (in.droppedRise >= kQueriesDroppedRise) r.issues |= kIssueQueriesDropped;

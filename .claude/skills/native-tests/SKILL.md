@@ -42,6 +42,8 @@ test/
                                  a start that hangs before Wi-Fi
   test_health/test_main.cpp      GET /api/health: every issue and its boundary, exactly the
                                  allowed JSON fields, boot counters
+  test_board/test_main.cpp       a short press of BOOT (pulses, holds, restarts), the status light's
+                                 states and rhythm, the weak-signal warning
   test_reset/test_main.cpp       the 10 s BOOT reset: a power cut or failed write at every step
   test_metrics/test_main.cpp     GET /metrics and /api/summary: whole answers (also read by
                                  tools/test_home_assistant.py), nothing private, the longest ones

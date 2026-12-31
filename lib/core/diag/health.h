@@ -68,9 +68,6 @@ constexpr uint32_t kHeapLowBlockBytes = 2 * kTlsRecordBufferBytes;
 // (the scheduler, certificate dates and the blocklist age all wait for it).
 constexpr uint32_t kClockSyncGraceS = 10 * 60;
 
-// Below this the Wi-Fi link is marginal (dBm); exactly -80 is still fine.
-constexpr int32_t kWifiWeakBelowDbm = -80;
-
 // dns_slow: the board's own answer time (cache hits, blocked and forwarded answers
 // alike), averaged over the answers of the last kAnswerWindowMs (at most 256). Fewer
 // than kDnsSlowMinSamples answers say nothing: one cold-start miss on a quiet board
@@ -141,6 +138,7 @@ struct HealthInput {
   ResetCause resetCause = ResetCause::kUnknown;
   bool fsKnown = false;    // measured at least once (the maintenance task, every minute)
   bool tempKnown = false;  // false if the sensor read failed (NaN)
+  bool wifiWeak = false;   // diag::WifiSignal::weak(): for minutes, not one reading
   bool livenessOk = true;
   bool otaPending = false;
   bool otaRolledBack = false;
