@@ -343,7 +343,7 @@ function redirectsCard() {
     lost
       ? h(
           "div",
-          { class: "note bad", role: "alert" },
+          { class: "note bad", role: "alert", tabindex: -1, "data-k": "rw" },
           ic("warn"),
           h(
             "span",

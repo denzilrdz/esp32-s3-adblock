@@ -321,6 +321,8 @@ function sheet(title, text, body, back, live, closed, changed = () => 0) {
     shut = () => d.close(),
     leave = () => {
       if (!changed()) return shut();
+      // It closes by itself when it is saved.
+      if ($$("form", d).some((f1) => f1._busy)) return;
       if (!q || !q.open)
         q = ask(
           "Drop your changes?",
@@ -348,6 +350,7 @@ function sheet(title, text, body, back, live, closed, changed = () => 0) {
           toastBox().append(...$(".toast", d).childNodes);
           setTimeout(() => d.open || d.remove(), 260);
           if (closed) closed();
+          if (q && q.open) q.close();
           fo(back);
         },
         onclick: (e) => {
@@ -428,7 +431,7 @@ const FIX = {
   dns_down: () => restart("idns_down"),
   profiles_incomplete: () => restart("iprofiles_incomplete"),
   bans_incomplete: () => restart("ibans_incomplete"),
-  rewrites_incomplete: (e) => see("blocking")(e),
+  rewrites_incomplete: (e) => see("blocking", { to: "rw" })(e),
   storage_unreadable: () =>
     ask(
       "Start with empty storage?",

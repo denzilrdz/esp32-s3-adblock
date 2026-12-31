@@ -61,6 +61,9 @@ class El {
     if (k.startsWith("data-")) delete this.dataset[camel(k.slice(5))];
   }
   addEventListener() {}
+  scrollIntoView() {
+    El.shown = this;
+  }
   dispatchEvent() {}
   insertBefore(n, ref) {
     n.remove?.();

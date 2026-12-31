@@ -128,6 +128,13 @@ function verdict(r, all, elsewhere, open) {
       t: "No lookups arrived",
       x: "This browser probably uses another DNS server. Common causes: secure DNS in the browser, a VPN, iCloud Private Relay, or a DNS server set in the router.",
     };
+  // Whether a device that asks has no internet can't be told without its profile.
+  const f1 = S.family || {},
+    asks = [...(r.same ? [me()] : []), ...(r.other ? r.via : [])],
+    limits =
+      f1.incomplete || asks.some((ip) => (client(ip) || {}).profile && !profOf(client(ip).profile))
+        ? " Limits of a profile may still apply."
+        : "";
   // Arriving isn't blocking.
   if (own) return but("this device has no internet right now", own);
   if (by) return but(label(by) + " has no internet right now", "They come through it. " + off(by));
@@ -149,14 +156,16 @@ function verdict(r, all, elsewhere, open) {
   if (open)
     return {
       t: "Couldn’t tell for sure",
-      x: `All ${all} lookups arrived, but it isn’t clear whether another DNS server answers too. ${TRY}`,
+      x: `All ${all} lookups arrived, but it isn’t clear whether another DNS server answers too. ${TRY}${limits}`,
     };
   return {
     ok: 1,
     t: "Lookups reach the blocker",
-    x: r.same
-      ? `All ${all} test lookups from this browser arrived.`
-      : `They came through ${r.via.map(label).join(" and ")}, probably your router. The blocker can’t tell your devices apart then.`,
+    x:
+      (r.same
+        ? `All ${all} test lookups from this browser arrived.`
+        : `They came through ${r.via.map(label).join(" and ")}, probably your router. The blocker can’t tell your devices apart then.`) +
+      limits,
   };
 }
 const ABOUT =

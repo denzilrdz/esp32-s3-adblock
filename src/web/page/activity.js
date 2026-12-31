@@ -139,7 +139,9 @@ const then1 = ({ data: y, r }) =>
 // First what the log knows, then what holds now. That it would get an answer now is said by why().
 const reason = (w) => {
   const t = then1(w);
-  return !t ? because(w) : [t, w.data.by === "none" && !noStore() ? "" : [" Now: ", because(w)]];
+  return !t
+    ? because(w)
+    : [t, w.data.by === "none" && !noStore() ? "" : [w.data.by === "paused" ? " " : " Now: ", because(w)]];
 };
 const RETRY = [
   "Try the page again. If it still fails, ",
@@ -295,7 +297,9 @@ function why(w) {
       y && !w.did && was !== now
         ? now
           ? " It would be blocked now."
-          : " It would get an answer now."
+          : y.by === "paused"
+            ? null // said already
+            : " It would get an answer now."
         : null,
     ),
     y ? acts(whyActs(w)) : null,

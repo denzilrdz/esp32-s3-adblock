@@ -25,6 +25,9 @@ const page = (v, x) => {
     LAST.log = 0;
     draw();
     scrollTo(0, 0);
+    // The part of the page that this was about.
+    const e = x && x.to && fo(x.to);
+    if (e) e.scrollIntoView({ block: "center" });
   };
   if (st.v === v || RM.matches) run();
   else if (document.startViewTransition) {

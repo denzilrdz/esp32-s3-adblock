@@ -131,7 +131,7 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   so. Leave the button out and give the reason once; show no number that nobody knows then.
 - Before something is sent that goes by an IP address, replaces an uploaded list, or replaces a whole list or field
   that someone else may have changed, read the state again with `sure()`. Send nothing if that fails, or if it isn't
-  any more what the user saw. A refused read (503) counts as failed, although the page still has the older answer.
+  any more what the user saw: also where a device is now, if the change takes it out of another profile (`place()`). A refused read (503) counts as failed, although the page still has the older answer.
 - A form that takes a while to fill in gives `sheet()` its `changed()`: then taps beside it do nothing, and Cancel
   and Escape ask first.
 - Profiles (`family.js`): show the blocker's `untilText`, never a time converted from `until`; always send `was`

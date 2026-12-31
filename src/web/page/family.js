@@ -13,12 +13,16 @@ const profs = () => (PR && PR.profiles) || [],
   join1 = (a) => new Intl.ListFormat("en").format(a),
   wday = (i, weekday = "short") =>
     new Intl.DateTimeFormat("en", { weekday, timeZone: "UTC" }).format(Date.UTC(2026, 0, 4 + i)),
-  // The blocker's clock, as ms: now, and `min` minutes later. A clock change on the way counts.
+  // The blocker's clock, as ms: now, and `min` minutes later. A clock change on the way counts. S.now has
+  // no seconds, so they come from the real time, as far as that fits to it.
   wall = (min = 0) => {
     const z = zoneMs(),
-      t = nowMs();
+      t = nowMs(),
+      m = stampMs(S.now) + Date.now() - S._at;
     return (
-      stampMs(S.now) + Date.now() - S._at + min * 6e4 + (min ? zoneAt(t + min * 6e4, z) - zoneAt(t, z) : 0)
+      Math.max(m, Math.min(m + 59999, t + z)) +
+      min * 6e4 +
+      (min ? zoneAt(t + min * 6e4, z) - zoneAt(t, z) : 0)
     );
   },
   wallTi = (t) => ti(new Date(t).toISOString().slice(11, 16)),
@@ -60,7 +64,7 @@ const late = (b) => b.from < "05:00",
       ? "Every night"
       : d.length === 1
         ? "Night " + night(d[0], "short")
-        : "Nights before " + dayWords(d),
+        : "Nights, " + dayWords(d.map((x) => (x + 6) % 7)),
   bedWords = (b) =>
     `${late(b) ? nightWords(b.days) : dayWords(b.days)}, ${b.from === b.to ? `24 hours from ${ti(b.from)}` : `${ti(b.from)} to ${ti(b.to)}`}`,
   // What the owner may not expect of these times.
@@ -127,6 +131,17 @@ const byMac = (d) => d.mac && d.key !== "ip",
   same1 = (a, b) =>
     a.xs.some((x) => b.xs.includes(x)) ||
     !!(a.d && b.d && (byMac(a.d) && byMac(b.d) ? a.d.mac === b.d.mac : a.d.ip === b.d.ip));
+// The profile that has this device ({xs, d}) on the blocker, as it was read last. One device can be stored in
+// two, by each of its addresses: then the one that counts there.
+function place(o) {
+  const L = devices().list,
+    P = profs().filter((p) => inProf(p, L).some((q) => same1(q, o)));
+  return P.find((p) => o.d && p.id === (client(o.d.ip) || {}).profile) || P[0];
+}
+// Numbers are used again, so the name counts too.
+const samePl = (a, b) => (a ? !!b && a.id === b.id && a.name === b.name : !b),
+  isIn = (names, p) =>
+    `${join1(names)} ${names.length > 1 ? "are" : "is"} ${p ? "in " + Pn(p) : "in no profile"} now`;
 const nameOfDev = ({ xs, d }) => (d ? label(d.ip) : xs[0]);
 
 // ---- pausing
@@ -195,7 +210,18 @@ const pauseP = (p) => {
   );
 };
 const endPause = (p) =>
-  work("Resuming", () => tellP("/pause", { id: p.id, was: p.name, minutes: 0 }, resumed(p)));
+  work("Resuming", async () => {
+    if (!(await sure("prof"))) return;
+    const now = profOf(p.id);
+    // Not another pause than the one that was shown: somebody may have made it longer.
+    if (now && now.name === p.name && (!now.pause || now.pause.until !== p.pause.until))
+      return toast(
+        `${Pn(p)} ${now.pause ? "is paused" + (til(now.pause) || " until you resume it") : "isn’t paused any more"}. Nothing was changed.`,
+        null,
+        1,
+      );
+    return tellP("/pause", { id: p.id, was: p.name, minutes: 0 }, resumed(p));
+  });
 // Ending a pause during a bedtime changes nothing yet. The blocker knows, this page may be older.
 const resumed = (p) => (t) => {
   const why = / has no internet: (.*)$/.exec(t);
@@ -341,15 +367,7 @@ const damagedP = () =>
 // ---- making and changing one. e: what is chosen; only what differs from p is sent, and only if nobody
 // changed the same meanwhile: a limit must not disappear without a word.
 const nz = (v) => JSON.stringify(Array.isArray(v) && typeof v[0] === "string" ? [...v].sort() : v);
-const FIELDS = {
-  services: "blocked apps",
-  safeSearch: "safe search",
-  youtube: "YouTube",
-  bedtimes: "bedtimes",
-  allow: "allowed sites",
-  block: "blocked sites",
-  devices: "devices",
-};
+const FIELDS = ["services", "safeSearch", "youtube", "bedtimes", "allow", "block", "devices"];
 const SIDE = {
   xbox: "Blocking Xbox also stops signing in to Minecraft, including Minecraft Education.",
   youtube: "Blocking YouTube also stops school videos that come from there.",
@@ -391,22 +409,22 @@ function editP(p) {
       bedtimes: ((p && p.bedtimes) || []).map((b) => ({ ...b, id: ++UID })),
       gone: new Set(), // devices of D that were unticked
       more: new Map(), // devices that were ticked
+      at: new Map(), // the profile of each device, as this form shows it
     },
     D = p ? inProf(p, L) : [];
+  e.look = () => [...D, ...L].forEach((k) => e.at.set(k, place(k.xs ? k : { xs: [], d: k })));
+  e.look();
   let d, first;
   const again = () => d._live(),
     // What would be lost without saving.
     snap = () =>
       JSON.stringify([
         ...["#fn", "#fs"].map((q) => $(q, d).value.trim()),
-        ...Object.keys(FIELDS).map((k) => (k === "bedtimes" ? e[k].map(({ id, ...b }) => b) : nz(e[k]))),
+        ...FIELDS.map((k) => (k === "bedtimes" ? e[k].map(({ id, ...b }) => b) : nz(e[k]))),
         [...e.gone].map((o) => D.indexOf(o)),
         [...e.more.keys()].map((q) => L.indexOf(q)).sort(),
       ]),
-    chosen1 = () => [
-      ...D.filter((o) => !e.gone.has(o)),
-      ...[...e.more.keys()].map((q) => ({ xs: [target(q).mac || q.ip], d: q })),
-    ],
+    chosen1 = () => chosen(e, D),
     // A part of the form: what is chosen now, and the rest when it is opened.
     part = (id, t, now, ...k) =>
       h(
@@ -490,6 +508,11 @@ function editP(p) {
     ],
     who1 = () => {
       const on = chosen1(),
+        // Where it is now, if that isn't the profile of this form.
+        was1 = (o) => {
+          const w = e.at.get(o.xs ? o : o.d);
+          return w && !samePl(w, e.id ? e.seen : null) ? "Now in " + Pn(w) : "";
+        },
         priv = on.filter((o) => private1(o.d ? o.d.mac : o.xs[0])),
         off = e.id && (profOf(e.id) || p);
       return [
@@ -499,7 +522,7 @@ function editP(p) {
             tick(
               o.xs ? !e.gone.has(o) : e.more.has(o.d),
               [nameOfDev(o), o.d && mineTag(o.d.ip)],
-              !o.xs && o.d.profile && profOf(o.d.profile) ? "Now in " + Pn(profOf(o.d.profile)) : "",
+              was1(o),
               (v) => (o.xs ? e.gone[v ? "delete" : "add"](o) : e.more[v ? "set" : "delete"](o.d, o.d)),
             ),
           ),
@@ -568,7 +591,14 @@ function editP(p) {
         ownSites = e.allow.length + e.block.length;
       return form(
         (el, b) => saveP(e, p, D, el, b, x),
-        e.note ? note("pw", 1, "warn", [e.note, e.id ? backWords(e, chosen1()) : null]) : null,
+        e.note || e.put
+          ? note("pw", 1, "warn", [
+              e.note,
+              e.put,
+              e.note && e.id && backWords(e, chosen1()),
+              e.note && outWords(e, chosen1()),
+            ])
+          : null,
         fld({ id: "fn", label: "Name", ph: "Kids", val: e.name, max: 64, clear: 1 }),
         h(
           "div",
@@ -627,7 +657,7 @@ function editP(p) {
     p ? "pe" + p.id : "pn",
     1,
     null,
-    () => e.note || snap() !== first,
+    () => e.note || e.put || snap() !== first,
   );
   first = snap();
 }
@@ -638,6 +668,22 @@ const saveBtn = (e, n, cls) =>
     { class: "btn " + cls, "data-n": n ? 1 : null },
     n ? "Save as a new profile" : e.other ? "Replace " + Pn(e.seen) : e.id ? "Save" : "Create",
   );
+// The devices that the form shows as chosen. k: their key in e.at.
+const chosen = (e, D) => [
+  ...D.filter((o) => !e.gone.has(o)).map((o) => ({ ...o, k: o })),
+  ...[...e.more.keys()].map((q) => ({ xs: [target(q).mac || target(q).ip], d: q, k: q })),
+];
+// Who leaves another profile by saving. A new one takes its devices from the one on the blocker, too.
+const outWords = (e, on) =>
+  profs()
+    .map((p) => {
+      const a = on.filter((o) => samePl(e.at.get(o.k), p)),
+        own = e.id && samePl(p, e.seen);
+      return a.length && (!own || e.other)
+        ? ` ${own ? "If you save a new one, " : "Then "}${join1(a.map(nameOfDev))} ${a.length > 1 ? "leave" : "leaves"} ${Pn(p)}.`
+        : "";
+    })
+    .join("");
 // Who loses the limits if the one on the blocker is replaced by what the form shows.
 function backWords(e, on) {
   const a = inProf(e.seen, devices().list).filter((o) => !on.some((q) => same1(o, q)));
@@ -658,6 +704,17 @@ const removeP = (p, x) =>
       n ? `${many(n, "device goes", "devices go")} back to Everyone, without limits.` : "It has no devices.",
       "Delete",
       async () => {
+        // Not with devices that came in while the question was open.
+        if (!(await sure("prof"))) return false;
+        const q = profOf(p.id);
+        if (!q || q.name !== p.name || nz(q.devices) !== nz(now.devices)) {
+          toast(
+            `${Pn(p)} was changed elsewhere in the meantime. Nothing was deleted. Look at it again.`,
+            null,
+            1,
+          );
+          return false;
+        }
         const ok = await tellP("/remove", { id: p.id, was: p.name }, Pn(p) + " is deleted");
         if (ok) x();
         return ok;
@@ -666,20 +723,74 @@ const removeP = (p, x) =>
       1,
     );
   });
+// What was changed there: `b` is how it was.
+function diff1(b, a) {
+  const L = devices().list,
+    A = inProf(a, L),
+    D = inProf(b, L),
+    less = (x, y) => x.filter((q) => !y.includes(q)),
+    not = (x, y) => x.filter((o) => !y.some((q) => same1(o, q))).map(nameOfDev),
+    say1 = (x, one, more, end) =>
+      x.length &&
+      `${join1(x.length > 5 ? [...x.slice(0, 4), x.length - 4 + " more"] : x)} ${x.length > 1 ? more : one} ${end}`,
+    apps = (x, y) => PR.services.filter((s) => x.includes(s.id) && !y.includes(s.id)).map((s) => s.name),
+    beds = a.bedtimes.map(bedWords);
+  return [
+    say1(apps(a.services, b.services), "is", "are", "blocked"),
+    say1(apps(b.services, a.services), "isn’t", "aren’t", "blocked any more"),
+    a.safeSearch !== b.safeSearch && "safe search is " + (a.safeSearch ? "on" : "off"),
+    a.youtube !== b.youtube && "YouTube is " + ytWords(a.youtube),
+    nz(a.bedtimes) !== nz(b.bedtimes) &&
+      (beds.length ? `${beds.length > 1 ? "bedtimes" : "bedtime"}: ${join1(beds)}` : "there are no bedtimes"),
+    say1(less(a.block, b.block), "is", "are", "blocked"),
+    say1(less(a.allow, b.allow), "is", "are", "allowed"),
+    // Not once more for a site that is on the other side now.
+    say1(less(b.block, [...a.block, ...a.allow]), "isn’t", "aren’t", "blocked any more"),
+    say1(less(b.allow, [...a.block, ...a.allow]), "isn’t", "aren’t", "allowed any more"),
+    say1(not(A, D), "was", "were", "added"),
+    say1(not(D, A), "was", "were", "removed"),
+  ].filter(Boolean);
+}
+// The note stands at the top of the form. A message would lie on the buttons.
+function toTop() {
+  const d = $$("dialog[open]").at(-1);
+  toastBox().replaceChildren();
+  if (d) $("h2", d).focus();
+}
+// Somebody has put chosen devices into another profile than the form shows: true, and it says which.
+// Saving again is a decision then. to: the profile that is changed; who is in it already is fine.
+function elsewhere(e, on, to, name) {
+  const by = new Map();
+  let n = 0;
+  for (const o of on) {
+    const p = place(o);
+    if (samePl(p, e.at.get(o.k)) || (to && samePl(p, to))) continue;
+    by.set(p, [...(by.get(p) || []), nameOfDev(o)]);
+    n++;
+  }
+  if (!n) return false;
+  e.look();
+  e.put = [
+    e.note && " ",
+    B([...by].map(([p, a]) => isIn(a, p)).join(". ") + "."),
+    ` Nothing was saved. Save again to move ${n > 1 ? "them" : "it"} to “${name}”.`,
+  ];
+  toTop();
+  return true;
+}
 // The profile isn't any more what this form began with. now: how it is, or nothing. Saving again is a
 // decision then, and everything that is shown is sent.
 function clash(e, D, now) {
   e.all = 1;
-  // The note stands at the top. A message would lie on the buttons.
-  const d = $$("dialog[open]").at(-1);
-  toastBox().replaceChildren();
-  if (d) $("h2", d).focus();
+  e.put = null;
+  e.look();
+  toTop();
   if (!now) {
     Object.assign(e, { id: 0, other: 0 });
     e.note = [B("This profile was deleted elsewhere."), " Nothing was saved. Save again to create it anew."];
     return;
   }
-  const what = Object.keys(FIELDS).filter((k) => nz(now[k]) !== nz(e.seen[k])),
+  const what = diff1(e.seen, now),
     N = inProf(now, devices().list);
   // Numbers are used again: with another name it can be a new one that has nothing to do with this.
   e.other ||= now.name !== e.was;
@@ -692,7 +803,7 @@ function clash(e, D, now) {
       ]
     : [
         B(`${Pn(now)} was changed elsewhere in the meantime.`),
-        what.length ? ` Different there: ${join1(what.map((k) => FIELDS[k]))}.` : "",
+        what.length ? ` There: ${what.join("; ")}.` : "",
         " Nothing was saved. Save again to replace that with what is shown here.",
       ];
 }
@@ -740,10 +851,12 @@ async function saveP(e, p, D, el, b, x) {
       return clash(e, D, now);
     if (devs) {
       for (const q of e.more.keys()) if (await moved(q)) return;
-      // Without a decision about all of it, devices that were added elsewhere stay.
       const L = devices().list,
-        more = [...e.more.keys()].map((q) => ({ xs: [target(q).mac || target(q).ip], d: q })),
-        out1 = [...e.gone, ...more];
+        on = chosen(e, D),
+        more = on.filter((o) => e.more.has(o.k));
+      if (elsewhere(e, e.all || !e.id ? on : more, !anew && now, name)) return;
+      // Without a decision about all of it, devices that were added elsewhere stay.
+      const out1 = [...e.gone, ...more];
       out.devices = (e.all ? D : inProf(now || { devices: [] }, L))
         .filter((o) => !out1.some((q) => same1(o, q)))
         .concat(more)
@@ -763,20 +876,26 @@ async function saveP(e, p, D, el, b, x) {
   });
 }
 // ---- in the device list
-// p: the profile that was chosen, as it was shown; its number may mean another one by now.
-async function moveTo(d, id, p, sure1) {
+// p: the profile that was chosen, as it was shown; its number may mean another one by now. from: the one
+// that was shown before.
+async function moveTo(d, id, p, from, sure1) {
   if (+id && !p) return draw();
   if (p && p.state !== "open" && isMe(d.ip) && !sure1) {
     ask(
       "Move your own device?",
       `This is the device you’re using. ${Pn(p)} has no internet now: ${shutWords(p)}.`,
       "Move it",
-      () => moveTo(d, id, p, 1),
+      () => moveTo(d, id, p, from, 1),
       "pr" + d.ip,
     );
     return draw();
   }
-  if (!(await whoNow(d)) || (await moved(d))) return draw();
+  if (!(await sure("live", "prof")) || (await moved(d))) return draw();
+  const now = place({ xs: [], d });
+  if (!samePl(now, from) && !(now && samePl(now, p))) {
+    draw();
+    return toast(`${isIn([label(d.ip)], now)}. Nothing was changed. Choose again to move it.`, null, 1);
+  }
   const r = await tell("/api/profiles/device", d, { id, ...(p && { was: p.name }) });
   LAST.prof = 0;
   await settle(r);
@@ -799,6 +918,7 @@ const profRow = (d, P = profs()) =>
                   d,
                   v,
                   P.find((p) => p.id === +v),
+                  P.find((p) => p.id === d.profile),
                 ),
               "pr" + d.ip,
               "lt",
