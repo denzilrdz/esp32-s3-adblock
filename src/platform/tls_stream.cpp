@@ -4,6 +4,7 @@
 #include "platform/tls_stream.h"
 
 #include "platform/ca_bundle.h"
+#include "platform/perf_profile.h"
 
 #include "platform/watchdog.h"
 
@@ -191,13 +192,16 @@ bool TlsStream::peerDatesValid() {
 }
 
 bool TlsStream::connect(uint32_t timeoutMs) {
+  ADBLOCK_PERF_HEAP(connectProfile, "tls.connect");
   close();
   lastError_ = 0;
   const uint64_t start = nowMs();
   const uint64_t deadline = start + timeoutMs;
   if (!setupConfig() || !openSocket(timeoutMs < kTcpConnectMs ? timeoutMs : kTcpConnectMs)) return false;
 
+  ADBLOCK_PERF_HEAP(setupProfile, "tls.setup");
   int rc = mbedtls_ssl_setup(&ssl_, &conf_);
+  ADBLOCK_PERF_END(setupProfile);
   if (rc != 0) {
     lastError_ = rc;
     mbedtls_ssl_free(&ssl_);
@@ -214,6 +218,7 @@ bool TlsStream::connect(uint32_t timeoutMs) {
   const bool offeredSession = haveSession_;
   const mbedtls_time_t offeredStart = haveSession_ ? session_.MBEDTLS_PRIVATE(start) : 0;
 
+  ADBLOCK_PERF_HEAP(handshakeProfile, "tls.handshake");
   handshakeDeadlineMs_ = deadline;
   while ((rc = mbedtls_ssl_handshake(&ssl_)) != 0) {
     if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE) break;
@@ -221,6 +226,7 @@ bool TlsStream::connect(uint32_t timeoutMs) {
     feedWatchdog();  // only if this task is watched
   }
   handshakeDeadlineMs_ = 0;
+  ADBLOCK_PERF_END(handshakeProfile);
   if (rc != 0) {
     lastError_ = rc;
     // A rejected resumption must not poison later attempts.
