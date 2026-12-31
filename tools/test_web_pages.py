@@ -2108,6 +2108,65 @@ class QueryLogTest(unittest.TestCase):
         stats = self.body(dash, "void Dashboard::handleStats()")
         self.assertRegex(stats, r'\\"retryDue\\":" << b\(u\.retryDue\)')
 
+    def test_the_dns_socket_gets_its_larger_mailbox_before_it_can_receive(self):
+        src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+        start = src[
+            src.index("bool DnsService::start(") : src.index("xTaskCreatePinnedToCore(")
+        ]
+        made, grown = start.index("udpFd_ = socket("), start.index(
+            "platform::growUdpMailbox(udpFd_)"
+        )
+        self.assertLess(made, grown)
+        self.assertLess(grown, start.index("bind(udpFd_"))
+        # DNS starts without it too: a line in the log, no fail().
+        self.assertRegex(
+            start,
+            r"if \(udpFd_ >= 0 && !platform::growUdpMailbox\(udpFd_\)\)\s+log_\.log\([^;]+;\s+if \(udpFd_ < 0",
+        )
+        # Only this socket: more waiting packets would hold more of the Wi-Fi receive buffers.
+        calls = [
+            p.name
+            for p in (ROOT / "src").rglob("*.cpp")
+            if "growUdpMailbox(" in p.read_text(encoding="utf-8")
+        ]
+        self.assertEqual(sorted(calls), ["dns_service.cpp", "udp_mailbox.cpp"])
+
+    def test_the_mailbox_is_only_swapped_when_everything_is_as_expected(self):
+        src = (ROOT / "src/platform/udp_mailbox.cpp").read_text(encoding="utf-8")
+        self.assertRegex(
+            src,
+            r"static_assert\(ESP_IDF_VERSION == ESP_IDF_VERSION_VAL\(\d+, \d+, \d+\)",
+        )
+        body = src[src.index("bool growUdpMailbox(int fd) {") :]
+        new = body.index(
+            "if (sys_mbox_new(&bigger, kUdpMailboxSize) != ERR_OK) return false;"
+        )
+        swap = body.index("conn->recvmbox = bigger;")
+        self.assertLess(new, swap)
+        self.assertLess(
+            swap, body.index("sys_mbox_free(&old);")
+        )  # the old one doesn't leak
+        self.assertNotIn("return false", body[swap:])
+
+    def test_every_udp_reply_that_could_not_be_sent_is_counted(self):
+        src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+        loop = src[
+            src.index("void DnsService::ioLoop()") : src.index(
+                "// dns_tcp task: TCP/53"
+            )
+        ]
+        self.assertNotIn("sendto(", loop)
+        self.assertEqual(loop.count("sendUdp("), 2)
+        send = self.body(src, "void DnsService::sendUdp(")
+        self.assertRegex(
+            send, r"if \(sendto\(udpFd_, [^;]+ < 0\)\s+stats_\.sendFailed\+\+;"
+        )
+        dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        self.assertRegex(
+            self.body(dash, "void Dashboard::handleStats()"),
+            r'\\"sendFailed\\":" << d\.sendFailed',
+        )
+
     def test_the_time_in_the_queue_counts(self):
         # During an outage lookups failed after up to 14 s: the deadline began at submit().
         src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")

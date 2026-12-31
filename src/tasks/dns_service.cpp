@@ -7,6 +7,7 @@
 #include <cstring>
 #include <new>
 
+#include "platform/udp_mailbox.h"
 #include "util/bytes.h"
 #include "util/net.h"
 #include "util/send_deadline.h"
@@ -180,6 +181,8 @@ bool DnsService::start(bool allowUdpOnly) {
   addr.sin_port = htons(cfg_.port);
   addr.sin_addr.s_addr = htonl(INADDR_ANY);
   udpFd_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (udpFd_ >= 0 && !platform::growUdpMailbox(udpFd_))
+    log_.log(LogLevel::kWarn, kTag, "UDP receive queue stays small: lookups can get lost in bursts");
   if (udpFd_ < 0 || bind(udpFd_, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
     log_.log(LogLevel::kError, kTag, "cannot bind UDP port %u", cfg_.port);
     return fail();
@@ -446,6 +449,11 @@ size_t DnsService::forward(const dns::Query& q, cache::ResponseCache::KeyHash ca
 // --------------------------------------------------------------------------------
 // dns_io task: UDP/53
 
+void DnsService::sendUdp(const uint8_t* msg, size_t len, const struct sockaddr_in& to) {
+  if (sendto(udpFd_, msg, len, 0, reinterpret_cast<const struct sockaddr*>(&to), sizeof(to)) < 0)
+    stats_.sendFailed++;
+}
+
 void DnsService::ioLoop() {
   esp_task_wdt_add(nullptr);
   const int maxFd = (udpFd_ > udpWakeRxFd_ ? udpFd_ : udpWakeRxFd_) + 1;
@@ -464,8 +472,7 @@ void DnsService::ioLoop() {
     while (xQueueReceive(udpReplyQ_, &idx, 0) == pdTRUE) {
       Pending& p = pool_[idx];
       if (p.replyLen) {
-        sendto(udpFd_, p.reply, p.replyLen, 0, reinterpret_cast<const struct sockaddr*>(&p.client.addr),
-               sizeof(p.client.addr));
+        sendUdp(p.reply, p.replyLen, p.client.addr);
         recordAnswer(p.client.arrivalUs);
       }
       udpInFlight_.release(p.client.addr.sin_addr.s_addr);
@@ -483,7 +490,7 @@ void DnsService::ioLoop() {
       c.arrivalUs = nowUs();
       const size_t r = processQuery(udpRx_, static_cast<size_t>(n), c, udpWork_, udpOut_, sizeof(udpOut_));
       if (r) {
-        sendto(udpFd_, udpOut_, r, 0, reinterpret_cast<const struct sockaddr*>(&c.addr), sizeof(c.addr));
+        sendUdp(udpOut_, r, c.addr);
         if (!udpWork_.uncounted) recordAnswer(c.arrivalUs);
       }
     }
@@ -792,6 +799,7 @@ DnsStats DnsService::stats() const {
   s.rewritten = stats_.rewritten.load();
   s.limited = stats_.limited.load();
   s.rateLimited = stats_.rateLimited.load();
+  s.sendFailed = stats_.sendFailed.load();
   return s;
 }
 

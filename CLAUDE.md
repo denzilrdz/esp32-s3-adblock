@@ -168,8 +168,10 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **mbedTLS doesn't check certificate dates** (`MBEDTLS_HAVE_TIME_DATE` off; it lets
   DoT work before NTP). `TlsStream` checks them after the handshake once the clock is
   synced; any new date check must also wait for sync.
-- **UDP socket buffers only 6 datagrams** (`LWIP_UDP_RECVMBOX_SIZE`), so the DNS
-  receive task must never block.
+- **UDP socket buffers only 6 datagrams** (`LWIP_UDP_RECVMBOX_SIZE`), the DNS port 16
+  (`platform::growUdpMailbox()`, ARCHITECTURE.md §4.1), so the DNS receive task must never
+  block. It uses lwIP's private structs: a new ESP-IDF version stops the build until the list
+  in `udp_mailbox.cpp` has been checked.
 - **Only 16 lwIP sockets in total**: budget in ARCHITECTURE.md §11 before adding one.
   Connections queued in a listen backlog count too (lwIP allocates their netconn
   before `accept()`, from the SYN on): TCP/53 listens with 1, the web server is cut

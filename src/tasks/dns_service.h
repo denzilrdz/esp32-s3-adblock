@@ -84,6 +84,7 @@ struct DnsStats {
   uint32_t rewritten = 0;    // answered by a DNS rewrite (also counted as local/cache/forwarded)
   uint32_t limited = 0;      // blocked by the profile of the device (also counted as blocked)
   uint32_t rateLimited = 0;  // refused for the per-client in-flight share, or a banned client
+  uint32_t sendFailed = 0;   // UDP replies the network stack didn't take (no buffer, no Wi-Fi)
 };
 
 // Rolling latency averages for GET /api/health (diag::LatencyRing, last 5 min / 256).
@@ -162,6 +163,7 @@ class DnsService : private upstream::IForwarderSink {
   static void tcpTaskEntry(void* self);
   static void upstreamTaskEntry(void* self);
   void ioLoop();
+  void sendUdp(const uint8_t* msg, size_t len, const struct sockaddr_in& to);
   void tcpLoop();
   void upstreamLoop();
 
@@ -245,7 +247,7 @@ class DnsService : private upstream::IForwarderSink {
 
   struct AtomicStats {
     std::atomic<uint32_t> queries{0}, tcpQueries{0}, blocked{0}, local{0}, cacheHits{0}, forwarded{0},
-        servfail{0}, errors{0}, dropped{0}, rewritten{0}, limited{0}, rateLimited{0};
+        servfail{0}, errors{0}, dropped{0}, rewritten{0}, limited{0}, rateLimited{0}, sendFailed{0};
   } stats_;
 
   // Written lock-free from dns_io/dns_tcp (answers) and dns_up (upstream).

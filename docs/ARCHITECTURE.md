@@ -250,10 +250,26 @@ flowchart LR
    `lwipopts.h` has `LWIP_NETCONN_FULLDUPLEX 1` and ESP-IDF sockets are thread-safe,
    but a single owner keeps socket lifetimes and closes simple.
 
-Why a hand-off at all: the prebuilt lwIP has `CONFIG_LWIP_UDP_RECVMBOX_SIZE = 6`,
-so a UDP socket buffers only six datagrams. Anything that blocks the receiver
-(a TLS handshake, a 300 ms upstream RTT) drops bursts. The receiver must only ever
-do microsecond work.
+Why a hand-off at all: a UDP socket buffers only a few datagrams (6 in the prebuilt lwIP,
+`CONFIG_LWIP_UDP_RECVMBOX_SIZE`; 16 on the DNS port, below). Anything that blocks the
+receiver (a TLS handshake, a 300 ms upstream RTT) drops bursts. The receiver must only
+ever do microsecond work.
+
+**The receive queue of the DNS port** holds 16 datagrams (`platform::growUdpMailbox()`). With 6, 19 of
+150 bursts of 7 lookups lost one on the board, although `dns_io` was idle, and none of the 19 reached it. The
+likely reason, from the lwIP sources: `select()` needs lwIP's core lock before it returns, and the `tcpip`
+task (priority 18, core 0) takes it again for each packet that is already waiting. So a burst that arrives
+together can fill the queue before `dns_io` reads the first datagram. Neither its priority nor its core
+changes that.
+
+- lwIP has no option for the size, so the function swaps the mailbox in lwIP's private `netconn`, between
+  `socket()` and `bind()`: an unbound socket can't receive. It frees the old one, and `close()` frees
+  whichever is in place, also when a failed start is tried again. After a start the socket stays open until
+  the next restart, whatever the Wi-Fi does.
+- If anything isn't as expected, the socket keeps its 6 and the log says so.
+- A new ESP-IDF version stops the build until the list in `udp_mailbox.cpp` has been checked.
+- 16, not more: a waiting datagram keeps one of the 32 dynamic Wi-Fi receive buffers, which the upstream
+  connections need too. A flood can still push out the lookups of others.
 
 ### 4.2 Task layout
 
@@ -2020,9 +2036,9 @@ Firmware up to v0.10.0 still formats, also after a rollback to it.
     records upstream latency into a second one; `bootCount`/`crashCount` and the
     rolled-back image id are written to NVS once in `setup()` (`diag::recordBoot()`,
     `diag::rolledBackThisBoot()`), never on the DNS path.
-  - **Not measurable:** datagrams lwIP drops when the 6-slot UDP receive mailbox is
+  - **Not measurable:** datagrams lwIP drops when the UDP receive queue (16, §4.1) is
     full (`CONFIG_LWIP_STATS` is off in the prebuilt libs); `udpDropped` counts what
-    the board itself discards. `task_stalled` is mostly a last word: the software
+    the board itself discards. Replies lwIP refused to send are `dns.sendFailed` in `/api/stats`. `task_stalled` is mostly a last word: the software
     watchdog restarts the board soon after (§4.3), and a stalled web task can't
     answer at all.
   - It also answers during first-boot setup; that leaks nothing more: the setup state
@@ -2284,20 +2300,20 @@ coredump,  data, coredump, 0xFF0000,  0x10000    64 KB   crash dumps
 
 ## 12. Design patterns and why
 
-| Pattern                                                | Where                                                                                                             | Why                                                                                                                                            |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Hardware-abstraction interfaces**                    | `lib/core/hal/*.h` (`IClock`, `IRandom`, `IKeyValueStore`, `IFileSystem`, `IHttpClient`, `ITransport`, `ILogger`) | Core logic compiles and is tested on macOS with fakes; time, randomness and I/O become deterministic in tests.                                 |
-| **Dependency injection** (constructor)                 | every core class; wired in `src/main.cpp` (composition root)                                                      | No hidden globals; tests swap in fakes; ownership and lifetimes are explicit.                                                                  |
-| **Strategy**                                           | `ITransport`: DoT / DoH / UDP                                                                                     | Add a provider or transport without touching the chain logic.                                                                                  |
-| **Chain of responsibility / fallback chain**           | `upstream/forwarder`                                                                                              | Ordered failover DoT → DoT → DoH → UDP with per-link health.                                                                                   |
-| **State machine**                                      | upstream health (§7.2), updater (§6.3), Wi-Fi supervisor                                                          | Explicit states and transitions are easy to test and reason about; no tangled flags.                                                           |
-| **Circuit breaker with exponential backoff + jitter**  | health FSM                                                                                                        | Stops hammering a dead upstream; recovers automatically.                                                                                       |
-| **Double buffering + atomic pointer swap (RCU-style)** | blocklist index                                                                                                   | Lock-free reads on the hot path; an update is all-or-nothing.                                                                                  |
-| **Producer/consumer with fixed-size queues**           | `dns_io` ⇄ `dns_up`                                                                                               | The receiver never blocks (only 6 datagrams of socket buffer); bounded memory; back-pressure → SERVFAIL when full instead of unbounded growth. |
-| **Object pool / slab allocator**                       | query pool, cache entries and payload arena                                                                       | No `malloc` in the DNS hot path; no fragmentation over weeks of uptime (s60sc needed weekly reboots for this).                                 |
-| **RAII**                                               | `Socket`, `TlsSession`, `PsramBuffer` (`unique_ptr` + `heap_caps_free`), `FsFile`, `MutexLock`                    | Every exit path releases sockets, TLS contexts and buffers; lwIP has only 16 sockets in total.                                                 |
-| **Self-pipe wake-up**                                  | loopback UDP socket woken by `dns_up`                                                                             | Lets `dns_io` sleep in a single `select()` on both "client packet" and "reply ready".                                                          |
-| **Explicit status values instead of exceptions**       | `ParseStatus`, `FormatError`, `UpdateReport`, `IoStatus`                                                          | Explicit error paths; no exception cost or surprises in embedded code.                                                                         |
+| Pattern                                                | Where                                                                                                             | Why                                                                                                                                             |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Hardware-abstraction interfaces**                    | `lib/core/hal/*.h` (`IClock`, `IRandom`, `IKeyValueStore`, `IFileSystem`, `IHttpClient`, `ITransport`, `ILogger`) | Core logic compiles and is tested on macOS with fakes; time, randomness and I/O become deterministic in tests.                                  |
+| **Dependency injection** (constructor)                 | every core class; wired in `src/main.cpp` (composition root)                                                      | No hidden globals; tests swap in fakes; ownership and lifetimes are explicit.                                                                   |
+| **Strategy**                                           | `ITransport`: DoT / DoH / UDP                                                                                     | Add a provider or transport without touching the chain logic.                                                                                   |
+| **Chain of responsibility / fallback chain**           | `upstream/forwarder`                                                                                              | Ordered failover DoT → DoT → DoH → UDP with per-link health.                                                                                    |
+| **State machine**                                      | upstream health (§7.2), updater (§6.3), Wi-Fi supervisor                                                          | Explicit states and transitions are easy to test and reason about; no tangled flags.                                                            |
+| **Circuit breaker with exponential backoff + jitter**  | health FSM                                                                                                        | Stops hammering a dead upstream; recovers automatically.                                                                                        |
+| **Double buffering + atomic pointer swap (RCU-style)** | blocklist index                                                                                                   | Lock-free reads on the hot path; an update is all-or-nothing.                                                                                   |
+| **Producer/consumer with fixed-size queues**           | `dns_io` ⇄ `dns_up`                                                                                               | The receiver never blocks (only 16 datagrams of socket buffer); bounded memory; back-pressure → SERVFAIL when full instead of unbounded growth. |
+| **Object pool / slab allocator**                       | query pool, cache entries and payload arena                                                                       | No `malloc` in the DNS hot path; no fragmentation over weeks of uptime (s60sc needed weekly reboots for this).                                  |
+| **RAII**                                               | `Socket`, `TlsSession`, `PsramBuffer` (`unique_ptr` + `heap_caps_free`), `FsFile`, `MutexLock`                    | Every exit path releases sockets, TLS contexts and buffers; lwIP has only 16 sockets in total.                                                  |
+| **Self-pipe wake-up**                                  | loopback UDP socket woken by `dns_up`                                                                             | Lets `dns_io` sleep in a single `select()` on both "client packet" and "reply ready".                                                           |
+| **Explicit status values instead of exceptions**       | `ParseStatus`, `FormatError`, `UpdateReport`, `IoStatus`                                                          | Explicit error paths; no exception cost or surprises in embedded code.                                                                          |
 
 ---
 
@@ -2374,7 +2390,7 @@ update it, so bump it by hand: pick a release at least two weeks old, check the
 zip's SHA-256 against the release page, rebuild, and run the hardware checks.
 
 Settings that did not change with the move (checked in the prebuilt `sdkconfig.h`
-for `qio_opi`): 16 lwIP sockets, 6-datagram UDP receive mailbox, mbedTLS buffers in
+for `qio_opi`): 16 lwIP sockets, 6-datagram UDP receive mailbox (the DNS port gets 16, §4.1), mbedTLS buffers in
 internal RAM, no `MBEDTLS_HAVE_TIME_DATE`, TLS 1.3 off, task watchdog at 5 s on
 IDLE0, app rollback enabled. New: lwIP core locking is on.
 

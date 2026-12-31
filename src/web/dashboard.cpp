@@ -514,7 +514,7 @@ void Dashboard::handleStats() {
   j << ",\"dns\":{\"queries\":" << d.queries << ",\"tcp\":" << d.tcpQueries << ",\"blocked\":" << d.blocked
     << ",\"local\":" << d.local << ",\"cacheHits\":" << d.cacheHits << ",\"forwarded\":" << d.forwarded
     << ",\"servfail\":" << d.servfail << ",\"rewritten\":" << d.rewritten
-    << ",\"cacheEntries\":" << cs.entries << "}";
+    << ",\"sendFailed\":" << d.sendFailed << ",\"cacheEntries\":" << cs.entries << "}";
   j << ",\"plainFallback\":" << b(us.plainFallback) << ",\"upstreamTest\":" << b(us.testing)
     << ",\"upstreams\":[";
   for (size_t i = 0; i < us.count; i++) {
