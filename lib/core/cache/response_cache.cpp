@@ -12,14 +12,6 @@ size_t alignUp(size_t n) {
   return (n + 7) & ~static_cast<size_t>(7);
 }
 
-// Compare the complete question using only the contiguous bytes available.
-bool matchesQuestion(const uint8_t* data, size_t len, const dns::Query& q) {
-  const size_t nameEnd = dns::skipName(data, len, dns::kHeaderSize);
-  if (nameEnd == 0 || nameEnd > len || len - nameEnd < 4) return false;
-  if (!dns::nameEquals(data, len, dns::kHeaderSize, q.qnameWire, q.qnameWireLen)) return false;
-  return util::readU16Be(data + nameEnd) == q.qtype && util::readU16Be(data + nameEnd + 2) == q.qclass;
-}
-
 }  // namespace
 
 uint32_t ResponseCache::bucketCountFor(uint32_t maxEntries) {
@@ -100,7 +92,7 @@ bool ResponseCache::keyMatches(const Entry& e, const dns::Query& q) const {
   // Read it in place instead of copying up to 271 bytes before the actual hit.
   const uint8_t* first = blocks_ + static_cast<size_t>(e.firstBlock) * kBlockSize;
   const size_t firstLen = e.len < kBlockSize ? e.len : kBlockSize;
-  if (matchesQuestion(first, firstLen, q)) return true;
+  if (dns::matchesQuestion(first, firstLen, q)) return true;
   if (firstLen == e.len) return false;
   // A long question or compression pointer may require later blocks. Preserve the
   // existing bounded comparison, including the complete name, type, class and DO.
@@ -116,7 +108,7 @@ bool ResponseCache::keyMatchesSpanning(const Entry& e, const dns::Query& q) cons
     memcpy(head + copied, blocks_ + static_cast<size_t>(b) * kBlockSize, chunk);
     copied += chunk;
   }
-  return matchesQuestion(head, copied, q);
+  return dns::matchesQuestion(head, copied, q);
 }
 
 uint32_t ResponseCache::find(const dns::Query& q, uint32_t hash) const {
@@ -241,8 +233,9 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
   }
 
   const uint64_t now = clock_.monotonicMs();
-  e.insertedMs = now;
-  e.expiresMs = now + static_cast<uint64_t>(ttl) * 1000;
+  e.insertedMsLow = static_cast<uint32_t>(now);
+  e.insertedMsHigh = static_cast<uint32_t>(now >> 32);
+  e.ttlSeconds = ttl;
   e.hash = hash;
   e.firstBlock = first;
   e.len = static_cast<uint16_t>(len);
@@ -280,13 +273,16 @@ size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyH
   }
   Entry& e = entries_[idx];
   const uint64_t now = clock_.monotonicMs();
-  if (now >= e.expiresMs || e.len > cap) {
-    if (now >= e.expiresMs) remove(idx);
+  const uint64_t inserted = (static_cast<uint64_t>(e.insertedMsHigh) << 32) | e.insertedMsLow;
+  const uint64_t elapsed = now - inserted;
+  const bool expired = elapsed >= static_cast<uint64_t>(e.ttlSeconds) * 1000;
+  if (expired || e.len > cap) {
+    if (expired) remove(idx);
     stats_.misses++;
     return 0;
   }
   copyOut(e, out);
-  const uint32_t age = static_cast<uint32_t>((now - e.insertedMs) / 1000);
+  const uint32_t age = static_cast<uint32_t>(elapsed / 1000);
   if (age && !dns::ageTtls(out, e.len, age)) {
     remove(idx);  // cannot happen for answers that passed inspectResponse
     stats_.misses++;
