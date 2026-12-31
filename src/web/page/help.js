@@ -8,7 +8,15 @@ const helpOn = () => !!(S && S.help && S.help.on),
   // After a restart the numbers begin again.
   rqKey = (a) => [a.id, a.name, a.ip].join("|"),
   waits = (a) => a.state === "waiting",
-  ruled = (a) => a.outcome === "blocked" && a.by === "blocklist" && !a.limited,
+  // What a rule can do for it: "both", only "always" as an hour runs already, or nothing.
+  ruled = (a) =>
+    a.limited
+      ? ""
+      : a.outcome === "blocked" && a.by === "blocklist"
+        ? "both"
+        : a.by === "allow_until"
+          ? "always"
+          : "",
   // The device behind an address and hardware address, if it is still the same one.
   askedBy = ({ ip, mac }) => {
     const c = (mac && S.clients.find((x) => x.key !== "ip" && macOf(x) === mac)) || client(ip);
@@ -91,7 +99,11 @@ function rqWhy(a) {
       "Nothing can be allowed now, because some sites you blocked couldn’t be read. ",
       link("Look under Blocking", "blocking"),
     ];
-  if (ruled(a)) return "Allowing it holds for everyone at home, and for everything below this name.";
+  if (ruled(a))
+    return (
+      (ruled(a) === "both" ? "" : "Open for a while already. ") +
+      "Allowing it holds for everyone at home, and for everything below this name."
+    );
   return [
     "The site itself isn’t blocked, but perhaps something it needs. ",
     CF && CF.qlog === "full" && c && c.ip
@@ -111,7 +123,9 @@ function rqRow([k, a]) {
     rules =
       ruled(a) && !noStore() && !p.blockIncomplete
         ? [
-            p.timedIncomplete ? null : say1("Allow for 1 hour", "hour", "Allow for 1 hour", "main"),
+            p.timedIncomplete || ruled(a) !== "both"
+              ? null
+              : say1("Allow for 1 hour", "hour", "Allow for 1 hour", "main"),
             p.allowIncomplete
               ? null
               : sm(
@@ -143,7 +157,11 @@ function rqRow([k, a]) {
     w ? sub(rqWhy(a)) : sub(rqState(a)),
     w
       ? acts(
-          rules.length ? rules : say1("Try again", "done", "Say that they can try again", "main"),
+          rules,
+          // It is open, or nothing can be done here.
+          rules.length && ruled(a) === "both"
+            ? null
+            : say1("Try again", "done", "Say that they can try again", rules.length ? "" : "main"),
           say1("No", "no", "Say no", ""),
         )
       : null,

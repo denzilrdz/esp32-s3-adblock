@@ -1155,6 +1155,9 @@ class DashboardLogicTest(unittest.TestCase):
           [{by: 'block'}, {}, /You blocked this yourself\. Look under Blocking/, ['Try again', 'No']],
           // The blocklist has it too, but a rule would not help against the limits.
           [{limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Try again', 'No']], [{by: 'service', limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Try again', 'No']],
+          // Asked again while the hour runs.
+          [{outcome: 'forwarded', by: 'allow_until'}, {}, /Open for a while already\. Allowing it holds for everyone at home/, ['Always allow', 'Try again', 'No']], [{outcome: 'forwarded', by: 'allow_until'}, {rulesState: {allowIncomplete: true}}, /Open for a while/, ['Try again', 'No']],
+          [{outcome: 'forwarded', by: 'allow_until', limited: true}, {}, /The limits of “Kids”/, ['Change them', 'Try again', 'No']], [{outcome: 'forwarded', by: 'allow_until'}, {rulesState: {blockIncomplete: true}}, /Nothing can be allowed now/, ['Try again', 'No']],
           [{outcome: 'forwarded', by: 'none'}, {}, /The site itself isn’t blocked, but perhaps something it needs\. See what Sam was refused/, ['Try again', 'No']],
           [{outcome: 'forwarded', by: 'none'}, {storage: 'unreadable'}, /can’t read its storage, so nothing is blocked/, ['Try again', 'No']], [{}, {storage: 'unreadable'}, /can’t read its storage/, ['Try again', 'No']],
           [{}, {rulesState: {blockIncomplete: true}}, /Nothing can be allowed now, because some sites you blocked couldn’t be read\. Look under Blocking/, ['Try again', 'No']],
@@ -1181,6 +1184,7 @@ class DashboardLogicTest(unittest.TestCase):
         for (const [word, o, how, reply1, said1, line] of [
           ['Allow for 1 hour', {}, 'hour', 'shop.example is allowed for 1 h', /^Allowed for 1 hour$/, /Allowed until 4:30 PM/], ['No', {}, 'no', 'answered', /^Answered: no$/, /Answered: no/], ['Try again', {by: 'block'}, 'done', 'answered', /^Answered: try again$/, /Answered: try again/],
           ['Allow for 1 hour', {}, 'hour', 'rule set, but Sam is banned: every name stays blocked for it', /Rule set, but Sam is paused/, /Allowed until/],
+          ['Allow for 1 hour', {}, 'hour', 'shop.example is allowed for 1 h; your own block rule shop.example was off after a failed start, and this goes over it', /your own block rule shop\.example was off after a failed start, and this goes over it/, /Allowed until/],
         ]) {
           await helps([aRequest(o), aRequest({id: 2, name: 'b.example'})]); quiet(); reply = () => (done1(how), [200, reply1]); await press(items()[0], word); await flush();
           assert.deepEqual(helpSent(), [{id: 1, name: 'shop.example', answer: how}]); assert.match(document.querySelector('.tst span').textContent, said1);
