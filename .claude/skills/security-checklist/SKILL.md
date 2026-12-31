@@ -103,8 +103,8 @@ network as hostile.
 - [ ] Rollback decisions (`diag::otaVerdict()`) never depend on something an
       unauthenticated LAN host can block (e.g. the single web task): that would
       let anyone force a downgrade. Only Wi-Fi/DNS missing for 5 min in a row roll back.
-- [ ] Firmware images are not signed yet (W11 in ARCHITECTURE.md §9): anything that
-      widens who can upload (new route, new auth path) needs that weighed.
+- [ ] Updates from the dashboard are signed (ARCHITECTURE.md §9), but a login can still install an
+      unsigned file after a question: weigh anything that widens who can upload (new route, new auth path).
 - [ ] With a signing key configured, the image hash is verified **before**
       `Update.end(true)`; on failure, `Update.abort()`.
 - [ ] The rollback health check still gates `esp_ota_mark_app_valid_cancel_rollback()`: no request

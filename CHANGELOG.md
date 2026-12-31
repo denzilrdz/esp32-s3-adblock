@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-01
+
 The first stable release. Setup is easier, a forgotten password can be reset without a computer,
 you can find out why a site is blocked, and bans stay with a device. Version 1.0.0 follows 0.10.0 directly.
 
@@ -1055,7 +1057,8 @@ password setup.
   flash are required), upstream's 40-bit blocklist format, the Japanese README,
   the C3 web-installer binaries and the C3 SuperMini enclosure.
 
-[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.10.0...v1.0.0
 [0.10.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.1...v0.8.2
