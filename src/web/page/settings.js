@@ -277,14 +277,27 @@ const privacyCard = () =>
         ),
   );
 // A setting that holds at once, without the bar for saving.
+let SAVING = 0;
 async function setNow(k, v, ...good) {
+  if (SAVING) {
+    draw(); // a list to choose from shows the old choice again
+    return toast("One moment, your last change is still being saved.", null, 0, 1);
+  }
   const was = CF[k];
+  SAVING = 1;
   CF[k] = v;
   draw();
-  const r = await act("/api/config", { [k]: typeof v === "boolean" ? +v : v });
-  if (r.ok && !r.bad) return toast(...good);
-  if (CF) CF[k] = was;
-  draw();
+  try {
+    const r = await act("/api/config", { [k]: typeof v === "boolean" ? +v : v });
+    if (r.ok && !r.bad) return toast(...good);
+    if (!CF) return;
+    CF[k] = was;
+    draw();
+    // Without an answer it may have been saved all the same: what holds is what the blocker says.
+    await fresh("conf");
+  } finally {
+    SAVING = 0;
+  }
 }
 // A switch of that kind. on: the question before it is switched on, and what is said afterwards.
 const now2 = (k, l, n, on, good) =>
@@ -315,7 +328,7 @@ const protectCard = () => {
         { class: "set top0" },
         now2(
           "cname",
-          "Disguised trackers",
+          "Block disguised trackers",
           [
             "Some sites hide a tracker behind a name of their own. The blocker looks where a name leads, and blocks it if that is blocked. If a site stops working, allow its name under Activity.",
             CF.cname && n ? h("span", { class: "gap" }, `${f(n)} stopped since the last start.`) : null,
@@ -325,7 +338,7 @@ const protectCard = () => {
         ),
         now2(
           "rebind",
-          "Devices at home",
+          "Refuse names that point into your home",
           [
             "A website can use a name that points into your home to reach your router or other devices through your browser. The blocker can refuse such names.",
             CF.rebind && m ? h("span", { class: "gap" }, `${f(m)} refused since the last start.`) : null,
@@ -333,9 +346,9 @@ const protectCard = () => {
           [
             "Refuse names that point into your home?",
             [
-              "A public name of your own that leads to a device at home, such as a home server or fritz.box, ",
-              B("stops working until you allow it"),
-              ". Your redirects, names such as nas.home or nas.lan, and Plex go on working. Pausing the blocker doesn’t switch this off.",
+              "A home server with a public name, fritz.box, and some programs that reach themselves over a public name, such as Dropbox or MEGA, ",
+              B("stop working until you allow their names"),
+              ". Your redirects, names such as nas.home or nas.lan, Plex and Synology’s direct QuickConnect go on working. Sites you allow aren’t checked. Pausing the blocker doesn’t switch this off.",
             ],
           ],
           "Names that point into your home are refused",
@@ -958,14 +971,18 @@ async function newSecret(path, data, kind, then) {
   } catch {}
   // Its text has the key in it, so it is never shown as a message.
   if (r.ok) r.text = "";
+  if (key && S && CF) {
+    // It is said only once, so it is shown before anything else is asked for.
+    then(key);
+    void settle(r).then(() => S && fresh(kind));
+    return true;
+  }
   await settle(r);
   if (!S || !CF) return false; // the session has ended
-  if (r.ok && !key) toast(plain(""), null, 1);
+  if (r.ok) toast(plain(""), null, 1);
   await fresh(kind);
-  if (!S) return false;
-  if (key) then(key);
   // 409: there is one by now, so this question is over.
-  return !!key || r.status === 409;
+  return r.status === 409;
 }
 const newKey = async (data, x, k) => {
   const ok = await newSecret("/api/key/new", data, "conf", (v) => {
@@ -979,6 +996,8 @@ const newKey = async (data, x, k) => {
 };
 function showKey(key, k, title, text, more) {
   let safe = 0;
+  // Not a message: on a small screen it would lie over the key.
+  const how = h("p", { class: "sub", role: "status" });
   const box = h(
     "textarea",
     {
@@ -996,6 +1015,7 @@ function showKey(key, k, title, text, more) {
     [B("It is shown only now."), text],
     (x, leave) => [
       box,
+      how,
       more,
       two(
         "Done",
@@ -1003,11 +1023,12 @@ function showKey(key, k, title, text, more) {
           "Copy",
           () => {
             safe = copy(key);
+            how.textContent = "";
             if (safe) return toast("Copied");
+            how.textContent = "Select the key and copy it: this browser doesn’t let the page do it.";
             box.focus();
             box.select();
             safe = 1; // it is up to them now
-            toast("Select the key and copy it: this browser doesn’t let the page do it.", null, 1);
           },
           { cls: "main" },
         ),

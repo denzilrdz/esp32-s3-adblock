@@ -1,7 +1,7 @@
 // A second blocker that copies the first. "main": this one is copied, "follower": this one copies, and what is
 // copied can only be changed on the main blocker. FO: /api/follow, {err: status} without it.
 let FO = null,
-  JOIN = 0; // closes the dialog that waits for the main blocker's first answer
+  JOIN = 0; // closes the form for following, which is over once this blocker follows
 const follows = () => !!S && S.follow === "follower",
   pair = () => (FO && FO.follow) || null,
   // Not stored yet: a restart ends it. It goes on asking after a refusal, until it is stopped.
@@ -68,10 +68,15 @@ async function readFollow() {
   }
   if (!follows()) return;
   for (const k of Object.keys(ED)) if (COPIED.test(k)) delete ED[k];
-  if (!JOIN) return;
-  JOIN();
-  toast(`This blocker follows ${b.address} now`);
+  joined();
 }
+function joined() {
+  if (!JOIN || !follows()) return;
+  JOIN();
+  toast(pair() ? `This blocker follows ${pair().address} now` : "This blocker follows another one now");
+}
+// Where the focus goes after a question: to its button, or to the card if that is gone.
+const orCard = (k) => () => ($$("[data-k]").some((e) => e.dataset.k === k) ? k : "fw");
 async function tellFollow(path, data, good) {
   const r = await act("/api/follow/" + path, data, good);
   if (S) await fresh("follow");
@@ -89,8 +94,8 @@ const askKey = (k, anew) =>
       KEEP,
     ],
     anew ? "Make a new key" : "Make the key",
-    () => newSecret("/api/follow/key", {}, "follow", (v) => pairKey(v, k)),
-    k,
+    () => newSecret("/api/follow/key", {}, "follow", (v) => pairKey(v, orCard(k))),
+    orCard(k),
     anew,
   );
 const pairKey = (v, k) =>
@@ -136,7 +141,7 @@ function mainPart(m) {
             "No blocker can follow this one any more. The others keep what they have copied. They go on trusting this key until you press “Stop following” there.",
             "Withdraw the key",
             () => tellFollow("key/remove", {}, "The key is withdrawn"),
-            "fk2",
+            orCard("fk2"),
             1,
           ),
         { k: "fk2" },
@@ -150,6 +155,7 @@ function mainPart(m) {
 function followForm(k) {
   let on = 0,
     wrong,
+    q,
     d;
   const start = async (address, key) => {
     on = wrong = 0;
@@ -161,7 +167,6 @@ function followForm(k) {
       return void bad($("form", d).elements[wrong], saidF(r.text));
     }
     on = 1;
-    JOIN = () => d.close();
     await fresh("follow");
   };
   d = sheet(
@@ -169,13 +174,15 @@ function followForm(k) {
     "Both have to be in the same home network and have version 1.0.0 or newer. An address that stays the same is best.",
     (x) => {
       const wait = on && joining();
+      // The statistics can say so first.
+      if (JOIN && follows()) queueMicrotask(joined);
       return form(
         (el) => {
           const a = el.fa.value.trim(),
             key = el.fk.value.trim();
           if (!a) return bad(el.fa, "Enter its address, like 192.168.1.5.");
           if (!key) return bad(el.fk, "Enter the key that the main blocker has shown.");
-          ask(
+          q = ask(
             "Replace what is on this blocker?",
             [
               "Your sites, paused devices, names, lasting redirects, profiles and most settings are ",
@@ -189,9 +196,13 @@ function followForm(k) {
             1,
           );
         },
-        on && pairing() && !wait
-          ? tip("bad", "warn", saidF(pair().text), mixedUp(pair(), "cancel this"))
-          : null,
+        h(
+          "div",
+          { role: "alert" },
+          on && pairing() && !wait
+            ? tip("bad", "warn", saidF(pair().text), mixedUp(pair(), "cancel this"))
+            : null,
+        ),
         fld({
           id: "fa",
           label: "Address of the main blocker",
@@ -213,13 +224,38 @@ function followForm(k) {
         ),
       );
     },
-    k,
+    orCard(k),
     1,
     () => {
       JOIN = 0;
-      if (on && st.ph === "in" && !follows()) void tellFollow("stop", {});
+      if (on && st.ph === "in" && !follows()) void giveUp();
     },
+    () =>
+      on && pairing()
+        ? {
+            title: "Stop asking?",
+            text: "The main blocker hasn’t given a copy yet.",
+            verb: "Stop",
+            no: "Go on asking",
+          }
+        : ["fa", "fk"].some((i) => $("#" + i, d).value.trim()),
   );
+  JOIN = () => {
+    if (q && q.open) q.close();
+    d.close();
+  };
+}
+// The main blocker can answer just before the attempt is ended.
+async function giveUp() {
+  await fresh("follow");
+  if (!S) return;
+  const late = follows();
+  if ((await tellFollow("stop", {})) && late)
+    toast(
+      "The main blocker had answered already. This blocker may have its lists and settings now, but doesn’t follow it.",
+      null,
+      1,
+    );
 }
 // Only until the first copy: most likely the new, empty blocker was made the main one. after: what ends the pairing.
 const mixedUp = (p, after, stop) =>
@@ -245,7 +281,7 @@ const mixedUp = (p, after, stop) =>
                 "This removes all sites, paused devices, names, lasting redirects and profiles on this blocker.",
                 "Copy the empty lists too",
                 () => tellFollow("now", { empty: 1 }, "Asking the main blocker"),
-                "fe",
+                orCard("fe"),
                 1,
               ),
             { k: "fe" },
@@ -258,7 +294,7 @@ const stopIt = (k) =>
     "Everything that was copied stays, and you can change it here again. Later changes on the main blocker don’t arrive any more.",
     "Stop following",
     () => tellFollow("stop", {}, "This blocker is on its own now"),
-    k,
+    orCard(k),
   );
 function followPart(p) {
   const ok = p.state === "ok",
@@ -324,7 +360,10 @@ function followCard() {
                   acts(
                     btn(
                       "Cancel",
-                      work("Stopping", () => tellFollow("stop", {})),
+                      work("Stopping", async () => {
+                        await giveUp();
+                        fo("fw");
+                      }),
                       { k: "fc" },
                     ),
                   ),

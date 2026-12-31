@@ -143,8 +143,9 @@ update,** or a daily update replaces it.
   profile's own allow rule does that. This is on after the
   update; the switch is under _Settings → Protection_.
 - **Protection against websites that reach into your home** (DNS rebinding), off by default: the blocker can
-  refuse public names that point to an address in your network. Plex works with it. A home server with
-  a public name needs an allow rule.
+  refuse public names that point to an address in your network. Plex and Synology's direct QuickConnect work
+  with it. A home server with a public name needs an allow rule, and so do some programs that reach themselves
+  over a public name, such as Dropbox or MEGA. Sites you allow aren't checked.
 - **Privacy:** _Settings → Privacy_ says what the blocker remembers: everything, no devices, or nothing.
   Scripts can read the lookups (`GET /api/log`) and the counters (`GET /api/history`).
 - **Home Assistant and Prometheus:** with a read-only key they can show how much was blocked and

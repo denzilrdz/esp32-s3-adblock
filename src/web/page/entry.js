@@ -375,7 +375,7 @@ function forget() {
 function signedOut(why) {
   if (st.ph === "login") return;
   for (const d of $$("dialog[open]")) {
-    if (why !== "left" && $("form", d) && !$("[type=password]", d)) st.dlg = d;
+    if (why !== "left" && $("form", d) && !$("[type=password],#fk", d)) st.dlg = d;
     d.close();
   }
   Object.assign(st, { ph: "login", why: why || "out", err: 0 });
@@ -955,7 +955,7 @@ function checklist() {
               : "No other device has asked the blocker yet.",
           ),
     ),
-    zoneGap()
+    zoneGap() && !follows()
       ? h(
           "div",
           { class: "note inf", "data-id": "cz" },

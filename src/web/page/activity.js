@@ -77,6 +77,7 @@ async function askWhy(w) {
   }
   if (WY === w) draw();
 }
+const KNOWN = "Only allow it if you know this name, such as your own server.";
 // What decides about this name now, in words, by the layer that /api/why names.
 function because({ data: y, r }) {
   const rule = B(y.rule || r.n),
@@ -109,7 +110,8 @@ function because({ data: y, r }) {
     rebind: [
       "This name points to ",
       to,
-      " in your home network. Websites can use that to reach your devices, so the blocker refuses it. Only allow it if you know this name, such as your own server.",
+      " in your home network. Websites can use that to reach your devices, so the blocker refuses it. ",
+      KNOWN,
     ],
     no_address: ["Your DNS provider gave no real address (", to, "). It may block this name itself."],
     none:
@@ -157,7 +159,7 @@ function because({ data: y, r }) {
 const ledTo = ({ data: y, r }) =>
   y.noAnswer && y.by === "none" && r.leads
     ? r.by === "rebind"
-      ? ["It pointed to ", B(r.leads), " in your home network."]
+      ? ["It pointed to ", B(r.leads), " in your home network. ", KNOWN]
       : r.by === "no_address"
         ? ["Your DNS provider gave no real address (", B(r.leads), "). It may block this name itself."]
         : [

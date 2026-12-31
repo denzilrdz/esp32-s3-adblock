@@ -26,7 +26,7 @@ ANSWERS = r"""
 let SENT = [], reply = () => [200, 'ok'], GET = {};
 async function post(path, data, progress) {
   SENT.push([path, data instanceof FormData ? 'file' : data]);
-  const [status, text = '', retry = 0] = reply(path, data, progress);
+  const [status, text = '', retry = 0] = await reply(path, data, progress);
   return {status, ok: status === 200, text, retry};
 }
 const GOT = [];
@@ -953,7 +953,7 @@ class DashboardLogicTest(unittest.TestCase):
         // Off needs no question: that takes nothing away.
         SENT = []; tap('Pause with the button'); await flush(); assert.ok(!dialog()); assert.deepEqual(SENT, [['/api/config', {btn_pause: 0}]]);
         // Refused: it stays as it was.
-        show1(C); reply = () => [400, 'This setting can only be on (1) or off (0).']; tap('Pause with the button'); press(dialog(), 'Turn on'); await flush(); assert.equal(CF.btn_pause, false); assert.match(said(), /only be on/);
+        show1(C); GET['/api/config'] = () => aConfig(C); reply = () => [400, 'This setting can only be on (1) or off (0).']; tap('Pause with the button'); press(dialog(), 'Turn on'); await flush(); assert.equal(CF.btn_pause, false); assert.match(said(), /only be on/);
         // An older blocker doesn't have it.
         show1({}); assert.ok(!cardOf('Button and light')); assert.doesNotMatch(text(page()), /Pin of the status light/);
         """)
@@ -1008,7 +1008,8 @@ class DashboardLogicTest(unittest.TestCase):
     def test_the_key_goes_with_the_session_and_when_copying_fails(self):
         self.run_page(self.KEY + r"""
         show1({key: false, key_used: -1}); tap('Create a read-only key'); reply = () => [200, JSON.stringify({key: K})]; press(dialog(), 'Create key'); await flush();
-        document.execCommand = () => false; const D = dialog(); press(D, 'Copy'); assert.match(said(), /Select the key and copy it/); assert.doesNotMatch(said(), /Copied/);
+        document.execCommand = () => false; const D = dialog(); press(D, 'Copy'); // On a small screen a message would lie over the key: it is said in the dialog.
+        assert.equal(said(), ''); const how = inside(D, 'p').find(p => p.at.role === 'status'); assert.match(text(how), /Select the key and copy it/);
         signedOut(); assert.ok(!D.open); assert.ok(!st.dlg); assert.ok(!kept().includes(K)); D.remove();
         // Two at once, or no room: said, and no key on the page.
         for (const [a, words] of [[[409, 'there is a key already; a new one replaces it'], /There is a key already/], [[507, 'not saved: storage is full or failing'], /storage is full/], [[200, '{}'], /didn’t answer/], [[200, 'x'], /didn’t answer/]]) {
@@ -1034,13 +1035,40 @@ class DashboardLogicTest(unittest.TestCase):
     def test_disguised_trackers_and_names_that_point_home(self):
         self.run_page(self.BOX + r"""
         const C = {cname: true, rebind: false}; show1(C, {dns: {...aStats().dns, disguised: 12, rebind: 0}}); let t = text(cardOf('Protection'));
-        assert.match(t, /Disguised trackers.*hide a tracker behind a name of their own/); assert.match(t, /12 stopped since the last start/); assert.match(t, /allow its name under Activity/); assert.match(t, /Devices at home/);
-        tap('Disguised trackers'); await flush(); assert.deepEqual(SENT, [['/api/config', {cname: 0}]]); assert.match(said(), /Undo/);
+        assert.match(t, /Block disguised trackers.*hide a tracker behind a name of their own/); assert.match(t, /12 stopped since the last start/); assert.match(t, /allow its name under Activity/); assert.match(t, /Refuse names that point into your home/);
+        tap('Block disguised trackers'); await flush(); assert.deepEqual(SENT, [['/api/config', {cname: 0}]]); assert.match(said(), /Undo/);
         // What stops working is said before it is on.
-        show1(C); tap('Devices at home'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /home server or fritz\.box, stops working until you allow it.*nas\.home.*Plex.*go on working.*Pausing.*doesn’t/);
+        show1(C); tap('Refuse names that point into your home'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /home server with a public name, fritz\.box, and some programs.*Dropbox or MEGA, stop working until you allow their names.*nas\.home.*Plex.*QuickConnect go on working.*Sites you allow aren’t checked.*Pausing.*doesn’t/);
         press(dialog(), 'Turn on'); await flush(); assert.deepEqual(SENT, [['/api/config', {rebind: 1}]]);
-        show1({...C, rebind: true}); tap('Devices at home'); await flush(); assert.deepEqual(SENT, [['/api/config', {rebind: 0}]]);
+        show1({...C, rebind: true}); tap('Refuse names that point into your home'); await flush(); assert.deepEqual(SENT, [['/api/config', {rebind: 0}]]);
         show1({}); assert.ok(!cardOf('Protection'));
+        """)
+
+    def test_a_setting_that_holds_at_once_shows_what_the_blocker_has(self):
+        self.run_page(self.BOX + r"""
+        const C = {cname: true, rebind: false, led: 'off', led_pin: 48, btn_pause: false}, N = 'Block disguised trackers', on1 = () => inside(page(), 'button').find(x => x.at['aria-label'] === N).at['aria-checked'];
+        // Saved, but the answer got lost.
+        show1(C); GET['/api/config'] = () => aConfig({...C, cname: false}); reply = () => [0, '']; tap(N); await flush(); assert.equal(SENT.length, 1); assert.equal(CF.cname, false); assert.equal(on1(), 'false'); assert.match(said(), /didn’t answer/);
+        // Refused, and tapped twice: one change goes out, and the switch shows what holds.
+        show1(C); GET['/api/config'] = () => aConfig(C); reply = () => [507, 'not saved: storage is full or failing']; tap(N); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {cname: 0}]]); assert.equal(CF.cname, true); assert.equal(on1(), 'true');
+        // Another one meanwhile isn't sent either, and that is said. Afterwards all work again.
+        show1(C); let go; reply = async () => (await new Promise(r => (go = r)), [200, 'saved']); tap(N); await flush(); choose('Status light', 'always'); await flush(); assert.equal(SENT.length, 1); assert.equal(CF.led, 'off'); assert.match(said(), /still being saved/);
+        GET['/api/config'] = () => aConfig({...C, cname: false}); go(); await flush(); reply = () => [200, 'saved']; choose('Status light', 'always'); await flush(); assert.equal(SENT.length, 2);
+        // The session ended: nothing breaks, and the next one can change things.
+        show1(C); reply = () => [401, 'no']; tap(N); await flush(); assert.equal(st.ph, 'login'); assert.equal(SAVING, 0);
+        """)
+
+    def test_a_key_is_shown_before_anything_else_is_read(self):
+        self.run_page(self.KEY + r"""
+        show1({key: false, key_used: -1}); let go; GET['/api/stats'] = () => new Promise(r => (go = () => r(aStats()))); tap('Create a read-only key'); reply = () => [200, JSON.stringify({key: K})]; press(dialog(), 'Create key'); await flush();
+        assert.equal(text(inside(document.body, 'textarea')[0]), K); GET['/api/config'] = () => aConfig({key: true, key_used: -1}); go(); await flush(); assert.equal(CF.key, true); assert.equal(inside(document.body, 'textarea').length, 1);
+        for (const d of document.querySelectorAll('dialog')) d.remove();
+        // The session ends while the key is being made: it is nowhere, and nothing breaks.
+        for (const answer of [[200, JSON.stringify({key: K})], [401, 'no']]) {
+          st.ph = 'in'; GET['/api/stats'] = () => aStats(); S = aStats(); CF = aConfig({key: false}); show1({key: false, key_used: -1}); let end; reply = async () => (await new Promise(r => (end = r)), answer); tap('Create a read-only key'); press(dialog(), 'Create key'); await flush();
+          signedOut(); end(); await flush(); assert.equal(st.ph, 'login'); assert.equal(CF, null); assert.equal(inside(document.body, 'textarea').length, 0); assert.ok(!text(document.body).includes(K)); assert.ok(!JSON.stringify([st, SENT, GOT, {...localStorage}, {...sessionStorage}]).includes(K));
+          for (const d of document.querySelectorAll('dialog')) d.remove();
+        }
         """)
 
     def test_why_says_where_a_name_leads(self):
@@ -1059,7 +1087,7 @@ class DashboardLogicTest(unittest.TestCase):
         // An old line, and nobody knows now where the name leads: what the activity log kept, and nothing about now.
         const old = {by: 'none', outcome: 'forwarded', noAnswer: true};
         let t = w1(old, {by: 'cname', leads: T}); assert.match(t, /It led to x\.tracker\.example, which is blocked\./); assert.doesNotMatch(t, /would get an answer|Not on any list/); assert.deepEqual(buttons(old, {by: 'cname', leads: T}), ['Allow for 1 hour', 'Always allow']);
-        t = w1(old, {by: 'rebind', leads: '192.168.1.1'}); assert.match(t, /It pointed to 192\.168\.1\.1 in your home network/); assert.doesNotMatch(t, /would get an answer/);
+        t = w1(old, {by: 'rebind', leads: '192.168.1.1'}); assert.match(t, /It pointed to 192\.168\.1\.1 in your home network\. Only allow it if you know this name, such as your own server\./); assert.doesNotMatch(t, /would get an answer/);
         t = w1(old, {o: 'q', by: 'profile', leads: T}); assert.match(t, /It led to x\.tracker\.example, which a limit of its profile blocked\./); assert.doesNotMatch(t, /would get an answer/); assert.deepEqual(buttons(old, {o: 'q', by: 'profile', leads: T}), []);
         // The provider gave no address: no rule helps against that.
         const none0 = /Your DNS provider gave no real address \((0\.0\.0\.0|::)\)\. It may block this name itself\./;
@@ -1188,6 +1216,46 @@ class DashboardLogicTest(unittest.TestCase):
         put1('settings', 'none', {follow: F(E1)}); assert.ok(button(cardOf('Second blocker'), 'Copy the empty lists too')); assert.ok(button(cardOf('Second blocker'), 'Cancel')); assert.ok(!button(cardOf('Second blocker'), 'Stop following'));
         // Begun in another browser, or before a reload: the card says it, with a way out.
         put1('settings', 'none', {follow: F({connecting: true, state: 'no_answer', text: "the main blocker doesn't answer"})}); const c = cardOf('Second blocker'); assert.match(text(c), /The main blocker doesn't answer/); await press(c, 'Cancel'); await flush(); assert.deepEqual(SENT, [['/api/follow/stop', {}]]);
+        """)
+
+    def test_the_form_for_following_when_things_change_meanwhile(self):
+        self.run_page(self.FOLLOW + r"""
+        const open1 = () => { put1('settings', 'none', {}); tap('Follow another blocker'); return dialog() }, role1 = (role, x = {}) => { GET['/api/follow'] = () => ({role, ...x}); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({follow: role}) };
+        const beside = d => d.onclick({target: d}), opened = () => document.querySelectorAll('dialog').filter(d => d.open), type = (d, v) => { const f1 = inside(d, 'form')[0]; for (const k in v) f1.elements[k].value = v[k] };
+        // It began to follow in another browser: the form goes, also with the question over it.
+        let d = open1(); type(d, {fa: 'a', fk: 'K'}); role1('follower', {follow: F()}); await fresh('follow'); await flush(); assert.equal(opened().length, 0); assert.match(said(), /follows 192\.168\.1\.5 now/); assert.deepEqual(SENT, []);
+        d = open1(); await submit1('Follow', {fa: 'a', fk: 'K'}); assert.equal(opened().length, 2); role1('follower', {follow: F()}); await fresh('follow'); await flush(); assert.equal(opened().length, 0); assert.deepEqual(SENT, []);
+        // The statistics say so first.
+        d = open1(); GET['/api/follow'] = () => 503; GET['/api/stats'] = () => aStats({follow: 'follower'}); await fresh('full'); await flush(); assert.equal(opened().length, 0);
+        // Changes to what is copied, made before, are dropped: they can't be saved here any more. The blocker's own stay.
+        put1('settings', 'none', {}); ED = {block_min: 5, up_pri: 'quad9', name: 'x', led_pin: '38'}; const own = Object.keys(ED).filter(k => !COPIED.test(k)); assert.ok(own.length && own.length < 4); role1('follower', {follow: F()}); await fresh('follow'); await flush(); assert.deepEqual(Object.keys(ED), own);
+        // A tap beside it: only while there is nothing to lose.
+        d = open1(); beside(d); assert.ok(!d.open);
+        for (const v of [{fa: 'a'}, {fk: 'K'}]) { d = open1(); type(d, v); beside(d); assert.ok(d.open) }
+        d = open1(); role1('none', {follow: F({connecting: true, state: 'connecting'})}); reply = () => [200, 'ok']; await submit1('Follow', {fa: 'a', fk: 'K'}); await press(dialog(), 'Replace and follow'); await flush(); type(d, {fa: '', fk: ''}); beside(d); assert.ok(d.open);
+        // Cancelled just after the main blocker had answered: what happened is said, and it doesn't follow.
+        SENT = []; let n = 0; role1('follower', {follow: F()}); reply = () => { role1('none'); return [200, 'stopped'] }; press(d, 'Cancel'); await flush(); assert.deepEqual(SENT, [['/api/follow/stop', {}]]); assert.match(said(), /had answered already.*may have its lists.*doesn’t follow it/); assert.equal(S.follow, 'none');
+        // Cancelled in time: nothing to say.
+        d = open1(); role1('none', {follow: F({connecting: true, state: 'connecting'})}); reply = () => [200, 'ok']; await submit1('Follow', {fa: 'a', fk: 'K'}); await press(dialog(), 'Replace and follow'); await flush(); press(d, 'Cancel'); await flush(); assert.doesNotMatch(said(), /answered already/); assert.equal(document.activeElement.at['data-k'], 'fw');
+        // A no is announced: the place for it is there before.
+        d = open1(); const A = inside(d, 'div').find(x => x.at.role === 'alert'); assert.ok(A); assert.equal(text(A), ''); role1('none', {follow: F({connecting: true, state: 'wrong_key', text: 'wrong'})}); await submit1('Follow', {fa: 'a', fk: 'K'}); await press(dialog(), 'Replace and follow'); await flush(); assert.ok(inside(d, 'div').includes(A)); assert.match(text(A), /Wrong/);
+        // Neither the form nor the key in it outlives the session.
+        for (const why of ['out', 'left']) { st.ph = 'in'; d = open1(); type(d, {fa: 'a', fk: 'K'}); signedOut(why); assert.ok(!d.open); assert.ok(!st.dlg) }
+        """)
+
+    def test_the_focus_goes_to_the_card_when_the_button_is_gone(self):
+        self.run_page(self.FOLLOW + r"""
+        const to = role => { GET['/api/follow'] = () => ({role}); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({follow: role}) }, key = () => document.activeElement.at['data-k'];
+        const M = {main: {storageReset: false, seen: null}};
+        put1('settings', 'main', M); tap('Withdraw the key'); to('none'); await press(dialog(), 'Withdraw the key'); await flush(); assert.equal(key(), 'fw');
+        put1('settings', 'main', M); tap('Withdraw the key'); press(dialog(), 'Cancel'); assert.equal(key(), 'fk2');
+        fol('settings'); tap('Stop following'); to('none'); await press(dialog(), 'Stop following'); await flush(); assert.equal(key(), 'fw');
+        put1('settings', 'none', {follow: F({connecting: true, state: 'no_answer', text: 'x'})}); to('none'); await press(cardOf('Second blocker'), 'Cancel'); await flush(); assert.equal(key(), 'fw');
+        """)
+
+    def test_the_first_steps_on_a_follower(self):
+        self.run_page(self.FOLLOW + r"""
+        for (const [role, n] of [['none', 1], ['main', 1], ['follower', 0]]) { put1('home', role, {follow: F()}); HI = {...HI, now: NOW / 1000 + 7200}; S.timeSynced = true; st.ph = 'check'; draw(); assert.equal(inside(document.body, 'button').filter(b => text(b) === 'Use my time zone').length, n, role) }
         """)
 
     def test_the_card_of_a_follower(self):

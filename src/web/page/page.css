@@ -346,6 +346,7 @@ nav a:active {
 .btn:disabled,
 .rnd:disabled,
 .fld.dis .box,
+.lock .fld .box,
 .tg:disabled {
   opacity: 0.42;
   cursor: default;
