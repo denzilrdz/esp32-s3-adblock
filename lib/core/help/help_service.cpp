@@ -47,9 +47,10 @@ void refreshKnown(HelpDesk& desk, const Blocker& b) {
     const uint32_t ip = addressOf(b, v.key);
     clients::DeviceView now;
     const uint8_t profile = b.devices.profileOf(ip);
-    // Gone, or another device has its address: nothing new about this one.
-    if (!b.devices.describe(ip, now) ||
-        (v.key.hasMac && (!now.key.hasMac || memcmp(now.key.mac, v.key.mac, sizeof(v.key.mac)) != 0)))
+    // Gone, or another device has its address, or nobody knows whether it is the same: without a MAC then,
+    // with one now. Nothing new about this one.
+    if (!b.devices.describe(ip, now) || now.key.hasMac != v.key.hasMac ||
+        (v.key.hasMac && memcmp(now.key.mac, v.key.mac, sizeof(v.key.mac)) != 0))
       continue;
     const bool known = profile || now.name[0];
     if (known != v.known) desk.setKnown(v.key, known);

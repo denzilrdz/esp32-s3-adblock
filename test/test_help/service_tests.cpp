@@ -478,6 +478,75 @@ void test_a_device_that_was_named_since_is_known() {
   TEST_ASSERT_EQUAL(0, h.desk.waiting());
 }
 
+// It asked before the blocker had its MAC, so nobody can say that it was this one.
+void test_a_request_without_a_mac_never_becomes_a_named_devices() {
+  House h;
+  h.devices.checkBanned(ip(20));
+  TEST_ASSERT_EQUAL_STRING("new", h.pauseOf(ip(20)).c_str());
+  TEST_ASSERT_EQUAL(200, h.ask(ip(20), "shop.example").code);
+  h.clock.advanceMs(DeviceStore::kRecheckMs);
+  h.name(h.lookup(20, 1), "Phone");
+  TEST_ASSERT_TRUE(help::situationOf(h.b, ip(20)).who.known);
+  TEST_ASSERT_EQUAL(1, help::waiting(h.desk, h.b));
+  help::clear(h.desk, h.b, true);
+  TEST_ASSERT_EQUAL(0, h.desk.waiting());
+}
+
+// Whatever the owner does first after giving the name, and with nothing else asking meanwhile.
+void test_a_name_counts_before_old_requests_go() {
+  House list, answer;
+  for (House* h : {&list, &answer}) {
+    const uint32_t phone = h->lookup(20, 1);
+    h->ask(phone, "shop.example");
+    h->name(phone, "Phone");
+    h->clock.advanceSeconds(3 * 3600);
+  }
+  TEST_ASSERT_TRUE(list.json().find("shop.example") != std::string::npos);
+  TEST_ASSERT_EQUAL(200,
+                    help::answerRequest(&answer.desk, answer.b, answer, "1", "shop.example", "hour").code);
+}
+
+// Also what a device has used up, with no request left that would say who it is.
+void test_a_name_counts_for_what_was_used_up() {
+  House h;
+  const uint32_t pauses = h.lookup(20, 1), asks = h.lookup(21, 2);
+  for (int i = 0; i < 4; i++) {
+    TEST_ASSERT_EQUAL(200, help::setPause(h.desk, help::situationOf(h.b, pauses), "1").code);
+    help::setPause(h.desk, help::situationOf(h.b, pauses), "0");
+  }
+  h.name(pauses, "Phone");
+  help::clear(h.desk, h.b, true);
+  TEST_ASSERT_EQUAL_STRING("used", h.pauseOf(pauses).c_str());
+
+  h.name(asks, "Tablet");
+  for (const char* site : {"a.example", "b.example", "c.example", "d.example", "e.example"}) {
+    TEST_ASSERT_EQUAL(200, h.ask(asks, site).code);
+    h.answer(site, "no");
+  }
+  help::clear(h.desk, h.b, false);
+  TEST_ASSERT_EQUAL(429, h.ask(asks, "f.example").code);
+  h.name(asks, "");
+  help::clear(h.desk, h.b, true);
+  TEST_ASSERT_EQUAL(200, h.ask(asks, "f.example").code);
+}
+
+// The limits are those of the device, not of its old address.
+void test_an_answer_for_a_device_that_has_moved() {
+  House h;
+  const uint32_t tablet = h.lookup(20, 1);
+  family::Profile p = h.kidsProfile();
+  p.addRule(false, "shop.example", 12);
+  h.save(p);
+  h.makeKid(tablet);
+  h.ask(tablet, "shop.example");
+  h.clock.advanceMs(DeviceStore::kRecheckMs);
+  h.arp.table.clear();
+  h.lookup(33, 1);
+  h.lookup(20, 7);  // somebody else has the old one
+  TEST_ASSERT_EQUAL(409, h.answer("shop.example", "always").code);
+  TEST_ASSERT_EQUAL(0, h.allowed);
+}
+
 // And the other way round.
 void test_a_device_without_its_name_is_unknown() {
   House h;
@@ -563,6 +632,10 @@ void runServiceTests() {
   RUN_TEST(test_two_hours_for_one_name);
   RUN_TEST(test_only_pauses_that_hold_are_listed);
   RUN_TEST(test_a_device_that_was_named_since_is_known);
+  RUN_TEST(test_a_request_without_a_mac_never_becomes_a_named_devices);
+  RUN_TEST(test_a_name_counts_before_old_requests_go);
+  RUN_TEST(test_a_name_counts_for_what_was_used_up);
+  RUN_TEST(test_an_answer_for_a_device_that_has_moved);
   RUN_TEST(test_a_device_without_its_name_is_unknown);
   RUN_TEST(test_the_state_of_a_device);
   RUN_TEST(test_the_state_of_a_device_with_a_profile);

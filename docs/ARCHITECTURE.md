@@ -1068,7 +1068,8 @@ words, JSON; `help_service.*`: what is true for the device that asks, and what a
 - **While "1 hour" runs** the name is open, so what holds after it decides: `always` is possible if that is the main list,
   `hour` isn't. Somebody who asks again is told how long the site is still open.
 - **Known or unknown** is worked out again (`help::refreshKnown()`) for the dashboard's lists, an answer and clearing, so that a
-  name given after the request counts. A device that is away stays what it was.
+  name given after the request counts. A device that is away stays what it
+  was, and so does a request made before the blocker knew the MAC: it may be from another device.
 - **Paused devices** in `GET /api/help` are those that the DNS path treats as paused at that moment, each once.
 - **The page sends only the host** of what was typed, as the browser reads it: paths, ports and letters such as ü are done
   there, and a long URL stays under the 512 bytes. A look that fails is tried again after 20 s and takes nothing away.
