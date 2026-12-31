@@ -497,11 +497,16 @@ function sinceWords() {
 }
 const me = () => (HI && HI.you) || "",
   // A name as people see it: without what can't be seen, and look-alike forms of a letter as one.
-  alike = (n) =>
+  seen1 = (n) =>
     n
       .normalize("NFKC")
-      .replace(/[\p{Default_Ignorable_Code_Point}\s]/gu, "")
+      .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
       .toLowerCase(),
+  alike = (n) => seen1(n).replace(/\s/g, ""),
+  // Four short groups of digits (also a to f) with anything between them, and what shortens an IPv6 address.
+  ADDR = /[\p{Nd}a-f]{1,4}([\p{P}\p{S}\s]+[\p{Nd}a-f]{1,4}){3}|::|fe80|[\da-f]([_-])\2[\da-f]/u,
+  // What this page calls a group or a device itself.
+  OURS = /^(everyone(else)?|alldevices|unknowndevice)$|this(device|one)$/,
   // A device's name: the owner's, or else the one that the blocker found. That one is only a claim, as any
   // device can call itself anything.
   nameOf = (c) => (c && (c.name || c.found)) || "",
@@ -514,7 +519,8 @@ const me = () => (HI && HI.you) || "",
     if (!n) return ip || "unknown device";
     const as = (x) => (c.name ? alike(x) : alike(x).replace(/[\p{P}\p{S}]/gu, "")),
       me1 = as(n);
-    return /\d([.-]\d+){3}|([\da-f]{2}[:-]){5}/.test(alike(n)) ||
+    return ADDR.test(seen1(n)) ||
+      (!c.name && OURS.test(me1)) ||
       S.clients.some((x) => idOf(x) !== ip && [x.name, !c.name && x.found].some((y) => y && as(y) === me1))
       ? `${n} (${ip})`
       : n;

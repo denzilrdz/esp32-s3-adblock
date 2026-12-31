@@ -16,16 +16,15 @@ const KINDS = [
 // The word for a kind, or nothing for one that this page doesn't know.
 const kindOf = (t) => t && (KINDS.find((k) => k[0] === t) || [])[1];
 // The same inside a sentence.
-const kindWord = (t) => (t === "tv" ? kindOf(t) : (kindOf(t) || "").toLowerCase());
+const kindWord = (t) => (t === "tv" ? "TV" : kindOf(t).toLowerCase());
+// The kind that the blocker found, as the guess that it is. "" if the owner chose one, or for "Something else".
+const guess = ({ type, foundType: t }) =>
+  !type && kindOf(t) && t !== "other" ? `Probably a ${kindWord(t)}.` : "";
 // Whether what it is called is only what it calls itself.
 const foundName = (c) => !!c && !c.name && !!c.found;
 // Said in the list, as anything a device says about itself may be wrong.
 const foundWords = (d) =>
-  foundName(d)
-    ? ["Name found by itself.", h("br")]
-    : !d.name && !d.type && kindOf(d.foundType)
-      ? [`Kind found by itself: ${kindWord(d.foundType)}.`, h("br")]
-      : null;
+  foundName(d) ? ["Name found by itself.", h("br")] : !d.name && guess(d) ? [guess(d), h("br")] : null;
 // A row acts on the device it shows, by hardware address if the blocker goes by it.
 const target = ({ ip, mac }) => {
   const c = client(ip);
@@ -58,7 +57,8 @@ async function tell(path, d, x) {
 // The blocker only has a toggle, so what it did is compared with what was meant.
 async function pauseDevice(d, on) {
   if (!(await whoNow(d)) || (await moved(d))) return;
-  const who = label(d.ip),
+  // Said without the list around it, so a name that the device chose has its address with it.
+  const who = foundName(client(d.ip)) ? `${client(d.ip).found} (${d.ip})` : label(d.ip),
     send = () => tell("/api/clients/ban", d);
   let r = await send();
   // Someone else had just done the same: switch it back. Then it isn't this page's to undo.
@@ -81,11 +81,10 @@ const askPause = (d) => (e) =>
         "p" + d.ip,
       );
 function nameIt(d) {
-  // What was found is filled in, so that saving keeps it. A device with the owner's name keeps the found kind
-  // as one that was found.
-  const kind = kindOf(d.foundType) && !d.type ? d.foundType : "",
-    mine = foundName(d);
-  let type = d.type || (d.name ? "" : kind);
+  // What was found is filled in. Saving keeps the name, but a kind only if it was chosen here: a better guess
+  // can still take the place of this one.
+  const kind = kindOf(d.foundType) ? d.foundType : "";
+  let type;
   sheet(
     d.name ? "Rename this device" : "Name this device",
     "",
@@ -94,10 +93,22 @@ function nameIt(d) {
         async (el, b) => {
           const name = el.dn.value.trim();
           if ([...name].length > 32) return bad(el.dn, "Use up to 32 characters.");
-          if (!(await busy(b, "Saving", () => whoNow(d)))) return;
+          if (!(await busy(b, "Saving", () => sure("live")))) return;
           if (await moved(d)) return x();
+          const c = client(d.ip) || S.clients.find((q) => d.mac && macOf(q) === d.mac);
+          if (c && ["name", "type"].some((k) => (c[k] || "") !== (d[k] || ""))) {
+            x();
+            nameIt({ ...c, ip: idOf(c), mac: macOf(c) });
+            return toast(
+              "The name or kind of this device was changed elsewhere. Nothing was saved. This is how it is now.",
+              null,
+              1,
+            );
+          }
+          // With the name the blocker would drop the kind, too.
+          if (!name) type ??= d.type || undefined;
           const r = await busy(b, "Saving", async () =>
-            settle(await tell("/api/devices/set", d, { name, type })),
+            settle(await tell("/api/devices/set", d, { name, ...(type != null && { type }) })),
           );
           if (!r.moved && (!r.ok || r.bad)) return;
           x();
@@ -111,7 +122,7 @@ function nameIt(d) {
           ph: "Kitchen tablet",
           val: nameOf(d),
           clear: 1,
-          hint: mine
+          hint: foundName(d)
             ? "The device chose this name itself. Save to keep it, or write your own." +
               (label(d.ip) === d.found
                 ? ""
@@ -127,11 +138,11 @@ function nameIt(d) {
           { class: "set" },
           row(
             "Kind of device",
-            kind ? "Found by itself: " + kindWord(kind) : "",
+            guess(d),
             sel(
               "Kind of device",
-              kind ? [["", "As found"], ...KINDS.slice(1)] : KINDS,
-              type,
+              kind ? [["", "As found: " + kindWord(kind)], ...KINDS.slice(1)] : KINDS,
+              d.type || kind,
               (v) => (type = v),
               "",
               "lt",
@@ -364,6 +375,7 @@ function devicesPage() {
                   )
                 : null,
               c && nameOf(d) ? row("Address", c.ip || "None at the moment") : null,
+              c && guess(d) ? row("Kind of device", guess(d)) : null,
               c ? profRow(d) : null,
               c ? hwRow(d) : null,
               c ? row("Since the last start", many(c.blocked + c.allowed, "lookup", "lookups")) : null,

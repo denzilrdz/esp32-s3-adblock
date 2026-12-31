@@ -280,9 +280,10 @@ const privacyCard = () =>
             now2(
               "find_names",
               "Find names of devices",
-              "Devices without a name from you show the name and kind they use at home. Nothing of this goes to the internet. Switching this off forgets them.",
+              "Devices without a name from you show what they call themselves, and a guess of what they are. Nothing of this goes to the internet. Switching this off forgets it.",
               null,
               "Names appear little by little",
+              "Switched off. What it found is gone. Once it is on again, names come back little by little.",
             ),
           ),
     ),
@@ -310,8 +311,9 @@ async function setNow(k, v, ...good) {
     SAVING = 0;
   }
 }
-// A switch of that kind. on: the question before it is switched on, and what is said afterwards.
-const now2 = (k, l, n, on, good) =>
+// A switch of that kind. on: the question before it is switched on, and what is said afterwards. gone: said
+// after switching off if that can't be undone.
+const now2 = (k, l, n, on, good, gone) =>
   row(
     l,
     n,
@@ -319,9 +321,11 @@ const now2 = (k, l, n, on, good) =>
       CF[k],
       l,
       () =>
-        CF[k] || !on
-          ? setNow(k, !CF[k], CF[k] ? "Switched off" : good, () => setNow(k, true, good))
-          : ask(on[0], on[1], "Turn on", () => void setNow(k, true, good), "g" + k),
+        CF[k]
+          ? setNow(k, false, gone || "Switched off", gone ? null : () => setNow(k, true, good))
+          : !on
+            ? setNow(k, true, good)
+            : ask(on[0], on[1], "Turn on", () => void setNow(k, true, good), "g" + k),
       "g" + k,
     ),
   );

@@ -101,7 +101,8 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 - `found` and `foundType` are what a device says about itself, so anybody can forge them. The owner's `name` and `type` win,
   each by itself: `nameOf(c)` for what is shown, `foundName(c)` for "it is only a claim". The list, a request and the form of a
   profile say so in words; a found name like another one gets its address (`label()`), the owner's names never change
-  because of it. Who the owner knows goes by `name` alone. A kind that isn't in `KINDS` gets no icon and no word.
+  because of it. Who the owner knows goes by `name` alone. A found kind is a guess and said as one
+  (`guess()`), and never stored unless the owner chose it. A kind that isn't in `KINDS` gets no icon and no word.
 - Every chart has its main numbers in text and a table behind the button in its corner: that is
   the way for keyboards and screen readers, the chart itself takes only pointers.
 - Dropdowns for anything with a known set of values; an unknown stored value is added as

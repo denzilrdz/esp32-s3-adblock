@@ -484,19 +484,29 @@ class DashboardLogicTest(unittest.TestCase):
         st.sort = 'n'; assert.deepEqual(inside(devicesPage(), 'h2').map(text), [evil, 'Bedroom', 'Mine', 'Radio', '192.168.1.22']); st.sort = 'q';
         for (const [q, n] of [['bedr', 1], ['radio', 1], ['box-7', 0], ['1.24', 1]]) { st.dq = q; assert.equal(inside(devicesPage(), '.dv').length, n, q) } st.dq = '';
         HI.today.devicesOn = false; assert.match(text(who()), /Bedroom/); assert.ok(inside(who(), '.dic').map(drawn).includes(IC.tv));
+        put2(FD(24, {found: 'Mum'})); reply = () => [200, 'banned']; await pauseDevice(devices().list[0], true); assert.match(said(), /^Mum \(192\.168\.1\.24\) has no internet now\./);
+        put2(FD(24, {name: 'Mum', found: 'x'})); await pauseDevice(devices().list[0], true); assert.match(said(), /^Mum has no internet now\./);
         put2(FD(21, {found: 'Bedroom', banned: true})); assert.match(text(card2(21)), /Name found by itself\.Internet paused/);
         """)
 
     def test_a_found_kind_without_a_name(self):
         self.run_page(self.FOUND + r"""
         put2(FD(20, {foundType: 'smart'})); assert.equal(label('192.168.1.20'), '192.168.1.20'); assert.equal(circle(20), IC.smart); assert.ok(IC.smart);
-        assert.match(text(card2(20)), /Kind found by itself: smart device\./); assert.doesNotMatch(text(card2(20)), /Name found/);
+        assert.match(text(card2(20)), /Probably a smart device\./); assert.doesNotMatch(text(card2(20)), /Name found/);
         // The owner can choose that kind too, and it is no claim then.
-        assert.deepEqual(KINDS.slice(-2).map(k => k[0]), ['smart', 'other']); put2(FD(20, {type: 'smart'})); assert.equal(circle(20), IC.smart); assert.doesNotMatch(text(card2(20)), /found/);
-        assert.match((put2(FD(20, {foundType: 'tv'})), text(card2(20))), /itself: TV\./);
+        assert.deepEqual(KINDS.slice(-2).map(k => k[0]), ['smart', 'other']); put2(FD(20, {type: 'smart'})); assert.equal(circle(20), IC.smart); assert.doesNotMatch(text(card2(20)), /found|Probably/);
+        assert.match((put2(FD(20, {foundType: 'tv'})), text(card2(20))), /Probably a TV\./);
+        // Each kind as a guess, in the list and in words when it is opened. There also for a device that has a name.
+          for (const [k, w] of [['phone', 'a phone'], ['tablet', 'a tablet'], ['laptop', 'a computer'], ['tv', 'a TV'], ['speaker', 'a speaker'], ['console', 'a game console'], ['camera', 'a camera'], ['printer', 'a printer'], ['watch', 'a watch'], ['smart', 'a smart device']]) {
+            const n = () => text(card2(20)).split('Probably ' + w + '.').length - 1;
+            put2(FD(20, {foundType: k})); assert.equal(n(), 1, k); st.dopen = '192.168.1.20'; assert.match(text(card2(20)), new RegExp('Kind of deviceProbably ' + w + '\\.'));
+            for (const o of [{name: 'Mine'}, {found: 'Tab'}]) { put2(FD(20, {...o, foundType: k})); assert.equal(n(), 0, k); st.dopen = '192.168.1.20'; assert.equal(n(), 1, k) }
+            put2(FD(20, {type: 'tv', foundType: k})); st.dopen = '192.168.1.20'; assert.doesNotMatch(text(card2(20)), /Probably/);
+          }
+          assert.equal(KINDS.length, 12); put2(FD(20, {foundType: 'other'})); st.dopen = '192.168.1.20'; assert.doesNotMatch(text(card2(20)), /Probably|something/i);
         // A kind that this page doesn't know, from newer firmware: a number, no word, no error. Also not one of the page's other icons.
         for (const k of ['robot', 'lock', 'constructor', '__proto__']) for (const o of [{foundType: k}, {type: k}, {type: k, foundType: 'tv'}]) {
-          put2(FD(20, o)); st.dopen = '192.168.1.20'; assert.equal(circle(20), '20', JSON.stringify(o)); assert.doesNotMatch(text(card2(20)), /found/i); assert.doesNotThrow(() => who());
+          put2(FD(20, o)); st.dopen = '192.168.1.20'; assert.equal(circle(20), '20', JSON.stringify(o)); assert.doesNotMatch(text(card2(20)), /found|Probably/i); assert.doesNotThrow(() => who());
           press(card2(20), 'Name 192.168.1.20'); assert.equal(dialog().querySelector('option[selected]').value, o.type || ''); assert.doesNotMatch(text(dialog()), /undefined/);
         }
         """)
@@ -512,6 +522,11 @@ class DashboardLogicTest(unittest.TestCase):
           [{found: 'Tab-9'}, {found: 'tab 9'}, ['Tab-9' + A, 'tab 9' + B1]], [{found: 'Tab-9'}, {name: 'Kids', found: 'Tab-9'}, ['Tab-9' + A, 'Kids']],
           [{found: 'Tab-9'}, {found: 'Tab-8'}, ['Tab-9', 'Tab-8']], [{found: '192.168.1.21'}, {}, ['192.168.1.21' + A, '192.168.1.21']], [{found: 'ip-192-168-1-21'}, {}, ['ip-192-168-1-21' + A, '192.168.1.21']],
           [{found: 'aa-bb-cc-dd-ee-01'}, {}, ['aa-bb-cc-dd-ee-01' + A, '192.168.1.21']],
+          // However an address is written. The firmware turns - and _ of a DHCP name into spaces.
+          ...['ip 192 168 1 21', 'ip_192_168_1_21', '192–168–1–21', '192·168·1·21', '192。168。1。21', '192 . 168 . 1 . 21', '٠١٢.١٦٨.١.٢', 'fe80::1', 'fe80 1', '2001:db8::7', '2001-db8--7', 'fd00 1 2 3 4 5 6 7', 'aa bb cc dd ee 01', 'aa_bb_cc_dd_ee_01'].map(n => [{found: n}, {}, [n + A, '192.168.1.21']]),
+          ...['Pixel 9.1', 'Galaxy S24', 'Tab 9 2', 'Cafe-Radio 2', 'iPad 12.9'].map(n => [{found: n}, {}, [n, '192.168.1.21']]),
+          // Words that this page uses itself.
+          ...['Everyone', 'every one', 'Everyone else', 'All devices', 'This device', 'Dad’s phone this device', 'Laptop (this one)', 'unknown device'].map(n => [{found: n}, {}, [n + A, '192.168.1.21']]), [{name: 'Everyone'}, {}, ['Everyone', '192.168.1.21']],
           // Between names of the owner nothing changes.
           [{name: 'TV'}, {name: 'T-V'}, ['TV', 'T-V']], [{name: 'TV'}, {name: 'tv'}, ['TV' + A, 'tv' + B1]],
         ]) { put2(FD(20, a), FD(21, b)); assert.deepEqual(['192.168.1.20', '192.168.1.21'].map(label), want) }
@@ -523,24 +538,40 @@ class DashboardLogicTest(unittest.TestCase):
     def test_keeping_or_changing_a_found_name(self):
         self.run_page(self.FOUND + r"""
         const open2 = (o, ...rest) => { put2(FD(20, o), ...rest); st.dopen = '192.168.1.20'; return card2(20) };
-        const save2 = async name => { const d = dialog(); if (name != null) d.querySelector('#dn').value = name; const F = d.querySelector('form'); await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: d.querySelector('.main')}); await flush() };
+        const save2 = async (name, type) => { if (type != null) dialog().querySelector('select').onchange({target: {value: type}}); const d = dialog(); if (name != null) d.querySelector('#dn').value = name; const F = d.querySelector('form'); await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: d.querySelector('.main')}); await flush() };
         const at1 = () => [dialog().querySelector('#dn').value, dialog().querySelector('option[selected]').value], mac = FD(20).mac, KEEP1 = 'Keep or change the name Tab-9';
-        // One press on Save keeps both.
+        // One press on Save keeps the name. The kind stays a guess, so that a better one can take its place.
         let c = open2({found: 'Tab-9', foundType: 'tablet'}); assert.match(text(c), /NameTab-9The device chose this name itself, so it may be wrong\.Keep or change/); assert.match(text(c), /Address192\.168\.1\.20/);
-        press(c, KEEP1); assert.match(text(dialog()), /Name this device.*chose this name itself\. Save to keep it, or write your own\./); assert.doesNotMatch(text(dialog()), /Look twice/); assert.deepEqual(at1(), ['Tab-9', 'tablet']); assert.match(text(dialog()), /Found by itself: tablet/);
-        await save2(); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Tab-9', type: 'tablet'}]]); assert.ok(!dialog());
+        press(c, KEEP1); assert.match(text(dialog()), /Name this device.*chose this name itself\. Save to keep it, or write your own\./); assert.doesNotMatch(text(dialog()), /Look twice/); assert.deepEqual(at1(), ['Tab-9', 'tablet']); assert.match(text(dialog()), /Probably a tablet\./);
+        await save2(); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Tab-9'}]]); assert.ok(!dialog());
         // One that may be meant to deceive says where it comes from.
         press(open2({found: 'Tab-9'}, FD(21, {name: 'tab 9'})), 'Keep or change the name Tab-9 (192.168.1.20)'); assert.match(text(dialog()), /Look twice: it could mean another device\. This one has the address 192\.168\.1\.20\./);
         // Only a kind was found.
-        press(open2({foundType: 'smart'}), 'Name 192.168.1.20'); assert.deepEqual(at1(), ['', 'smart']); assert.match(text(dialog()), /Found by itself: smart device/); assert.doesNotMatch(text(dialog()), /chose this name/);
-        // An owner's name without a kind: a new name doesn't make the found kind the owner's.
-        press(open2({name: 'Mine', found: 'Tab-9', foundType: 'tv'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', '']); assert.match(text(dialog()), /Leave it empty to use the name that was found: Tab-9/); assert.match(text(dialog()), /As found/);
+        press(open2({foundType: 'smart'}), 'Name 192.168.1.20'); assert.deepEqual(at1(), ['', 'smart']); assert.match(text(dialog()), /Probably a smart device\./); assert.doesNotMatch(text(dialog()), /chose this name/);
+        await save2('Heating'); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Heating'}]]);
+        // Chosen by the owner: stored, also the way back to what was found.
+        press(open2({foundType: 'smart'}), 'Name 192.168.1.20'); await save2('Heating', 'tv'); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Heating', type: 'tv'}]]);
+        press(open2({name: 'Mine', type: 'tv', foundType: 'speaker'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', 'tv']); assert.match(text(dialog()), /As found: speaker/); assert.doesNotMatch(text(dialog()), /Not set|Probably/); await save2(null, ''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Mine', type: ''}]]);
+        // Without a name the blocker drops a kind that isn't sent with it.
+        press(open2({name: 'Mine', type: 'tv'}), 'Rename Mine'); await save2(''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: '', type: 'tv'}]]);
+        press(open2({name: 'Mine', found: 'Tab-9', foundType: 'tv'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', 'tv']); assert.match(text(dialog()), /Leave it empty to use the name that was found: Tab-9/); assert.match(text(dialog()), /As found/);
         // Emptied: the found one is back, and that is said.
         reply = () => { GET['/api/stats'] = () => aStats({clients: [FD(20, {found: 'Tab-9'})]}); return [200, 'ok'] };
-        await save2(''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: '', type: ''}]]); assert.match(said(), /It has no name from you, so the found one is shown: Tab-9/);
+        await save2(''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: ''}]]); assert.match(said(), /It has no name from you, so the found one is shown: Tab-9/);
         // Nothing found: as before.
         press(open2({name: 'Mine'}), 'Rename Mine'); assert.match(text(dialog()), /Leave it empty to remove the name\./); reply = () => { GET['/api/stats'] = () => aStats({clients: [FD(20)]}); return [200, 'ok'] }; await save2(''); assert.equal(said(), '');
         press(open2({}), 'Name 192.168.1.20'); assert.match(text(dialog()), /Not set/); assert.doesNotMatch(text(dialog()), /found/i);
+        // Named elsewhere while the dialog was open: that isn't replaced, by a found name least of all. What holds now is shown.
+        for (const now of [{name: 'Mum laptop', type: 'laptop'}, {name: 'Mum laptop'}, {type: 'laptop'}]) for (const word of [null, 'Typed']) for (const ip of ['192.168.1.20', '192.168.1.77']) {
+          press(open2({found: 'Tab-9', foundType: 'smart'}), KEEP1); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [FD(20, {found: 'Tab-9', foundType: 'smart', ...now, ip})]}); await save2(word);
+          assert.deepEqual(SENT, []); assert.equal(document.querySelectorAll('dialog').filter(d => d.open).length, 1); assert.deepEqual(at1(), [now.name || 'Tab-9', now.type || 'smart']); assert.match(said(), /name or kind of this device was changed elsewhere\. Nothing was saved\. This is how it is now\./);
+          await save2(); assert.equal(SENT.length, 1); assert.equal(SENT[0][1].name, now.name || 'Tab-9'); assert.ok(!dialog());
+        }
+        // The state can't be read: nothing is sent.
+        press(open2({found: 'Tab-9'}), KEEP1); GET['/api/stats'] = GET['/api/stats?view=live'] = () => 503; await save2(); assert.deepEqual(SENT, []); assert.ok(dialog());
+        // The address went to another device in the middle of it: no word about a name that was never removed.
+        press(open2({name: 'Mine', found: 'Tab-9'}), 'Rename Mine'); reply = () => { GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [FD(20, {mac: 'a8:bb:cc:dd:ee:99', key: 'ip', found: 'Other'})]}); return [400, 'several devices share this hardware address'] };
+        await save2(''); assert.match(said(), /Another device may have this address now/); assert.doesNotMatch(said(), /no name from you/); reply = () => [200, 'ok'];
         // The owner's names can't be read: a found one is still no more than that.
         put2(FD(20, {found: 'Tab-9'})); S.devicesIncomplete = true; st.dopen = '192.168.1.20'; c = card2(20); assert.match(text(c), /NameTab-9The device chose/); assert.ok(!button(c, KEEP1));
         press(devicesPage(), 'Start again'); assert.match(text(dialog()), /Names you gave that are still shown here stay\. The others are lost/);
@@ -552,6 +583,8 @@ class DashboardLogicTest(unittest.TestCase):
         // Who asks can call itself anything, so it isn't said like a name of the owner's.
         for (const [o, s] of [[{found: 'Mum'}], [{found: 'Mum', profile: 1}], [{found: 'Mum'}, {devicesIncomplete: true}]]) assert.match(await ask1(o, s), /Asked by Mum, a name the device chose itself, 2 minutes ago/);
         assert.match(await ask1({name: 'Mum', found: 'x'}), /Asked by Mum, 2 minutes ago/); assert.match(await ask1({foundType: 'tv'}), /Asked by 192\.168\.1\.20, a device without a name, 2 minutes ago/);
+        // Without a hardware address it may be another device's request: no name, and a found one doesn't make it known.
+        await helps([aRequest({ip: '192.168.1.20', mac: ''})], {clients: [{ip: '192.168.1.20', mac: 'a8:bb:cc:dd:ee:20', key: 'mac', blocked: 0, allowed: 1, seen: true, found: 'Mum'}]}); assert.match(text(items()[0]), /Asked by 192\.168\.1\.20, a device without a name, 2 minutes ago/);
         // A name of its own doesn't make it one of those that the owner knows.
         await helps([aRequest(), aRequest({id: 2})]); press(document.querySelector('#app'), 'Clear the requests'); assert.match(text(dialog()), /Devices that you named or gave a profile are the ones you know/); assert.ok(button(dialog(), 'Only devices you don’t know'));
         """)
@@ -560,17 +593,22 @@ class DashboardLogicTest(unittest.TestCase):
         self.run_page(self.FAMILY + r"""
         const C2 = [...C, {ip: '192.168.1.40', mac: 'a8:bb:cc:dd:ee:40', key: 'mac', found: 'Dads-phone', blocked: 0, allowed: 1, seen: true}];
         home1({}, {clients: C2}, aProfile()); press(document.querySelector('#app'), 'Edit the profile Kids');
-        const rows1 = inside(dialog(), 'label').map(text); assert.ok(rows1.includes('Dads-phoneName found by itself'), rows1.join('|')); assert.ok(rows1.includes('Laptop this device'));
+        const rows1 = inside(dialog(), 'label').map(text); assert.ok(rows1.includes('Dads-phoneName found by itself'), rows1.join('|')); assert.ok(rows1.includes('Laptop this device')); dialog().close();
+        // Where it is now comes first, or it would be pulled out of there unseen.
+        const pf = (id, name, devices1) => aProfile({id, name, devices: devices1}); home1({}, {clients: [...C, {...C2.at(-1), profile: 2}]}, pf(1, 'Kids', []), pf(2, 'Teens', ['a8:bb:cc:dd:ee:40']));
+        press(document.querySelector('#app'), 'Edit the profile Kids'); assert.ok(inside(dialog(), 'label').map(text).includes('Dads-phoneNow in “Teens”. Name found by itself'));
         """)
 
     def test_the_switch_for_finding_names(self):
         self.run_page(self.BOX + r"""
-        const N = 'Find names of devices', row2 = () => inside(cardOf('Privacy'), 'li').find(x => text(x).startsWith(N));
+        assert.ok(COPIED.test('find_names')); const N = 'Find names of devices', row2 = () => inside(cardOf('Privacy'), 'li').find(x => text(x).startsWith(N));
         // Older firmware doesn't know it.
         show1(); assert.ok(!row2());
-        for (const qlog of ['full', 'off']) { show1({find_names: true, qlog}); assert.match(text(row2()), /name and kind they use at home.*Nothing of this goes to the internet.*Switching this off forgets them/) }
-        GET['/api/config'] = () => aConfig({find_names: false}); tap(N); await flush(); assert.ok(!dialog()); assert.deepEqual(SENT, [['/api/config', {find_names: 0}]]); assert.match(said(), /Switched off.*Undo/); assert.equal(CF.find_names, false);
-        show1({find_names: false}); GET['/api/config'] = () => aConfig({find_names: true}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {find_names: 1}]]); assert.match(said(), /Names appear little by little/);
+        for (const qlog of ['full', 'off']) { show1({find_names: true, qlog}); assert.match(text(row2()), /what they call themselves, and a guess of what they are.*Nothing of this goes to the internet.*Switching this off forgets/) }
+        GET['/api/config'] = () => aConfig({find_names: false}); tap(N); await flush(); assert.ok(!dialog()); assert.deepEqual(SENT, [['/api/config', {find_names: 0}]]); assert.match(said(), /Switched off\. What it found is gone\. Once it is on again, names come back little by little\./); assert.doesNotMatch(said(), /Undo/); assert.equal(CF.find_names, false);
+        show1({find_names: false}); GET['/api/config'] = () => aConfig({find_names: true}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {find_names: 1}]]); assert.match(said(), /Names appear little by little/); assert.doesNotMatch(said(), /Undo/);
+        // The others keep their Undo, which switches them on again.
+        show1({cname: true, rebind: false}); GET['/api/config'] = () => aConfig({cname: false}); tap('Block disguised trackers'); await flush(); assert.match(said(), /^Switched offUndo$/); await press(document.querySelector('.toast') && document.querySelectorAll('.toast').find(e => text(e)), 'Undo'); await flush(); assert.deepEqual(SENT.map(x => x[1]), [{cname: 0}, {cname: 1}]); assert.doesNotMatch(said(), /Undo/);
         """)
 
     def test_a_device_without_an_address_goes_by_its_hardware_address(self):
@@ -2005,7 +2043,7 @@ class DashboardLogicTest(unittest.TestCase):
         await press(items()[0], 'Allow for 1 hour'); await flush(); assert.match(document.querySelector('.tst span').textContent, /^You blocked this yourself\. Change it under Blocking\.$/); assert.match(text(items()[0]), /You blocked this yourself\. Look under Blocking/); assert.deepEqual(acts1(items()[0]), ['Tell them to try again', 'No']);
         // Clearing.
         await helps([aRequest()]); assert.ok(!words().includes('Clear the requests'));
-        for (const [w, d] of [['Only devices', {unknown: 1}], ['All requests', {}]]) { await helps([aRequest(), aRequest({id: 2})]); press(document.querySelector('#app'), 'Clear the requests'); assert.deepEqual(SENT, []); GET['/api/help'] = () => ({on: true, asks: [], paused: []}); reply = () => [200, w === 'All requests' ? 'all requests are gone' : 'the requests of devices without a name or profile are gone']; await press(dialog(), w); await flush(); assert.match(said(), w === 'All requests' ? /All requests are gone\./ : /The requests of devices without a name or profile are gone\./); assert.equal(document.activeElement.at['data-k'], 'rq'); assert.deepEqual(SENT, [['/api/help/clear', d]]); assert.ok(!dialog()); assert.equal(items().length, 2); assert.match(text(items()[1]), /No longer waiting/) }
+        for (const [w, d] of [['Only devices', {unknown: 1}], ['All requests', {}]]) { await helps([aRequest(), aRequest({id: 2})]); press(document.querySelector('#app'), 'Clear the requests'); assert.deepEqual(SENT, []); GET['/api/help'] = () => ({on: true, asks: [], paused: []}); reply = () => [200, w === 'All requests' ? 'all requests are gone' : 'the requests of devices without a name from you or a profile are gone']; await press(dialog(), w); await flush(); assert.match(said(), w === 'All requests' ? /All requests are gone\./ : /The requests of devices without a name from you or a profile are gone\./); assert.equal(document.activeElement.at['data-k'], 'rq'); assert.deepEqual(SENT, [['/api/help/clear', d]]); assert.ok(!dialog()); assert.equal(items().length, 2); assert.match(text(items()[1]), /No longer waiting/) }
         """)
 
     def test_requests_do_not_move_under_a_finger(self):
