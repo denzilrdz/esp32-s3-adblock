@@ -197,7 +197,9 @@ matchMedia("(prefers-color-scheme:dark)").addEventListener("change", chrome1);
 
 if (POP) document.body.append(menu);
 st.v = fromHash();
-draw();
+// The first answer mostly takes less than a tenth of a second. "Connecting" looks like the login, so shown
+// at once it flashed up at every reload, although the user was logged in.
+setTimeout(() => st.ph === "conn" && draw(), 1000);
 chrome1();
 sync();
 // Said before the page was loaded again.

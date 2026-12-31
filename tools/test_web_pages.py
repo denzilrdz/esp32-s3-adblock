@@ -421,6 +421,13 @@ console.log(JSON.stringify([a, b, re.source, re.flags, t, n, c, d, e, f(1), list
         self.assertNotIn("ctx_.clients->", settings)
         self.assertNotIn("ctx_.rewrites->", settings)
 
+    def test_a_reload_does_not_flash_another_screen(self):
+        # Nothing is drawn before the first answer, or "Connecting" (it looks like the login) flashes up.
+        main = (PAGE / "main.js").read_text(encoding="utf-8")
+        end = main[main.index("if (POP) document.body.append(menu);") :]
+        self.assertNotRegex(end, r"(?m)^draw\(\)")
+        self.assertIn('setTimeout(() => st.ph === "conn" && draw(), 1000);', end)
+
     def test_no_function_name_is_used_twice(self):
         # The files become one script, where the later function silently wins. The menu for the
         # colours opened in the corner because another file also had a place().
