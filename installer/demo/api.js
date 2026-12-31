@@ -208,7 +208,7 @@
       testUntil: 0,
       rules: {
         block: ["metrics.roku.com", "telemetry.smart-plug.example"],
-        allow: ["s.youtube.com", "click.redditmail.com"],
+        allow: ["www.googleadservices.com", "click.redditmail.com"],
       },
       // Requests of the help page: one that can be allowed, one that the limits of Kids block.
       asks: [

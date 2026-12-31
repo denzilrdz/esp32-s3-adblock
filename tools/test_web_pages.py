@@ -3368,6 +3368,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   const some = (await get('/api/stats')).clients.length;
   out.unseen = [await ban({ip: '192.168.1.201'}), await ban({ip: '192.168.1.202'}), await ban({mac: '02:00:00:00:00:77'}), await now1(), await ban({ip: '192.168.1.201'}), await ban({ip: '192.168.1.202'}), await ban({mac: '02:00:00:00:00:77'}), (await get('/api/stats')).clients.length - some];
   out.unseenBad = [await ban({ip: '127.0.0.1'}), await ban({ip: '1.2.3'}), await ban({mac: '01:00:00:00:00:77'}), await ban({mac: 'x'})].map(r => r[0]);
+  { const s = await get('/api/stats'), h = await get('/api/history'); out.allowedAndBlocked = h.today.top.map(x => x.d).filter(d => s0.rules.allow.includes(d)); out.allow0 = s0.rules.allow.length }
   out.devicesReset = (await post('/api/devices/reset'))[0];
   // Profiles: Kids has 192.168.1.12 and .32.
   const p0 = await get('/api/profiles'), kids = p0.profiles[0];
@@ -3673,6 +3674,7 @@ class DemoSiteTest(unittest.TestCase):
         ]
         self.assertEqual(res["unseen"], [on, on, on, rows, off, off, off, 0])
         self.assertEqual(res["unseenBad"], [400] * 4)
+        self.assertEqual([res["allow0"], res["allowedAndBlocked"]], [2, []])
         self.assertEqual(res["set"], [200, 200, 400, 400, 400, 404])
         self.assertEqual(
             res["named"][0], "allowed,banned,blocked,ip,key,mac,name,seen,type"
