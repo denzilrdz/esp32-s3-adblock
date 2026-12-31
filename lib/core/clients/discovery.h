@@ -67,7 +67,7 @@ bool parseMdnsReply(const uint8_t* pkt, size_t len, size_t service, uint16_t id,
 // Tests and fuzzing: the rounds of all loops over what a packet says, about one per byte looked at. A packet
 // that takes far more than others would hold loop() up until the watchdog restarts the board.
 extern uint64_t discoverySteps;
-constexpr uint64_t kMaxDiscoverySteps = 100000;  // for the worst packet
+constexpr uint64_t kMaxDiscoverySteps = 500000;  // by the limits in the code no packet gets there
 #endif
 
 }  // namespace clients

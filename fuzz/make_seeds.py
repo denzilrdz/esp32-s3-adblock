@@ -90,6 +90,21 @@ def service(zone: str, instance: str, txt: list[bytes], times: int = 1) -> bytes
     )
 
 
+def slow_answer() -> bytes:
+    """The mDNS answer that takes the most work known, slowAnswer() in test/test_discovery."""
+    msg = struct.pack(">HHHHHH", 7, 0x8400, 1, 25, 0, 0)
+    msg += qname("_googlecast._tcp.local") + struct.pack(">HH", 12, 1)
+    zone = b"\xc0\x0c"
+    instances = [b"\x33" + c + b"x" * 50 + zone for c in (b"a", b"b", b"c", b"d")]
+    text = b"S\x80s" * 34
+    txt = b"".join(bytes([len(t)]) + t for t in (b"fn=" + text, b"md=" + text[:66]))
+    records = [(zone, 12, i) for i in instances]
+    records += [(i, 16, txt) for i in reversed(instances)] + [(zone, 16, b"")] * 17
+    for owner, rtype, data in records:
+        msg += owner + struct.pack(">HHIH", rtype, 1, 10, len(data)) + data
+    return msg
+
+
 def signed(image: bytes, last: bytes = b"1") -> bytes:
     """A firmware file with the trailer of a release (lib/core/update/signature.h)."""
     der = b"\x30\x44\x02\x20" + bytes(range(32)) + b"\x02\x20" + bytes(range(32))
@@ -227,6 +242,7 @@ def seeds():
             + service(
                 "_googlecast._tcp.local", "x", [b"fn=" + b"\x80" * 249] * 2, times=4
             ),
+            "slow_instances": b"\x08" + slow_answer(),
             "file": b"\xff02:00:00:00:00:01 9 5 tv Den\n02:00:00:00:00:02 0 1 smart \n",
         },
         "follow": {

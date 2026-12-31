@@ -642,6 +642,43 @@ static void test_the_work_of_a_dhcp_request_is_bounded() {
   TEST_ASSERT_LESS_OR_EQUAL_UINT64(clients::kMaxDiscoverySteps, worst);
 }
 
+// The worst kind of answer that a search found (security review; its best had 124,833 steps, 63 more): four
+// instances, each with two texts where a word begins at nearly every place and none fits, no name and no
+// type, so that the next instance is looked at too. fuzz/make_seeds.py has the same one.
+static Bytes slowAnswer() {
+  Bytes p;
+  for (size_t v : {size_t{7}, size_t{0x8400}, size_t{1}, size_t{0}, size_t{0}, size_t{0}}) put16(p, v);
+  name(p, {"_googlecast", "_tcp", "local"});
+  put16(p, 12);
+  put16(p, 1);
+  const auto add = [&](const Bytes& owner, uint16_t type, const Bytes& data) {
+    p.insert(p.end(), owner.begin(), owner.end());
+    for (size_t v : {size_t{type}, size_t{1}, size_t{0}, size_t{10}, data.size()}) put16(p, v);
+    p.insert(p.end(), data.begin(), data.end());
+    p[7]++;
+  };
+  const Bytes zone = {0xC0, 12};
+  std::vector<Bytes> instances;
+  for (char c : {'a', 'b', 'c', 'd'}) {
+    Bytes i(52, 'x');
+    i[0] = 51;
+    i[1] = static_cast<uint8_t>(c);
+    i.insert(i.end(), zone.begin(), zone.end());
+    add(zone, 12, i);
+    instances.push_back(i);
+  }
+  std::string text;
+  while (text.size() < 102) text += "S\x80s";
+  Bytes txt;
+  for (const std::string& t : {"fn=" + text, "md=" + text.substr(0, 66)}) {
+    txt.push_back(static_cast<uint8_t>(t.size()));
+    txt.insert(txt.end(), t.begin(), t.end());
+  }
+  for (size_t i = 4; i-- > 0;) add(instances[i], 16, txt);  // the first one is found last
+  while (p[7] < 32 && p.size() + 12 <= 1472) add(zone, 16, {});
+  return p;
+}
+
 static void test_the_work_of_an_mdns_answer_is_bounded() {
   Hint h;
   uint64_t worst = 0;
@@ -676,6 +713,8 @@ static void test_the_work_of_an_mdns_answer_is_bounded() {
   const std::vector<std::string> den = {"Den", "_airplay", "_tcp", "local"};
   record(p, den, 16, Bytes(1100, 0));
   look("_airplay", p);
+  look("_googlecast", slowAnswer());
+  TEST_ASSERT_GREATER_THAN_UINT64(120000, clients::discoverySteps);  // else it no longer does what it is for
   printf("worst mDNS answer: %llu steps\n", static_cast<unsigned long long>(worst));
   TEST_ASSERT_LESS_OR_EQUAL_UINT64(clients::kMaxDiscoverySteps, worst);
 }
