@@ -56,6 +56,8 @@ test/
   test_clients/test_main.cpp     pause timer, per-client in-flight limiter
   test_devices/test_main.cpp     names and bans on a simulated network: new addresses, take-over,
                                  swap, repeater, old and damaged files, random networks vs a model
+  test_discovery/test_main.cpp   found names and types: DHCP and mDNS cut at every byte, lies, floods of MACs,
+                                 the file, the setting switched off
   test_family/                   profiles: bedtimes over clock changes, services, safe search, the
                                  file, the JSON, devices on a simulated network (a file each)
   test_follow/test_main.cpp      a second blocker: key, sealed messages, copy, restarts, power cuts,

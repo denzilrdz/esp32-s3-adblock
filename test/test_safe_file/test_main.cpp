@@ -71,6 +71,22 @@ static void test_save_then_load() {
   expectText(kAfter, load(*fs));
 }
 
+static void test_erase_leaves_nothing_to_load() {
+  SafeFile f(*fs, kPath);
+  TEST_ASSERT_TRUE(f.erase());  // nothing there
+  for (const char* p : {kPath, kNew, kOld}) fs->put(p, bytes(kBefore));
+  fs->failReadPath = kPath;
+  TEST_ASSERT_TRUE(f.load([](const char*, size_t) { return true; }) == LoadResult::kFailed);
+  fs->failRemovePath = kPath;
+  TEST_ASSERT_FALSE(f.erase());
+  TEST_ASSERT_TRUE(f.loadIncomplete());
+  fs->failRemovePath.clear();
+  TEST_ASSERT_TRUE(f.erase());
+  TEST_ASSERT_FALSE(f.loadIncomplete());
+  TEST_ASSERT_EQUAL(0, fs->files().size());
+  expectText(kNothing, load(*fs));
+}
+
 static void test_an_empty_list_is_saved_as_an_empty_file() {
   TEST_ASSERT_TRUE(save(kBefore));
   TEST_ASSERT_TRUE(SafeFile(*fs, kPath).save(nullptr, 0));
@@ -574,5 +590,6 @@ int main(int, char**) {
   RUN_TEST(test_the_owner_can_reject_what_it_loaded);
   RUN_TEST(test_missing_and_empty_files_are_complete);
   RUN_TEST(test_whole_lines_drops_a_cut_off_last_line);
+  RUN_TEST(test_erase_leaves_nothing_to_load);
   return UNITY_END();
 }

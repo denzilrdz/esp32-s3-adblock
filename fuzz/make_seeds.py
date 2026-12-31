@@ -67,6 +67,28 @@ def mdns(name: str) -> bytes:
     return msg + struct.pack(">HHHIH4B", owner, 1, 0x8001, 120, 4, 192, 168, 1, 53)
 
 
+def dhcp(name: bytes, program: bytes) -> bytes:
+    """A DHCP request with a host name and the program that sent it."""
+    head = bytes([1, 1, 6, 0]) + bytes(24) + b"\x02\0\0\0\0\1"
+    options = b"\x35\1\3" + b"".join(
+        bytes([code, len(text)]) + text for code, text in ((12, name), (60, program))
+    )
+    return head.ljust(236, b"\0") + b"\x63\x82\x53\x63" + options + b"\xff"
+
+
+def service(zone: str, instance: str, txt: list[bytes]) -> bytes:
+    """An mDNS answer to a question of our own, from 192.168.1.9."""
+    msg = struct.pack(">HHHHHH", 7, 0x8400, 1, 2, 0, 1)
+    msg += qname(zone) + struct.pack(">HH", 12, 1)
+    target = bytes([len(instance)]) + instance.encode() + b"\xc0\x0c"
+    texts = b"".join(bytes([len(t)]) + t for t in txt)
+    msg += b"\xc0\x0c" + struct.pack(">HHIH", 12, 1, 10, len(target)) + target
+    msg += target + struct.pack(">HHIH", 16, 0x8001, 10, len(texts)) + texts
+    return (
+        msg + qname("box.local") + struct.pack(">HHIH4B", 1, 1, 10, 4, 192, 168, 1, 9)
+    )
+
+
 def signed(image: bytes, last: bytes = b"1") -> bytes:
     """A firmware file with the trailer of a release (lib/core/update/signature.h)."""
     der = b"\x30\x44\x02\x20" + bytes(range(32)) + b"\x02\x20" + bytes(range(32))
@@ -189,6 +211,16 @@ def seeds():
             "own": b"\x20" + mdns("s3adblock.local"),
             "no_room": b"\x10" + mdns("s3adblock.local"),
             "other": b"\x20" + mdns("other.local"),
+        },
+        "discovery": {  # the first byte: the service (kServices), 0x80 DHCP, 0xff the file
+            "phone": b"\x80" + dhcp(b"Acme-Nova-5", b"android-dhcp-16"),
+            "speaker": b"\x80" + dhcp(b"", b"dhcpcd-6.8.2:Linux-4.4.22+:armv7l:Acme"),
+            "music": b"\1"
+            + service("_spotify-connect._tcp.local", "SpotifyConnect", [b""]),
+            "tv": b"\7" + service("_airplay._tcp.local", "Den", [b"model=AppleTV11,1"]),
+            "cast": b"\x08"
+            + service("_googlecast._tcp.local", "x", [b"fn=Den", b"md=Nest Mini"]),
+            "file": b"\xff02:00:00:00:00:01 9 5 tv Den\n02:00:00:00:00:02 0 1 smart \n",
         },
         "follow": {
             "address": b"\0\0http://s3adblock.local/",

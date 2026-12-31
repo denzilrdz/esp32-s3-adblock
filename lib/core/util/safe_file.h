@@ -76,6 +76,9 @@ class SafeFile {
   // Always false for kEdit while loadIncomplete().
   bool save(const void* data, size_t len, SaveMode mode = SaveMode::kEdit);
 
+  // Deletes the content, so that load() finds nothing. False: some of it is still there.
+  bool erase();
+
  private:
   bool restoreLive();
   bool moveLiveAside();

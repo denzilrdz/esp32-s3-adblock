@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 namespace util {
 
@@ -54,6 +55,14 @@ LoadResult SafeFile::load(const Sink& sink) {
   if (from == path_ && fs_.exists(old_)) fs_.remove(old_);
   loadIncomplete_ = false;
   return LoadResult::kLoaded;
+}
+
+bool SafeFile::erase() {
+  bool gone = true;
+  for (const char* p : {static_cast<const char*>(new_), static_cast<const char*>(old_), path_})
+    gone &= !fs_.exists(p) || fs_.remove(p);
+  if (gone) loadIncomplete_ = false;
+  return gone;
 }
 
 bool SafeFile::writeNew(const uint8_t* data, size_t len, WritePacer& pacer) {
