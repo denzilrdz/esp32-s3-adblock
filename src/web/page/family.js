@@ -26,7 +26,7 @@ const RUNNING =
 async function tellP(path, data, good) {
   const r = await post("/api/profiles" + path, data);
   LAST.prof = 0;
-  await settle(r, good);
+  await settle(r, typeof good === "function" ? good(r.text) : good);
   return r.ok && !r.bad;
 }
 // "Sun to Thu", "Sat and Sun", "Every day"
@@ -62,13 +62,24 @@ const shutWords = (p) =>
   p.state === "paused"
     ? "Paused" + (til(p.pause) || " until you resume it") + thenBed(p.pause)
     : "Bedtime" + til(p.bedtime);
-// Which devices are in a profile: {x: as it is stored, d: the device in the list, if it is known}
-const inProf = (p, L) =>
-  p.devices.map((x) => ({
-    x,
-    d: L.find((d) => x === d.ip || (d.mac && d.key !== "ip" && x === d.mac)),
-  }));
-const nameOfDev = ({ x, d }) => (d ? label(d.ip) : x);
+// Which devices are in a profile: {xs: as they are stored, d: the device in the list, if it is known}.
+// One that is stored by address and by hardware address is one device.
+function inProf(p, L) {
+  const out = [];
+  for (const x of p.devices) {
+    const d = L.find((q) => x === q.ip || (q.mac && q.key !== "ip" && x === q.mac)),
+      o = d && out.find((q) => q.d === d);
+    if (o) o.xs.push(x);
+    else out.push({ xs: [x], d });
+  }
+  return out;
+}
+const byMac = (d) => d.mac && d.key !== "ip",
+  // The same device, also if it is stored in another way or has another address by now.
+  same1 = (a, b) =>
+    a.xs.some((x) => b.xs.includes(x)) ||
+    !!(a.d && b.d && (byMac(a.d) && byMac(b.d) ? a.d.mac === b.d.mac : a.d.ip === b.d.ip));
+const nameOfDev = ({ xs, d }) => (d ? label(d.ip) : xs[0]);
 
 // ---- pausing
 // During a bedtime only a pause that lasts longer changes anything, so that is what is offered then.
@@ -78,6 +89,13 @@ const pauseP = (p) => {
     from = bed ? Math.max(0, Math.ceil((bed.until * 1000 - nowMs()) / 6e4)) : 0,
     go1 = (minutes, x) =>
       work("Pausing", async () => {
+        if (!(await sure("prof"))) return;
+        const now = profOf(p.id);
+        // Not shorter or longer than what somebody else has just decided.
+        if (now && now.name === p.name && now.pause) {
+          x();
+          return toast(`${Pn(p)} is already paused${til(now.pause)}. Nothing was changed.`, null, 1);
+        }
         if (await tellP("/pause", { id: p.id, was: p.name, minutes })) x();
       });
   sheet(
@@ -122,11 +140,13 @@ const pauseP = (p) => {
 };
 const endPause = (p) =>
   work("Resuming", () => tellP("/pause", { id: p.id, was: p.name, minutes: 0 }, resumed(p)));
-// Ending a pause during a bedtime changes nothing yet, and that has to be said.
-const resumed = (p) =>
-  p.bedtime
-    ? `The pause is over, but it is bedtime for ${Pn(p)}${til(p.bedtime)}.`
+// Ending a pause during a bedtime changes nothing yet. The blocker knows, this page may be older.
+const resumed = (p) => (t) => {
+  const why = / has no internet: (.*)$/.exec(t);
+  return why
+    ? `The pause is over, but ${Pn(p)} still has no internet: ${why[1].replace(/\d\d:\d\d/g, (q) => ti(q))}.`
     : `${Pn(p)} has internet again`;
+};
 
 // ---- one profile
 function profCard(p, cls) {
@@ -138,7 +158,7 @@ function profCard(p, cls) {
       p.services.length &&
         (p.services.length > 3
           ? many(p.services.length, "service", "services")
-          : join1(p.services.map(serviceName))) + " blocked",
+          : join1(p.services.map((s) => serviceName(s)))) + " blocked",
       p.safeSearch && "safe search",
       p.youtube !== "any" && !p.services.includes("youtube") && "YouTube " + ytWords(p.youtube),
     ].filter(Boolean);
@@ -197,7 +217,7 @@ function profCard(p, cls) {
         ),
   );
 }
-const serviceName = (id) => (PR.services.find((s) => s.id === id) || { name: id }).name;
+const serviceName = (id, L = PR.services) => (L.find((s) => s.id === id) || { name: id }).name;
 const newBtn = () => btn("New profile", () => editP(), { k: "pn" });
 // Above the device list.
 function profiles() {
@@ -254,8 +274,18 @@ const damagedP = () =>
     "What can’t be read is lost. Check the limits and devices afterwards.",
   );
 
-// ---- making and changing one. e: what is chosen; only what differs from p is sent, so a change made
-// elsewhere meanwhile stays.
+// ---- making and changing one. e: what is chosen; only what differs from p is sent, and only if nobody
+// changed the same meanwhile: a limit must not disappear without a word.
+const nz = (v) => JSON.stringify(Array.isArray(v) && typeof v[0] === "string" ? [...v].sort() : v);
+const FIELDS = {
+  services: "blocked apps",
+  safeSearch: "safe search",
+  youtube: "YouTube",
+  bedtimes: "bedtimes",
+  allow: "allowed sites",
+  block: "blocked sites",
+  devices: "devices",
+};
 const SIDE = {
   xbox: "Blocking Xbox also stops signing in to Minecraft, including Minecraft Education.",
   youtube: "Blocking YouTube also stops school videos that come from there.",
@@ -281,7 +311,10 @@ const CANT = [
 let UID = 0;
 function editP(p) {
   const L = devices().list.sort(byName),
+    // Kept: the list may be missing for a while, after a new login for example.
+    { limits, services } = PR,
     e = {
+      seen: p, // how it is on the blocker, as far as this form knows
       id: p && p.id,
       was: p && p.name,
       name: "",
@@ -292,12 +325,24 @@ function editP(p) {
       block: [],
       ...p,
       bedtimes: ((p && p.bedtimes) || []).map((b) => ({ ...b, id: ++UID })),
-      gone: new Set(), // stored addresses that were unticked
+      gone: new Set(), // devices of D that were unticked
       more: new Map(), // devices that were ticked
     },
     D = p ? inProf(p, L) : [];
-  let d;
+  let d, first;
   const again = () => d._live(),
+    // What would be lost without saving.
+    snap = () =>
+      JSON.stringify([
+        ...["#fn", "#fs"].map((q) => $(q, d).value.trim()),
+        ...Object.keys(FIELDS).map((k) => (k === "bedtimes" ? e[k].map(({ id, ...b }) => b) : nz(e[k]))),
+        [...e.gone].map((o) => D.indexOf(o)),
+        [...e.more.keys()].map((q) => L.indexOf(q)).sort(),
+      ]),
+    chosen1 = () => [
+      ...D.filter((o) => !e.gone.has(o)),
+      ...[...e.more.keys()].map((q) => ({ xs: [target(q).mac || q.ip], d: q })),
+    ],
     // A part of the form: what is chosen now, and the rest when it is opened.
     part = (id, t, now, ...k) =>
       h(
@@ -365,7 +410,7 @@ function editP(p) {
           ),
         ),
       ),
-      e.bedtimes.length < PR.limits.bedtimes
+      e.bedtimes.length < limits.bedtimes
         ? sm(
             e.bedtimes.length ? "Add another" : "Add a bedtime",
             () => {
@@ -379,19 +424,23 @@ function editP(p) {
       sub("No internet between these times. Choose the evenings on which it starts. ", RUNNING),
     ],
     who1 = () => {
-      const on = [...D.filter((o) => !e.gone.has(o.x)), ...[...e.more.values()].map((q) => ({ d: q }))],
-        priv = on.filter((o) => private1(o.d ? o.d.mac : o.x));
+      const on = chosen1(),
+        priv = on.filter((o) => private1(o.d ? o.d.mac : o.xs[0])),
+        off = e.id && (profOf(e.id) || p);
       return [
         on.map(nameOfDev),
         [
           [...D.filter((o) => !o.d), ...L.map((q) => D.find((o) => o.d === q) || { d: q })].map((o) =>
             tick(
-              o.x ? !e.gone.has(o.x) : e.more.has(o.d),
+              o.xs ? !e.gone.has(o) : e.more.has(o.d),
               [nameOfDev(o), o.d && mineTag(o.d.ip)],
-              !o.x && o.d.profile && profOf(o.d.profile) ? "Now in " + Pn(profOf(o.d.profile)) : "",
-              (v) => (o.x ? e.gone[v ? "delete" : "add"](o.x) : e.more[v ? "set" : "delete"](o.d, o.d)),
+              !o.xs && o.d.profile && profOf(o.d.profile) ? "Now in " + Pn(profOf(o.d.profile)) : "",
+              (v) => (o.xs ? e.gone[v ? "delete" : "add"](o) : e.more[v ? "set" : "delete"](o.d, o.d)),
             ),
           ),
+          off && off.state !== "open" && [...e.more.keys()].some((q) => isMe(q.ip))
+            ? sub(B("This is the device you’re using."), ` It loses internet: ${shutWords(off)}.`)
+            : null,
           priv.length
             ? sub(
                 `${join1(priv.map(nameOfDev))}: private Wi-Fi address. If it changes, the device is back at Everyone. Turn it off for your Wi-Fi on the device.`,
@@ -417,8 +466,8 @@ function editP(p) {
                 v = site(i.value);
               if (!v) return bad(i, "Enter a web address, like school.example.");
               for (const o of ["allow", "block"]) e[o] = e[o].filter((x) => x !== v);
-              if (e.allow.length + e.block.length >= PR.limits.rules)
-                return bad(i, `There can’t be more than ${PR.limits.rules} sites.`);
+              if (e.allow.length + e.block.length >= limits.rules)
+                return bad(i, `There can’t be more than ${limits.rules} sites.`);
               e[k].push(v);
               i.value = "";
               again();
@@ -448,12 +497,13 @@ function editP(p) {
   d = sheet(
     p ? "Edit " + Pn(p) : "New profile",
     p ? "" : "Only the name is needed. The rest can follow later.",
-    (x) => {
+    (x, leave) => {
       const [on, list] = who1(),
+        asNew = e.other && !e.common,
         ownSites = e.allow.length + e.block.length;
       return form(
         (el, b) => saveP(e, p, D, el, b, x),
-        e.note ? note("pw", 1, "warn", e.note) : null,
+        e.note ? note("pw", 1, "warn", [e.note, e.id ? backWords(e, chosen1()) : null]) : null,
         fld({ id: "fn", label: "Name", ph: "Kids", val: e.name, max: 64, clear: 1 }),
         h(
           "div",
@@ -463,11 +513,11 @@ function editP(p) {
           part(
             "fv",
             "Blocked apps and services",
-            e.services.length ? join1(e.services.map(serviceName)) : "None",
+            e.services.length ? join1(e.services.map((s) => serviceName(s, services))) : "None",
             h(
               "div",
               { class: "cks" },
-              PR.services.map((s) =>
+              services.map((s) =>
                 tick(e.services.includes(s.id), s.name, "", (v) => {
                   e.services = v ? [...e.services, s.id] : e.services.filter((y) => y !== s.id);
                 }),
@@ -504,24 +554,80 @@ function editP(p) {
             sub("The parental controls of the phone or tablet add to this."),
           ),
         ),
-        two("Cancel", submit(p ? "Save" : "Create"), x),
-        p ? btn("Delete this profile", () => (x(), removeP(p, D.length)), { cls: "wd lt", k: "fx" }) : null,
+        two("Cancel", saveBtn(e, asNew, "main"), leave),
+        e.other ? saveBtn(e, !asNew, "wd") : null,
+        p && e.id && !e.other ? btn("Delete this profile", removeP(p, x), { cls: "wd lt", k: "fx" }) : null,
       );
     },
     p ? "pe" + p.id : "pn",
     1,
+    null,
+    () => e.note || snap() !== first,
   );
+  first = snap();
+}
+// `n`: as a new profile, although it was opened as an old one.
+const saveBtn = (e, n, cls) =>
+  h(
+    "button",
+    { class: "btn " + cls, "data-n": n ? 1 : null },
+    n ? "Save as a new profile" : e.other ? "Replace " + Pn(e.seen) : e.id ? "Save" : "Create",
+  );
+// Who loses the limits if the one on the blocker is replaced by what the form shows.
+function backWords(e, on) {
+  const a = inProf(e.seen, devices().list).filter((o) => !on.some((q) => same1(o, q)));
+  return a.length
+    ? ` If you replace it, ${join1(a.map(nameOfDev))} ${a.length === 1 ? "goes" : "go"} back to Everyone, without limits.`
+    : "";
 }
 const bedNow = (b) => (b.days.length && b.from && b.to ? bedWords(b) : "not complete");
-const removeP = (p, n) =>
-  ask(
-    `Delete ${Pn(p)}?`,
-    n ? `${many(n, "device goes", "devices go")} back to Everyone, without limits.` : "It has no devices.",
-    "Delete",
-    () => tellP("/remove", { id: p.id, was: p.name }, Pn(p) + " is deleted"),
-    "pe" + p.id,
-    1,
-  );
+const removeP = (p, x) =>
+  work("Checking", async () => {
+    if (!(await sure("prof"))) return;
+    const now = profOf(p.id);
+    if (!now || now.name !== p.name)
+      return toast(`${Pn(p)} was renamed or deleted elsewhere. Nothing was changed.`, null, 1);
+    const n = inProf(now, devices().list).length;
+    ask(
+      `Delete ${Pn(p)}?`,
+      n ? `${many(n, "device goes", "devices go")} back to Everyone, without limits.` : "It has no devices.",
+      "Delete",
+      async () => {
+        const ok = await tellP("/remove", { id: p.id, was: p.name }, Pn(p) + " is deleted");
+        if (ok) x();
+        return ok;
+      },
+      "fx",
+      1,
+    );
+  });
+// The profile isn't any more what this form began with. now: how it is, or nothing. Saving again is a
+// decision then, and everything that is shown is sent.
+function clash(e, D, now) {
+  e.all = 1;
+  toast("Nothing was saved, because somebody changed this profile meanwhile. See above.", null, 1);
+  if (!now) {
+    Object.assign(e, { id: 0, other: 0 });
+    e.note = [B("This profile was deleted elsewhere."), " Nothing was saved. Save again to create it anew."];
+    return;
+  }
+  const what = Object.keys(FIELDS).filter((k) => nz(now[k]) !== nz(e.seen[k])),
+    N = inProf(now, devices().list);
+  // Numbers are used again: with another name it can be a new one that has nothing to do with this.
+  e.other ||= now.name !== e.was;
+  e.common = D.some((o) => N.some((q) => same1(o, q)));
+  Object.assign(e, { was: now.name, seen: now });
+  e.note = e.other
+    ? [
+        B(`This profile is ${Pn(now)} now.`),
+        " Someone renamed it, or it is another profile. Nothing was saved.",
+      ]
+    : [
+        B(`${Pn(now)} was changed elsewhere in the meantime.`),
+        what.length ? ` Different there: ${join1(what.map((k) => FIELDS[k]))}.` : "",
+        " Nothing was saved. Save again to replace that with what is shown here.",
+      ];
+}
 async function saveP(e, p, D, el, b, x) {
   const name = el.fn.value.trim(),
     open = (id) => {
@@ -538,6 +644,7 @@ async function saveP(e, p, D, el, b, x) {
     open("fo");
     return bad(el.fs, "Choose “Block” or “Allow” for this site, or clear the field.");
   }
+  const anew = !e.id || !!b.dataset.n;
   return busy(b, "Saving", async () => {
     const all = {
         name,
@@ -549,49 +656,58 @@ async function saveP(e, p, D, el, b, x) {
         block: e.block,
       },
       out = {},
-      same = (k) => p && !e.all && JSON.stringify(all[k]) === JSON.stringify(p[k]);
-    for (const k in all) if (!same(k)) out[k] = all[k];
+      devs = e.gone.size || e.more.size || e.all;
+    for (const k in all) if (!p || e.all || nz(all[k]) !== nz(p[k])) out[k] = all[k];
     // These two only come together.
     if (out.allow || out.block) Object.assign(out, { allow: e.allow, block: e.block });
-    if (e.gone.size || e.more.size || e.all) {
-      // Who has which address, and which devices are in it by now.
-      if (!(await sure("live", "prof"))) return;
-      for (const q of e.more.values()) if (await moved(q)) return;
-      const now = !e.all && profOf(e.id);
-      out.devices = [
-        ...new Set([
-          ...(now ? now.devices : D.map((o) => o.x)).filter((q) => !e.gone.has(q)),
-          ...[...e.more.values()].map((q) => target(q).mac || target(q).ip),
-        ]),
-      ];
+    // How it is now, and who has which address.
+    if ((e.id || devs) && !(await sure(...(devs ? ["live", "prof"] : ["prof"])))) return;
+    const now = profOf(e.id);
+    if (
+      !anew &&
+      (!now ||
+        now.name !== e.was ||
+        [...Object.keys(out), e.all && "devices"].some((k) => k && nz(now[k]) !== nz(e.seen[k])))
+    )
+      return clash(e, D, now);
+    if (devs) {
+      for (const q of e.more.keys()) if (await moved(q)) return;
+      // Without a decision about all of it, devices that were added elsewhere stay.
+      const L = devices().list,
+        more = [...e.more.keys()].map((q) => ({ xs: [target(q).mac || target(q).ip], d: q })),
+        out1 = [...e.gone, ...more];
+      out.devices = (e.all ? D : inProf(now || { devices: [] }, L))
+        .filter((o) => !out1.some((q) => same1(o, q)))
+        .concat(more)
+        .flatMap((o) => o.xs);
     }
-    if (e.id) Object.assign(out, { id: e.id, was: e.was });
+    if (!anew) Object.assign(out, { id: e.id, was: e.was });
     const r = await post("/api/profiles", JSON.stringify(out));
     LAST.prof = 0;
     await settle(r);
     if (r.ok && !r.bad) {
       x();
-      return toast(p ? "Saved" : `“${name}” is ready`);
+      return toast(anew ? `“${name}” is ready` : "Saved");
     }
-    // Changed or removed in another browser: what is typed stays, and saving again is a decision.
-    if (r.status !== 404 && !/^this profile was/.test(r.text)) return;
-    const now = profOf(e.id);
-    e.all = 1;
-    if (now) {
-      e.was = now.name;
-      e.note = [
-        B(`This profile was changed elsewhere and is ${Pn(now)} now.`),
-        " Nothing was saved. Save again to replace it with what is shown here.",
-      ];
-    } else {
-      e.id = 0;
-      e.note = [B("This profile was deleted elsewhere."), " Save again to create it anew."];
-    }
+    // Changed in the moment between.
+    if (!anew && (r.status === 404 || /^this profile was/.test(r.text)) && !REFUSED.has("prof"))
+      clash(e, D, profOf(e.id));
   });
 }
 // ---- in the device list
-async function moveTo(d, id) {
-  const p = profOf(+id);
+// p: the profile that was chosen, as it was shown; its number may mean another one by now.
+async function moveTo(d, id, p, sure1) {
+  if (+id && !p) return draw();
+  if (p && p.state !== "open" && isMe(d.ip) && !sure1) {
+    ask(
+      "Move your own device?",
+      `This is the device you’re using. ${Pn(p)} has no internet now: ${shutWords(p)}.`,
+      "Move it",
+      () => moveTo(d, id, p, 1),
+      "pr" + d.ip,
+    );
+    return draw();
+  }
   if (!(await whoNow(d)) || (await moved(d))) return draw();
   const r = await tell("/api/profiles/device", d, { id, ...(p && { was: p.name }) });
   LAST.prof = 0;
@@ -599,8 +715,8 @@ async function moveTo(d, id) {
   if (r.ok && !r.bad) toast(plain(r.text));
   draw();
 }
-const profRow = (d) =>
-  profs().length
+const profRow = (d, P = profs()) =>
+  P.length
     ? row(
         "Profile",
         d.profile ? "" : "No limits",
@@ -608,9 +724,14 @@ const profRow = (d) =>
           ? (profOf(d.profile) || { name: "Everyone" }).name
           : sel(
               "Profile of " + label(d.ip),
-              [[0, "Everyone"], ...profs().map((p) => [p.id, p.name])],
+              [[0, "Everyone"], ...P.map((p) => [p.id, p.name])],
               d.profile || 0,
-              (v) => moveTo(d, v),
+              (v) =>
+                moveTo(
+                  d,
+                  v,
+                  P.find((p) => p.id === +v),
+                ),
               "pr" + d.ip,
               "lt",
             ),

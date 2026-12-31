@@ -43,7 +43,7 @@ const at = v => { Object.assign(st, {ph: 'in', v, first: 0}); S = aStats(); S._a
   JB = []; SENT = []; reply = () => [200, 'ok']; for (const k in wants(v)) LAST[k] = NOW };
 const said = () => text(document.querySelectorAll('.toast'));
 const quiet = () => document.querySelectorAll('.toast').forEach(e => e.replaceChildren());
-const dialog = () => document.querySelector('dialog[open]');
+const dialog = () => document.querySelectorAll('dialog[open]').at(-1) || null;
 """
 
 
@@ -829,7 +829,14 @@ class DashboardLogicTest(unittest.TestCase):
         await go({}, 'Pause the internet of Kids', {clock: false}); assert.deepEqual(words(dialog()), ['Until I resume it', 'Cancel']);
         // Ending it, and what that brings.
         await go({state: 'paused', pause: {}}, 'Resume the internet of Kids'); await flush(); assert.deepEqual(SENT, [['/api/profiles/pause', {id: 1, was: 'Kids', minutes: 0}]]); assert.match(said(), /“Kids” has internet again/);
-        await go({state: 'paused', pause: {}, bedtime: bed}, 'Resume the internet of Kids'); await flush(); assert.match(said(), /The pause is over, but it is bedtime for “Kids” until 7:30 PM/);
+        await go({state: 'paused', pause: {}, bedtime: bed}, 'Resume the internet of Kids'); await flush();
+        // What the blocker answers counts, not what this page knew.
+        for (const [r, t] of [['Kids has no internet: bedtime until 19:30', 'The pause is over, but “Kids” still has no internet: bedtime until 7:30 PM.'], ['Kids has no internet: bedtime until Thu 07:00', 'The pause is over, but “Kids” still has no internet: bedtime until Thu 7:00 AM.'], ['Kids has internet', '“Kids” has internet again']]) {
+          home1({}, {}, aProfile({state: 'paused', pause: {}})); reply = () => [200, r]; await press(document.querySelector('#app'), 'Resume the internet of Kids'); await flush(); assert.equal(document.querySelector('.tst span').textContent, t) }
+        // Somebody paused it since the question came up: that stays.
+        home1(); await press(document.querySelector('#app'), 'Pause the internet of Kids'); GET['/api/profiles'] = () => someProfiles({}, aProfile({state: 'paused', pause: {until: 1, untilText: '22:00'}})); await press(dialog(), '30 minutes'); await flush();
+        assert.deepEqual(SENT, []); assert.ok(!dialog()); assert.match(said(), /“Kids” is already paused until 10:00 PM\. Nothing was changed/);
+        home1(); await press(document.querySelector('#app'), 'Pause the internet of Kids'); GET['/api/profiles'] = () => 503; await press(dialog(), '30 minutes'); await flush(); assert.deepEqual(SENT, []);
         // Refused: the reason, and the question stays.
         home1(); reply = () => [409, 'this profile was changed or replaced meanwhile: reload the page']; await press(document.querySelector('#app'), 'Pause the internet of Kids'); GOT.length = 0; await press(dialog(), '1 hour'); await flush();
         assert.match(said(), /This profile was changed or replaced meanwhile\./); assert.ok(dialog()); assert.ok(GOT.includes('/api/profiles'));
@@ -876,19 +883,58 @@ class DashboardLogicTest(unittest.TestCase):
 
     def test_two_browsers_change_a_profile(self):
         self.run_page(self.FAMILY + r"""
-        home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); dialog().querySelector('#fn').value = 'Mine'; tick('Xbox', true);
-        reply = () => [409, 'this profile was changed or replaced meanwhile: reload the page']; GET['/api/profiles'] = () => someProfiles({}, aProfile({name: 'Theirs', devices: ['aa:bb:cc:dd:ee:99']})); await save();
-        // The answer, the new state, and what was typed.
-        assert.ok(dialog()); assert.match(text(dialog()), /changed elsewhere and is “Theirs” now\. Nothing was saved\. Save again to replace it/); assert.match(text(dialog()), /servicesTikTok and Xbox/); assert.equal(dialog().querySelector('#fn').value, 'Mine'); assert.match(page(), /Theirs/); assert.match(said(), /changed or replaced meanwhile\./);
-        SENT = []; reply = () => [200, '{"id":1}']; await save(); let j = sent()[0]; assert.equal(j.was, 'Theirs'); assert.equal(j.id, 1); assert.equal(j.name, 'Mine'); assert.equal(j.bedtimes.length, 1); assert.equal(j.youtube, 'moderate');
-        assert.deepEqual(j.devices.sort(), ['192.168.1.20', 'aa:bb:cc:dd:ee:12']);
-        // Deleted: as a new one.
-        home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); reply = () => [404, 'this profile no longer exists']; GET['/api/profiles'] = () => someProfiles({profiles: []}); await save(); assert.match(text(dialog()), /was deleted elsewhere\. Save again to create it anew/);
-        SENT = []; reply = () => [200, '{"id":1}']; await save(); j = sent()[0]; assert.ok(!('id' in j) && !('was' in j)); assert.deepEqual(j.devices.sort(), ['192.168.1.20', 'aa:bb:cc:dd:ee:12']); assert.equal(j.name, 'Kids');
+        const open1 = (...a) => { home1(...a); press(document.querySelector('#app'), 'Edit the profile Kids'); return dialog() }, there = (...p) => (GET['/api/profiles'] = () => someProfiles(p.length ? {} : {profiles: []}, ...p));
+        // The same part was changed there: nothing is sent, and it says what is different.
+        let d = open1(); tick('Xbox', true); there(aProfile({services: ['tiktok', 'youtube'], bedtimes: []})); await save(); assert.deepEqual(SENT, []); assert.ok(dialog());
+        assert.match(text(d), /“Kids” was changed elsewhere in the meantime\. Different there: blocked apps and bedtimes\. Nothing was saved\. Save again to replace that/); assert.match(said(), /Nothing was saved/); assert.doesNotMatch(text(d), /back to Everyone|Save as a new/);
+        await save(); assert.deepEqual(sent().map(j => [j.id, j.was, j.services, j.bedtimes.length]), [[1, 'Kids', ['tiktok', 'xbox'], 1]]); assert.ok(!dialog());
+        // Changed once more after that: asked again.
+        d = open1(); tick('Xbox', true); there(aProfile({services: []})); await save(); there(aProfile({services: [], safeSearch: false})); await save(); assert.deepEqual(SENT, []); assert.match(text(d), /Different there: safe search\./); await save(); assert.equal(sent().length, 1);
+        // Another part, or the same in another order: no question.
+        for (const o of [{youtube: 'strict'}, {devices: ['aa:bb:cc:dd:ee:12']}]) { open1(); tick('Xbox', true); there(aProfile(o)); await save(); assert.deepEqual(sent(), [{services: ['tiktok', 'xbox'], id: 1, was: 'Kids'}]) }
+        open1({}, {}, aProfile({services: ['tiktok', 'xbox']})); tick('YouTube', true); there(aProfile({services: ['xbox', 'tiktok']})); await save(); assert.equal(sent().length, 1);
+        // Renamed, with a device in common: replacing is the first choice, and it says who loses the limits.
+        d = open1(); d.querySelector('#fn').value = 'Mine'; tick('Xbox', true); there(aProfile({name: 'Theirs', devices: ['aa:bb:cc:dd:ee:12', 'aa:bb:cc:dd:ee:31']})); await save(); assert.deepEqual(SENT, []);
+        assert.match(text(d), /This profile is “Theirs” now\. Someone renamed it, or it is another profile\. Nothing was saved\. If you replace it, Laptop goes back to Everyone, without limits\./); assert.match(text(d), /servicesTikTok and Xbox/); assert.equal(d.querySelector('#fn').value, 'Mine');
+        assert.deepEqual(words(d).slice(-4, -1), ['Cancel', 'Replace “Theirs”', 'Save as a new profile']); assert.ok(button(d, 'Replace').at.class.includes('main')); assert.ok(!words(d).includes('Delete this profile'));
+        tick('Laptop', true); assert.doesNotMatch(text(d), /back to Everyone/); tick('Laptop', false);
+        await save('Replace'); let j = sent()[0]; assert.equal(j.was, 'Theirs'); assert.equal(j.id, 1); assert.equal(j.name, 'Mine'); assert.equal(j.bedtimes.length, 1); assert.deepEqual(j.devices.sort(), ['192.168.1.20', 'aa:bb:cc:dd:ee:12']);
+        // Nothing in common: its number was used again. A new one is the first choice.
+        d = open1(); tick('Xbox', true); there(aProfile({name: 'Guests', devices: ['aa:bb:cc:dd:ee:31']})); await save(); assert.deepEqual(words(d).slice(-4, -1), ['Cancel', 'Save as a new profile', 'Replace “Guests”']); assert.ok(button(d, 'Save as').at.class.includes('main'));
+        await save('Save as'); j = sent()[0]; assert.ok(!('id' in j) && !('was' in j)); assert.equal(j.name, 'Kids'); assert.deepEqual(j.devices.sort(), ['192.168.1.20', 'aa:bb:cc:dd:ee:12']); assert.match(said(), /“Kids” is ready/);
+        // Deleted: as a new one, and there is nothing to delete.
+        d = open1(); there(); await save(); assert.deepEqual(SENT, []); assert.match(text(d), /was deleted elsewhere\. Nothing was saved\. Save again to create it anew/); assert.ok(!words(d).includes('Delete this profile'));
+        await save('Create'); j = sent()[0]; assert.ok(!('id' in j) && !('was' in j)); assert.deepEqual(j.devices.sort(), ['192.168.1.20', 'aa:bb:cc:dd:ee:12']); assert.equal(j.name, 'Kids');
+        // Changed between the look and the save.
+        d = open1(); tick('Xbox', true); reply = () => { there(aProfile({name: 'Theirs'})); return [409, 'this profile was changed or replaced meanwhile: reload the page'] }; await save(); assert.equal(SENT.length, 1); assert.match(text(d), /This profile is “Theirs” now/);
         // A name that is taken is another 409: only the reason.
-        home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); reply = () => [409, 'there is already a profile with this name']; await save(); assert.match(said(), /There is already a profile with this name/); assert.doesNotMatch(text(dialog()), /elsewhere/);
-        // Deleting says what happens to the devices.
-        home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); press(dialog(), 'Delete this profile'); assert.match(text(dialog()), /Delete “Kids”\?2 devices go back to Everyone, without limits/); assert.equal(text(document.activeElement), 'Cancel'); assert.deepEqual(SENT, []); reply = () => [200, 'x']; await press(dialog(), 'Delete'); await flush(); assert.deepEqual(SENT, [['/api/profiles/remove', {id: 1, was: 'Kids'}]]);
+        d = open1(); reply = () => [409, 'there is already a profile with this name']; await save(); assert.match(said(), /There is already a profile with this name/); assert.doesNotMatch(text(d), /elsewhere|now\./);
+        // Unticked by its address, and stored by its hardware address meanwhile: it is out all the same.
+        const known1 = [C[0], {...C[1], key: 'mac', profile: 1}, C[2]]; d = open1({}, {clients: known1}); tick('192.168.1.20', false); there(aProfile({devices: ['aa:bb:cc:dd:ee:12', '02:bb:cc:dd:ee:20']})); await save(); assert.deepEqual(sent()[0].devices, ['aa:bb:cc:dd:ee:12']);
+        // Stored twice: one device, and both go.
+        d = open1({}, {}, aProfile({devices: ['192.168.1.12', 'aa:bb:cc:dd:ee:12']})); assert.equal(text(card1(1)).match(/Sam/g).length, 1); assert.match(text(d), /DevicesSam[^,]*Sam/); tick('Sam', false); assert.match(text(d), /DevicesNone yet/); await save(); assert.deepEqual(sent()[0].devices, []);
+        // Deleting counts what is there now, and the way back leads to the form.
+        d = open1(); tick('Xbox', true); there(aProfile({devices: ['aa:bb:cc:dd:ee:12', '192.168.1.20', '192.168.1.31']})); await press(d, 'Delete this profile'); assert.match(text(dialog()), /Delete “Kids”\?3 devices go back to Everyone, without limits/); assert.equal(text(document.activeElement), 'Cancel'); assert.deepEqual(SENT, []);
+        press(dialog(), 'Cancel'); assert.equal(dialog(), d); assert.match(text(d), /servicesTikTok and Xbox/);
+        await press(d, 'Delete this profile'); reply = () => [200, 'x']; await press(dialog(), 'Delete'); await flush(); assert.deepEqual(SENT, [['/api/profiles/remove', {id: 1, was: 'Kids'}]]); assert.ok(!dialog()); assert.match(said(), /“Kids” is deleted/);
+        for (const gone of [[], [aProfile({name: 'Theirs'})]]) { d = open1(); there(...gone); await press(d, 'Delete this profile'); assert.equal(dialog(), d); assert.match(said(), /“Kids” was renamed or deleted elsewhere/); assert.deepEqual(SENT, []) }
+        """)
+
+    def test_a_form_with_changes_is_not_lost_by_accident(self):
+        self.run_page(self.FAMILY + r"""
+        const open1 = () => { home1(); press(document.querySelector('#app'), 'Edit the profile Kids'); return dialog() }, key1 = (d, key = 'Escape') => { let kept = 0; d.onkeydown({key, preventDefault: () => (kept = 1)}); return kept }, beside = d => d.onclick({target: d});
+        // Nothing changed: every way out is open, also when a tick was taken back.
+        let d = open1(); assert.equal(key1(d), 0); beside(d); assert.ok(!dialog()); d = open1(); tick('Xbox', true); tick('Xbox', false); tick('Sam', false); tick('Sam', true); press(d, 'Cancel'); assert.ok(!dialog());
+        const ways = {box: () => tick('Xbox', true), device: () => tick('Laptop', true), out: () => tick('Sam', false), name: d => (d.querySelector('#fn').value = 'X'), site: d => (d.querySelector('#fs').value = 'a.b'), day: d => press(d, 'Sunday'), search: d => press(d, 'Safe search')};
+        for (const k in ways) {
+          d = open1(); ways[k](d); beside(d); assert.equal(dialog(), d, k); assert.equal(key1(d, 'a'), 0); assert.equal(key1(d), 1); assert.match(text(dialog()), /Drop your changes\?/); assert.equal(text(document.activeElement), 'Keep editing');
+          assert.equal(key1(d), 1); assert.equal(document.querySelectorAll('dialog[open]').length, 2); press(dialog(), 'Keep editing'); assert.equal(dialog(), d);
+          press(d, 'Cancel'); await press(dialog(), 'Drop them'); assert.ok(!dialog(), k); assert.deepEqual(SENT, []);
+        }
+        // The title that a screen reader reads belongs to the dialog.
+        d = open1(); assert.equal(d.querySelector('h2').id, d.at['aria-labelledby']); tick('Xbox', true); press(d, 'Cancel'); assert.notEqual(dialog().at['aria-labelledby'], d.at['aria-labelledby']);
+        // The list is gone for a while after a new login: the form still draws.
+        d = open1(); for (const p of [null, {err: 503}]) { PR = p; draw(); assert.match(text(d), /TikTok/) }
         """)
 
     def test_a_list_that_was_refused_is_not_taken_for_a_new_one(self):
@@ -919,6 +965,12 @@ class DashboardLogicTest(unittest.TestCase):
         for (const [ip, v, data] of [['192.168.1.12', '2', {device: 'aa:bb:cc:dd:ee:12', id: '2', was: 'Guests'}], ['192.168.1.12', '0', {device: 'aa:bb:cc:dd:ee:12', id: '0'}], ['192.168.1.20', '2', {device: '192.168.1.20', id: '2', was: 'Guests'}]]) {
           st.dopen = ip; home1(); reply = () => [200, 'the device now belongs to Guests']; await move(ip, v); assert.deepEqual(SENT, [['/api/profiles/device', data]]); assert.match(said(), /The device now belongs to Guests\./);
         }
+        // The number of the chosen profile means another one by now: only what was shown is meant.
+        st.dopen = '192.168.1.12'; home1(); reply = () => [409, 'x']; const sel1 = inside(document.querySelector('#app'), 'select').find(x => /^Profile of/.test(x.at['aria-label'])), on1 = sel1.onchange; PR = someProfiles({}, aProfile(), aProfile({id: 2, name: 'Others'})); on1({target: {value: '2'}}); await flush(); assert.equal(SENT[0][1].was, 'Guests');
+        home1(); await moveTo({ip: '192.168.1.12', mac: 'aa:bb:cc:dd:ee:12'}, '7'); await flush(); assert.deepEqual(SENT, []);
+        // The own device into a profile without internet: asked first.
+        const off1 = aProfile({state: 'paused', pause: {}, devices: []}); st.dopen = '192.168.1.31'; home1({}, {}, off1); await move('192.168.1.31', '1'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /device you’re using\. “Kids” has no internet now: Paused until you resume it\./); await press(dialog(), 'Move it'); await flush(); assert.equal(SENT.length, 1);
+        home1({}, {}, off1); press(document.querySelector('#app'), 'Edit the profile Kids'); tick('Laptop', true); assert.match(text(dialog()), /device you’re using\. It loses internet: Paused/); st.dopen = '192.168.1.20';
         // Someone else has the address by now.
         home1(); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: [{...C[1], mac: 'aa:00:00:00:00:77'}], family: {profiles: 2}}); await move('192.168.1.20', '2'); assert.deepEqual(SENT, []); assert.match(said(), /Another device may have this address now/);
         // The hardware address turns out to stand for several devices: by its address then.

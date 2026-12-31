@@ -274,10 +274,12 @@ const work = (text, job) => (e) => busy(e.currentTarget, text, job);
 
 // ---- messages. Errors stay until they are closed.
 let TS;
+// In the dialog on top, or on the page.
+const toastBox = () => $$("dialog[open] .toast").at(-1) || $("#toast");
 // Everything outside an open dialog is out of reach, so each dialog has a place for them of its own. The
 // places themselves never move: a screen reader would miss what is said in one that was just moved.
 function toast(t, undo, err) {
-  const box = $("dialog[open] .toast") || $("#toast");
+  const box = toastBox();
   clearTimeout(TS);
   const shut = () => {
       const had = e.contains(document.activeElement);
@@ -309,26 +311,50 @@ function toast(t, undo, err) {
   e.addEventListener("focusout", wait);
   wait();
 }
-// ---- dialogs. body(close) gives what is in it. With `live` it is made again with every new answer.
-function sheet(title, text, body, back, live, closed) {
+// ---- dialogs. body(close, leave) gives what is in it. With `live` it is made again with every new answer.
+// changed(): something in it would be lost. Then a tap beside it does nothing, and leave() and Escape ask.
+let DN = 0;
+function sheet(title, text, body, back, live, closed, changed = () => 0) {
+  let q;
   const box = h("div", {}),
+    id = "dt" + ++DN,
     shut = () => d.close(),
-    fillIt = () => [text ? say(text) : null, body(shut)].flat(9).filter(Boolean),
+    leave = () => {
+      if (!changed()) return shut();
+      if (!q || !q.open)
+        q = ask(
+          "Drop your changes?",
+          "Nothing of it is saved yet.",
+          "Drop them",
+          shut,
+          "",
+          1,
+          "Keep editing",
+        );
+    },
+    esc = (e) => {
+      if ((e.key && e.key !== "Escape") || !changed()) return;
+      e.preventDefault();
+      leave();
+    },
+    fillIt = () => [text ? say(text) : null, body(shut, leave)].flat(9).filter(Boolean),
     d = h(
       "dialog",
       {
-        "aria-labelledby": "dt",
+        "aria-labelledby": id,
+        onkeydown: esc,
+        oncancel: esc,
         onclose: () => {
-          $("#toast").append(...$(".toast", d).childNodes);
+          toastBox().append(...$(".toast", d).childNodes);
           setTimeout(() => d.open || d.remove(), 260);
           if (closed) closed();
           fo(back);
         },
         onclick: (e) => {
-          if (e.target === d) shut();
+          if (e.target === d && !changed()) shut();
         },
       },
-      h("h2", { id: "dt", tabindex: -1 }, title),
+      h("h2", { id, tabindex: -1 }, title),
       box,
       h("div", { class: "toast", role: "status" }),
     );
@@ -343,14 +369,14 @@ function sheet(title, text, body, back, live, closed) {
 const two = (a, b, x) => h("div", { class: "g" }, btn(a, x), b),
   submit = (t) => h("button", { class: "btn main" }, t);
 // A question with one verb. `job` runs while the button works; the dialog closes unless it returns false.
-// `erases`: the way out has the focus then.
-const ask = (title, text, verb, job, back, erases) => {
+// `erases`: the way out (`no`) has the focus then.
+const ask = (title, text, verb, job, back, erases, no = "Cancel") => {
   const d = sheet(
     title,
     text,
     (x) =>
       two(
-        "Cancel",
+        no,
         btn(verb, (e) => busy(e.currentTarget, "Working", async () => (await job()) !== false && x()), {
           cls: "main",
         }),
@@ -359,6 +385,7 @@ const ask = (title, text, verb, job, back, erases) => {
     back,
   );
   if (erases) $("button", d).focus();
+  return d;
 };
 const DOWN = "Websites won’t load at home for a short time while the blocker restarts.";
 
