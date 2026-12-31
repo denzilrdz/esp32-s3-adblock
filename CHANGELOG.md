@@ -79,6 +79,13 @@ update,** or a daily update replaces it.
 - A settings file that has a section twice is refused: the dashboard and the blocker could read it
   differently.
 - The setup pages refuse most forms sent by other websites and can't be shown inside them.
+- **Updates are signed.** From this version on the blocker itself checks that an update comes from this
+  project and is meant for this board, before it is used. Changed files are refused, also if the download page was
+  taken over. A version you built yourself, 0.10.0, or an older version can still be installed from a file, after
+  a question. This doesn't cover the web installer and USB, ArduinoOTA, or the update from 0.10.0 to this
+  version: 0.10.0 can't check signatures.
+- **For forks:** `signing/` holds this project's public keys. Make your own with `tools/make_signing_keys.sh`, which the release
+  workflow needs, or remove them with `--none`: such a build accepts any firmware.
 - The dashboard only runs the scripts it was built with, and checks new firmware from the internet
   against its checksum before it is installed.
 

@@ -60,7 +60,7 @@ not yet measured on the board.
 | W8  | Upstream timeout → client gets **no reply**.                                                                                                                          | SERVFAIL after the deadline so clients retry promptly.                                        |
 | W9  | No query validation (QR/opcode/QDCOUNT/class); EDNS dropped from blocked replies; non-A types get an empty answer; no TCP.                                            | Full validation, EDNS0, AAAA → `::`, NODATA+SOA for other types, TC + TCP/53 (§5).            |
 | W10 | Plain UDP to hard-coded 9.9.9.9:53.                                                                                                                                   | Configurable DoT/DoH/UDP chain with health tracking (§4).                                     |
-| W11 | Firmware OTA has no signature check.                                                                                                                                  | App rollback (§9). Signed images are planned, not implemented (§15).                          |
+| W11 | Firmware OTA has no signature check.                                                                                                                                  | App rollback, and updates from the dashboard must be signed by the project (§9).              |
 
 ### Borrowed as _ideas only_ from s60sc/ESP32_AdBlocker (AGPL-3.0 — no code copied)
 
@@ -118,6 +118,8 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               reboot_schedule.{h,cpp}  optional daily/weekly reboot (§8.2)
   update/     updater.{h,cpp}     download -> validate -> swap, boot recovery
               list_source.{h,cpp} list from the URL or uploaded, order of requests (§6.3)
+              firmware_file.{h,cpp} is an uploaded file an update for this board?
+              signature.{h,cpp}   is it signed by the project? (§9, Signed updates)
               list_origin.{h,cpp} which URL the loaded list was downloaded from (§6.3)
   config/     config.{h,cpp}      settings, validation, NVS, upstream chain builder
               backup.{h,cpp}      settings file export/import and validation (§8.1)
@@ -172,6 +174,7 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               mdns_nsec.* (the wrap around the mDNS component, §14),
               hung_start.* (a start that hangs before Wi-Fi, §4.3),
               boot_button.h, status_light.* (§8.6),
+              signature_check.* (public keys and ECDSA, §9),
               tls_stream.* (mbedTLS + lwIP), transports.* (DoT, DoH, UDP)
   tasks/      dns_service.*       dns_io, dns_tcp and dns_up tasks
   app/        blocklist_manager.* list install/update, rules, status
@@ -2047,11 +2050,9 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
   blocklist download was stuck in its unwatched phase, nothing would restart the board
   (two independent failures; a dead `esp_timer` also stops Wi-Fi and lwIP timers).
 - Open items from the 2026-11 audit, each a decision rather than a quick fix:
-  - **Unsigned firmware** (W11): anyone with a session (sniffable on plain HTTP) can
-    install any image, older ones included. The page compares a download with `update.json`
-    (below), but a file chosen by hand has nothing to be compared with, and the board checks only
-    that the image is one for it and undamaged. Fix: signed app images (`CONFIG_SECURE_SIGNED_APPS_*`) or an
-    Ed25519 check before `Update.end()`, plus refusing downgrades.
+  - **Unsigned firmware on request** (W11): anyone with a session (sniffable on plain HTTP) can
+    send `allow=unsigned` and install any image. The signature (below) protects against a changed
+    download, not against somebody with the password.
   - **Toolchain not hash-checked:** the pioarduino platform and its packages come
     from mutable GitHub release URLs; the SHA-256 in `platformio.ini` is a comment.
   - **Secrets at rest:** NVS holds the Wi-Fi password in plain text and the
@@ -2250,9 +2251,8 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
 - **Firmware OTA:**
   - Browser upload and ArduinoOTA require the dashboard password and OTA password
     respectively.
-  - **Signed images: not implemented yet** (see §15). Firmware uploads are protected
-    by the dashboard password and ArduinoOTA by `OTA_PASS` (disabled until set);
-    release binaries come with `SHA256SUMS`.
+  - **Signed updates:** see the end of this section. ArduinoOTA doesn't check signatures: it needs
+    `OTA_PASS` and is off until that is set.
   - **Update check from the dashboard:** when it opens, the page reads `update.json` from
     `UPDATE_BASE_URL` (GitHub Pages, published by `release.yml`), compares versions,
     downloads the firmware into browser memory, checks its size and SHA-256 against
@@ -2263,7 +2263,8 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
     (`auth::urlOrigin()` builds it and refuses anything but `http(s)://host[:port]`).
     The page brings its own SHA-256, because WebCrypto needs a secure context and the page is plain
     HTTP. A file chosen by hand has nothing to be compared with; the device rejects a damaged image
-    when it verifies the image's own hash before switching slots. Trust is the same as the web installer: GitHub + TLS.
+    when it verifies the image's own hash before switching slots. SHA-256 and size only find damage: they come
+    from the same site as the file. Who made it is what the board checks (Signed updates).
   - **What an upload is checked for:** before the first byte is written, the image magic, the chip and the
     app descriptor (`update::FirmwareHead`): a factory image starts with the bootloader, which has the
     same magic, and Arduino's `Update` checks nothing else. The image hash is checked, and the slot switched, only when
@@ -2303,6 +2304,38 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
     the image has no Wi-Fi: going back is right there. No request marks an image valid; one of the owner only
     stands in for the board's own (above), and Wi-Fi, DNS and the minute are needed all the same.
     `PendingUpdateTest` (tools) lists every call that restarts the board.
+- **Signed updates** (`update::SignedFile`, `platform::EcdsaVerifier`): from 1.0.0 on a board refuses an
+  update that isn't signed with the project's key, also if GitHub Pages, the download or `update.json`
+  was changed.
+  - **Trailer:** the release `.bin` ends with 128 bytes: target (16), version (16), signature (80, DER),
+    `S3ADBLOCK-SIG-1\n` (16), each filled up with NULs and refused if anything else follows. So one file serves the
+    dashboard, a choice by hand and the GitHub release, and `update.json` stays as it was. Versions
+    before 1.0.0 install it too: the image says itself how long it is, and what follows is ignored.
+    The last line is at the end so that a later format can have another length; a board that
+    doesn't know the format says so.
+  - **Signed** is ECDSA P-256 over the SHA-256 of `esp32-s3-adblock firmware v1` (32 bytes with NULs), target,
+    version and the SHA-256 of everything before the trailer. The **target** (`FW_TARGET` in `platformio.ini`, the
+    only place) keeps a genuine firmware for another board with the same chip from being installed.
+    The **version** keeps a changed site from offering an old, genuine firmware as a new one.
+  - **Check:** the file is hashed while it is written. When the whole request is there and before
+    `Update.end()`, the signature is tried with the main key, then the spare. If it fails, `Update.abort()` leaves the
+    slot without its first 16 bytes and the boot slot as it was.
+  - **Exceptions** are for a file chosen by hand, each after a question: `?allow=older` (an older version of the
+    project) and `?allow=unsigned` (any firmware for this chip: self-built, another target, 0.10.0). The page never sends
+    either for a download.
+  - **Keys:** `signing/main.pub.pem` and `signing/spare.pub.pem`, built in by `tools/embed_signing_keys.py`. Both
+    `NOT SET`: a build without keys, which accepts any firmware (`signedUpdates` in `/api/stats` is false).
+    Anything but two different P-256 keys or twice `NOT SET` stops the build. A fork makes its own with
+    `tools/make_signing_keys.sh`, or uses `--none`; a build with this project's keys still takes the fork's
+    files after the question.
+  - **Signing:** the job `sign` in `release.yml`, in the environment `release-signing`, with openssl and nothing
+    from the repository or the build but the file to sign. Without the secret, without public keys, or if any earlier
+    release (from `installer/min-update-from` on) wouldn't accept the signature, the workflow stops before
+    anything is published (`tools/firmware_signature.py`). `tools/build_site.sh` checks again at every Pages deploy.
+  - **A lost key never cuts a board off:** the spare takes over, and every board knows it. After two lost keys, or both
+    at once, a file chosen by hand still works (skill `release`, Signing keys).
+  - **Not covered:** whoever controls the GitHub account, the workflow or the secret; a manipulated build tool (what it builds gets signed); USB and the web installer; ArduinoOTA;
+    a session that sends `allow=unsigned`; the update to 1.0.0 itself, as 0.10.0 checks nothing.
 - **Blocklist and upstream integrity:** HTTPS/DoT/DoH with certificate verification.
   The blocklist also has a CRC check (integrity only; authenticity comes from TLS).
 - **Network input hardening:**
@@ -2648,8 +2681,6 @@ watchdog at 5 s on IDLE0, app rollback enabled. New: lwIP core locking is on.
 
 **Planned (not implemented yet):**
 
-- Signed firmware images (ECDSA-P256 over the image hash, public key compiled in,
-  verified before `Update.end()`).
 - Answering DNS on IPv6 (needs more lwIP sockets; see the socket budget in §11).
 - An optional DHCP server so the device can hand itself out as DNS when the ISP router
   locks the DNS fields.

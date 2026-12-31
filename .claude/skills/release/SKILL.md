@@ -30,6 +30,8 @@ Dashboard updates skip versions: a board jumps from whatever it runs to the late
 
 ## Steps
 
+0. **Signing keys** are set (below): `python3 tools/firmware_signature.py keys`. The first time the owner has to
+   do that part; without it the workflow stops before it publishes anything.
 1. **Checks** on `main`: `pio test -e native`, `tools/lint.sh`, `tools/format.sh --check`, the tool
    tests, `pio run -e esp32s3`.
 2. **Update test** from the last release on a board (skill `board-test`), on a test board or after its
@@ -83,7 +85,10 @@ anywhere: it contains `src/secrets.h`.
 ## What `release.yml` does on a `v*` tag
 
 - `firmware`: builds `esp32s3` with the tools of `uv.lock`, a placeholder `secrets.h` and no caches.
-- `release`: attaches `firmware-esp32s3-vX.Y.Z.bin`, `factory-…bin` (flash at 0x0), `firmware-…elf` (crash
+- `sign`: waits for the owner's approval (environment `release-signing`), then adds the signature to the
+  firmware. The only job that sees the private key.
+- `release`: checks the signature with the keys of this tag and of every earlier release from `min-update-from` on. Then it
+  attaches `firmware-esp32s3-vX.Y.Z.bin`, `factory-…bin` (flash at 0x0), `firmware-…elf` (crash
   decoding), `SHA256SUMS` and the signed provenance bundle `…intoto.jsonl` to a draft, then publishes it.
 - `installer`, only if both worked: assembles the Pages site with `tools/build_site.sh` (web installer,
   demo, `update.json`, `firmware-esp32s3.bin`), adds the published blocklists
@@ -92,6 +97,11 @@ anywhere: it contains `src/secrets.h`.
 
 ## When something fails
 
+- `sign` failed: nothing is published. No secret: do "The first time" below, then
+  `gh run rerun <id> --failed`.
+- `release` failed at "Check the signature …": nothing is published. The message says which boards wouldn't accept
+  the file. Usually the secret isn't the key that belongs to `signing/main.pub.pem`: set it again and rerun **all**
+  jobs (`gh run rerun <id>`), as the file must be signed again. If a tag that never became a release is in the way, delete that tag (ask first).
 - `release` failed: nothing is on Pages, no board is offered anything.
 - `installer` failed with the release already published: `gh run rerun <id> --failed`. If that fails too,
   or the tag is v0.10.0 or older (its workflow can't deploy on a re-run), `gh workflow run pages.yml`
@@ -109,4 +119,37 @@ anywhere: it contains `src/secrets.h`.
 - `gh release download vX.Y.Z`, `shasum -a 256 -c SHA256SUMS`,
   `gh attestation verify factory-esp32s3-vX.Y.Z.bin -R denzilrdz/esp32-s3-adblock`.
 
-Firmware images are not signed yet (ARCHITECTURE.md §15).
+## Signing keys
+
+What is signed and what boards check: ARCHITECTURE.md §9, Signed updates. **All of this is done by the owner,
+by hand.** Claude never makes, asks for, reads or stores a private key or its passphrase, and changes nothing in the
+repository's settings.
+
+**The first time** (before 1.0.0 is tagged):
+
+1. On GitHub: _Settings → Environments → New environment_ `release-signing`. _Required reviewers_: the owner.
+   _Deployment branches and tags → Selected_: add the tag rule `v*`, and no branch.
+2. `tools/make_signing_keys.sh`: asks for a passphrase for each of the two keys and writes the public ones into `signing/`.
+3. Run the `openssl … | gh secret set …` line it prints. The key goes into the environment, not into the repository's secrets.
+4. Store both files and passphrases as it says; the spare neither on this computer nor on GitHub.
+5. Commit `signing/*.pub.pem` with a PR **before** the release. Never tag 1.0.0 with other keys than those that stay:
+   every board with 1.0.0 only knows these two.
+
+**The main key is lost or may be known to somebody else:** put the spare's file back into the folder, `tools/make_signing_keys.sh --rotate`,
+run the printed `gh secret set` line, commit `signing/`, release. All boards accept it: they know the spare. If the key leaked, release soon:
+until a board is updated it also accepts files signed with the leaked key. **The spare is lost:** `--new-spare`, commit, release.
+
+**A second rotation** (the key that was the first spare is gone too). Boards with a release from before the first rotation know
+neither key, so the check in `release` stops the workflow. Then:
+
+1. Find the first release whose `signing/` has the new main key: `git show vX.Y.Z:signing/spare.pub.pem`. It is signed with
+   a key that all earlier boards know. Say it is 1.3.0.
+2. Write `1.3.0` into `installer/min-update-from`. Dashboards older than that no longer offer the new version and refer to the release notes.
+3. Say under **Changed**: "From a version before 1.3.0: download `firmware-esp32s3-v1.3.0.bin` from its release page, install it
+   under _Settings → Update → Use a file_, then update as usual. No USB cable needed." That file has a valid signature for them, so no warning appears.
+
+Better: rotate a second time only when needed, and keep the old keys: as long as a key is only retired and not
+leaked, releases can go on being signed with it.
+
+**Both keys are lost at once:** no board in use accepts a new signature. `--none`, then `tools/make_signing_keys.sh`; `min-update-from` is
+the new version; the notes ask everybody to install the file by hand and to confirm that it isn't signed for their version.

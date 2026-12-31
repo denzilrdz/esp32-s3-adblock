@@ -87,9 +87,10 @@ export. Normally the device downloads the list itself.
 The same check as for USB comes first.
 
 - Dashboard: _Settings → Update → Use a file_ with `.pio/build/esp32s3/firmware.bin`.
-- Script: `tools/board_update.py` uploads and waits until the image is kept (skill `board-test`).
+  Your own build has no signature, so a board whose firmware has signing keys asks first.
+- Script: `tools/board_update.py` says `allow=unsigned` for such a file by itself, uploads and waits until the image is kept (skill `board-test`).
 - API:
-  `curl --netrc-file <netrc> -H 'X-Requested-With: adblock' -F 'f=@.pio/build/esp32s3/firmware.bin' http://s3adblock.local/api/firmware`.
+  `curl --netrc-file <netrc> -H 'X-Requested-With: adblock' -F 'f=@.pio/build/esp32s3/firmware.bin' 'http://s3adblock.local/api/firmware?allow=unsigned'`.
   Sessions live in RAM: the reboot after the upload logs every browser out.
 - Network: `pio run -e esp32s3 -t upload --upload-port s3adblock.local --upload-protocol espota --upload-flags="--auth=<OTA_PASS>"`.
   The one place where a password goes on a command line (espota takes it no other way), where

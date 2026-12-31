@@ -193,6 +193,10 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
       with steps has `timeout-minutes`, every checkout `persist-credentials: false`.
 - [ ] No `pull_request_target`/`workflow_run` triggers; no `${{ }}` in `run:` (pass it via `env:`).
       No caches in `release.yml`.
+- [ ] The job `sign` stays alone with the private key: environment `release-signing`, `permissions: {}`, no
+      checkout, no script or program from the repository or the build, no action but download- and
+      upload-artifact. The secret is named in its one step only (`tools/test_firmware_signature.py`).
+- [ ] Nothing is published before `tools/firmware_signature.py check` has passed in the job `release`.
 - [ ] `deploy-pages` looks its artifact up only once, and a run's artifact list can lag the upload
       (a failure in Dec 2026): keep the step "Wait until the Pages artifact is listed" before it in `pages.yml` and
       `release.yml`, and `actions: read` on those jobs and in `blocklist.yml` (a called workflow gets

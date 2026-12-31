@@ -1,6 +1,7 @@
 name: release
 
-# On a version tag (vX.Y.Z): build the ESP32-S3 firmware, attach binaries with build-provenance
+# On a version tag (vX.Y.Z): build the ESP32-S3 firmware, sign it (boards refuse an update that
+# isn't signed with the project's key), attach binaries with build-provenance
 # attestations to a GitHub Release (notes from CHANGELOG.md), and publish the browser
 # installer to GitHub Pages. No caches here: release artifacts never consume cache
 # entries another workflow could have poisoned.
@@ -21,10 +22,15 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read # checkout
+    outputs:
+      target: ${{ steps.collect.outputs.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A firmware without the public keys would accept any update from then on.
+      - name: The public keys in signing/ must be set
+        run: python3 tools/firmware_signature.py keys
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
@@ -35,22 +41,89 @@ jobs:
           grep -q "FW_VERSION=\\\\\"${want}\\\\\"" platformio.ini || { echo "platformio.ini FW_VERSION != ${want}"; exit 1; }
       - run: cp src/secrets.example.h src/secrets.h
       - run: .venv/bin/pio run -e esp32s3
+      # The unsigned firmware goes into an artifact of its own, which only `sign` and the check
+      # in `release` read.
       - name: Collect binaries
+        id: collect
         run: |
           v="${GITHUB_REF_NAME}"
           b=".pio/build/esp32s3"
-          mkdir -p dist
+          mkdir -p dist unsigned
           tools/make_factory.sh "dist/factory-esp32s3-${v}.bin"
-          cp "$b/firmware.bin" "dist/firmware-esp32s3-${v}.bin"
           cp "$b/firmware.elf" "dist/firmware-esp32s3-${v}.elf"
+          cp "$b/firmware.bin" "unsigned/firmware-esp32s3-${v}.bin"
+          target=$(python3 tools/firmware_signature.py target)
+          echo "target=$target" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: unsigned/
+
+  # The only job that sees the private key. No checkout and nothing from the build is run here: the
+  # firmware is only read. The environment has the secret (skill release, Signing keys); without it
+  # the job fails, and nothing has been published yet.
+  sign:
+    name: sign
+    needs: firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {} # artifacts of the same run need none
+    environment:
+      name: release-signing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: unsigned
+      # The format is described in lib/core/update/signature.h. The key goes to openssl through a
+      # pipe: never into a file, an argument or the environment of a program.
+      - name: Sign the firmware
+        env:
+          FIRMWARE_SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
+          TARGET: ${{ needs.firmware.outputs.target }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export LC_ALL=C
+          key="$FIRMWARE_SIGNING_KEY"
+          unset FIRMWARE_SIGNING_KEY
+          stop() { echo "::error::$1 Nothing was published."; exit 1; }
+          [ -n "$key" ] || stop "The environment release-signing has no secret FIRMWARE_SIGNING_KEY (see .claude/skills/release/SKILL.md, Signing keys)."
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] || stop "The tag is not vX.Y.Z."
+          [[ "$TARGET" =~ ^[a-z0-9-]{1,15}$ ]] || stop "The build gave no valid target."
+          image="unsigned/firmware-esp32s3-v$version.bin"
+          signed="signed/firmware-esp32s3-v$version.bin"
+          work=$(mktemp -d)
+          field() { printf '%s' "$1"; head -c "$(($2 - ${#1}))" /dev/zero; } # text, filled up with NULs
+          { field "$TARGET" 16; field "$version" 16; } > "$work/names"
+          openssl dgst -sha256 -binary "$image" > "$work/sha256"
+          { field "esp32-s3-adblock firmware v1" 32; cat "$work/names" "$work/sha256"; } > "$work/message"
+          [ "$(wc -c < "$work/message")" -eq 96 ] || stop "The message to sign has the wrong size."
+          printf '%s\n' "$key" | openssl dgst -sha256 -passin pass: -sign /dev/stdin -out "$work/sig" "$work/message" ||
+            stop "FIRMWARE_SIGNING_KEY is not a private key without a passphrase."
+          size=$(wc -c < "$work/sig")
+          [ "$size" -ge 8 ] && [ "$size" -le 72 ] || stop "FIRMWARE_SIGNING_KEY is not a P-256 key."
+          mkdir signed
+          {
+            cat "$image" "$work/names" "$work/sig"
+            head -c "$((80 - size))" /dev/zero
+            printf 'S3ADBLOCK-SIG-1\n'
+          } > "$signed"
+          echo "signed $signed for $TARGET $version"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: signed/
+          if-no-files-found: error
 
   release:
     name: release
-    needs: firmware
+    needs: [firmware, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -61,10 +134,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # tags, for the keys of the releases before
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: signed
+      # With the public keys of this tag, and with those of every release that boards may update
+      # from: a wrong key would leave them without updates.
+      - name: Check the signature before anything is published
+        run: |
+          file="firmware-esp32s3-${GITHUB_REF_NAME}.bin"
+          python3 tools/firmware_signature.py check "signed/$file" "$GITHUB_REF_NAME" \
+            --built "unsigned/$file" --older "$(tr -d '[:space:]' < installer/min-update-from)"
+          cp "signed/$file" "dist/$file"
       - name: Release notes from CHANGELOG.md
         run: |
           v="${GITHUB_REF_NAME#v}"
@@ -77,6 +167,12 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.bin
+      # For `installer`. Before the release: a failure after it couldn't be repeated.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: released
+          path: dist/*.bin
+          if-no-files-found: error
       # The signed attestation bundle is attached too (*.intoto.jsonl), so the signature
       # travels with the files. Created as a draft with every file, then published: with
       # immutable releases on, a published release's files can't change.
@@ -93,7 +189,7 @@ jobs:
     name: installer
     # After the release: if its CHANGELOG check or attestation fails, Pages must not
     # offer dashboards a firmware that has no release, checksums or provenance.
-    needs: [firmware, release]
+    needs: release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -116,7 +212,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist
+          name: released
           path: dist
       - name: Assemble installer site (tools/build_site.sh, shared with pages.yml)
         run: tools/build_site.sh "$GITHUB_REF_NAME" dist site "$(tr -d '[:space:]' < installer/min-update-from)"

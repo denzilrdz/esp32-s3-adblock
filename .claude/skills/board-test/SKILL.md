@@ -56,7 +56,7 @@ Ports and flashing: skill `build-flash`. Logs, crashes and memory: `debugging`.
    `python3 tools/board_update.py <host> <netrc> .pio/build/esp32s3/firmware.bin`. "Uploaded"
    is not enough: a new image is on trial for a minute and can still be rolled back.
 3. Test. Check that `build` in `/api/health` is the commit you mean; `+dirty` = uncommitted changes.
-4. **Flash the owner's image back** with the same tool. A new static IP must be confirmed by a login
+4. **Flash the owner's image back** with the same tool (`--older` if it is a signed release that is older than what runs). A new static IP must be confirmed by a login
    first (see the BOOT reset below), or the restart ends its trial.
 5. **Restore the settings**:
 

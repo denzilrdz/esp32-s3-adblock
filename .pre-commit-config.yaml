@@ -31,7 +31,7 @@ repos:
         # Also the files those tests guard: the dashboard/portal/installer pages
         # (test_web_pages.py), the limits and hosts test_build_blocklist.py checks, what
         # test_docs_paths.py reads, and the times test_board_tools.py compares.
-        files: ^(CLAUDE\.md|README\.md|platformio\.ini|docs/ARCHITECTURE\.md|\.claude/skills/.*|test/test_.*|lib/core/diag/ota_health\.h|tools/.*\.py|src/web/.*|installer/.*|partitions_16MB\.csv|lib/core/blocklist/format\.h|lib/core/config/config\.cpp)$
+        files: ^(CLAUDE\.md|README\.md|platformio\.ini|docs/ARCHITECTURE\.md|\.claude/skills/.*|test/test_.*|lib/core/diag/ota_health\.h|tools/.*\.py|src/web/.*|installer/.*|signing/.*|\.github/workflows/.*|tools/(make_signing_keys|build_site)\.sh|lib/core/update/signature\..*|partitions_16MB\.csv|lib/core/blocklist/format\.h|lib/core/config/config\.cpp)$
       - id: workflow-lint
         name: GitHub Actions lint (zizmor + actionlint)
         entry: bash -c '.venv/bin/zizmor --offline --persona=auditor .github/ && .venv/bin/actionlint'

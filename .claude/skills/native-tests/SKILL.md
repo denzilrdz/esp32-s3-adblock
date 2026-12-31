@@ -80,6 +80,9 @@ test/
   test_soak/test_main.cpp        DNS pipeline soak under ASan (-DSOAK_SCALE=10 for long)
   test_netsim/test_main.cpp      90 days of bad internet: scheduler + updater + watchdog
   test_local_zones/test_main.cpp localhost, canaries, private zones, resolver.arpa
+  test_signature/test_main.cpp   signed updates: trailer in pieces, cut, changed, other keys, target,
+                                 version; what each question allows (openssl's own signatures:
+                                 tools/test_firmware_signature.py)
   test_mdns_nsec/test_main.cpp   "no IPv6 address" in our own mDNS replies
   test_portal/test_main.cpp      Wi-Fi setup pages: hostile names, form checks, token, reasons,
                                  "Search again" limits, page sizes

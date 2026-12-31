@@ -25,6 +25,13 @@ min_from="$4"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ver="${tag#v}"
 
+# Boards refuse an update without a valid signature, so none may get onto the site. Releases before
+# 1.0.0 have none.
+case "$tag" in
+v0.*) echo "$tag is from before signed updates: no signature to check" ;;
+*) python3 "$root/tools/firmware_signature.py" check "$dist/firmware-esp32s3-${tag}.bin" "$tag" ;;
+esac
+
 # esp-web-tools: pinned version + SHA-512 from installer/esp-web-tools.lock, vendored so a
 # CDN compromise cannot change what the page flashes.
 ewt_ver=$(sed -n 's/^version=//p' "$root/installer/esp-web-tools.lock")

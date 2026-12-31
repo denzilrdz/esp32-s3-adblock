@@ -41,6 +41,7 @@ uvx --from shfmt-py==3.12.0.2 shfmt -w tools/*.sh                   # shell scri
 tools/lint.sh                            # clang-tidy on lib/core (.clang-tidy)
 tools/fuzz.sh [target|all] [seconds]     # libFuzzer targets in fuzz/ (Linux clang / brew llvm)
 .venv/bin/zizmor --persona=auditor .github/ && .venv/bin/actionlint   # workflow lint
+python3 tools/firmware_signature.py keys # are the public signing keys set? (check <file> <vX.Y.Z> = a release)
 tools/make_factory.sh                    # merged image flashable at 0x0 (after a build)
 python3 tools/build_blocklist.py out.bin # build a format-v2 blocklist (stdlib only)
 python3 tools/site_lists.py out/ --rebuild   # the three published lists + lists.json (downloads the sources)
@@ -69,6 +70,7 @@ fuzz/          libFuzzer targets for lib/core parsers (fuzz.yml; seeds from make
 tools/         blocklist, site and factory image builders, checks, board tests, test_*.py
 installer/     browser installer + 404 (esp-web-tools pinned by SHA-512), deployed by CI;
                demo/api.js = simulated device for the dashboard demo (site/demo/)
+signing/       public keys for signed updates; private ones never come near the repository
 docs/          ARCHITECTURE.md, ROUTER_SETUP.md, HOME_ASSISTANT.md
 .github/       CI (build.yml), release.yml (v* tags), pages.yml (manual Pages redeploy),
                blocklist.yml (daily), fuzz.yml (weekly + PRs on lib/core), scorecard.yml,
@@ -214,6 +216,11 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **A web install always clears NVS:** the factory image starts at 0x0 and fills the gap at
   0x9000 (NVS) with 0xFF, so Wi-Fi, password and settings go even without _Erase device_.
   LittleFS (rules, bans, rewrites, list) lies beyond the image and stays unless erased.
+- **Signed updates** (ARCHITECTURE.md §9): `/api/firmware` refuses files without the project's signature unless
+  the request says `?allow=unsigned`, which `tools/board_update.py` does for your own builds. The trailer's format is written in
+  `release.yml` and read in `lib/core/update/signature.cpp` and `tools/firmware_signature.py`: boards in use only
+  know format 1. `FW_TARGET` (`platformio.ini`) is part of it: never change it for existing boards. Never make,
+  ask for or read a private key: `tools/make_signing_keys.sh` is for the owner (skill `release`).
 - **BOOT button = GPIO 0:** held during a reset the S3 starts its flashing mode, so recovery is
   a 10 s hold while the firmware runs (`platform::bootButtonHeld()`, acts on release). It clears
   Wi-Fi, static IP **and dashboard password** (`web::resetAccess()`, ARCHITECTURE.md §8.4); the
