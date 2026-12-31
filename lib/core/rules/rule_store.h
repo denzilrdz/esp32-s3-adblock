@@ -40,6 +40,12 @@ struct RuleProblems {
   bool any() const { return skipped || blockIncomplete || allowIncomplete || timedIncomplete || stale; }
 };
 
+// What the owner can't have seen when they allow `domain` (any form) themselves: that it goes over a
+// block rule which was off after a failed start (`before` the rule was added), or may go over one that
+// can't be read. "" if there is nothing to say.
+void warnGoesOver(const RuleProblems& before, const RuleProblems& now, const RuleList& blocks,
+                  const char* domain, char* out, size_t cap);
+
 class RuleStore {
  public:
   static constexpr size_t kMaxRules = 1000;  // per list

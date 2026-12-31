@@ -991,6 +991,59 @@ static void test_rules_json_needs_no_memory() {
   TEST_ASSERT_EQUAL(0, HeapMemory::allocs);
 }
 
+static void test_what_an_allow_rule_goes_over() {
+  const auto over = [](const char* own, const char* name) {
+    rules::RuleList l(HeapMemory::get());
+    TEST_ASSERT_TRUE(l.add({"first.example", 13}) && l.add({own, strlen(own)}));
+    rules::Rule which;
+    return rules::goesOver(l, name, which) && which.len == strlen(own);
+  };
+  TEST_ASSERT_TRUE(over("shop.example", "shop.example"));
+  TEST_ASSERT_TRUE(over("shop.example", "a.b.shop.example"));
+  TEST_ASSERT_TRUE(over("a.b.shop.example", "shop.example"));
+  TEST_ASSERT_FALSE(over("shop.example", "workshop.example"));
+  TEST_ASSERT_FALSE(over("workshop.example", "shop.example"));
+  TEST_ASSERT_FALSE(over("shop.example.org", "shop.example"));
+  TEST_ASSERT_FALSE(over("p.example", "shop.example"));
+}
+
+// The owner allows a name on the dashboard while their own rules are off, or not all known.
+static void test_the_owner_hears_what_an_allow_rule_goes_over() {
+  const auto allow = [](Rig& r, const char* name) {
+    const rules::RuleProblems before = r.store.problems();
+    TEST_ASSERT_TRUE(r.store.add(true, {name, strlen(name)}) == RuleStatus::kOk);
+    char text[rules::kMaxRuleDomain + 100];
+    rules::warnGoesOver(before, r.store.problems(), *r.store.list(false), name, text, sizeof(text));
+    return std::string(text);
+  };
+  {
+    Rig r;
+    r.store.begin(false);
+    TEST_ASSERT_TRUE(r.store.problems().skipped);
+    TEST_ASSERT_EQUAL_STRING(
+        "your own block rule example.com was off after a failed start, and this goes over it",
+        allow(r, "shop.example.com").c_str());
+    TEST_ASSERT_EQUAL_STRING("", allow(r, "www.example.com").c_str());  // now the owner can see the rule
+  }
+  {
+    Rig r;
+    r.store.begin(false);
+    TEST_ASSERT_EQUAL_STRING("", allow(r, "other.example").c_str());
+  }
+  {
+    Rig r;
+    r.store.begin(true);
+    TEST_ASSERT_EQUAL_STRING("", allow(r, "example.com").c_str());
+  }
+  char text[200];
+  rules::RuleProblems damaged;
+  damaged.blockIncomplete = true;
+  rules::warnGoesOver(damaged, damaged, rules::RuleList(HeapMemory::get()), "*.Shop.example", text,
+                      sizeof(text));
+  TEST_ASSERT_EQUAL_STRING("some of your own block rules can't be read, and this may go over one of them",
+                           text);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_normal_start_and_edits);
@@ -1029,5 +1082,7 @@ int main(int, char**) {
   RUN_TEST(test_rules_json_in_pieces_of_any_size);
   RUN_TEST(test_rules_json_with_timed_rules);
   RUN_TEST(test_rules_json_needs_no_memory);
+  RUN_TEST(test_what_an_allow_rule_goes_over);
+  RUN_TEST(test_the_owner_hears_what_an_allow_rule_goes_over);
   return UNITY_END();
 }

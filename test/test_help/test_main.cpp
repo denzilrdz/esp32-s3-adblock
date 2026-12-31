@@ -104,7 +104,9 @@ void same(T want, T got) {
 
 }  // namespace
 
-void setUp() {}
+void setUp() {
+  HeapMemory::reset();
+}
 void tearDown() {}
 
 // ---- The pause
@@ -455,10 +457,10 @@ struct Page : Desk {
   Reply ask(const char* site, const char* key = "00000000000000a1") {
     return help::ask(desk, s, site, strlen(site), key, strlen(key), name);
   }
-  std::string json(bool keyed = true) {
+  std::string json(const char* key = "00000000000000a1") {
     Out o;
     Request room[HelpDesk::kShown];
-    TEST_ASSERT_TRUE(help::writeState(o, desk, s, keyed, kAnna, room));
+    TEST_ASSERT_TRUE(help::writeState(o, desk, s, key, strlen(key), room));
     return o.s;
   }
   void expect(PauseState st, int code, const char* text) {
@@ -544,8 +546,9 @@ static void test_asking() {
       "{\"ip\":\"192.168.1.20\",\"pause\":\"unseen\",\"asks\":[{\"name\":\"shop.example\",\"state\":"
       "\"waiting\"}]}",
       p.json().c_str());
-  TEST_ASSERT_EQUAL_STRING("{\"ip\":\"192.168.1.20\",\"pause\":\"unseen\",\"asks\":[]}",
-                           p.json(false).c_str());
+  TEST_ASSERT_EQUAL_STRING("{\"ip\":\"192.168.1.20\",\"pause\":\"unseen\",\"asks\":[]}", p.json("").c_str());
+  for (const char* key : {"00000000000000b2", "a1", "00000000000000A1", "00000000000000a1 "})
+    TEST_ASSERT_TRUE(p.json(key).find("shop") == std::string::npos);  // somebody else, or no key
   p.desk.answer(p.all()[0].id, Answer::kHour);
   TEST_ASSERT_TRUE(p.json().find("\"state\":\"hour\",\"left\":3600}") != std::string::npos);
   p.ask("b.example"), p.ask("c.example");
@@ -572,9 +575,13 @@ diag::WhyVerdict verdict(diag::QueryOutcome o, diag::WhyLayer l) {
 static void test_a_rule_only_for_what_the_list_blocks() {
   using diag::QueryOutcome;
   using diag::WhyLayer;
-  const auto may = [](QueryOutcome o, WhyLayer l) {
-    return help::mayAllow("shop.example", verdict(o, l), nullptr).code;
+  const rules::RuleList none(HeapMemory::get());
+  const auto may = [&](QueryOutcome o, WhyLayer l) {
+    return help::mayAllow("shop.example", verdict(o, l), &none).code;
   };
+  TEST_ASSERT_EQUAL(507, help::mayAllow("shop.example", verdict(QueryOutcome::kBlocked, WhyLayer::kBlocklist),
+                                        nullptr)
+                             .code);  // nobody knows what it would open
   TEST_ASSERT_EQUAL(200, may(QueryOutcome::kBlocked, WhyLayer::kBlocklist));
   for (int l = 0; l < diag::kWhyLayers; l++) {
     if (static_cast<WhyLayer>(l) == WhyLayer::kBlocklist) continue;
@@ -585,7 +592,7 @@ static void test_a_rule_only_for_what_the_list_blocks() {
   TEST_ASSERT_EQUAL(409, may(QueryOutcome::kForwarded, WhyLayer::kBlocklist));
   TEST_ASSERT_EQUAL_STRING(
       "You blocked this yourself. Change it under Blocking.",
-      help::mayAllow("shop.example", verdict(QueryOutcome::kBlocked, WhyLayer::kBlockRule), nullptr).text);
+      help::mayAllow("shop.example", verdict(QueryOutcome::kBlocked, WhyLayer::kBlockRule), &none).text);
 }
 
 static void test_a_rule_never_opens_the_owners_own_rules() {
@@ -597,6 +604,8 @@ static void test_a_rule_never_opens_the_owners_own_rules() {
   };
   TEST_ASSERT_EQUAL(409, with("casino.shop.example"));
   TEST_ASSERT_EQUAL(409, with("a.b.shop.example"));
+  TEST_ASSERT_EQUAL(409, with("shop.example"));  // whatever the verdict says
+  TEST_ASSERT_EQUAL(409, with("example"));
   TEST_ASSERT_EQUAL(200, with("workshop.example"));
   TEST_ASSERT_EQUAL(200, with("shop.example.org"));
   TEST_ASSERT_EQUAL(200, with("p.example"));
@@ -623,6 +632,8 @@ static void test_what_the_owner_sees() {
   // Only redirected: not a limit that blocks.
   TEST_ASSERT_FALSE(help::isLimited(verdict(QueryOutcome::kRewritten, WhyLayer::kSafeSearch)));
 }
+
+void runServiceTests();  // service_tests.cpp
 
 int main(int, char**) {
   UNITY_BEGIN();
@@ -651,5 +662,6 @@ int main(int, char**) {
   RUN_TEST(test_a_rule_only_for_what_the_list_blocks);
   RUN_TEST(test_a_rule_never_opens_the_owners_own_rules);
   RUN_TEST(test_what_the_owner_sees);
+  runServiceTests();
   return UNITY_END();
 }

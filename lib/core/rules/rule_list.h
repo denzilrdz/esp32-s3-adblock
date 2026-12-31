@@ -80,6 +80,10 @@ using RuleListPtr = std::shared_ptr<const RuleList>;
 RuleStatus withRule(const RuleList& list, Rule r, size_t maxRules, RuleListPtr& next);
 RuleStatus withoutRule(const RuleList& list, Rule r, RuleListPtr& next);
 
+// Whether an allow rule for `name` (normal form) goes over one of these block rules: one for the
+// name itself, above it or below it. `which`: the first, valid as long as the list.
+bool goesOver(const RuleList& blocks, const char* name, Rule& which);
+
 // Fills an empty list without duplicates (settings import). A hash table finds them: going
 // through the text for each new rule read ~127 MB for a full list of long names.
 class UniqueRules {

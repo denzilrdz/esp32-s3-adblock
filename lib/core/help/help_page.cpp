@@ -175,6 +175,7 @@ bool isLimited(const diag::WhyVerdict& v) {
 }
 
 Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleList* ownBlocks) {
+  if (!ownBlocks) return reply(507, "not saved: your own block rules can't be read");
   Reply r = reply(409, "");
   if (isLimited(v)) {
     snprintf(r.text, sizeof(r.text), "The limits of %s block it. Change them, then answer: try again.",
@@ -187,17 +188,13 @@ Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleLis
     return reply(409,
                  "The blocker doesn't block this site itself, so a rule would change nothing. "
                  "Look in Activity for what the device was refused.");
-  const std::string_view site(name);
-  if (ownBlocks)
-    for (const rules::Rule rule : *ownBlocks) {
-      const std::string_view own(rule.text, rule.len);
-      if (own.size() <= site.size() || own[own.size() - site.size() - 1] != '.' ||
-          own.substr(own.size() - site.size()) != site)
-        continue;
-      return reply(409,
-                   "You blocked something below this site yourself, and a rule for the site would "
-                   "open it. Look under Blocking.");
-    }
+  rules::Rule own;
+  if (rules::goesOver(*ownBlocks, name, own))
+    return own.len <= strlen(name)
+               ? reply(409, "You blocked this yourself. Change it under Blocking.")
+               : reply(409,
+                       "You blocked something below this site yourself, and a rule for the site would "
+                       "open it. Look under Blocking.");
   return Reply{};
 }
 

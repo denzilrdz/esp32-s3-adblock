@@ -83,6 +83,20 @@ RuleStatus withoutRule(const RuleList& list, Rule r, RuleListPtr& next) {
   return RuleStatus::kOk;
 }
 
+bool goesOver(const RuleList& blocks, const char* name, Rule& which) {
+  const size_t len = strlen(name);
+  // One is the other, or a parent of it: the end of the longer one, after a dot.
+  const auto under = [](const char* longer, size_t n, const char* parent, size_t m) {
+    return !memcmp(longer + n - m, parent, m) && (n == m || longer[n - m - 1] == '.');
+  };
+  for (const Rule r : blocks) {
+    if (r.len > len ? !under(r.text, r.len, name, len) : !under(name, len, r.text, r.len)) continue;
+    which = r;
+    return true;
+  }
+  return false;
+}
+
 UniqueRules::UniqueRules(RuleList& list, size_t maxRules)
     : list_(list), max_(maxRules), slots_(list.memory()) {
   size_t n = 16;

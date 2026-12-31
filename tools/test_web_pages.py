@@ -800,12 +800,14 @@ class DashboardServerTest(unittest.TestCase):
         # ...and from the answer to a request, which then stays open.
         help_src = (ROOT / "src/web/dashboard_help.cpp").read_text(encoding="utf-8")
         answer = body("void Dashboard::handleHelpAnswer()", help_src)
+        # (test_help: any status but 200 leaves it waiting, and the words are these).
+        self.assertIn("return d.addAllowRule(name, seconds, ip, text);", answer)
         self.assertRegex(
             answer,
-            r"const int code = addAllowRule\([^;]*;\s+if \(code != 200\) \{\s+"
-            r"sendText\(code, msg\);\s+return;",
+            r"out = d\.ctx_\.blocklist->completeRules\(false, why\);\s+"
+            r"return out \? 200 : d\.ruleAnswer\(why, false, true, text\);",
         )
-        self.assertLess(answer.index("addAllowRule("), answer.index("help->answer("))
+        self.assertRegex(answer, r"sendText\(r\.code, rules\.text \+ r\.text\);$")
         errors = self.src[self.src.index("int deviceError(") :]
         errors = errors[: errors.index("\n}\n")]
         self.assertIn("default: text = kNotSaved; return 507;", errors)
@@ -1249,10 +1251,83 @@ class RouteAccessTest(unittest.TestCase):
         self.assertEqual(at, sorted(at))
         on = self.src[self.src.index("bool Dashboard::helpOn()") :]
         self.assertIn("!ctx_.passwords->mustChange()", on[: on.index("\n}\n")])
-        # The router's address stands for others, too.
+        # Everything about the device and the answer is decided in lib/core/help (test_help). Here
+        # only: that it gets the real things, and that nothing goes around it.
+        src = (ROOT / "src/web/dashboard_help.cpp").read_text(encoding="utf-8")
+        code = re.sub(r"\s+", " ", re.sub(r"//[^\n]*", "", src))
         self.assertIn(
-            "s.router = ip == static_cast<uint32_t>(WiFi.gatewayIP());", self.src
+            "why(*ctx.clients, ctx.profiles->store(), *ctx.blocklist, *ctx.rewrites, ctx.help), "
+            "blocker{ctx.clients->devices(), ctx.profiles->store(), why, ctx.dns->localZones(), "
+            "static_cast<uint32_t>(WiFi.gatewayIP()), ctx.blocklist->health().entries != 0, "
+            "ctx.clients->blockingOn()} {}",
+            code,
         )
+        for call in (
+            "help::writeState(body, *ctx_.help, help::situationOf(Now(ctx_).blocker, visitorIp(s)), "
+            "key.c_str(), key.length(), room->list)",
+            "help::setPause(*ctx_.help, help::situationOf(Now(ctx_).blocker, visitorIp(s)), "
+            's.arg("on").c_str())',
+            "sendReply(help::askFrom(*ctx_.help, Now(ctx_).blocker, visitorIp(s), site.c_str(), "
+            "site.length(), key.c_str(), key.length()));",
+            "help::writeRequests(body, ctx_.help, helpOn(), Now(ctx_).blocker)",
+            'help::answerRequest(ctx_.help, Now(ctx_).blocker, rules, s.arg("id").c_str(), '
+            's.arg("name").c_str(), s.arg("answer").c_str());',
+        ):
+            self.assertIn(call, code)
+        self.assertNotRegex(
+            code, r"help::Situation|\.(mayPause|known|closed|banned|router)\b"
+        )
+        self.assertNotRegex(code, r"help::(mayAllow|LastingSources)|diag::explain\(")
+        self.assertIn(
+            "return static_cast<uint32_t>(s.client().remoteIP());",
+            code[code.index("visitorIp(") :],
+        )
+        # What the page may load and do.
+        self.assertIn(
+            "static const String csp = String(\"default-src 'none'; script-src \") + "
+            "kHelpScriptSources + \"; style-src 'unsafe-inline'; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'none'; \" \"form-action 'none'\"; "
+            'ctx_.server->sendHeader("Content-Security-Policy", csp); '
+            'ctx_.server->sendHeader("Content-Encoding", "gzip"); if (off)',
+            code,
+        )
+
+    def test_a_site_somebody_asks_for_is_never_logged(self):
+        files = [ROOT / "src/web/dashboard_help.cpp"]
+        files += sorted((ROOT / "lib/core/help").glob("*.*"))
+        for f in files:
+            code = re.sub(r"//[^\n]*", "", f.read_text(encoding="utf-8"))
+            self.assertNotRegex(
+                code,
+                r"\b(log_[a-z]+|ESP_LOG\w*|ets_printf|v?f?printf|puts|Serial\w*|gLog|ILogger)\b|\blog\b",
+                f.name,
+            )
+
+    def test_the_pause_and_the_switch_reach_the_blocker(self):
+        policy = (ROOT / "src/app/app_policy.h").read_text(encoding="utf-8")
+        code = re.sub(r"\s+", " ", policy)
+        # Only the main list is paused: the owner's rules go on.
+        self.assertIn(
+            "bool listed(const dns::Query& q, bool rulesOnly) override { return "
+            "blocklist_.matcher().blocks(q.qname, q.qnameLen, rulesOnly); }",
+            code,
+        )
+        self.assertIn(
+            "bool listPaused(uint32_t ip, uint8_t profile) override { return help_ && "
+            "help::listPaused(*help_, clients_.devices(), profiles_, ip, profile); }",
+            code,
+        )
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        live = main[main.index("void applyLiveConfig(") :]
+        self.assertIn(
+            "\n  if (gHelp) gHelp->setOn(c.helpPage);\n", live[: live.index("\n}\n")]
+        )
+        self.assertIn("\n    gHelp->setOn(gConfig.helpPage);\n", main)
+        self.assertIn("*gBlocklist, *gRewrites, gHelp);", main)
+        self.assertIn("\n  ctx.help = gHelp;\n", main)
+        self.assertIn("\n  ctx.applyLive = applyLiveConfig;\n", main)
+
+    def test_help_page_bodies(self):
         for name in ("pause", "ask"):
             self.assertRegex(
                 self.src, rf'"/help/{name}", HTTP_POST,[^;]*;[^;]*help::kMaxBody\)'
@@ -1587,24 +1662,17 @@ class WhyAndTimedAllowTest(unittest.TestCase):
             self.body(self.dash, "int Dashboard::addAllowRule("),
         )
 
-    def test_an_answer_is_checked_before_anything_changes(self):
-        src = (ROOT / "src/web/dashboard_help.cpp").read_text(encoding="utf-8")
-        body = self.body(src, "void Dashboard::handleHelpAnswer()")
-        self.assertEqual(
-            body.splitlines()[1].strip(), "if (!guard(Access::kAuth)) return;"
+    def test_the_owner_hears_what_an_allow_rule_goes_over(self):
+        # After a failed start the own rules are off, and the page can't show them.
+        add = self.body(self.dash, "int Dashboard::addAllowRule(")
+        steps = (
+            "before = ctx_.blocklist->ruleProblems();",
+            "ctx_.blocklist->addRule(true, domain)",
+            "rules::warnGoesOver(before, ctx_.blocklist->ruleProblems(),",
+            'if (over[0]) msg += String("; ") + over;',
         )
-        change = body.index("addAllowRule(")
-        for check in (
-            "help::parseAnswer(",
-            "if (rule && !storageOk()) {",
-            "r->answer != Answer::kNone",
-            "explainLasting(",
-            "help::mayAllow(",
-            "if (may.code != 200) {",
-        ):
-            self.assertLess(body.index(check), change, check)
-        # Nobody's sites in the log.
-        self.assertNotRegex(src, r"log->|gLog")
+        at = [add.index(x) for x in steps]
+        self.assertEqual(at, sorted(at))
 
     def test_a_download_does_not_let_a_timed_rule_run_on(self):
         # loopTask is busy for minutes then; the supervisor task never is. What the two

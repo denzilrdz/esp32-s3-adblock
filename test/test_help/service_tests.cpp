@@ -1,0 +1,438 @@
+// Tests for lib/core/help/help_service: the page and the owner's answers together with the real
+// devices, profiles, custom rules and matcher, as src/web/dashboard_help.cpp puts them together.
+
+#include <unity.h>
+
+#include <cstring>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "blocklist/index.h"
+#include "blocklist/matcher.h"
+#include "clients/device_store.h"
+#include "fakes/capturing_logger.h"
+#include "fakes/fake_clock.h"
+#include "fakes/heap_memory.h"
+#include "fakes/mem_file_system.h"
+#include "family/profile_store.h"
+#include "help/help_service.h"
+#include "help/list_pause.h"
+#include "rules/rule_store.h"
+
+using clients::DeviceStore;
+using help::Answer;
+using help::Reply;
+using help::Request;
+using help::Situation;
+using rules::RuleStatus;
+
+namespace {
+
+constexpr const char* kKey = "00000000000000a1";
+
+struct NoLock final : hal::ILock {
+  void lock() override {}
+  void unlock() override {}
+};
+
+struct Arp final : hal::IArpTable {
+  bool macOf(uint32_t address, uint8_t (&mac)[6]) override {
+    const auto it = table.find(address);
+    if (it == table.end()) return false;
+    const uint8_t m[6] = {2, 0, 0, 0, 0, it->second};
+    memcpy(mac, m, 6);
+    return true;
+  }
+  std::map<uint32_t, uint8_t> table;
+};
+
+struct ListedNames final : blocklist::IIndex {
+  blocklist::DomainSet set{HeapMemory::get()};
+  bool contains(uint64_t h) const override { return set.contains(h); }
+  uint32_t count() const override { return static_cast<uint32_t>(set.size()); }
+};
+
+struct Out {  // what CompactJson needs, as Arduino's String has it
+  std::string s;
+  size_t length() const { return s.size(); }
+  bool reserve(size_t n) {
+    s.reserve(n);
+    return true;
+  }
+  bool concat(const char* d, size_t n) {
+    s.append(d, n);
+    return true;
+  }
+};
+
+uint32_t ip(unsigned last) {
+  const uint8_t bytes[4] = {192, 168, 1, static_cast<uint8_t>(last)};
+  uint32_t v;
+  memcpy(&v, bytes, 4);
+  return v;
+}
+
+// The whole blocker without network and web server. The list blocks shop.example, casino.example and
+// everything below ads.example.
+struct House final : diag::IWhySources, help::IOwnRules {
+  MemFileSystem fs;
+  NoLock lock;
+  Arp arp;
+  CapturingLogger log;
+  FakeClock clock;
+  blocklist::IndexHolder index;
+  blocklist::Matcher matcher{index};
+  rules::RuleStore store{fs, {}, HeapMemory::get(), matcher, lock, log, clock};
+  family::ProfileStore profiles{fs, {}, HeapMemory::get(), lock, log, clock};
+  DeviceStore devices{fs, {}, HeapMemory::get(), lock, arp, log, clock};
+  help::HelpDesk desk{clock, lock};
+  dns::LocalZoneOptions zones;
+  bool everyonePaused = false;
+  int storageCode = 200;
+  int allowed = 0;  // how often allow() was asked
+  std::string said;
+  help::Blocker b{devices, profiles, *this, zones, ip(1), true, true};
+  uint8_t kids = 0;
+
+  explicit House(const char* ownBlocks = "", bool loadRules = true) {
+    clock.setSynced(true);
+    clock.setLocal(2026, 1, 2, 12, 0);  // a Friday
+    std::unique_ptr<ListedNames> list(new ListedNames());
+    for (const char* n : {"shop.example", "casino.example", "ads.example"}) list->set.add(n, strlen(n));
+    list->set.finalize();
+    index.publish(std::move(list));
+    if (ownBlocks[0]) put("/custom.txt", ownBlocks);
+    store.begin(loadRules);
+    profiles.begin();
+    devices.begin(nullptr, &profiles);
+    desk.setOn(true);
+  }
+  void put(const char* path, const std::string& text) {
+    fs.put(path, MemFileSystem::Bytes(text.begin(), text.end()));
+  }
+  // One lookup by the device with this MAC.
+  uint32_t lookup(unsigned at, uint8_t mac) {
+    arp.table[ip(at)] = mac;
+    devices.checkBanned(ip(at));
+    return ip(at);
+  }
+  static clients::DeviceKey key(uint32_t address) {
+    clients::DeviceKey k;
+    k.ip = address;
+    return k;
+  }
+  void name(uint32_t address, const char* n) {
+    const clients::DeviceType type = clients::DeviceType::kNone;
+    TEST_ASSERT_TRUE(devices.setName(key(address), n, strlen(n), &type) == clients::DeviceStatus::kOk);
+  }
+  family::Profile kidsProfile() const {
+    family::Profile p;
+    p.id = kids;
+    p.setName("Kids", 4);
+    return p;
+  }
+  void save(const family::Profile& p) {
+    TEST_ASSERT_TRUE(profiles.put(p, kids) == family::Status::kOk);
+    profiles.tick();
+  }
+  void makeKid(uint32_t address) {
+    if (!kids) save(kidsProfile());
+    clients::DeviceKey k;
+    TEST_ASSERT_TRUE(devices.identify(key(address), k) == clients::DeviceStatus::kOk);
+    TEST_ASSERT_TRUE(profiles.assign(kids, k) == family::Status::kOk);
+  }
+
+  // diag::IWhySources, as app::WhySources.
+  bool whyBanned(uint32_t c) override { return devices.isBanned(c); }
+  dns::FamilyStep whyFamily(const dns::Query& q, uint32_t c, dns::RewriteAnswer& rw,
+                            family::Explained& e) override {
+    const uint8_t p = devices.profileOf(c);
+    return p ? profiles.explain(p, q, rw, e) : dns::FamilyStep::kNone;
+  }
+  bool whyRewrite(const dns::Query&, dns::RewriteAnswer&, char (&)[diag::kWhyRuleText]) override {
+    return false;
+  }
+  bool whyBlockingOn() override { return !everyonePaused; }
+  uint32_t whyListPaused(uint32_t c) override {
+    return help::listPaused(desk, devices, profiles, c, devices.profileOf(c));
+  }
+  bool whyRulesOff() override { return store.problems().skipped; }
+  bool whyProfilesIncomplete() override { return profiles.incomplete(); }
+  bool whyBansIncomplete() override { return devices.bansIncomplete(); }
+  diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& t) override {
+    return store.explain(q.qname, q.qnameLen, t);
+  }
+
+  // help::IOwnRules, as the dashboard.
+  int storage() override { return storageCode; }
+  int completeBlocks(rules::RuleListPtr& out) override {
+    out = store.complete(false);
+    said = out ? "" : "can't be read";
+    return out ? 200 : 507;
+  }
+  int allow(const char* n, uint32_t seconds, uint32_t) override {
+    allowed++;
+    bool thisRunOnly;
+    const rules::Rule r{n, strlen(n)};
+    const RuleStatus st = seconds ? store.addTimed(r, seconds, thisRunOnly) : store.add(true, r);
+    said = st == RuleStatus::kOk ? "allowed" : "not saved";
+    return st == RuleStatus::kOk ? 200 : 507;
+  }
+
+  Reply ask(uint32_t from, const char* site, const char* k = kKey) {
+    return help::askFrom(desk, b, from, site, strlen(site), k, strlen(k));
+  }
+  std::vector<Request> all() {
+    std::vector<Request> out;
+    Request r;
+    for (uint32_t at = 0; desk.next(at, r);) out.push_back(r);
+    return out;
+  }
+  Reply answer(const char* site, const char* how) {
+    std::string id = "0";
+    for (const Request& r : all())
+      if (!strcmp(r.name, site)) id = std::to_string(r.id);
+    return help::answerRequest(&desk, b, *this, id.c_str(), site, how);
+  }
+  bool blocks(const char* n) { return matcher.blocks(n, strlen(n), false); }
+  std::string pauseOf(uint32_t from) {
+    uint32_t left;
+    return help::pauseStateName(help::pauseState(desk, help::situationOf(b, from), left));
+  }
+  std::string json() {
+    Out o;
+    TEST_ASSERT_TRUE(help::writeRequests(o, &desk, true, b));
+    return o.s;
+  }
+};
+
+// ---- What the owner's answer may open
+
+// The reviewer's case: the last start crashed, so the rules are on flash and off. The allow rule would
+// bring them back with itself on top, and open what the owner has blocked.
+void test_rules_that_are_off_after_a_crash_are_not_gone_over() {
+  for (const char* how : {"hour", "always"})
+    for (const char* own : {"casino.example\n", "example.org\nwww.casino.example\n"}) {
+      House h(own, false);
+      TEST_ASSERT_TRUE(h.store.problems().skipped);
+      const uint32_t phone = h.lookup(20, 1);
+      TEST_ASSERT_EQUAL(200, h.ask(phone, "casino.example").code);
+      TEST_ASSERT_EQUAL(409, h.answer("casino.example", how).code);
+      TEST_ASSERT_EQUAL(0, h.allowed);
+      TEST_ASSERT_TRUE(h.blocks("www.casino.example"));
+      TEST_ASSERT_EQUAL(1, h.desk.waiting());
+    }
+  // Others can be opened, and the rules are back.
+  House h("casino.example\n", false);
+  h.ask(h.lookup(20, 1), "shop.example");
+  TEST_ASSERT_EQUAL(200, h.answer("shop.example", "hour").code);
+  TEST_ASSERT_FALSE(h.blocks("shop.example"));
+  TEST_ASSERT_TRUE(h.blocks("casino.example"));
+}
+
+void test_no_rule_while_the_own_ones_cannot_be_read() {
+  for (const bool loaded : {true, false})
+    for (const char* how : {"hour", "always"}) {
+      House h;
+      h.put("/custom.txt", "casino.example\nother.example\n");
+      h.fs.failReadPath = "/custom.txt";
+      if (loaded) h.store.begin(true);
+      if (!loaded) h.store.begin(false);
+      h.ask(h.lookup(20, 1), "casino.example");
+      const Reply r = h.answer("casino.example", how);
+      TEST_ASSERT_EQUAL(507, r.code);
+      TEST_ASSERT_EQUAL_STRING("", r.text);
+      TEST_ASSERT_EQUAL_STRING("can't be read", h.said.c_str());
+      TEST_ASSERT_EQUAL(0, h.allowed);
+      TEST_ASSERT_EQUAL(1, h.desk.waiting());
+      TEST_ASSERT_EQUAL(200, h.answer("casino.example", "no").code);  // needs no rules
+    }
+}
+
+void test_an_answer() {
+  House h;
+  const uint32_t phone = h.lookup(20, 1);
+  h.ask(phone, "shop.example");
+  h.ask(phone, "www.ads.example");
+  TEST_ASSERT_EQUAL(400, h.answer("shop.example", "maybe").code);
+  TEST_ASSERT_EQUAL(404, help::answerRequest(&h.desk, h.b, h, "7", "shop.example", "no").code);
+  // An id from before a restart, now that of another site.
+  TEST_ASSERT_EQUAL(404, help::answerRequest(&h.desk, h.b, h, "1", "casino.example", "always").code);
+  TEST_ASSERT_EQUAL(404, help::answerRequest(nullptr, h.b, h, "1", "shop.example", "no").code);
+  h.storageCode = 507;
+  TEST_ASSERT_EQUAL(507, h.answer("shop.example", "always").code);
+  TEST_ASSERT_EQUAL(507,
+                    help::answerRequest(&h.desk, h.b, h, "9", "x.example", "hour").code);  // first of all
+  TEST_ASSERT_EQUAL(0, h.allowed);
+  TEST_ASSERT_EQUAL(2, h.desk.waiting());
+  h.storageCode = 200;
+  Reply r = h.answer("shop.example", "hour");
+  TEST_ASSERT_EQUAL(200, r.code);
+  TEST_ASSERT_EQUAL_STRING("", r.text);  // the rule has the words
+  TEST_ASSERT_FALSE(h.blocks("shop.example"));
+  TEST_ASSERT_EQUAL(0, h.store.list(true)->count());                // a timed one
+  TEST_ASSERT_EQUAL(409, h.answer("shop.example", "always").code);  // once
+  TEST_ASSERT_EQUAL(200, h.answer("www.ads.example", "always").code);
+  TEST_ASSERT_TRUE(h.store.list(true)->contains({"www.ads.example", 15}));
+  TEST_ASSERT_TRUE(h.blocks("ads.example"));
+  h.clock.advanceSeconds(3600);
+  h.store.tickTimed();
+  TEST_ASSERT_TRUE(h.blocks("shop.example"));
+  h.ask(phone, "casino.example");
+  r = h.answer("casino.example", "done");
+  TEST_ASSERT_EQUAL_STRING("answered", r.text);
+  TEST_ASSERT_TRUE(h.blocks("casino.example"));
+}
+
+void test_a_rule_that_is_not_saved_leaves_the_request() {
+  for (const char* how : {"hour", "always"}) {
+    House h;
+    h.ask(h.lookup(20, 1), "shop.example");
+    h.fs.failOpenWrite = true;
+    TEST_ASSERT_EQUAL(507, h.answer("shop.example", how).code);
+    TEST_ASSERT_EQUAL_STRING("not saved", h.said.c_str());
+    TEST_ASSERT_EQUAL(1, h.desk.waiting());
+    TEST_ASSERT_TRUE(h.blocks("shop.example"));
+  }
+}
+
+// The device has paused the list, or its internet is off: what the owner sees and may do is what
+// holds after that.
+void test_a_pause_changes_neither_what_the_owner_sees_nor_may() {
+  const char* const blocked = "\"outcome\":\"blocked\",\"by\":\"blocklist\"}";
+  for (int what = 0; what < 4; what++) {
+    House h;
+    const uint32_t phone = h.lookup(20, 1);
+    h.name(phone, "Phone");
+    if (what == 2) h.makeKid(phone);
+    TEST_ASSERT_EQUAL_STRING("Asked. The answer appears here.", h.ask(phone, "shop.example").text);
+    TEST_ASSERT_EQUAL_STRING(help::kAskedNotBlocked, h.ask(phone, "open.example").text);
+    if (what == 0) help::setPause(h.desk, help::situationOf(h.b, phone), "1");
+    if (what == 1) h.everyonePaused = true;
+    if (what == 2) {
+      TEST_ASSERT_TRUE(h.profiles.pause(h.kids, 60) == family::Status::kOk);
+      h.profiles.tick();
+    }
+    bool banned;
+    if (what == 3) h.devices.toggleBan(House::key(phone), banned);
+    diag::WhyReport now;
+    TEST_ASSERT_TRUE(diag::explain(h, "shop.example", phone, h.zones, now));
+    TEST_ASSERT_TRUE(now.now.layer != diag::WhyLayer::kBlocklist);  // the pause is on
+    TEST_ASSERT_TRUE_MESSAGE(h.json().find(blocked) != std::string::npos, h.json().c_str());
+    TEST_ASSERT_TRUE(h.json().find("\"outcome\":\"forwarded\",\"by\":\"none\"") != std::string::npos);
+    TEST_ASSERT_EQUAL(409, h.answer("open.example", "always").code);
+    TEST_ASSERT_EQUAL(200, h.answer("shop.example", "always").code);
+  }
+}
+
+void test_limits_of_the_profile_are_the_devices_own() {
+  House h;
+  const uint32_t tablet = h.lookup(20, 1), phone = h.lookup(21, 2);
+  family::Profile p = h.kidsProfile();
+  p.addRule(false, "shop.example", 12);
+  h.save(p);
+  h.makeKid(tablet);
+  h.ask(tablet, "shop.example");
+  TEST_ASSERT_TRUE(h.json().find("\"by\":\"profile_block\",\"limited\":true") != std::string::npos);
+  TEST_ASSERT_EQUAL_STRING("The limits of Kids block it. Change them, then answer: try again.",
+                           h.answer("shop.example", "always").text);
+  TEST_ASSERT_EQUAL(200, h.answer("shop.example", "no").code);
+  h.ask(phone, "shop.example");
+  TEST_ASSERT_EQUAL(200, h.answer("shop.example", "hour").code);
+}
+
+void test_the_list_for_the_owner() {
+  House h;
+  const uint32_t phone = h.lookup(20, 1);
+  h.ask(phone, "shop.example");
+  help::setPause(h.desk, help::situationOf(h.b, phone), "1");
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"on\":true,\"max\":16,\"asks\":[{\"id\":1,\"name\":\"shop.example\",\"ip\":\"192.168.1.20\","
+      "\"mac\":\"02:00:00:00:00:01\",\"ago\":0,\"state\":\"waiting\",\"outcome\":\"blocked\",\"by\":"
+      "\"blocklist\"}],\"paused\":[{\"ip\":\"192.168.1.20\",\"mac\":\"02:00:00:00:00:01\",\"left\":300}]}",
+      h.json().c_str());
+  h.clock.advanceMs(DeviceStore::kRecheckMs);
+  h.arp.table.clear();
+  h.lookup(33, 1);  // the phone has a new address
+  const std::string moved = h.json();
+  TEST_ASSERT_TRUE(moved.find("1.20") == std::string::npos && moved.find("1.33") != std::string::npos);
+  Out o;
+  TEST_ASSERT_TRUE(help::writeRequests(o, nullptr, false, h.b));
+  TEST_ASSERT_EQUAL_STRING("{\"on\":false,\"max\":16,\"asks\":[],\"paused\":[]}", o.s.c_str());
+}
+
+// ---- What is true for the device that asks
+
+void test_the_state_of_a_device() {
+  House h;
+  TEST_ASSERT_EQUAL_STRING("unseen", h.pauseOf(ip(20)).c_str());
+  h.devices.checkBanned(ip(20));
+  TEST_ASSERT_EQUAL_STRING("new", h.pauseOf(ip(20)).c_str());  // no MAC yet
+  h.clock.advanceMs(DeviceStore::kRetryMs);
+  const uint32_t phone = h.lookup(20, 1);
+  TEST_ASSERT_EQUAL_STRING("ready", h.pauseOf(phone).c_str());
+  h.lookup(1, 9);
+  TEST_ASSERT_EQUAL_STRING("router", h.pauseOf(ip(1)).c_str());
+  h.b.blockingOn = false;
+  TEST_ASSERT_EQUAL_STRING("everyone", h.pauseOf(phone).c_str());
+  h.b.listLoaded = false;
+  TEST_ASSERT_EQUAL_STRING("nolist", h.pauseOf(phone).c_str());
+  bool banned;
+  h.devices.toggleBan(House::key(phone), banned);
+  TEST_ASSERT_EQUAL_STRING("banned", h.pauseOf(phone).c_str());
+  TEST_ASSERT_EQUAL(403, h.ask(phone, "shop.example").code);
+}
+
+void test_the_state_of_a_device_with_a_profile() {
+  House h;
+  const uint32_t tablet = h.lookup(20, 1);
+  h.makeKid(tablet);
+  TEST_ASSERT_EQUAL_STRING("denied", h.pauseOf(tablet).c_str());
+  family::Profile p = h.kidsProfile();
+  p.helpPause = true;
+  h.save(p);
+  TEST_ASSERT_EQUAL_STRING("ready", h.pauseOf(tablet).c_str());
+  TEST_ASSERT_TRUE(h.profiles.pause(h.kids, 60) == family::Status::kOk);
+  h.profiles.tick();
+  TEST_ASSERT_EQUAL_STRING("closed", h.pauseOf(tablet).c_str());
+  TEST_ASSERT_EQUAL_STRING("13:00", help::situationOf(h.b, tablet).until);
+  TEST_ASSERT_EQUAL(403, h.ask(tablet, "shop.example").code);
+  // The pause ends in a bedtime: the internet is back after that.
+  p.addBedtime({0x7F, 12 * 60 + 30, 15 * 60});
+  h.save(p);
+  TEST_ASSERT_TRUE(h.profiles.pause(h.kids, 60) == family::Status::kOk);
+  h.profiles.tick();
+  TEST_ASSERT_EQUAL_STRING("15:00", help::situationOf(h.b, tablet).until);
+  TEST_ASSERT_FALSE(help::situationOf(h.b, h.lookup(21, 2)).closed);
+}
+
+// Half of the places are for these.
+void test_who_is_known_to_the_owner() {
+  House h;
+  const uint32_t a = h.lookup(20, 1), b = h.lookup(21, 2), c = h.lookup(22, 3);
+  h.name(a, "Phone");
+  h.makeKid(b);
+  TEST_ASSERT_TRUE(help::situationOf(h.b, a).who.known);
+  TEST_ASSERT_TRUE(help::situationOf(h.b, b).who.known);
+  TEST_ASSERT_FALSE(help::situationOf(h.b, c).who.known);
+  TEST_ASSERT_FALSE(help::situationOf(h.b, ip(99)).who.known);
+  TEST_ASSERT_TRUE(help::situationOf(h.b, a).who.key.hasMac);
+}
+
+}  // namespace
+
+void runServiceTests();
+void runServiceTests() {
+  RUN_TEST(test_rules_that_are_off_after_a_crash_are_not_gone_over);
+  RUN_TEST(test_no_rule_while_the_own_ones_cannot_be_read);
+  RUN_TEST(test_an_answer);
+  RUN_TEST(test_a_rule_that_is_not_saved_leaves_the_request);
+  RUN_TEST(test_a_pause_changes_neither_what_the_owner_sees_nor_may);
+  RUN_TEST(test_limits_of_the_profile_are_the_devices_own);
+  RUN_TEST(test_the_list_for_the_owner);
+  RUN_TEST(test_the_state_of_a_device);
+  RUN_TEST(test_the_state_of_a_device_with_a_profile);
+  RUN_TEST(test_who_is_known_to_the_owner);
+}

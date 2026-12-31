@@ -638,6 +638,7 @@ static void test_what_holds_apart_from_pauses_bedtimes_and_bans() {
   b.bans.insert(kPhone);
   b.pause.pause(b.now, 0);
   b.listPausedFor = kPhone;
+  const rules::RuleList none(HeapMemory::get());
   help::LastingSources lasting(b);
   const auto why = [&](const char* name) {
     diag::WhyReport r;
@@ -645,10 +646,10 @@ static void test_what_holds_apart_from_pauses_bedtimes_and_bans() {
     return r.now;
   };
   expect(why("ads.example.com"), QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads.example.com");
-  TEST_ASSERT_EQUAL(200, help::mayAllow("ads.example.com", why("ads.example.com"), nullptr).code);
+  TEST_ASSERT_EQUAL(200, help::mayAllow("ads.example.com", why("ads.example.com"), &none).code);
   TEST_ASSERT_TRUE(help::isLimited(why("www.youtube.com")));
   TEST_ASSERT_EQUAL_STRING("The limits of Kids block it. Change them, then answer: try again.",
-                           help::mayAllow("www.youtube.com", why("www.youtube.com"), nullptr).text);
+                           help::mayAllow("www.youtube.com", why("www.youtube.com"), &none).text);
   expect(why("example.org"), QueryOutcome::kForwarded, WhyLayer::kNone, "");
 }
 

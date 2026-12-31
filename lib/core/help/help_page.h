@@ -98,14 +98,16 @@ bool isLimited(const diag::WhyVerdict& v);
 
 // Whether "1 hour" and "always" may set an allow rule, decided when the owner answers: only for a
 // name that the main list blocks now, and never over a rule of the owner's, also one for a name
-// below it. `v`: with LastingSources. `ownBlocks` may be null.
+// below it. `v`: with LastingSources. `ownBlocks`: all of them, null is refused.
 Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleList* ownBlocks);
 
-// GET /help/state. `keyed`: `browser` was given.
+// GET /help/state. `key`: as it came; without a valid one no request is shown.
 // Changes nothing, as every website can cause it.
 template <typename Buffer>
-bool writeState(Buffer& out, HelpDesk& desk, const Situation& s, bool keyed, uint64_t browser,
+bool writeState(Buffer& out, HelpDesk& desk, const Situation& s, const char* key, size_t keyLen,
                 Request (&room)[HelpDesk::kShown]) {
+  uint64_t browser = 0;
+  const bool keyed = parseKey(key, keyLen, browser);
   uint32_t left = 0;
   const PauseState state = pauseState(desk, s, left);
   char ip[clients::kIpText] = "";

@@ -905,6 +905,7 @@ void Dashboard::handleRule(bool add) {
 
 int Dashboard::addAllowRule(const String& domain, uint32_t seconds, uint32_t client, String& msg) {
   bool thisRunOnly = false;
+  const rules::RuleProblems before = ctx_.blocklist->ruleProblems();
   const rules::RuleStatus st = seconds ? ctx_.blocklist->addTimedAllow(domain, seconds, thisRunOnly)
                                        : ctx_.blocklist->addRule(true, domain);
   const int code = ruleAnswer(st, seconds != 0, true, msg);
@@ -912,6 +913,10 @@ int Dashboard::addAllowRule(const String& domain, uint32_t seconds, uint32_t cli
   const String now = allowedText(domain, client);
   if (now.length()) msg = now;
   if (thisRunOnly) msg += "; the clock isn't set yet, so a restart ends it";
+  char over[rules::kMaxRuleDomain + 80];
+  rules::warnGoesOver(before, ctx_.blocklist->ruleProblems(), *ctx_.blocklist->rules(false), domain.c_str(),
+                      over, sizeof(over));
+  if (over[0]) msg += String("; ") + over;
   return code;
 }
 

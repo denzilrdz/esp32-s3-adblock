@@ -1,6 +1,7 @@
 #include "rules/rule_store.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <new>
@@ -20,6 +21,19 @@ const char* listName(bool allow) {
 }
 
 }  // namespace
+
+void warnGoesOver(const RuleProblems& before, const RuleProblems& now, const RuleList& blocks,
+                  const char* domain, char* out, size_t cap) {
+  out[0] = 0;
+  char name[kMaxRuleDomain + 1];
+  Rule own;
+  if (!normaliseRuleDomain(domain, strlen(domain), name, sizeof(name))) return;
+  if (before.skipped && goesOver(blocks, name, own))
+    snprintf(out, cap, "your own block rule %.*s was off after a failed start, and this goes over it",
+             static_cast<int>(own.len), own.text);
+  else if (now.blockIncomplete)
+    snprintf(out, cap, "some of your own block rules can't be read, and this may go over one of them");
+}
 
 RuleStore::RuleStore(hal::IFileSystem& fs, util::Pacing pacing, util::Memory memory,
                      blocklist::Matcher& matcher, hal::ILock& listsLock, hal::ILogger& log,
