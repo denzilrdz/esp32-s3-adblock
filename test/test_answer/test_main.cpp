@@ -191,10 +191,19 @@ static void test_allow_rules() {
   const dns::Query q = question(kShop);
   home.list = {"tracker.example"};
   home.block = {"cdn.example"};
-  home.allow = {"shop.example"};  // the name that was asked for: over everything
+  home.allow = {"shop.example"};  // the name that was asked for: over the lists
   TEST_ASSERT_FALSE(refused(disguised(), q));
-  home.kidsBlock = {"tracker.example"};
   TEST_ASSERT_FALSE(refused(disguised(), q, kTablet));
+  home.kidsBlock = {"tracker.example"};  // but not over the limits of a profile
+  TEST_ASSERT_FALSE(refused(disguised(), q));
+  TEST_ASSERT_TRUE(refused(disguised(), q, kTablet));
+  leadsTo("x.tracker.example", true);
+  home.kidsAllow = {"shop.example"};  // only its own rule opens it
+  TEST_ASSERT_FALSE(refused(disguised(), q, kTablet));
+  home.kidsAllow.clear();
+  home.allow = {"shop.example", "tracker.example"};  // nor does one for the target
+  TEST_ASSERT_TRUE(refused(disguised(), q, kTablet));
+  home.kidsBlock.clear();
   home.allow = {"tracker.example"};  // a target: only for itself
   TEST_ASSERT_TRUE(refused(disguised(), q));
   leadsTo("shop.cdn.example");
@@ -218,6 +227,14 @@ static void test_profile_rules_count_for_the_chain_of_their_devices_only() {
   TEST_ASSERT_TRUE(refused(disguised(), q, kPhone));
   home.kidsAllow = {"shop.example"};
   TEST_ASSERT_FALSE(refused(disguised(), q, kTablet));
+  // A limit is named before a hit of the lists, wherever they are in the chain.
+  home.kidsAllow.clear();
+  home.kidsBlock = {"tracker.example"};
+  home.list = {"cdn.example"};
+  TEST_ASSERT_TRUE(refused(disguised(), q, kTablet));
+  leadsTo("x.tracker.example", true);
+  TEST_ASSERT_TRUE(refused(disguised(), q, kPhone));
+  leadsTo("shop.cdn.example");
 }
 
 static void test_pauses() {

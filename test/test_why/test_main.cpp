@@ -746,6 +746,29 @@ static void test_a_name_that_leads_to_a_blocked_one() {
   expect(r.now, QueryOutcome::kBlocked, WhyLayer::kProfileBlock, "cdn.example");
   TEST_ASSERT_EQUAL_STRING("Kids", r.now.profile);
   TEST_ASSERT_TRUE(help::isLimited(r.now));
+  b.allow = {"metrics.shop.example"};  // the owner's rule opens the lists, not the limits of Kids
+  b.publish();
+  r = b.why("metrics.shop.example", kPhone);
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kProfileBlock, "cdn.example");
+  expect(r.next, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "metrics.shop.example");
+  TEST_ASSERT_EQUAL_STRING(
+      "rule set, but metrics.shop.example stays blocked for Kids: it leads to cdn.example, and its own rule "
+      "is "
+      "cdn.example",
+      afterAllow(r).c_str());
+  expect(b.why("metrics.shop.example").now, QueryOutcome::kForwarded, WhyLayer::kAllowRule,
+         "metrics.shop.example");
+  b.profile = family::Profile{};
+  b.addProfile();
+  b.profile.services = bit(family::Service::kYoutube);
+  b.internet["metrics.shop.example"].chain = {"i.ytimg.com"};
+  TEST_ASSERT_EQUAL_STRING(
+      "rule set, but metrics.shop.example stays blocked for Kids: it leads to i.ytimg.com, which belongs to "
+      "YouTube",
+      afterAllow(b.why("metrics.shop.example", kPhone)).c_str());
+  b.familyRule(true, "metrics.shop.example");
+  expect(b.why("metrics.shop.example", kPhone).now, QueryOutcome::kForwarded, WhyLayer::kProfileAllow,
+         "metrics.shop.example");
 }
 
 static void test_a_public_name_that_points_into_the_home() {

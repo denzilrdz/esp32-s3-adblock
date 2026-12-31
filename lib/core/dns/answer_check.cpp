@@ -13,6 +13,7 @@ namespace {
 
 using util::readU16Be;
 
+static_assert(kMaxAnswerChain <= 32, "one bit each in refuseAnswer()");
 constexpr uint16_t kSvcIpv4Hint = 4, kSvcIpv6Hint = 6;  // RFC 9460 §14.3.2
 
 // One pass over an answer. Stops at the first record that isn't whole: finalizeForClient() doesn't
@@ -138,29 +139,39 @@ bool refuseAnswer(IAnswerSources& src, const Query& q, uint32_t clientIpv4, cons
 
   const uint8_t profile = src.answerProfile(clientIpv4);
   if (profile && src.answerProfileStep(profile, q.qname, q.qnameLen) == ProfileStep::kAllowed) return false;
-  if (src.answerListStep(q.qname, q.qnameLen) == ListStep::kAllowed) return false;
+  // An allow rule for everyone opens what the lists block, not the limits of a profile.
+  const bool allowed = src.answerListStep(q.qname, q.qnameLen) == ListStep::kAllowed;
+  if (allowed && !profile) return false;
+  if (allowed) home = nullptr;
 
   if (cname) {
-    const bool lists = src.blockingOn();
+    const bool lists = !allowed && src.blockingOn();
     const bool rulesOnly = lists && src.listPaused(clientIpv4, profile);
-    size_t seen = 0, text = 0;
-    for (Walk w(answer, len); w.at < w.an && seen < kMaxAnswerChain && w.next(rr);) {
-      if (rr.type != kTypeCname) continue;
-      seen++;
-      if (!readTarget(answer, len, rr.rdata, out)) continue;
-      text += out.targetLen;
-      if (text > kMaxChainText) break;
-      const ProfileStep limit =
-          profile ? src.answerProfileStep(profile, out.target, out.targetLen) : ProfileStep::kNone;
-      out.byProfile = limit == ProfileStep::kBlocked;
-      if (!out.byProfile) {
-        if (limit == ProfileStep::kAllowed || !lists) continue;
-        const ListStep step = src.answerListStep(out.target, out.targetLen);
-        if (step != ListStep::kOwnBlock && (step != ListStep::kMainList || rulesOnly)) continue;
+    uint32_t profileAllows = 0;  // by the place in the chain
+    // The profile for the whole chain, then the lists, so that `out` names a limit if there is one.
+    for (const bool limits : {true, false}) {
+      if (limits ? !profile : !lists) continue;
+      size_t seen = 0, text = 0;
+      for (Walk w(answer, len); w.at < w.an && seen < kMaxAnswerChain && w.next(rr);) {
+        if (rr.type != kTypeCname) continue;
+        const uint32_t bit = 1u << seen++;
+        if (!readTarget(answer, len, rr.rdata, out)) continue;
+        text += out.targetLen;
+        if (text > kMaxChainText) break;
+        if (limits) {
+          const ProfileStep step = src.answerProfileStep(profile, out.target, out.targetLen);
+          if (step == ProfileStep::kAllowed) profileAllows |= bit;
+          if (step != ProfileStep::kBlocked) continue;
+        } else {
+          if (profileAllows & bit) continue;
+          const ListStep step = src.answerListStep(out.target, out.targetLen);
+          if (step != ListStep::kOwnBlock && (step != ListStep::kMainList || rulesOnly)) continue;
+        }
+        out.byProfile = limits;
+        out.why = AnswerVerdict::Why::kLeadsTo;
+        src.recordRefused(clientIpv4);
+        return true;
       }
-      out.why = AnswerVerdict::Why::kLeadsTo;
-      src.recordRefused(clientIpv4);
-      return true;
     }
   }
   out.targetLen = 0;

@@ -1148,12 +1148,15 @@ could reach another device. An answer that was on its way while a rule changed g
 The order:
 
 1. The board's own lookups (127.0.0.0/8) get everything.
-2. A name with an allow rule, for everyone or in the profile of the device, gets every answer. That includes
-   one that leads to a service blocked for the profile: the rule was made for exactly this name.
-3. `cname`: for each target the profile, then the lists. An allow rule for a target counts for that
-   target only. While blocking is paused only the profile counts; while the device has paused the main
-   list (§5.12), its hits don't.
-4. `rebind`: A and AAAA records of the answer and additional sections, `ipv4hint` and `ipv6hint` of HTTPS and
+2. A name that the profile of the device allows gets every answer.
+3. `cname`, the rules and services of the profile: they hold for every target, also while blocking is paused. As for
+   the name itself, only an allow rule of the same profile lifts them.
+4. A name with an allow rule for everyone gets the rest: the rule opens the main list and the own block rules for
+   whatever the name leads to, and an address of the home.
+5. `cname`, the lists: allow rules, own block rules, main list for each target that the profile doesn't allow. An
+   allow rule for a target counts for that target only. Not while blocking is paused; while the device has
+   paused the main list (§5.12), its hits don't count.
+6. `rebind`: A and AAAA records of the answer and additional sections, `ipv4hint` and `ipv6hint` of HTTPS and
    SVCB records. One address of the home is enough. A pause doesn't change it: it isn't about ads, and the
    help page needs no login.
 

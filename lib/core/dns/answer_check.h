@@ -70,11 +70,13 @@ bool mayPointHome(const char* name, size_t len);
 // True: refuse `answer` (without the OPT, from the cache or an upstream) to `q` for this device;
 // `out` says why. In this order:
 //  1. the device's own lookups (127.0.0.0/8) get everything;
-//  2. so does a name that an allow rule names, for everyone or in the profile of the device;
-//  3. `cname`: for each target the rules and services of the profile, then, unless blocking is
-//     paused, the lists as for a query (allow > own block > main list, and without the main list
-//     while the device has paused it);
-//  4. `rebind`: an address of the home, in an A, AAAA, HTTPS or SVCB record. Not for ads, so a
+//  2. so does a name that the profile of the device allows;
+//  3. `cname`: the rules and services of the profile, for all targets;
+//  4. a name that an allow rule for everyone names gets everything else;
+//  5. `cname`: unless blocking is paused, the lists as for a query (allow > own block > main list,
+//     and without the main list while the device has paused it), for all targets that the profile
+//     doesn't allow;
+//  6. `rebind`: an address of the home, in an A, AAAA, HTTPS or SVCB record. Not for ads, so a
 //     pause doesn't change it.
 // Not for answers to a rewrite or to safe search: the owner chose those targets.
 bool refuseAnswer(IAnswerSources& src, const Query& q, uint32_t clientIpv4, const uint8_t* answer, size_t len,

@@ -102,7 +102,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
     if (!src_.whyChecks().any()) return;
     const WhyVerdict asked = *v_;
     noAnswer_ = true;
-    uint32_t pauseLeft = 0;
+    heldBack_ = false;
     const uint16_t qtype = q.qtype;
     for (const uint16_t type : {dns::kTypeA, dns::kTypeAaaa, dns::kTypeHttps})
       for (const bool dnssec : {false, true}) {
@@ -123,12 +123,11 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
           memcpy(v_->leadsTo, refused_.target, refused_.targetLen + size_t{1});
           return;
         }
-        if (v_->layer == WhyLayer::kDevicePause) pauseLeft = v_->secondsLeft;
       }
     *v_ = asked;
-    if (!pauseLeft || asked.layer != WhyLayer::kNone) return;
+    if (!heldBack_ || asked.layer != WhyLayer::kNone) return;
     v_->layer = WhyLayer::kDevicePause;
-    v_->secondsLeft = pauseLeft;
+    v_->secondsLeft = pauseLeft_;
   }
   uint8_t answerProfile(uint32_t client) override { return client != 0; }  // whyTarget() finds out which
   dns::ProfileStep answerProfileStep(uint8_t, const char* name, size_t len) override {
@@ -142,10 +141,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
   dns::ListStep answerListStep(const char* name, size_t len) override {
     *v_ = WhyVerdict{};
     const blocklist::MatchSource source = noteListed(name, len);
-    if (source == blocklist::MatchSource::kMainList && pauseLeft_) {
-      v_->layer = WhyLayer::kDevicePause;
-      v_->secondsLeft = pauseLeft_;
-    }
+    heldBack_ |= source == blocklist::MatchSource::kMainList && pauseLeft_;
     switch (source) {
       case blocklist::MatchSource::kNone: break;
       case blocklist::MatchSource::kCustomAllow: return dns::ListStep::kAllowed;
@@ -265,6 +261,7 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
   bool noAnswer_ = false;
   dns::AnswerVerdict refused_;
   uint32_t pauseLeft_ = 0;
+  bool heldBack_ = false;  // the pause of the device opens a target
   WhyLayer skip_ = WhyLayer::kNone;
   char skipRule_[kWhyRuleText] = {0};
   bool skipServices_ = false, skipSafeSearch_ = false;
@@ -409,11 +406,20 @@ void describeAfterAllow(const WhyReport& r, char* out, size_t cap) {
       break;
     }
     case WhyLayer::kProfileBlock:
-      snprintf(out, cap, "rule set, but %s stays blocked for %s by its own rule %s", name, v.profile, v.rule);
+      if (v.leadsTo[0])
+        snprintf(out, cap, "rule set, but %s stays blocked for %s: it leads to %s, and its own rule is %s",
+                 name, v.profile, v.leadsTo, v.rule);
+      else
+        snprintf(out, cap, "rule set, but %s stays blocked for %s by its own rule %s", name, v.profile,
+                 v.rule);
       break;
     case WhyLayer::kService:
-      snprintf(out, cap, "rule set, but %s stays blocked for %s: it belongs to %s", name, v.profile,
-               v.service);
+      if (v.leadsTo[0])
+        snprintf(out, cap, "rule set, but %s stays blocked for %s: it leads to %s, which belongs to %s", name,
+                 v.profile, v.leadsTo, v.service);
+      else
+        snprintf(out, cap, "rule set, but %s stays blocked for %s: it belongs to %s", name, v.profile,
+                 v.service);
       break;
     case WhyLayer::kSafeSearch:
       if (v.outcome == QueryOutcome::kBlocked)

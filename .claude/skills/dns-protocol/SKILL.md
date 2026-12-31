@@ -118,8 +118,8 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
    dig @<ip> home.arpa DS +dnssec     # forwarded: NOERROR, ANSWER 0, signed NSEC/SOA in AUTHORITY
    dig @<ip> example.com +dnssec      # flags include ad
    dig @<ip> txt-big.example +bufsize=512   # tc set, then +tcp works
-   # with a block rule for the target of a CNAME (see it with `dig @1.1.1.1 www.github.com`: github.com):
-   dig @<ip> www.github.com A         # 0.0.0.0, EDE 15, no ad flag; the same from the cache
+   # with a block rule for `akamaiedge.net` (`dig @1.1.1.1 www.microsoft.com` shows that it leads there):
+   dig @<ip> www.microsoft.com A      # 0.0.0.0, EDE 15, no ad flag; the same from the cache
    # with "rebind" on, a public name with a home address:
    dig @<ip> 10.0.0.1.nip.io A        # NOERROR, ANSWER 0, SOA, EDE 15
    ```
