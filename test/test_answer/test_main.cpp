@@ -441,14 +441,43 @@ static void test_a_public_name_that_points_home() {
   leadsTo("b.example");
 }
 
+// What filtering DNS providers answer. It reaches the device itself, so it stays refused.
+static void test_no_address_at_all_is_not_the_home() {
+  const dns::Query q = question("ads.example");
+  TEST_ASSERT_TRUE(refused(Answer("ads.example").a("ads.example", {0, 0, 0, 0}).b, q, kPhone, rebindOnly()));
+  TEST_ASSERT_EQUAL(static_cast<int>(AnswerVerdict::Why::kNoAddress), static_cast<int>(verdict.why));
+  TEST_ASSERT_EQUAL_STRING("0.0.0.0", verdict.target);
+  uint8_t out[512];
+  const size_t n = dns::buildRefusedReply(q, verdict, {}, out, sizeof(out));
+  TEST_ASSERT_TRUE(n > 0);
+  TEST_ASSERT_EQUAL(0, testdns::get16(Bytes(out, out + n), 6));  // NODATA
+  TEST_ASSERT_TRUE(refused(Answer("ads.example", 28).add(6, "ads.example", 28, Bytes(16, 0)).b,
+                           question("ads.example", 28), kPhone, rebindOnly()));
+  TEST_ASSERT_EQUAL(static_cast<int>(AnswerVerdict::Why::kNoAddress), static_cast<int>(verdict.why));
+  TEST_ASSERT_EQUAL_STRING("::", verdict.target);
+  // An address of the home is named first, wherever it is.
+  for (const bool first : {true, false}) {
+    Answer a("ads.example");
+    a.a("ads.example", first ? Bytes{10, 0, 0, 1} : Bytes{0, 0, 0, 0});
+    a.a("ads.example", first ? Bytes{0, 0, 0, 0} : Bytes{10, 0, 0, 1});
+    TEST_ASSERT_TRUE(refused(a.b, q, kPhone, rebindOnly()));
+    TEST_ASSERT_EQUAL(static_cast<int>(AnswerVerdict::Why::kHome), static_cast<int>(verdict.why));
+    TEST_ASSERT_EQUAL_STRING("10.0.0.1", verdict.target);
+  }
+  home.allow = {"ads.example"};
+  TEST_ASSERT_FALSE(refused(Answer("ads.example").a("ads.example", {0, 0, 0, 0}).b, q, kPhone, rebindOnly()));
+}
+
 static void test_names_that_may_point_home() {
   for (const char* n : {"nas.lan", "db.internal", "x.home.arpa", "printer.local", "nas", "nas.home",
-                        "192-168-1-5.abc.plex.direct"}) {
+                        "192-168-1-5.abc.plex.direct", "192-168-1-5.nas.direct.quickconnect.to",
+                        "5.1.168.192.in-addr.arpa", "1.0.0.ip6.arpa"}) {
     TEST_ASSERT_TRUE_MESSAGE(dns::mayPointHome(n, strlen(n)), n);
     TEST_ASSERT_FALSE_MESSAGE(refused(Answer(n).a(n, {192, 168, 1, 5}).b, question(n), kPhone, rebindOnly()),
                               n);
   }
-  for (const char* n : {"lan.example", "myhome.arpa", "notplex.direct", "plex.direct.example", "wlan.com"})
+  for (const char* n : {"lan.example", "myhome.arpa", "notplex.direct", "plex.direct.example", "wlan.com",
+                        "nas.quickconnect.to", "x.global.quickconnect.to"})
     TEST_ASSERT_FALSE_MESSAGE(dns::mayPointHome(n, strlen(n)), n);
 }
 
@@ -531,6 +560,7 @@ int main(int, char**) {
   RUN_TEST(test_cut_and_random_answers_are_safe);
   RUN_TEST(test_home_addresses);
   RUN_TEST(test_a_public_name_that_points_home);
+  RUN_TEST(test_no_address_at_all_is_not_the_home);
   RUN_TEST(test_names_that_may_point_home);
   RUN_TEST(test_hints_in_https_records);
   RUN_TEST(test_the_reply_answers_the_question_that_was_asked);

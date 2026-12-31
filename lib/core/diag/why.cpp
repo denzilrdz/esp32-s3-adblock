@@ -115,9 +115,10 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
         if (!answer) continue;
         noAnswer_ = false;
         if (refuses(q, client, answer, len, refused_)) {
-          if (refused_.why == dns::AnswerVerdict::Why::kHome) {
+          if (refused_.why != dns::AnswerVerdict::Why::kLeadsTo) {
             *v_ = WhyVerdict{};
-            v_->layer = WhyLayer::kRebind;
+            v_->layer =
+                refused_.why == dns::AnswerVerdict::Why::kHome ? WhyLayer::kRebind : WhyLayer::kNoAddress;
           }
           v_->outcome = QueryOutcome::kBlocked;
           memcpy(v_->leadsTo, refused_.target, refused_.targetLen + size_t{1});
@@ -302,6 +303,7 @@ const char* whyLayerName(WhyLayer l) {
     case WhyLayer::kPrivateRelay: return "private_relay";
     case WhyLayer::kDevicePause: return "device_pause";
     case WhyLayer::kRebind: return "rebind";
+    case WhyLayer::kNoAddress: return "no_address";
   }
   return "?";
 }
@@ -397,6 +399,10 @@ void describeAfterAllow(const WhyReport& r, char* out, size_t cap) {
       break;
     case WhyLayer::kRebind:
       snprintf(out, cap, "%s is still blocked: it points into your home network (%s)", name, v.leadsTo);
+      break;
+    case WhyLayer::kNoAddress:
+      snprintf(out, cap, "%s is still blocked: the DNS provider answers with %s, which is no address", name,
+               v.leadsTo);
       break;
     case WhyLayer::kBedtime:
     case WhyLayer::kProfilePause: {

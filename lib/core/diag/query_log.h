@@ -38,12 +38,13 @@ enum class QueryReason : uint8_t {
   kProfile,  // a rule, a blocked service or safe search of the profile
   kClosed,   // no internet for the profile then: a bedtime or a pause
   // The answer decided (dns/answer_check.h). kProfile with a target: a limit of the profile did.
-  kCname,   // the name leads to a blocked one
-  kRebind,  // a public name with an address of the home
+  kCname,      // the name leads to a blocked one
+  kRebind,     // a public name with an address of the home
+  kNoAddress,  // 0.0.0.0 or ::, mostly since the upstream blocks it
 };
 
 const char* outcomeName(QueryOutcome o);
-const char* reasonName(QueryReason r);  // "", "profile", "closed", "cname", "rebind"
+const char* reasonName(QueryReason r);  // "", "profile", "closed", "cname", "rebind", "no_address"
 bool parseOutcome(const char* s, size_t len, QueryOutcome& out);
 
 // Setting "qlog", from least to most private.

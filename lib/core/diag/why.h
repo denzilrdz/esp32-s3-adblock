@@ -43,8 +43,9 @@ enum class WhyLayer : uint8_t {
   kPrivateRelay,  // iCloud Private Relay is off for every profile
   kDevicePause,   // the main list is paused for the device that asks (help/help_desk.h)
   kRebind,        // a public name that points into the home (dns/answer_check.h)
+  kNoAddress,     // an answer with 0.0.0.0 or ::, mostly since the upstream blocks the name
 };
-constexpr int kWhyLayers = 20;
+constexpr int kWhyLayers = 21;
 const char* whyLayerName(WhyLayer l);  // as in the answer: "none", "own", "local", ...
 
 constexpr size_t kWhyNameMax = rules::kMaxRuleDomain;
@@ -88,7 +89,7 @@ struct WhyVerdict {
   WhyLayer layer = WhyLayer::kNone;
   char rule[kWhyRuleText] = {0};  // the name in the rule or list that matched, or ""
   // Not "": the answer decided, and `layer` and `rule` are about this name that it leads to, or, for
-  // kRebind, this is the address.
+  // kRebind and kNoAddress, this is the address.
   char leadsTo[dns::kMaxNameText + 1] = {0};
   uint32_t secondsLeft = 0;  // kTimedAllow, kDevicePause
   // The layers of a profile:

@@ -90,6 +90,7 @@ struct House final : diag::IWhySources, help::IOwnRules {
   help::HelpDesk desk{clock, lock};
   dns::LocalZoneOptions zones;
   bool everyonePaused = false;
+  dns::AnswerChecks checks{false, false};  // the cache is empty
   int storageCode = 200;
   int allowed = 0;  // how often allow() was asked
   std::string said;
@@ -161,6 +162,7 @@ struct House final : diag::IWhySources, help::IOwnRules {
   bool whyRulesOff() override { return store.problems().skipped; }
   bool whyProfilesIncomplete() override { return profiles.incomplete(); }
   bool whyBansIncomplete() override { return devices.bansIncomplete(); }
+  dns::AnswerChecks whyChecks() override { return checks; }
   diag::WhyMatch whyListed(const char* name, size_t len, blocklist::MatchTrace& t) override {
     return store.explain(name, len, t);
   }
@@ -296,6 +298,32 @@ void test_a_rule_that_is_not_saved_leaves_the_request() {
     TEST_ASSERT_EQUAL(1, h.desk.waiting());
     TEST_ASSERT_TRUE(h.blocks("shop.example"));
   }
+}
+
+// Blocked for where it leads, but that answer has left the cache: nobody can say so now.
+void test_a_name_whose_answer_is_gone_can_be_asked_for_and_opened() {
+  for (const char* how : {"hour", "always"}) {
+    House h;
+    h.checks.cname = true;
+    const uint32_t phone = h.lookup(20, 1);
+    TEST_ASSERT_EQUAL_STRING("Asked. The answer appears here.", h.ask(phone, "metrics.example").text);
+    TEST_ASSERT_EQUAL(200, h.answer("metrics.example", how).code);
+    TEST_ASSERT_EQUAL(1, h.allowed);
+  }
+  House own("x.metrics.example\n");  // never over a rule of the owner's
+  own.checks.cname = true;
+  own.ask(own.lookup(20, 1), "metrics.example");
+  TEST_ASSERT_EQUAL(409, own.answer("metrics.example", "always").code);
+  TEST_ASSERT_EQUAL(0, own.allowed);
+  // While "1 hour" runs: "always", but not another hour.
+  House timed;
+  timed.checks.cname = true;
+  const uint32_t phone = timed.lookup(20, 1);
+  timed.ask(phone, "metrics.example");
+  TEST_ASSERT_EQUAL(200, timed.answer("metrics.example", "hour").code);
+  timed.ask(phone, "metrics.example");
+  TEST_ASSERT_EQUAL(409, timed.answer("metrics.example", "hour").code);
+  TEST_ASSERT_EQUAL(200, timed.answer("metrics.example", "always").code);
 }
 
 // The device has paused the list, or its internet is off: what the owner sees and may do is what
@@ -624,6 +652,7 @@ void runServiceTests() {
   RUN_TEST(test_no_rule_while_the_own_ones_cannot_be_read);
   RUN_TEST(test_an_answer);
   RUN_TEST(test_a_rule_that_is_not_saved_leaves_the_request);
+  RUN_TEST(test_a_name_whose_answer_is_gone_can_be_asked_for_and_opened);
   RUN_TEST(test_a_pause_changes_neither_what_the_owner_sees_nor_may);
   RUN_TEST(test_limits_of_the_profile_are_the_devices_own);
   RUN_TEST(test_the_list_for_the_owner);

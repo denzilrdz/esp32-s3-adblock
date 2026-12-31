@@ -85,6 +85,12 @@ bool readTarget(const uint8_t* msg, size_t len, size_t off, AnswerVerdict& out) 
   return t != 0;
 }
 
+// 0.0.0.0 or ::
+bool isNoAddress(const uint8_t* a, size_t size) {
+  static const uint8_t kZero[16] = {0};
+  return memcmp(a, kZero, size) == 0;
+}
+
 bool under(const char* name, size_t len, const char* zone) {
   const size_t z = strlen(zone);
   return len >= z && memcmp(name + len - z, zone, z) == 0 && (len == z || name[len - z - 1] == '.');
@@ -109,8 +115,21 @@ bool isHomeIpv6(const uint8_t a[16]) {
 
 bool mayPointHome(const char* name, size_t len) {
   // RFC 6762 appendix G and what routers use. Nobody can register a name in them.
-  static const char* const kZones[] = {"lan",  "internal", "home.arpa",   "local",   "home",
-                                       "corp", "intranet", "localdomain", "private", "plex.direct"};
+  // Reverse names: an own resolver adds addresses to its answer. The last two only have names such as
+  // 192-168-1-5.<id>.plex.direct with just that address, so nobody can move one into the home.
+  static const char* const kZones[] = {"lan",
+                                       "internal",
+                                       "home.arpa",
+                                       "local",
+                                       "home",
+                                       "corp",
+                                       "intranet",
+                                       "localdomain",
+                                       "private",
+                                       "in-addr.arpa",
+                                       "ip6.arpa",
+                                       "plex.direct",
+                                       "direct.quickconnect.to"};
   if (!memchr(name, '.', len)) return true;
   for (const char* zone : kZones)
     if (under(name, len, zone)) return true;
@@ -133,7 +152,12 @@ bool refuseAnswer(IAnswerSources& src, const Query& q, uint32_t clientIpv4, cons
   Rr rr;
   for (Walk w(answer, len); (rebind || w.at < w.an) && w.next(rr);) {
     cname |= checks.cname && w.inAnswer() && rr.type == kTypeCname;
-    if (rebind && !home) home = homeAddress(answer, rr, homeSize);
+    if (!rebind || (home && !isNoAddress(home, homeSize))) continue;
+    size_t size = 0;
+    if (const uint8_t* const a = homeAddress(answer, rr, size)) {
+      home = a;
+      homeSize = size;
+    }
   }
   if (!cname && !home) return false;
 
@@ -177,7 +201,7 @@ bool refuseAnswer(IAnswerSources& src, const Query& q, uint32_t clientIpv4, cons
   out.targetLen = 0;
   out.target[0] = 0;
   if (!home) return false;
-  out.why = AnswerVerdict::Why::kHome;
+  out.why = isNoAddress(home, homeSize) ? AnswerVerdict::Why::kNoAddress : AnswerVerdict::Why::kHome;
   out.targetLen = static_cast<uint8_t>(
       homeSize == 4 ? static_cast<size_t>(snprintf(out.target, sizeof(out.target), "%u.%u.%u.%u", home[0],
                                                    home[1], home[2], home[3]))
@@ -188,7 +212,7 @@ bool refuseAnswer(IAnswerSources& src, const Query& q, uint32_t clientIpv4, cons
 
 size_t buildRefusedReply(const Query& q, const AnswerVerdict& v, BlockedReplyOptions opt, uint8_t* out,
                          size_t cap) {
-  opt.noAddress = v.why == AnswerVerdict::Why::kHome;
+  opt.noAddress = v.why != AnswerVerdict::Why::kLeadsTo;
   return buildBlockedReply(q, opt, out, cap);
 }
 

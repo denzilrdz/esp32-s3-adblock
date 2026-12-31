@@ -439,7 +439,7 @@ The oldest are dropped whole. Without the buffer DNS runs as usual and the API s
 | `forwarded` | an upstream answered, whatever its rcode; recorded by `dns_up` when the answer is ready, with the whole duration                                                                                                                                   |
 | `failed`    | nobody answered (upstream timeout) or the device itself refused or gave up: client over its share, pool full, answer over 4 KB, rewrite loop or bad target, type ANY (NOTIMP), a class other than IN (REFUSED), EDNS version above 0 (BADVERS, 16) |
 
-`"by"` says more about some: `profile` or `closed` (§5.11), `cname` or `rebind` (§5.13). If the answer
+`"by"` says more about some: `profile` or `closed` (§5.11), `cname`, `rebind` or `no_address` (§5.13). If the answer
 decided, `"leadsTo"` has the name or address that it leads to. Only these records are longer for it, by
 that text and 3 bytes. The filter `q` looks for it too.
 
@@ -816,6 +816,7 @@ that the DNS service wouldn't answer.
   | `block`                | a custom block rule                                            | the name in the rule   | yes    |
   | `blocklist`            | the main list (which of its sources had the name isn't known)  | the listed name/parent | null   |
   | `rebind`               | the answer points into the home (§5.13), `leadsTo`             |                        | null   |
+  | `no_address`           | the answer is `0.0.0.0` or `::` (§5.13), `leadsTo`             |                        | null   |
   | `private`              | none of those, but `.lan`, `.internal` or `home.arpa` (§5.5)   |                        | null   |
   | `none`                 | nothing                                                        |                        | null   |
 
@@ -1046,7 +1047,8 @@ answers itself (§5.5) come before all of it.
 - **Services** are names in flash, sorted by hash at compile time, each with the services it belongs
   to (`services.cpp`: source, date and what is left out on purpose). A name of two services
   (`fbcdn.net`) is blocked if both are; an entry without a service is an exception
-  (`accounts.youtube.com` is part of every Google sign-in). The most specific entry decides.
+  (`accounts.youtube.com` is part of every Google sign-in). A name that leads to one of a service is blocked with it
+  (§5.13): Facebook takes `www.meta.com` and `www.oculus.com` (Quest) along. The most specific entry decides.
 - **Safe search** sends the exact names that Google, Bing, DuckDuckGo, Pixabay, Brave, Ecosia and YouTube publish
   to the address that they publish, as an alias (§5.7): every query type, AD clear.
   `html.` and `lite.duckduckgo.com` have no such address and are blocked with it. Qwant and Yandex
@@ -1111,6 +1113,10 @@ words, JSON; `help_service.*`: what is true for the device that asks, and what a
   of unknown devices 2; answered ones stay an hour.
 - **While "1 hour" runs** the name is open, so what holds after it decides: `always` is possible if that is the main list,
   `hour` isn't. Somebody who asks again is told how long the site is still open.
+- **No answer in the cache** (`WhyReport::noAnswer`, §5.13): nobody can say then whether the name leads to a blocked one.
+  So the request isn't told that the site is open, and `hour` and `always` are possible, after the look at the own block
+  rules. For a name that was open anyway the rule changes nothing. But with `rebind` on it also opens a
+  name with an address of the home, which the request couldn't do while the answer was known.
 - **Known or unknown** is worked out again (`help::refreshKnown()`) for the dashboard's lists, an answer and clearing, so that a
   name given after the request counts. A device that is away stays what it
   was, and so does a request made before the blocker knew the MAC: it may be from another device.
@@ -1168,21 +1174,27 @@ itself (§5.5, §5.10).
 - **Addresses of the home:** 10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, 0/8, 100.64/10; `::`, `::1`,
   fc00::/7, fe80::/10, fec0::/10; and the IPv4 ones inside `::ffff:0:0/96`, `::/96` and `64:ff9b::/96`.
   100.64/10 is there because VPNs such as Tailscale use it for devices, and no public server has such an
-  address. The home's own public IPv6 addresses are not: the board can't tell them from others.
+  address. The home's own public addresses, IPv4 or IPv6, are not: the board can't tell them from
+  others. Nor is `64:ff9b:1::/48` (RFC 8215): where the IPv4 address is in there depends on the network, and a
+  resolver there may put every site into it.
+- **`0.0.0.0` and `::`** aren't the home: DNS providers that filter answer so (`Why::kNoAddress`, `by` `no_address`).
+  Refused as well, as they reach the device itself, but not counted in `dns.rebind`. If the answer also has an address
+  of the home, that one is named.
 - **Names that may have such an address** (`mayPointHome()`): a single label, `lan`, `internal`, `home.arpa`,
-  `local`, `home`, `corp`, `intranet`, `private`, `localdomain`, which nobody can register, and `plex.direct`. So an own upstream that knows
+  `local`, `home`, `corp`, `intranet`, `private`, `localdomain`, which nobody can register; reverse names (`in-addr.arpa`, `ip6.arpa`), as an own resolver may add
+  addresses to its answer; `plex.direct` and `direct.quickconnect.to` (Synology), where the name itself says the address. So an own upstream that knows
   names at home (`priv_rev` off) goes on working. If it also answers for a public domain with home
   addresses, that domain needs an allow rule.
 - **The reply** is that of a blocked name (§5.2), for the question that was asked and with AD clear. For
-  `rebind` it is NODATA for A and AAAA too: browsers on Linux and macOS reach the device itself at `0.0.0.0`,
+  `rebind` and `no_address` it is NODATA for A and AAAA too: browsers on Linux and macOS reach the device itself at `0.0.0.0`,
   which is just what the check is against.
 - **Counted once:** `decidePolicy()` had counted the query as allowed, `recordRefused()` moves it to the blocked
   ones. `/api/stats` has `dns.disguised` and `dns.rebind` since the start, both also in `dns.blocked`; a query
   that was forwarded first is in `dns.forwarded` as well. In the charts (§4.5) it is a blocked lookup of
   the name that was asked for.
-- **Limits:** 16 targets and 1,024 characters of names per answer; what comes after isn't looked at.
+- **Limits:** 16 targets and 512 characters of names per answer; what comes after isn't looked at.
   Without the second limit a chain of names with 124 labels cost 17 times a query for one such name,
-  now 4 times. A label with bytes that no host name has shows them as `?`, and rules for its parents still match.
+  now 2 times. A label with bytes that no host name has shows them as `?`, and rules for its parents still match.
 - **Hot path:** no allocation and nothing stored. An answer without a CNAME or an address of the home takes no lock.
   Otherwise the same short locks as the policy, one after the other. Measured on a Mac (`-O2`, a list of 200,000 names), next to about
   100 ns for the policy, the cache lookup and the reply together; on the board not yet:

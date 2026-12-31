@@ -223,7 +223,11 @@ bool isLimited(const diag::WhyVerdict& v) {
                           v.layer == WhyLayer::kSafeSearch || v.layer == WhyLayer::kPrivateRelay);
 }
 
-Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleList* ownBlocks) {
+bool mayLeadToBlocked(const diag::WhyVerdict& v, bool noAnswer) {
+  return noAnswer && !isBlocked(v) && v.layer == WhyLayer::kNone;
+}
+
+Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleList* ownBlocks, bool noAnswer) {
   if (!ownBlocks) return reply(507, "not saved: your own block rules can't be read");
   Reply r = reply(409, "");
   if (isLimited(v)) {
@@ -237,7 +241,11 @@ Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleLis
     return reply(409,
                  "This site points into your home network, so the blocker refuses it. If you know the "
                  "site, allow it yourself under Blocking.");
-  if (!isBlocked(v) || v.layer != WhyLayer::kBlocklist)
+  if (isBlocked(v) && v.layer == WhyLayer::kNoAddress)
+    return reply(409,
+                 "The DNS provider seems to block this site: it answers without a real address. A rule here "
+                 "can't change that.");
+  if (!mayLeadToBlocked(v, noAnswer) && (!isBlocked(v) || v.layer != WhyLayer::kBlocklist))
     return reply(409,
                  "The blocker doesn't block this site itself, so a rule would change nothing. "
                  "Look in Activity for what the device was refused.");
@@ -256,8 +264,9 @@ uint32_t minutesOf(uint32_t seconds) {
 }
 
 Reply mayAllow(const diag::WhyReport& r, Answer a, const rules::RuleList* ownBlocks) {
-  if (r.now.layer != WhyLayer::kTimedAllow || !r.hasNext) return mayAllow(r.name, r.now, ownBlocks);
-  Reply may = mayAllow(r.name, r.next, ownBlocks);
+  if (r.now.layer != WhyLayer::kTimedAllow || !r.hasNext)
+    return mayAllow(r.name, r.now, ownBlocks, r.noAnswer);
+  Reply may = mayAllow(r.name, r.next, ownBlocks, r.noAnswer);
   // Several hours for the same name: nobody sees what holds after the last one.
   const bool another = r.next.layer == WhyLayer::kTimedAllow;
   if (!another && (may.code != 200 || a == Answer::kAlways)) return may;

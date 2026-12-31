@@ -785,6 +785,15 @@ static void test_a_public_name_that_points_into_the_home() {
   const help::Reply may = help::mayAllow("evil.example", r.now, &none);
   TEST_ASSERT_EQUAL(409, may.code);
   TEST_ASSERT_NOT_NULL(strstr(may.text, "points into your home network"));
+  b.internet["ads.example"].v4 = {0, 0, 0, 0};
+  r = b.why("ads.example");
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kNoAddress, "");
+  TEST_ASSERT_NOT_NULL(strstr(json(r).c_str(), "\"by\":\"no_address\",\"leadsTo\":\"0.0.0.0\","));
+  TEST_ASSERT_EQUAL_STRING(
+      "ads.example is still blocked: the DNS provider answers with 0.0.0.0, which is no address",
+      afterAllow(r).c_str());
+  TEST_ASSERT_NOT_NULL(
+      strstr(help::mayAllow("ads.example", r.now, &none).text, "DNS provider seems to block"));
   b.allow = {"evil.example"};
   b.publish();
   expect(b.why("evil.example").now, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "evil.example");
@@ -837,6 +846,7 @@ static void test_agrees_with_real_queries() {
       while (l.chain.size() < 3 && chance(50))
         l.chain.push_back((chance(30) ? "x." : "") + names[rng() % names.size()]);
       if (chance(15)) l.v4 = {192, 168, 1, 1};
+      if (chance(5)) l.v4 = {0, 0, 0, 0};
     }
     if (chance(20)) b.pause.pause(b.now, 0);
     if (chance(40)) b.listPausedFor = kPhone;
@@ -911,7 +921,7 @@ static void test_agrees_with_real_queries() {
   for (int l = 0; l < diag::kWhyLayers; l++)
     TEST_ASSERT_TRUE_MESSAGE(layers[l] > 0, diag::whyLayerName(static_cast<WhyLayer>(l)));
   for (const WhyLayer l : {WhyLayer::kBlocklist, WhyLayer::kBlockRule, WhyLayer::kProfileBlock,
-                           WhyLayer::kService, WhyLayer::kRebind})
+                           WhyLayer::kService, WhyLayer::kRebind, WhyLayer::kNoAddress})
     TEST_ASSERT_TRUE_MESSAGE(led[static_cast<int>(l)] > 0, diag::whyLayerName(l));
 }
 

@@ -66,7 +66,7 @@ python3 -m unittest discover -s tools -p 'test_*.py'
   small threat feed (TIF mini). Rules:
   - file names and ids never change (boards store the URL, the dashboard knows the ids);
   - each list has all sources of the one before. Hagezi's tiers aren't supersets: they drop
-    names found through a CNAME, which this firmware doesn't check;
+    names found through a CNAME, which this firmware checks since 1.0.0 if `cname` is on;
   - only the two new ones leave out names a listed parent covers;
   - all checks above apply per list, plus `KEEP_WORKING` (messaging, shops, banks, sign-in,
     video, updates) and at least 50,000 names. Each source is downloaded once per run;

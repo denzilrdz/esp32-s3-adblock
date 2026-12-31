@@ -43,8 +43,9 @@ class IAnswerSources {
 struct AnswerVerdict {
   enum class Why : uint8_t {
     kFine,
-    kLeadsTo,  // through a CNAME to a blocked name: `target`
-    kHome,     // to an address of the home network: `target`, as text
+    kLeadsTo,    // through a CNAME to a blocked name: `target`
+    kHome,       // to an address of the home network: `target`, as text
+    kNoAddress,  // to 0.0.0.0 or ::, mostly since the upstream blocks it: `target`
   };
   Why why = Why::kFine;
   bool byProfile = false;  // kLeadsTo: a limit of the profile, not a rule for everyone
@@ -56,7 +57,7 @@ struct AnswerVerdict {
 // query for it, a name of 124 labels the most, and anybody can make such a chain and ask for it.
 // Real ones have up to 6 names of some 30 characters. What comes after the limit isn't looked at.
 constexpr size_t kMaxAnswerChain = 16;
-constexpr size_t kMaxChainText = 1024;
+constexpr size_t kMaxChainText = 512;
 
 // An address that is no server of the internet: RFC 1918, 169.254/16, 127/8, 0/8, 100.64/10.
 bool isHomeIpv4(const uint8_t a[4]);
@@ -64,7 +65,8 @@ bool isHomeIpv4(const uint8_t a[4]);
 // 64:ff9b::/96.
 bool isHomeIpv6(const uint8_t a[16]);
 // Names for which an address of the home is right: those that no public server has (lan, internal,
-// home.arpa, local, ..., or a single label), and plex.direct.
+// home.arpa, local, ..., or a single label), reverse names, and plex.direct and direct.quickconnect.to,
+// where the name itself says the address.
 bool mayPointHome(const char* name, size_t len);
 
 // True: refuse `answer` (without the OPT, from the cache or an upstream) to `q` for this device;
@@ -76,13 +78,14 @@ bool mayPointHome(const char* name, size_t len);
 //  5. `cname`: unless blocking is paused, the lists as for a query (allow > own block > main list,
 //     and without the main list while the device has paused it), for all targets that the profile
 //     doesn't allow;
-//  6. `rebind`: an address of the home, in an A, AAAA, HTTPS or SVCB record. Not for ads, so a
+//  6. `rebind`: an address of the home, or 0.0.0.0 or ::, which reach the device itself, in an A, AAAA, HTTPS
+//  or SVCB record. Not for ads, so a
 //     pause doesn't change it.
 // Not for answers to a rewrite or to safe search: the owner chose those targets.
 bool refuseAnswer(IAnswerSources& src, const Query& q, uint32_t clientIpv4, const uint8_t* answer, size_t len,
                   AnswerChecks checks, AnswerVerdict& out);
 
-// The reply instead: as for a blocked name, but never 0.0.0.0 or :: for kHome. Browsers reach the
+// The reply instead: as for a blocked name, but only a kLeadsTo gets 0.0.0.0 or ::. Browsers reach the
 // device itself there, which is what the check is against. `opt.ede` stays as it is.
 size_t buildRefusedReply(const Query& q, const AnswerVerdict& v, BlockedReplyOptions opt, uint8_t* out,
                          size_t cap);

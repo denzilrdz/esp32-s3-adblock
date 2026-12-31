@@ -73,7 +73,9 @@ Reply askFrom(HelpDesk& desk, const Blocker& b, uint32_t ip, const char* site, s
   Reply r = ask(desk, situationOf(b, ip), site, siteLen, key, keyLen, name);
   if (r.code != 200) return r;
   const std::unique_ptr<diag::WhyReport> report(new (std::nothrow) diag::WhyReport());
-  if (!report || !explainLasting(b, name, ip, *report) || isBlocked(report->now)) return r;
+  if (!report || !explainLasting(b, name, ip, *report) || isBlocked(report->now) ||
+      mayLeadToBlocked(report->now, report->noAnswer))
+    return r;
   if (report->now.layer == diag::WhyLayer::kTimedAllow) {
     const uint32_t m = minutesOf(report->now.secondsLeft);
     snprintf(r.text, sizeof(r.text), "Asked. The site is open for %u more minute%s.",

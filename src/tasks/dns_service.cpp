@@ -279,6 +279,8 @@ size_t DnsService::refuse(const dns::Query& q, ClientRef& client, const dns::Ans
   if (v.why == dns::AnswerVerdict::Why::kHome) {
     stats_.rebind++;
     client.reason = diag::QueryReason::kRebind;
+  } else if (v.why == dns::AnswerVerdict::Why::kNoAddress) {
+    client.reason = diag::QueryReason::kNoAddress;
   } else {
     stats_.disguised++;
     if (v.byProfile) stats_.limited++;

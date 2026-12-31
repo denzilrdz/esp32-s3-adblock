@@ -57,7 +57,8 @@ class SiteList(NamedTuple):
 
 # From the mildest to the strictest. Each one has all sources of the one before, so a step up
 # only adds names: Hagezi's lists aren't supersets of each other, as they leave out names that
-# a blocker finds through their CNAME, which this firmware doesn't look at.
+# a blocker finds through their CNAME. This firmware looks at it too, but not before 1.0.0, and the
+# owner can turn it off.
 _LIGHT = tuple(build_blocklist.DEFAULT_SOURCES)  # StevenBlack + Hagezi Light
 _BALANCED = _LIGHT + (HAGEZI + "pro-onlydomains.txt",)
 # Not Hagezi Ultimate: it limits Facebook, Messenger and parts of WhatsApp. And the small

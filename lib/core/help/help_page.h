@@ -103,9 +103,13 @@ bool isBlocked(const diag::WhyVerdict& v);
 bool isLimited(const diag::WhyVerdict& v);
 
 // Whether "1 hour" and "always" may set an allow rule, decided when the owner answers: only for a
-// name that the main list blocks now, and never over a rule of the owner's, also one for a name
+// name that the main list blocks now, or may block once there is an answer to look at (`noAnswer`:
+// WhyReport::noAnswer), and never over a rule of the owner's, also one for a name
 // below it. `v`: with LastingSources. `ownBlocks`: all of them, null is refused.
-Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleList* ownBlocks);
+Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleList* ownBlocks,
+               bool noAnswer = false);
+// Nothing blocks the name itself, but where it leads isn't known now.
+bool mayLeadToBlocked(const diag::WhyVerdict& v, bool noAnswer);
 // The same for `a`, also while "1 hour" runs: then what holds after it decides about "always".
 Reply mayAllow(const diag::WhyReport& r, Answer a, const rules::RuleList* ownBlocks);
 uint32_t minutesOf(uint32_t seconds);  // rounded up
