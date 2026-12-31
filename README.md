@@ -50,7 +50,7 @@ blocker is unplugged, websites stop loading until it is back. [All limits](#limi
   blocker checks that it comes from this project, and undoes a version that doesn't start properly.
 
 <div align="center">
-<img src="docs/img/board.webp" alt="The ESP32-S3 board in a red 3D-printed case, with its red power light glowing and a USB cable plugged in. Made from a photo" width="720" />
+<img src="docs/img/board.webp" alt="The ESP32-S3 board in a red 3D-printed case, with its red power light glowing and a USB cable plugged in" width="480" />
 
 The whole thing: one board, one USB cable. The 3D-printed case is optional.
 
