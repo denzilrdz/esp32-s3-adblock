@@ -642,8 +642,12 @@ class DashboardLogicTest(unittest.TestCase):
         // Refused: the dialog stays with what was typed, and says why.
         press(open(), 'Name ' + c.ip); reply = () => [409, 'device list full (96): remove a name first']; await save('TV'); assert.ok(dialog()); assert.match(text(dialog()), /Device list full/);
         // Found out meanwhile that several devices share the hardware address: by IP address then.
-        press(open(), 'Name ' + c.ip); GET['/api/stats'] = () => aStats({clients: [{...c, key: 'ip'}]}); reply = (p, x) => x.mac ? [400, 'several devices share this hardware address (a repeater?): use the IP address'] : [200, 'ok'];
-        await save('TV'); assert.deepEqual(SENT.map(x => x[1].ip || x[1].mac), [mac, c.ip]); assert.ok(!dialog()); reply = () => [200, 'ok'];
+        // At once if the list says so before it is sent, or once more if only the answer does.
+        const shared1 = () => { GET['/api/stats'] = () => aStats({clients: [{...c, key: 'ip'}]}) };
+        for (const early of [true, false]) {
+          press(open(), 'Name ' + c.ip); if (early) shared1(); reply = (p, x) => x.mac ? (shared1(), [400, 'several devices share this hardware address (a repeater?): use the IP address']) : [200, 'ok'];
+          await save('TV'); assert.deepEqual(SENT.map(x => x[1].ip || x[1].mac), early ? [c.ip] : [mac, c.ip]); assert.ok(!dialog()); reply = () => [200, 'ok'];
+        }
         // The address went to another device while the dialog was open: that one must not get the name.
         press(open(), 'Name ' + c.ip); const taken = {...c, mac: 'a8:bb:cc:dd:ee:99'}; S.clients = [taken]; GET['/api/stats'] = () => aStats({clients: [taken]});
         await save('TV'); assert.deepEqual(SENT, []); assert.ok(!dialog()); assert.match(said(), /Nothing was changed/);
