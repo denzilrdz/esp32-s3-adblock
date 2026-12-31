@@ -224,7 +224,8 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 
 - **One list for the whole home.** The default list has about 180,000 names and rarely gets in the way. Two
   [stricter ones](#stricter-blocklists) have about 261,000 and 398,000, and
-  [your own](#your-own-blocklist) can have up to 900,000. A listed domain also blocks its subdomains.
+  [your own](#your-own-blocklist) can have up to 900,000 (above about 550,000, [a new list may be slower until a
+  restart](#your-own-blocklist)). A listed domain also blocks its subdomains.
 - **Your own allowed and blocked sites.** You allow a site for an hour or for good; scripts can choose
   1 minute to 24 hours.
 - **A new list every night** at 02:00 local time (you can change that). An unchanged list isn't
@@ -245,7 +246,8 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 - **Encrypted.** DNS-over-TLS to Cloudflare (1.1.1.1) and Quad9 (9.9.9.9) by fixed IP, with certificates
   checked and TLS sessions resumed. DNS-over-HTTPS if that is blocked. Plain DNS only as a last resort,
   and you can switch that off.
-- **Fast.** Blocklist and answer cache are in RAM: names asked for before are answered in milliseconds.
+- **Fast.** Blocklist and answer cache are in RAM: names asked for before are answered in milliseconds. Only a
+  [very large list](#your-own-blocklist) may be read from flash for a while.
 - **[Redirects](#dns-rewrites)** (DNS rewrites): give a name, or every subdomain with `*.example.com`, an IPv4 or
   IPv6 address or another domain (CNAME), for good or for 15 minutes to 24 hours. Handy for reaching a
   device at home by name, or for testing a server before its DNS changes.
@@ -778,7 +780,9 @@ python3 tools/build_blocklist.py my.bin hosts.txt https://...  # hosts files, do
 ```
 
 Upload `my.bin` under _Blocking → List updates → Use your own list_, or host it on HTTPS and
-set it as the address of the list (_Change_). Up to 900,000 names fit.
+set it as the address of the list (_Change_). Up to 900,000 names fit. Above about
+550,000, an updated list may not fit into memory beside everything else: it is then read from flash,
+which is slower, until the next restart. The dashboard says so and offers the restart.
 
 An uploaded list stays, also across restarts: daily updates are off, and the blocklist card
 says so. _Update now_, or saving a different list URL (also by importing settings), goes

@@ -161,7 +161,8 @@ For scripts:
   - A settings import: 507 if memory is short, or if nothing of it could be saved.
   - `POST /api/firmware`: 400 for a wrong or damaged file and 507 if it can't be written (was 500).
   - Blocklist: `POST /api/blocklist/settings` 500 if the address or time can't be saved; an upload 500 if the list is
-    in use but a restart may replace it. These two and `POST /api/blocklist/update`: 507 if the storage can't be read.
+    in use but a restart may replace it. These two and `POST /api/blocklist/update`: 507 if the storage
+    can't be read, the settings only for a different address.
   - `GET /api/settings/export`: 507 if a part can't be loaded or memory is short, 409 if a permanent rewrite would loop
     without the others.
   - An upload that takes over 5 minutes: 408, but usually the connection just closes without an answer.
