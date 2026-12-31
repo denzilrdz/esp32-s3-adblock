@@ -270,6 +270,7 @@
       hostname: st.cfg.hostname,
       updateUrl: new URL("../", location.href).href,
       ip: "192.168.1.53",
+      mac: "02:00:00:00:01:53",
       rssi: jitter(-61, -55),
       uptime: uptime(now - st.boot),
       heap: jitter(141000, 146500),

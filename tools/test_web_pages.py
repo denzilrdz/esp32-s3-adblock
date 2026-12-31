@@ -55,6 +55,139 @@ class DashboardPageTest(unittest.TestCase):
     def test_fits_budget(self):
         self.assertLess(len(self.html.encode()), PAGE_BUDGET)
 
+    def test_polished_settings_layout_and_copy(self):
+        settings = self.html.split("<form id=cfg class=grid>", 1)[1].split(
+            "</form>", 1
+        )[0]
+        self.assertEqual(len(re.findall(r"<fieldset[^>]*><legend>", settings)), 5)
+        self.assertIn("h3,legend{font-size:13px", self.html)
+        self.assertIn(".card,fieldset{", self.html)
+        self.assertIn("legend{float:left;width:100%;padding:0}", self.html)
+        self.assertIn("id=deviceMac readonly", settings)
+        self.assertIn("type=button id=copyMac disabled", settings)
+        self.assertIn("https://www.rfc-editor.org/rfc/rfc8467", settings)
+        self.assertIn("device’s configured time zone", self.html)
+        self.assertIn("multiple devices downloading updates simultaneously", self.html)
+        self.assertIn("Download backup", self.html)
+        self.assertIn("Restore backup", self.html)
+        self.assertIn("15\u00a0minutes", self.html)
+        self.assertNotIn("8 MB", self.html)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_password_confirmation_is_required_before_post(self):
+        handler = self.html[
+            self.html.index("const pDialog=") : self.html.index("annotateStatic();")
+        ]
+        js = (
+            r"""
+        const assert = require('node:assert/strict');
+        const fields = Object.fromEntries(
+          ['pCur','pNew','pRepeat','pError','pConfirm','pCancel','pSave','pDialog',
+           'pConfirmForm','toast'].map(id=>[id,{value:'',hidden:true,focus(){},select(){}}]));
+        const $ = id=>fields[id], calls=[], toast=()=>{};
+        fields.pDialog.showModal=function(){this.open=true};
+        fields.pDialog.close=function(){this.open=false;this.onclose()};
+        let success=true;
+        const api=async (path,data)=>{calls.push({path,data});return success};
+        """
+            + handler
+            + r"""
+        (async()=>{
+          const e={preventDefault(){}};
+          fields.pCur.value='current-test';
+          fields.pNew.value='replacement-test';
+          fields.pSave.onclick();
+          assert(fields.pDialog.open);
+          assert.equal(calls.length,0);
+          fields.pRepeat.value='not-the-same';
+          await fields.pConfirmForm.onsubmit(e);
+          assert.equal(fields.pError.hidden,false);
+          assert.equal(calls.length,0);
+          fields.pCancel.onclick();
+          assert.equal(fields.pDialog.open,false);
+          for(const id of ['pCur','pNew','pRepeat'])assert.equal(fields[id].value,'');
+          assert.equal(calls.length,0);
+          fields.pCur.value='current-test';fields.pNew.value='replacement-test';
+          fields.pSave.onclick();fields.pRepeat.value='replacement-test';
+          success=false;fields.toast.textContent='Current password is wrong';
+          await fields.pConfirmForm.onsubmit(e);
+          assert(fields.pDialog.open);
+          assert.equal(fields.pError.textContent,'Current password is wrong');
+          assert.equal(fields.pConfirm.disabled,false);
+          success=true;
+          await fields.pConfirmForm.onsubmit(e);
+          assert.equal(calls.length,2);
+          assert.deepEqual(calls[1],{path:'/api/password',data:{
+            current:'current-test',next:'replacement-test'}});
+          assert.equal(fields.pDialog.open,false);
+          for(const id of ['pCur','pNew','pRepeat'])assert.equal(fields[id].value,'');
+        })().catch(e=>{console.error(e);process.exitCode=1});
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_measurement_abbreviations_and_nonbreaking_space(self):
+        helper = self.html[
+            self.html.index("function el(") : self.html.index("function pct(")
+        ]
+        js = (
+            r"""
+        const assert=require('node:assert/strict');
+        const node=tag=>({tag,children:[],append(...items){this.children.push(...items)}});
+        const document={createElement:node,createDocumentFragment:()=>node('fragment')};
+        """
+            + helper
+            + r"""
+        const display = text=>annotated(text).children.map(
+          n=>typeof n==='string'?n:n.textContent).join('');
+        const labels = text=>annotated(text).children.filter(n=>n.tag==='abbr')
+          .map(n=>[n.textContent,n.title]);
+        assert.equal(display('34.9 °C, −61 dBm, 160 MHz, 100 B, 5%'),
+          '34.9\u00a0°C, −61\u00a0dBm, 160\u00a0MHz, 100\u00a0B, 5\u00a0%');
+        assert.equal(display(uptimeText('0d 2h 15m')),'0\u00a0d 2\u00a0h 15\u00a0min');
+        assert.equal(mib(4*1048576),'4.0\u00a0MiB');
+        assert.deepEqual(labels('10 MB and 10 Mb'),[['MB','megabytes'],['Mb','megabits']]);
+        assert.deepEqual(labels('DNSSEC, DHCP, MAC, PSRAM'),
+          [['DNSSEC','DNS Security Extensions'],['DHCP','Dynamic Host Configuration Protocol'],
+          ['MAC','Media Access Control'],['PSRAM','Pseudo-static random-access memory']]);
+        assert.equal(display('<img src=x>'),'<img src=x>');
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_mac_address_is_read_only_and_not_sent_in_settings(self):
+        update = self.html[
+            self.html.index("const mac=/") : self.html.index("document.title=")
+        ]
+        js = (
+            r"""
+        const assert=require('node:assert/strict');
+        const fields={deviceMac:{value:''},copyMac:{}}, $=id=>fields[id];
+        function update(s){"""
+            + update
+            + r"""}
+        update({mac:'02:00:00:00:01:53'});
+        assert.equal(fields.deviceMac.value,'02:00:00:00:01:53');
+        assert.equal(fields.copyMac.disabled,false);
+        for(const mac of [undefined,'00:00:00:00:00:00','bad']){
+          update({mac});assert.equal(fields.deviceMac.value,'');
+          assert.equal(fields.copyMac.disabled,true);
+        }
+        """
+        )
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        src = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        stats = src.split("void Dashboard::handleStats()", 1)[1].split(
+            "void Dashboard::handleStatsSettings()", 1
+        )[0]
+        self.assertIn("guard(Access::kRead)", stats)
+        self.assertIn("q(WiFi.macAddress())", stats)
+
     def test_no_innerhtml_or_external_resources(self):
         self.assertNotIn("innerHTML", self.html)
         self.assertNotIn("outerHTML", self.html)

@@ -354,7 +354,8 @@ void Dashboard::handleStats() {
   util::CompactJson<String> j(body, 4096);
   j << "{\"version\":" << q(ctx_.version) << ",\"hostname\":" << q(ctx_.hostname);
   if (!live) j << ",\"updateUrl\":" << q(UPDATE_BASE_URL);
-  j << ",\"ip\":" << q(WiFi.localIP().toString()) << ",\"rssi\":" << WiFi.RSSI();
+  j << ",\"ip\":" << q(WiFi.localIP().toString()) << ",\"mac\":" << q(WiFi.macAddress())
+    << ",\"rssi\":" << WiFi.RSSI();
   j << ",\"uptime\":" << q(uptime) << ",\"uptimeSec\":" << up << ",\"heap\":" << ESP.getFreeHeap()
     << ",\"heapMin\":" << ESP.getMinFreeHeap() << ",\"heapBlock\":" << ESP.getMaxAllocHeap()
     << ",\"psram\":" << ESP.getFreePsram() << ",\"temp\":" << static_cast<double>(temperatureRead());

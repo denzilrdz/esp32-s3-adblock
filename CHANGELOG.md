@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Consistent dashboard settings headings, clearer backup and restore, password change
+  confirmation, device MAC address for DHCP reservations, and accessible abbreviations,
+  corrected binary memory units, and non-breaking measurement spacing.
+
 ### Fixed
 
 - Synchronise blocklist publication and scheduling across tasks, preserve update requests
