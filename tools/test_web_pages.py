@@ -3056,6 +3056,15 @@ class PendingUpdateTest(unittest.TestCase):
             r"  sendText\(409, kBeingChecked\);\n  return false;$",
         )
 
+    def test_a_busy_web_task_undoes_no_update(self):
+        # Any LAN host can keep it busy. What the excuse does: test_diag.
+        main = self.code(self.MAIN)
+        self.assertIn(
+            "\n  const char* stuck = gLiveness.check(gHealth.restartAllowed() ? -1 : gWebAlive);\n"
+            "  if (!stuck) return;\n",
+            main[main.index("void livenessCheck(void*) {") :],
+        )
+
     def test_the_boot_button_is_remembered_until_then(self):
         # The hold is reported once, on release: asking after it would lose it. How long it is
         # remembered: diag::WaitingReset, tested natively.

@@ -358,7 +358,7 @@ void startDnsService() {
 // to ~10 s. At priority 3 that starved IDLE0, and the 5 s watchdog restarted the board
 // whenever one phone's Wi-Fi hiccuped mid-request (reproduced 2026-10-23 with one
 // client trickling headers). Those waits are bounded by the library; a web task stuck
-// for good is caught by the software watchdog (gWebAlive, kWebStuckMs).
+// for good is caught by the software watchdog (gWebAlive, kWebStuckMs), except during an update's trial.
 void webTask(void*) {
   gLiveness.arm(gWebAlive);
   while (true) {
@@ -680,7 +680,10 @@ void startWifiSupervisor() {
 // Runs every kLivenessPeriodMs in the esp_timer task, independent of the tasks it
 // watches (the maintenance task may be inside a download with its watchdog paused).
 void livenessCheck(void*) {
-  const char* stuck = gLiveness.check();
+  // While a new image is on trial any restart undoes the update, and any LAN host can keep the web task
+  // busy with a slow request: not a reason then (diag/ota_health.h). Once the image is kept, the web task
+  // gets its whole limit again: it may just be held up, and nothing was watching.
+  const char* stuck = gLiveness.check(gHealth.restartAllowed() ? -1 : gWebAlive);
   if (!stuck) return;
   char why[sizeof(diag::RestartInfo::note)];
   snprintf(why, sizeof(why), "%s stuck", stuck);
@@ -949,7 +952,8 @@ void setup() {
   startOta();
   // 2,888 bytes of 8 KB were left at least on the board. By its frames, the help page's answer that
   // explains a name needs about 6 KB, and 1 KB more when the list is read from flash.
-  xTaskCreatePinnedToCore(webTask, "web", 10240, nullptr, tskIDLE_PRIORITY, nullptr, 0);
+  if (xTaskCreatePinnedToCore(webTask, "web", 10240, nullptr, tskIDLE_PRIORITY, nullptr, 0) != pdPASS)
+    gLog.log(hal::LogLevel::kError, "web", "no memory for the web task: no dashboard until a restart");
   startLivenessChecks();
   startWifiSupervisor();
   disarmBootRollbackGuard();

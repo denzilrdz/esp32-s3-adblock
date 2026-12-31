@@ -91,7 +91,7 @@ pio device monitor -e esp32s3        # 115200 baud, filters: esp32_exception_dec
   `BROWNOUT_RST` = power. Weak USB ports (routers, hubs) may sag; use a 5 V/1 A supply.
 
 Restart reasons from the software watchdog (ARCHITECTURE.md §4.3): "web task stuck", "blocklist
-download stuck", "upstream task stuck", "software watchdog stopped". A crash overwrites the stored
+download stuck", "upstream task stuck", "software watchdog stopped". The web task's never comes while an update is on trial. A crash overwrites the stored
 crash record. Provoking all this on purpose, under load: skill `board-test`.
 
 ## Firmware update rollback

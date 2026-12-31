@@ -425,7 +425,8 @@ Wi-Fi). The check runs in the `esp_timer` task and prints with `esp_rom_printf`,
 the logger, whose mutex a stuck task might hold. `dns_io`/`dns_tcp`, the Wi-Fi supervisor,
 the maintenance task and IDLE0 stay on the hardware watchdog alone: they feed it only at the top of
 their loops. `tools/selftest_board.py` with the `esp32s3_selftest` build hangs each
-activity on the board and checks the restart reason.
+activity on the board and checks the restart reason. While a new image is on trial a silent `web task`
+restarts nothing (§9, Rollback); its 10 minutes start when the image is kept. The others count as always.
 
 ### 4.4 Query log
 
@@ -2154,7 +2155,8 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
   password has joined Wi-Fi.
 - A LAN client that deliberately trickles a request body (a byte every few seconds)
   holds the single web task: the dashboard is unavailable meanwhile (DNS is not
-  affected), and after 10 min the software watchdog restarts the board. Every
+  affected), and after 10 min the software watchdog restarts the board (not while a new
+  image is on trial: that would undo the update). Every
   accidental slow-client case is bounded by seconds (§4.3). File uploads are different:
   each 1436-byte chunk of a logged-in client's upload counts as progress. An upload
   (blocklist, firmware, settings) gets 5 minutes in total (`util::UploadLimit`, §6.3).
@@ -2416,7 +2418,7 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
     restart, an import with such settings, the Restart button, Forget Wi-Fi, empty storage and
     another firmware upload get a 409 (`Dashboard::mayRestart()`); the BOOT reset, the scheduled reboot, the
     end of a static IP trial and ArduinoOTA wait. Faults of the new image (Wi-Fi down for 10 minutes, a
-    stuck task) restart at once, and so does the setup portal, which only opens when
+    stuck task other than the web task, which any LAN host can hold up) restart at once, and so does the setup portal, which only opens when
     the image has no Wi-Fi: going back is right there. No request marks an image valid; one of the owner only
     stands in for the board's own (above), and Wi-Fi, DNS and the minute are needed all the same.
     `PendingUpdateTest` (tools) lists every call that restarts the board.

@@ -206,6 +206,39 @@ static void test_liveness_checker_is_watched_too() {
   TEST_ASSERT_FALSE(m.checkerStalled(30000));
 }
 
+static void test_liveness_web_task_is_excused_while_an_update_is_on_trial() {
+  // As in main.cpp: the web task is registered first, and a LAN host can keep it busy.
+  FakeClock clock;
+  diag::LivenessMonitor m(clock);
+  const int web = m.add("web task", 600000, true);
+  const int up = m.add("upstream task", 30000, true);
+  for (int i = 0; i < 400; i++) {  // over 30 min, a check every 5 s
+    clock.advanceMs(5000);
+    m.beat(up);
+    TEST_ASSERT_NULL(m.check(web));
+  }
+  // The trial ends: a full limit from here on, then as without a trial.
+  clock.advanceMs(599000);
+  m.beat(up);
+  TEST_ASSERT_NULL(m.check());
+  clock.advanceMs(1001);
+  TEST_ASSERT_EQUAL_STRING("web task", m.check());
+  m.beat(web);
+  TEST_ASSERT_NULL(m.check());
+
+  // Everybody else still counts during a trial, also behind a stuck web task.
+  clock.advanceMs(600001);
+  TEST_ASSERT_EQUAL_STRING("upstream task", m.check(web));
+
+  // An excuse arms nothing: the task may not run yet.
+  m.disarm(web);
+  m.beat(up);
+  TEST_ASSERT_NULL(m.check(web));
+  clock.advanceMs(600001);
+  m.beat(up);
+  TEST_ASSERT_NULL(m.check());
+}
+
 static void test_liveness_table_limits_and_bad_ids() {
   FakeClock clock;
   diag::LivenessMonitor m(clock);
@@ -396,6 +429,7 @@ int main(int, char**) {
   RUN_TEST(test_liveness_survives_the_32_bit_millisecond_wrap);
   RUN_TEST(test_liveness_checker_is_watched_too);
   RUN_TEST(test_liveness_stuck_now_reads_without_checking);
+  RUN_TEST(test_liveness_web_task_is_excused_while_an_update_is_on_trial);
   RUN_TEST(test_liveness_table_limits_and_bad_ids);
   RUN_TEST(test_liveness_concurrent_beats_never_false_alarm);
   return UNITY_END();
