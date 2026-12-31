@@ -44,6 +44,17 @@ jobs:
         run: tools/format.sh --check
       - name: clang-tidy (lib/core)
         run: tools/lint.sh
+      # The runner image brings Node. Without it the tests of the pages would be skipped, not fail.
+      - name: Node.js 20 or newer (for the page tests)
+        run: |
+          version=$(node --version 2>/dev/null || true)
+          major=${version#v}
+          major=${major%%.*}
+          if [ "${major:-0}" -lt 20 ]; then
+            echo "::error::The page tests need Node.js 20 or newer; this runner has ${version:-none}. Add a pinned actions/setup-node."
+            exit 1
+          fi
+          echo "Node.js $version"
       - name: Blocklist tool tests
         run: .venv/bin/python -m unittest discover -s tools -p 'test_*.py' -v
       - name: Native unit tests (AddressSanitizer + UBSan)
