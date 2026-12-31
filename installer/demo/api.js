@@ -1473,7 +1473,7 @@
         break;
       case "/api/upstreams/test":
         st.testUntil = now + 2600;
-        msg = "testing every upstream; results appear under Upstream DNS";
+        msg = "testing every upstream; the results appear in Settings, under DNS provider";
         break;
       case "/api/cache/flush":
         st.cacheEntries = 0;
@@ -1491,7 +1491,7 @@
         break;
       case "/api/blocklist/update":
         downloadList(now);
-        msg = "update queued; result appears under Blocklist";
+        msg = "update queued; the result appears on the Blocking page";
         break;
       case "/api/blocklist/upload":
         Object.assign(st.bl, { source: "uploaded", from: "", until: 0 });
