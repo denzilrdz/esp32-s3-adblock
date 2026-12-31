@@ -1124,6 +1124,20 @@ class DashboardLogicTest(unittest.TestCase):
         at('settings'); draw(); assert.match(page(), /device names, pauses and profiles\. No passwords/); restore('re'); assert.match(text(dialog()), /replaces what is here:.*pauses and profiles/);
         """)
 
+    def test_a_server_that_waits_to_be_tried_again(self):
+        self.run_page(r"""
+        const u = (name, state, retryDue) => ({name, encrypted: true, state, ok: 5, failed: 9, latencyMs: 0, ...(retryDue !== undefined && {retryDue})});
+        for (const [U, pills, down] of [
+          [[u('a', 'up'), u('b', 'down', true), u('c', 'unknown', false)], ['Works', 'In reserve', 'In reserve'], 0],
+          [[u('a', 'up'), u('b', 'down', false), u('c', 'down', true)], ['Works', 'No answer', 'In reserve'], 1],
+          // In an outage it isn't in reserve. Nor does older firmware say it.
+          [[u('a', 'down', true), u('b', 'down', false)], ['No answer', 'No answer'], 2], [[u('a', 'up'), u('b', 'down')], ['Works', 'No answer'], 1], [[u('a', 'degraded'), u('b', 'down', true)], ['In reserve', 'No answer'], 1],
+        ]) {
+          at('settings'); S.upstreams = U; draw(); assert.equal(U.filter(isDown).length, down); connections('cn'); const d = document.querySelectorAll('dialog[open]').at(-1);
+          assert.deepEqual(inside(d, 'li').map(l => /(Works|No answer|In reserve)$/.exec(text(l))[0]), pills); d.close(); }
+        assert.deepEqual(issWords('dns_slow')[0], 'Lookups were slow in the last few minutes.');
+        """)
+
     HELP = FAMILY + r"""
         const aRequest = (o = {}) => ({id: 1, name: 'shop.example', ip: '192.168.1.12', mac: 'aa:bb:cc:dd:ee:12', ago: 120, state: 'waiting', outcome: 'blocked', by: 'blocklist', ...o});
         const HELPS = {on: true, waiting: 1}, items = () => inside(document.querySelector('#app'), 'li').filter(l => l.parentElement.at.class === 'rq'), acts1 = l => inside(l, 'button').map(text);

@@ -58,6 +58,9 @@ function post(path, data, progress, stop) {
     x.send(file || json ? data : new URLSearchParams(data || {}));
   });
 }
+// Whether a DNS server doesn't answer. One that is only waiting to be tried again (retryDue) isn't needed
+// while another one works; if none does, it is part of the outage.
+const isDown = (u) => u.state === "down" && !(u.retryDue && S.upstreams.some((x) => x.state === "up"));
 // What an "allow" really did. "" = just that; otherwise something else still decides, and it has to be said.
 const odd = (r) =>
   /^(ok|\S+ is (not blocked|always allowed|allowed for [^;,]+))$/.test(r.text) ? "" : plain(r.text);
@@ -665,7 +668,7 @@ const ISS = {
   clock_unsynced: ["The clock isn’t set.", "Schedules and updates are waiting."],
   clock_zone: ["The blocker’s clock isn’t on your time zone.", () => ahead(), "Use my time zone"],
   wifi_weak: ["Weak Wi-Fi.", "Move the blocker closer to the router."],
-  dns_slow: ["Lookups are slow at the moment.", ""],
+  dns_slow: ["Lookups were slow in the last few minutes.", ""],
   queries_dropped: ["Some lookups were refused.", "One device may be asking far too often.", "Show devices"],
   heap_low: ["The blocker is very busy.", "If this stays for an hour, restart it."],
 };

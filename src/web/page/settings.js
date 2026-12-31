@@ -320,7 +320,7 @@ function choosePrimary(v) {
 function providerCard() {
   const p = cur("up_pri"),
     own = p === "custom" || cur("up_sec") === "custom",
-    down = S.upstreams.filter((u) => u.state === "down").length,
+    down = S.upstreams.filter(isDown).length,
     via = S.upstreams.find((u) => u.state === "up"),
     text = (k, label, o) =>
       fld({ id: k, label, val: cur(k), oninput: (e) => edit(k, e.target.value.trim()), ...o });
@@ -395,7 +395,7 @@ const connections = (k) =>
             ],
             u.state === "up"
               ? pill("g", "ok", "Works")
-              : u.state === "down"
+              : isDown(u)
                 ? pill("er", "warn", "No answer")
                 : h("span", { class: "pill np" }, "In reserve"),
             "up" + i,
