@@ -233,6 +233,10 @@ Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleLis
   }
   if (isBlocked(v) && v.layer == WhyLayer::kBlockRule)
     return reply(409, "You blocked this yourself. Change it under Blocking.");
+  if (isBlocked(v) && v.layer == WhyLayer::kRebind)
+    return reply(409,
+                 "This site points into your home network, so the blocker refuses it. If you know the "
+                 "site, allow it yourself under Blocking.");
   if (!isBlocked(v) || v.layer != WhyLayer::kBlocklist)
     return reply(409,
                  "The blocker doesn't block this site itself, so a rule would change nothing. "

@@ -259,16 +259,34 @@ void DnsService::upstreamTaskEntry(void* self) {
 // Shared pipeline (dns_io and dns_tcp)
 
 size_t DnsService::logged(const dns::Query& q, const ClientRef& client, diag::QueryOutcome planned,
-                          const uint8_t* reply, size_t len, dns::Rcode sent) {
+                          const uint8_t* reply, size_t len, dns::Rcode sent,
+                          const dns::AnswerVerdict* refused) {
   uint8_t rcode = 0;
   const diag::QueryOutcome outcome = diag::finalOutcome(planned, reply, len, rcode);
   if (sent != dns::Rcode::kNoError) rcode = static_cast<uint8_t>(sent);
   const uint32_t us = nowUs() - client.arrivalUs;
   const uint32_t ip = client.addr.sin_addr.s_addr;
   if (cfg_.queryLog)
-    cfg_.queryLog->record(ip, q.qname, q.qnameLen, q.qtype, outcome, rcode, us / 1000, client.reason);
+    cfg_.queryLog->record(ip, q.qname, q.qnameLen, q.qtype, outcome, rcode, us / 1000, client.reason,
+                          refused ? refused->target : nullptr, refused ? refused->targetLen : 0);
   if (cfg_.history) cfg_.history->record(ip, q.qname, q.qnameLen, outcome, us, client.reason);
   return len;
+}
+
+size_t DnsService::refuse(const dns::Query& q, ClientRef& client, const dns::AnswerVerdict& v, uint8_t* out,
+                          size_t cap) {
+  stats_.blocked++;
+  if (v.why == dns::AnswerVerdict::Why::kHome) {
+    stats_.rebind++;
+    client.reason = diag::QueryReason::kRebind;
+  } else {
+    stats_.disguised++;
+    if (v.byProfile) stats_.limited++;
+    client.reason = v.byProfile ? diag::QueryReason::kProfile : diag::QueryReason::kCname;
+  }
+  dns::BlockedReplyOptions opt;
+  opt.ttl = cfg_.blockedTtl < client.maxTtl ? cfg_.blockedTtl : client.maxTtl;
+  return dns::buildRefusedReply(q, v, opt, out, cap);
 }
 
 size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef& from, Work& work,
@@ -354,6 +372,11 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
     n = cache_->lookup(q, work.scratch, work.scratchCap, &cacheKey);
   }
   if (n) {
+    // The answer is everybody's, this decision only this reply's: nothing of it is kept.
+    if (policy_.refuses(q, client.addr.sin_addr.s_addr, work.scratch, n, work.verdict)) {
+      n = refuse(q, client, work.verdict, out, outCap);
+      return logged(q, client, diag::QueryOutcome::kBlocked, out, n, dns::Rcode::kNoError, &work.verdict);
+    }
     dns::ClientReplyOptions co;
     co.authenticatedUpstream = cfg_.passAd;  // only authenticated answers are cached
     co.maxTtl = client.maxTtl;
@@ -688,7 +711,14 @@ void DnsService::onAnswer(uint32_t token, const dns::Query& q, const uint8_t* an
   }
   const dns::Query& cq = p.rewritten ? p.clientQ : q;  // what the client asked
   const size_t limit = sizeLimit(cq, p.client, cfg_.replyCap);
-  if (p.rewritten) {
+  diag::QueryOutcome outcome = p.rewritten ? diag::QueryOutcome::kRewritten : diag::QueryOutcome::kForwarded;
+  // With the rules of now, not of when it was sent on. The owner chose the target of a rewrite.
+  const bool refused =
+      !p.rewritten && policy_.refuses(q, p.client.addr.sin_addr.s_addr, answer, len, upVerdict_);
+  if (refused) {
+    outcome = diag::QueryOutcome::kBlocked;
+    p.replyLen = static_cast<uint16_t>(refuse(q, p.client, upVerdict_, p.reply, cfg_.replyCap));
+  } else if (p.rewritten) {
     // The alias target's answer, wrapped in the CNAME chain for the client's name.
     p.replyLen = static_cast<uint16_t>(
         dns::buildRewriteReply(cq, p.rewrite, answer, len, limit, p.reply, cfg_.replyCap));
@@ -699,14 +729,14 @@ void DnsService::onAnswer(uint32_t token, const dns::Query& q, const uint8_t* an
     co.sizeLimit = limit;
     p.replyLen = static_cast<uint16_t>(dns::finalizeForClient(answer, len, q, co, p.reply, cfg_.replyCap));
   }
-  diag::QueryOutcome outcome = p.rewritten ? diag::QueryOutcome::kRewritten : diag::QueryOutcome::kForwarded;
   if (p.replyLen == 0) {
     outcome = diag::QueryOutcome::kFailed;
     stats_.servfail++;
     p.replyLen =
         static_cast<uint16_t>(dns::buildErrorReply(cq, dns::Rcode::kServFail, p.reply, cfg_.replyCap));
   }
-  logged(cq, p.client, outcome, p.reply, p.replyLen);  // before the slot is handed over
+  // Before the slot is handed over.
+  logged(cq, p.client, outcome, p.reply, p.replyLen, dns::Rcode::kNoError, refused ? &upVerdict_ : nullptr);
   completeSlot(static_cast<uint16_t>(token));
 }
 
@@ -799,6 +829,8 @@ DnsStats DnsService::stats() const {
   s.dropped = stats_.dropped.load();
   s.rewritten = stats_.rewritten.load();
   s.limited = stats_.limited.load();
+  s.disguised = stats_.disguised.load();
+  s.rebind = stats_.rebind.load();
   s.rateLimited = stats_.rateLimited.load();
   s.sendFailed = stats_.sendFailed.load();
   return s;
@@ -829,6 +861,12 @@ cache::CacheStats DnsService::cacheStats() {
   if (!running()) return {};
   platform::LockGuard g(cacheMutex_);
   return cache_->stats();
+}
+
+size_t DnsService::peekCache(const dns::Query& q, uint8_t* out, size_t cap) {
+  if (!running()) return 0;
+  platform::LockGuard g(cacheMutex_);
+  return cache_->peek(q, out, cap);
 }
 
 bool DnsService::startUpstreamTest() {

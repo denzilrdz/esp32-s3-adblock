@@ -42,8 +42,9 @@ enum class WhyLayer : uint8_t {
   kSafeSearch,
   kPrivateRelay,  // iCloud Private Relay is off for every profile
   kDevicePause,   // the main list is paused for the device that asks (help/help_desk.h)
+  kRebind,        // a public name that points into the home (dns/answer_check.h)
 };
-constexpr int kWhyLayers = 19;
+constexpr int kWhyLayers = 20;
 const char* whyLayerName(WhyLayer l);  // as in the answer: "none", "own", "local", ...
 
 constexpr size_t kWhyNameMax = rules::kMaxRuleDomain;
@@ -71,14 +72,25 @@ class IWhySources {
   virtual bool whyRulesOff() = 0;                                        // rules::RuleProblems::skipped
   virtual bool whyProfilesIncomplete() = 0;
   virtual bool whyBansIncomplete() = 0;
-  virtual WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& trace) = 0;
+  virtual WhyMatch whyListed(const char* name, size_t len, blocklist::MatchTrace& trace) = 0;
+  // For the answer (dns/answer_check.h). `out` as in whyFamily().
+  virtual dns::ProfileStep whyTarget(const char* /*name*/, size_t /*len*/, uint32_t /*clientIpv4*/,
+                                     family::Explained& /*out*/) {
+    return dns::ProfileStep::kNone;
+  }
+  virtual dns::AnswerChecks whyChecks() { return {false, false}; }
+  // The answer to `q` in the cache, which stays valid until the next call. Null: none.
+  virtual const uint8_t* whyAnswer(const dns::Query& /*q*/, size_t& /*len*/) { return nullptr; }
 };
 
 struct WhyVerdict {
   QueryOutcome outcome = QueryOutcome::kForwarded;  // kForwarded: from the cache or upstream
   WhyLayer layer = WhyLayer::kNone;
   char rule[kWhyRuleText] = {0};  // the name in the rule or list that matched, or ""
-  uint32_t secondsLeft = 0;       // kTimedAllow, kDevicePause
+  // Not "": the answer decided, and `layer` and `rule` are about this name that it leads to, or, for
+  // kRebind, this is the address.
+  char leadsTo[dns::kMaxNameText + 1] = {0};
+  uint32_t secondsLeft = 0;  // kTimedAllow, kDevicePause
   // The layers of a profile:
   uint8_t profileId = 0;
   char profile[clients::kMaxNameBytes + 1] = {0};
@@ -92,6 +104,8 @@ struct WhyReport {
   bool rulesOff = false;            // no custom rule applies, though there are some on flash
   bool profilesIncomplete = false;  // a limit of the device may be missing, and so its reason
   bool bansIncomplete = false;      // the ban of the device may be missing
+  // Forwarded, and the cache has no answer to look at: the next one may still be refused.
+  bool noAnswer = false;
   WhyVerdict now;
   // Without the deciding custom rule, ban, rewrite, pause or part of the profile. Not for what the user can't
   // take away.
@@ -109,13 +123,14 @@ bool explain(IWhySources& src, const char* name, uint32_t client, const dns::Loc
              WhyReport& out);
 
 // One line for the user who has just allowed the name, also when that doesn't help.
-constexpr size_t kWhyTextMax = 3 * kWhyRuleText + clients::kMaxNameBytes + 200;
+constexpr size_t kWhyTextMax = 4 * kWhyRuleText + clients::kMaxNameBytes + 200;
 void describeAfterAllow(const WhyReport& r, char* out, size_t cap);
 
 template <typename Buffer>
 void writeWhyVerdict(util::CompactJson<Buffer>& j, const WhyVerdict& v) {
   j << "\"outcome\":\"" << outcomeName(v.outcome) << "\",\"by\":\"" << whyLayerName(v.layer) << "\"";
   if (v.rule[0]) j << ",\"rule\":" << util::JsonQuoted{v.rule, strlen(v.rule)};
+  if (v.leadsTo[0]) j << ",\"leadsTo\":" << util::JsonQuoted{v.leadsTo, strlen(v.leadsTo)};
   if (v.layer == WhyLayer::kTimedAllow || v.layer == WhyLayer::kDevicePause)
     j << ",\"secondsLeft\":" << v.secondsLeft;
   if (!v.profileId) return;
@@ -141,6 +156,7 @@ bool writeWhyJson(Buffer& out, const WhyReport& r) {
   if (r.rulesOff) j << "\"rulesOff\":true,";
   if (r.profilesIncomplete) j << "\"profilesIncomplete\":true,";
   if (r.bansIncomplete) j << "\"bansIncomplete\":true,";
+  if (r.noAnswer) j << "\"noAnswer\":true,";
   writeWhyVerdict(j, r.now);
   j << ",\"next\":";
   if (r.hasNext) {

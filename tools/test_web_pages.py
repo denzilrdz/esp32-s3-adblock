@@ -1857,7 +1857,8 @@ class RouteAccessTest(unittest.TestCase):
         src = (ROOT / "src/web/dashboard_help.cpp").read_text(encoding="utf-8")
         code = re.sub(r"\s+", " ", re.sub(r"//[^\n]*", "", src))
         self.assertIn(
-            "why(*ctx.clients, ctx.profiles->store(), *ctx.blocklist, *ctx.rewrites, ctx.help), "
+            "why(*ctx.clients, ctx.profiles->store(), *ctx.blocklist, *ctx.rewrites, ctx.help, "
+            "*ctx.dns, ctx.config->checks), "
             "blocker{ctx.clients->devices(), ctx.profiles->store(), why, ctx.dns->localZones(), "
             "static_cast<uint32_t>(WiFi.gatewayIP()), ctx.blocklist->health().entries != 0, "
             "ctx.clients->blockingOn()} {}",
@@ -2549,6 +2550,58 @@ class QueryLogTest(unittest.TestCase):
             self.assertEqual(body.count("logged("), 1, fn)
             # The slot belongs to another task after completeSlot().
             self.assertLess(body.index("logged("), body.index("completeSlot("), fn)
+
+
+class AnswerCheckTest(unittest.TestCase):
+    """Every answer is checked for the device that gets it (lib/core/dns/answer_check)."""
+
+    service = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+    policy = (ROOT / "src/app/app_policy.h").read_text(encoding="utf-8")
+    main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+
+    def body(self, name: str) -> str:
+        src = self.service[self.service.index(name) :]
+        return src[: src.index("\n}\n")]
+
+    def test_from_the_cache_and_from_an_upstream(self):
+        cached = self.body("size_t DnsService::processQuery(")
+        self.assertLess(
+            cached.index("cache_->lookup(q, "), cached.index("policy_.refuses(q, ")
+        )
+        self.assertLess(
+            cached.index("policy_.refuses(q, "), cached.index("finalizeForClient(")
+        )
+        answer = self.body("void DnsService::onAnswer(")
+        # The cache gets the answer of the upstream: a decision is for one device, now.
+        self.assertLess(
+            answer.index("cache_->insert(p.q, answer, "),
+            answer.index("policy_.refuses(q, "),
+        )
+        self.assertLess(
+            answer.index("policy_.refuses(q, "), answer.index("finalizeForClient(")
+        )
+        self.assertRegex(answer, r"!p\.rewritten &&\s+policy_\.refuses\(")
+        self.assertEqual(self.service.count("policy_.refuses("), 2)
+        self.assertNotIn("refuses(", self.body("size_t DnsService::processRewrite("))
+        self.assertEqual(self.service.count("cache_->insert("), 1)
+
+    def test_the_settings_apply_at_once_and_from_the_start(self):
+        live = self.main[self.main.index("void applyLiveConfig(") :]
+        self.assertIn(
+            "if (gPolicy) gPolicy->setChecks(c.checks);", live[: live.index("\n}\n")]
+        )
+        self.assertRegex(
+            self.main,
+            r"gPolicy = new app::AppPolicy\([^;]+;\n\s+gPolicy->setChecks\(gConfig\.checks\);",
+        )
+
+    def test_a_refused_query_is_not_counted_twice(self):
+        # decide() has counted it and noted the device.
+        refuse = self.policy[self.policy.index("bool refuses(") :]
+        refuse = refuse[: refuse.index("\n  }\n")]
+        self.assertNotIn("record(", refuse)
+        self.assertNotIn("checkBanned", refuse)
+        self.assertEqual(self.policy.count("clients_.recordRefused(ip)"), 1)
 
 
 class MdnsNsecTest(unittest.TestCase):

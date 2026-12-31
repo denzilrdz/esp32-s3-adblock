@@ -161,8 +161,8 @@ struct House final : diag::IWhySources, help::IOwnRules {
   bool whyRulesOff() override { return store.problems().skipped; }
   bool whyProfilesIncomplete() override { return profiles.incomplete(); }
   bool whyBansIncomplete() override { return devices.bansIncomplete(); }
-  diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& t) override {
-    return store.explain(q.qname, q.qnameLen, t);
+  diag::WhyMatch whyListed(const char* name, size_t len, blocklist::MatchTrace& t) override {
+    return store.explain(name, len, t);
   }
 
   // help::IOwnRules, as the dashboard.

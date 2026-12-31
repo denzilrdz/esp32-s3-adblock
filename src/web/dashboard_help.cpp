@@ -27,7 +27,8 @@ uint32_t visitorIp(WebServer& s) {
 // The blocker as it is now, for one request.
 struct Now {
   explicit Now(const DashboardContext& ctx)
-      : why(*ctx.clients, ctx.profiles->store(), *ctx.blocklist, *ctx.rewrites, ctx.help),
+      : why(*ctx.clients, ctx.profiles->store(), *ctx.blocklist, *ctx.rewrites, ctx.help, *ctx.dns,
+            ctx.config->checks),
         blocker{ctx.clients->devices(),
                 ctx.profiles->store(),
                 why,

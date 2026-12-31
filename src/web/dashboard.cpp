@@ -556,8 +556,9 @@ void Dashboard::handleStats() {
     << ",\"resumeIn\":" << ctx_.clients->resumeInSeconds();
   j << ",\"dns\":{\"queries\":" << d.queries << ",\"tcp\":" << d.tcpQueries << ",\"blocked\":" << d.blocked
     << ",\"local\":" << d.local << ",\"cacheHits\":" << d.cacheHits << ",\"forwarded\":" << d.forwarded
-    << ",\"servfail\":" << d.servfail << ",\"rewritten\":" << d.rewritten
-    << ",\"sendFailed\":" << d.sendFailed << ",\"cacheEntries\":" << cs.entries << "}";
+    << ",\"servfail\":" << d.servfail << ",\"rewritten\":" << d.rewritten << ",\"disguised\":" << d.disguised
+    << ",\"rebind\":" << d.rebind << ",\"sendFailed\":" << d.sendFailed << ",\"cacheEntries\":" << cs.entries
+    << "}";
   j << ",\"plainFallback\":" << b(us.plainFallback) << ",\"upstreamTest\":" << b(us.testing)
     << ",\"upstreams\":[";
   for (size_t i = 0; i < us.count; i++) {
@@ -763,7 +764,8 @@ void Dashboard::handleGetConfig() {
     << ",\"up_cname\":" << q(c.customName) << ",\"up_cdoh\":" << b(c.customDoh);
   j << ",\"pad\":" << b(c.padding) << ",\"ad\":" << b(c.passAd) << ",\"blk_ttl\":" << c.blockedTtl;
   j << ",\"ff_canary\":" << b(c.firefoxCanary) << ",\"icloud\":" << b(c.icloudRelay)
-    << ",\"priv_rev\":" << b(c.privateReverse);
+    << ",\"priv_rev\":" << b(c.privateReverse) << ",\"cname\":" << b(c.checks.cname)
+    << ",\"rebind\":" << b(c.checks.rebind);
   char rbTime[8];
   snprintf(rbTime, sizeof(rbTime), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
   j << ",\"hostname\":" << q(c.hostname);

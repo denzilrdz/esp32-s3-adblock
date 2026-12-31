@@ -85,9 +85,14 @@ class LastingSources final : public diag::IWhySources {
   bool whyRulesOff() override { return src_.whyRulesOff(); }
   bool whyProfilesIncomplete() override { return src_.whyProfilesIncomplete(); }
   bool whyBansIncomplete() override { return src_.whyBansIncomplete(); }
-  diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& trace) override {
-    return src_.whyListed(q, trace);
+  diag::WhyMatch whyListed(const char* name, size_t len, blocklist::MatchTrace& trace) override {
+    return src_.whyListed(name, len, trace);
   }
+  dns::ProfileStep whyTarget(const char* name, size_t len, uint32_t client, family::Explained& e) override {
+    return src_.whyTarget(name, len, client, e);
+  }
+  dns::AnswerChecks whyChecks() override { return src_.whyChecks(); }
+  const uint8_t* whyAnswer(const dns::Query& q, size_t& len) override { return src_.whyAnswer(q, len); }
 
  private:
   diag::IWhySources& src_;

@@ -5,6 +5,7 @@
 #include <unity.h>
 
 #include <cstring>
+#include <map>
 #include <memory>
 #include <random>
 #include <set>
@@ -15,6 +16,7 @@
 #include "blocklist/matcher.h"
 #include "clients/pause_timer.h"
 #include "diag/why.h"
+#include "fakes/dns_builder.h"
 #include "fakes/heap_memory.h"
 #include "family/services.h"
 #include "help/help_page.h"
@@ -45,7 +47,7 @@ struct ListedNames final : blocklist::IIndex {
 
 // Everything the policy reads, from the real parts. As dns::IPolicySources it serves queries
 // (src/app/app_policy.h), as diag::IWhySources the report.
-struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
+struct Board final : dns::IQueryPolicy, dns::IPolicySources, dns::IAnswerSources, diag::IWhySources {
   std::vector<std::string> allow, block;
   rules::TimedAllowTable timed;
   std::unique_ptr<rules::RewriteTable> rewrites{new rules::RewriteTable()};
@@ -106,8 +108,58 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
     return matcher.blocks(q.qname, q.qnameLen, rulesOnly);
   }
   void record(uint32_t, bool) override { counted++; }
+  uint8_t answerProfile(uint32_t c) override { return c == kPhone ? profile.id : 0; }
+  dns::ProfileStep answerProfileStep(uint8_t, const char* n, size_t len) override {
+    return family::judgeTarget(profile, n, len);
+  }
+  dns::ListStep answerListStep(const char* n, size_t len) override { return matcher.step(n, len); }
+  void recordRefused(uint32_t) override { counted++; }
+
+  // What the upstreams say, and so the cache: "x.example" -> its CNAMEs, then this address.
+  struct Leads {
+    std::vector<std::string> chain;
+    testdns::Bytes v4 = {93, 184, 216, 34};
+  };
+  std::map<std::string, Leads> internet;
+  dns::AnswerChecks checks = {false, false};
+  testdns::Bytes cached;
+  bool look(const dns::Query& q) {
+    const auto it = internet.find(q.qname);
+    if (it == internet.end() || q.qtype != dns::kTypeA || q.edns.dnssecOk) return false;
+    cached = testdns::ResponseBuilder(1, q.qname, q.qtype).build();
+    std::string owner = q.qname;
+    const auto add = [&](uint16_t type, const testdns::Bytes& rdata) {
+      testdns::putName(cached, owner);
+      testdns::put16(cached, type);
+      testdns::put16(cached, 1);
+      testdns::put32(cached, 60);
+      testdns::put16(cached, static_cast<uint16_t>(rdata.size()));
+      cached.insert(cached.end(), rdata.begin(), rdata.end());
+      cached[7]++;
+    };
+    for (const std::string& next : it->second.chain) {
+      testdns::Bytes name;
+      testdns::putName(name, next);
+      add(dns::kTypeCname, name);
+      owner = next;
+    }
+    add(dns::kTypeA, it->second.v4);
+    return true;
+  }
 
   // The report.
+  dns::ProfileStep whyTarget(const char* n, size_t len, uint32_t c, family::Explained& e) override {
+    if (!profile.id || c != kPhone) return dns::ProfileStep::kNone;
+    e.id = profile.id;
+    memcpy(e.profile, profile.name, profile.nameLen + size_t{1});
+    return family::judgeTarget(profile, n, len, &e.trace);
+  }
+  dns::AnswerChecks whyChecks() override { return checks; }
+  const uint8_t* whyAnswer(const dns::Query& q, size_t& len) override {
+    if (!look(q)) return nullptr;
+    len = cached.size();
+    return cached.data();
+  }
   bool whyBanned(uint32_t c) override { return bans.count(c) > 0; }
   dns::FamilyStep whyFamily(const dns::Query& q, uint32_t c, dns::RewriteAnswer& rw,
                             family::Explained& e) override {
@@ -128,11 +180,11 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
   bool whyRulesOff() override { return rulesOff; }
   bool whyProfilesIncomplete() override { return profilesIncomplete; }
   bool whyBansIncomplete() override { return bansIncomplete; }
-  diag::WhyMatch whyListed(const dns::Query& q, blocklist::MatchTrace& t) override {
+  diag::WhyMatch whyListed(const char* name, size_t len, blocklist::MatchTrace& t) override {
     diag::WhyMatch m;
-    m.result = matcher.match(q.qname, q.qnameLen, &t);
+    m.result = matcher.match(name, len, &t);
     if (t.source == blocklist::MatchSource::kCustomAllow)
-      m.timed = timed.active(q.qname + t.offset, q.qnameLen - t.offset, now, m.secondsLeft);
+      m.timed = timed.active(name + t.offset, len - t.offset, now, m.secondsLeft);
     return m;
   }
 
@@ -150,6 +202,9 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, diag::IWhySources {
       case dns::PolicyAction::kRewrite: return QueryOutcome::kRewritten;
       case dns::PolicyAction::kForward: break;
     }
+    dns::AnswerVerdict v;
+    if (look(q) && dns::refuseAnswer(*this, q, client, cached.data(), cached.size(), checks, v))
+      return QueryOutcome::kBlocked;
     return QueryOutcome::kForwarded;
   }
   diag::WhyReport why(const char* name, uint32_t client = 0) {
@@ -653,6 +708,62 @@ static void test_what_holds_apart_from_pauses_bedtimes_and_bans() {
   expect(why("example.org"), QueryOutcome::kForwarded, WhyLayer::kNone, "");
 }
 
+static void test_a_name_that_leads_to_a_blocked_one() {
+  Board b;
+  b.checks = {true, false};
+  b.setList({"tracker.example"});
+  auto r = b.why("metrics.shop.example");
+  TEST_ASSERT_TRUE(r.noAnswer);  // nobody asked lately: the next answer may lead anywhere
+  TEST_ASSERT_NOT_NULL(strstr(json(r).c_str(), "\"noAnswer\":true,\"outcome\":\"forwarded\""));
+  b.internet["metrics.shop.example"].chain = {"cdn.example", "x.tracker.example"};
+  r = b.why("metrics.shop.example");
+  TEST_ASSERT_FALSE(r.noAnswer);
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "tracker.example");
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"name\":\"metrics.shop.example\",\"client\":\"\",\"outcome\":\"blocked\",\"by\":\"blocklist\","
+      "\"rule\":\"tracker.example\",\"leadsTo\":\"x.tracker.example\",\"next\":null}",
+      json(r).c_str());
+  const rules::RuleList none(HeapMemory::get());
+  TEST_ASSERT_EQUAL(200, help::mayAllow("metrics.shop.example", r.now, &none).code);  // and it helps:
+  b.allow = {"metrics.shop.example"};
+  b.publish();
+  r = b.why("metrics.shop.example");
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "metrics.shop.example");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "tracker.example");
+  TEST_ASSERT_EQUAL_STRING("x.tracker.example", r.next.leadsTo);
+  b.allow.clear();
+  b.publish();
+  b.listPausedFor = kPhone;
+  r = b.why("metrics.shop.example", kPhone);
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kDevicePause, "");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "tracker.example");
+  b.addProfile();
+  b.familyRule(false, "cdn.example");
+  r = b.why("metrics.shop.example", kPhone);
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kProfileBlock, "cdn.example");
+  TEST_ASSERT_EQUAL_STRING("Kids", r.now.profile);
+  TEST_ASSERT_TRUE(help::isLimited(r.now));
+}
+
+static void test_a_public_name_that_points_into_the_home() {
+  Board b;
+  b.checks = {true, true};
+  b.internet["evil.example"].v4 = {192, 168, 1, 1};
+  auto r = b.why("evil.example");
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kRebind, "");
+  TEST_ASSERT_FALSE(r.hasNext);
+  TEST_ASSERT_NOT_NULL(strstr(json(r).c_str(), "\"by\":\"rebind\",\"leadsTo\":\"192.168.1.1\","));
+  TEST_ASSERT_EQUAL_STRING("evil.example is still blocked: it points into your home network (192.168.1.1)",
+                           afterAllow(r).c_str());
+  const rules::RuleList none(HeapMemory::get());
+  const help::Reply may = help::mayAllow("evil.example", r.now, &none);
+  TEST_ASSERT_EQUAL(409, may.code);
+  TEST_ASSERT_NOT_NULL(strstr(may.text, "points into your home network"));
+  b.allow = {"evil.example"};
+  b.publish();
+  expect(b.why("evil.example").now, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "evil.example");
+}
+
 // The point of the report: whatever the rules, it says what a query gets.
 static void test_agrees_with_real_queries() {
   const std::vector<std::string> names = {
@@ -662,7 +773,7 @@ static void test_agrees_with_real_queries() {
       "www.youtube.com", "captive.apple.com"};
   std::mt19937 rng(20261230);
   const auto chance = [&](unsigned pct) { return rng() % 100 < pct; };
-  int layers[diag::kWhyLayers] = {0};
+  int layers[diag::kWhyLayers] = {0}, led[diag::kWhyLayers] = {0};
   for (int round = 0; round < 3000; round++) {
     Board b;
     std::vector<std::string> listed = {"never.example"};
@@ -693,6 +804,14 @@ static void test_agrees_with_real_queries() {
       if (b.closed.by == family::Closure::By::kPause && chance(50))
         b.closed.other = closure(family::Closure::By::kBedtime, 0, "");
     }
+    b.checks = {chance(80), chance(50)};
+    for (const auto& n : names) {
+      if (!chance(60)) continue;
+      Board::Leads& l = b.internet[n];
+      while (l.chain.size() < 3 && chance(50))
+        l.chain.push_back((chance(30) ? "x." : "") + names[rng() % names.size()]);
+      if (chance(15)) l.v4 = {192, 168, 1, 1};
+    }
     if (chance(20)) b.pause.pause(b.now, 0);
     if (chance(40)) b.listPausedFor = kPhone;
     if (chance(30)) b.bans.insert(kPhone);
@@ -706,6 +825,7 @@ static void test_agrees_with_real_queries() {
         TEST_ASSERT_EQUAL_STRING_MESSAGE(diag::outcomeName(b.query(n.c_str(), c)),
                                          diag::outcomeName(r.now.outcome), n.c_str());
         layers[static_cast<int>(r.now.layer)]++;
+        led[static_cast<int>(r.now.layer)] += r.now.leadsTo[0] != 0;
       }
     // `next` is what a query gets once the deciding rule is really gone.
     const std::string& n = names[rng() % names.size()];
@@ -758,11 +878,15 @@ static void test_agrees_with_real_queries() {
     const auto after = b.why(n.c_str(), kPhone);
     TEST_ASSERT_EQUAL_STRING(diag::whyLayerName(after.now.layer), diag::whyLayerName(r.next.layer));
     TEST_ASSERT_EQUAL_STRING(after.now.rule, r.next.rule);
+    TEST_ASSERT_EQUAL_STRING(after.now.leadsTo, r.next.leadsTo);
     TEST_ASSERT_EQUAL_STRING(diag::outcomeName(b.query(n.c_str(), kPhone)),
                              diag::outcomeName(r.next.outcome));
   }
   for (int l = 0; l < diag::kWhyLayers; l++)
     TEST_ASSERT_TRUE_MESSAGE(layers[l] > 0, diag::whyLayerName(static_cast<WhyLayer>(l)));
+  for (const WhyLayer l : {WhyLayer::kBlocklist, WhyLayer::kBlockRule, WhyLayer::kProfileBlock,
+                           WhyLayer::kService, WhyLayer::kRebind})
+    TEST_ASSERT_TRUE_MESSAGE(led[static_cast<int>(l)] > 0, diag::whyLayerName(l));
 }
 
 int main(int, char**) {
@@ -787,6 +911,8 @@ int main(int, char**) {
   RUN_TEST(test_text_after_allowing);
   RUN_TEST(test_a_pause_of_the_device);
   RUN_TEST(test_what_holds_apart_from_pauses_bedtimes_and_bans);
+  RUN_TEST(test_a_name_that_leads_to_a_blocked_one);
+  RUN_TEST(test_a_public_name_that_points_into_the_home);
   RUN_TEST(test_agrees_with_real_queries);
   return UNITY_END();
 }

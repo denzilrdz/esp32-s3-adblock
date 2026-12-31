@@ -13,7 +13,7 @@ namespace diag {
 namespace {
 
 // Stands in for the policy in dns::planQuery() and notes which source decided.
-class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
+class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, private dns::IAnswerSources {
  public:
   explicit Probe(IWhySources& src) : src_(src) {}
 
@@ -23,113 +23,198 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
     return dns::decidePolicy(*this, q, client, rewrite);
   }
 
-  WhyVerdict run(const dns::Query& q, uint32_t client, const dns::LocalZoneOptions& zones) {
-    verdict_ = WhyVerdict{};
-    askedPolicy_ = askedBan_ = false;
+  void run(dns::Query& q, uint32_t client, const dns::LocalZoneOptions& zones, WhyVerdict& out) {
+    v_ = &out;
+    *v_ = WhyVerdict{};
+    askedPolicy_ = askedBan_ = noAnswer_ = false;
     const dns::QueryPlan plan = dns::planQuery(*this, q, client, zones, answer_);
     if (plan.local != dns::LocalAnswer::kNone) {
-      verdict_ = WhyVerdict{};
-      verdict_.outcome = QueryOutcome::kLocal;
-      verdict_.layer = askedPolicy_ ? WhyLayer::kPrivateName : WhyLayer::kLocalName;
-      return verdict_;
+      *v_ = WhyVerdict{};
+      v_->outcome = QueryOutcome::kLocal;
+      v_->layer = askedPolicy_ ? WhyLayer::kPrivateName : WhyLayer::kLocalName;
+      return;
     }
     switch (plan.action) {
-      case dns::PolicyAction::kBan: verdict_.outcome = QueryOutcome::kBanned; break;
+      case dns::PolicyAction::kBan: v_->outcome = QueryOutcome::kBanned; break;
       case dns::PolicyAction::kPause:
       case dns::PolicyAction::kRefuse:
-      case dns::PolicyAction::kBlock: verdict_.outcome = QueryOutcome::kBlocked; break;
+      case dns::PolicyAction::kBlock: v_->outcome = QueryOutcome::kBlocked; break;
       case dns::PolicyAction::kRewrite:  // a loop is SERVFAIL (DnsService::processRewrite)
-        verdict_.outcome =
+        v_->outcome =
             answer_.end == dns::RewriteAnswer::End::kLoop ? QueryOutcome::kFailed : QueryOutcome::kRewritten;
         if (plan.byProfile) {  // the lists were asked too, and don't block it
-          verdict_.layer = WhyLayer::kSafeSearch;
-          verdict_.rule[0] = 0;
-          verdict_.secondsLeft = 0;
+          v_->layer = WhyLayer::kSafeSearch;
+          v_->rule[0] = 0;
+          v_->secondsLeft = 0;
         }
         break;
       case dns::PolicyAction::kForward:
-        if (!askedBan_) verdict_.layer = WhyLayer::kOwnLookup;
+        if (askedBan_)
+          lookAtAnswers(q, client);
+        else
+          v_->layer = WhyLayer::kOwnLookup;
         break;
     }
-    return verdict_;
   }
 
   // Leaves out what decided the last run. False if the user can't take that away.
   bool skipDecider() {
-    switch (verdict_.layer) {
+    switch (v_->layer) {
       case WhyLayer::kBan:
       case WhyLayer::kRewrite:
       case WhyLayer::kPaused:
-      case WhyLayer::kDevicePause: skip_ = verdict_.layer; return true;
+      case WhyLayer::kDevicePause: skip_ = v_->layer; return true;
       case WhyLayer::kAllowRule:
-      case WhyLayer::kTimedAllow: skipAllow_ = offset_; return true;
-      case WhyLayer::kBlockRule: skipBlock_ = offset_; return true;
+      case WhyLayer::kTimedAllow: return leaveOut();
+      case WhyLayer::kBlockRule: return leaveOut();
       case WhyLayer::kBedtime:
-      case WhyLayer::kProfilePause: skipClosure_ = verdict_.closure.by; return true;
-      case WhyLayer::kProfileAllow: skipFamily_.skipAllow = offset_; return true;
-      case WhyLayer::kProfileBlock: skipFamily_.skipBlock = offset_; return true;
-      case WhyLayer::kService: skipFamily_.skipServices = true; return true;
-      case WhyLayer::kSafeSearch: skipFamily_.skipSafeSearch = true; return true;
+      case WhyLayer::kProfilePause: skipClosure_ = v_->closure.by; return true;
+      case WhyLayer::kProfileAllow: return leaveOut();
+      case WhyLayer::kProfileBlock: return leaveOut();
+      case WhyLayer::kService: skipServices_ = true; return true;
+      case WhyLayer::kSafeSearch: skipSafeSearch_ = true; return true;
       default: return false;
     }
   }
+  bool noAnswer() const { return noAnswer_; }
 
  private:
+  bool leaveOut() {  // by its name: the rule can be for the asked name and for one it leads to
+    skip_ = v_->layer;
+    memcpy(skipRule_, v_->rule, sizeof(skipRule_));
+    return true;
+  }
+  // Where in `name` the rule is that is left out, if it is one of this kind.
+  size_t skipped(bool kind, const char* name, size_t len) const {
+    const size_t n = kind ? strlen(skipRule_) : 0;
+    const bool is = n && n <= len && memcmp(name + len - n, skipRule_, n) == 0;
+    return is && (n == len || name[len - n - 1] == '.') ? len - n : blocklist::MatchTrace::kNoRule;
+  }
+
+  // What the cache has for this name now. Another type can lead elsewhere.
+  // `q` comes back as it was.
+  void lookAtAnswers(dns::Query& q, uint32_t client) {
+    const dns::AnswerChecks checks = src_.whyChecks();
+    if (!checks.any()) return;
+    const WhyVerdict asked = *v_;
+    noAnswer_ = true;
+    uint32_t pauseLeft = 0;
+    const uint16_t qtype = q.qtype;
+    for (const uint16_t type : {dns::kTypeA, dns::kTypeAaaa, dns::kTypeHttps})
+      for (const bool dnssec : {false, true}) {
+        q.qtype = type;
+        q.edns.present = q.edns.dnssecOk = dnssec;
+        size_t len = 0;
+        const uint8_t* const answer = src_.whyAnswer(q, len);
+        q.qtype = qtype;
+        q.edns = dns::Edns{};
+        if (!answer) continue;
+        noAnswer_ = false;
+        if (dns::refuseAnswer(*this, q, client, answer, len, checks, refused_)) {
+          if (refused_.why == dns::AnswerVerdict::Why::kHome) {
+            *v_ = WhyVerdict{};
+            v_->layer = WhyLayer::kRebind;
+          }
+          v_->outcome = QueryOutcome::kBlocked;
+          memcpy(v_->leadsTo, refused_.target, refused_.targetLen + size_t{1});
+          return;
+        }
+        if (v_->layer == WhyLayer::kDevicePause) pauseLeft = v_->secondsLeft;
+      }
+    *v_ = asked;
+    if (!pauseLeft || asked.layer != WhyLayer::kNone) return;
+    v_->layer = WhyLayer::kDevicePause;
+    v_->secondsLeft = pauseLeft;
+  }
+  uint8_t answerProfile(uint32_t client) override { return client != 0; }  // whyTarget() finds out which
+  dns::ProfileStep answerProfileStep(uint8_t, const char* name, size_t len) override {
+    *v_ = WhyVerdict{};
+    family::Explained e;
+    e.trace = familyTrace(name, len);
+    const dns::ProfileStep step = src_.whyTarget(name, len, client_, e);
+    if (step != dns::ProfileStep::kNone) noteFamily(e, name);
+    return step;
+  }
+  dns::ListStep answerListStep(const char* name, size_t len) override {
+    *v_ = WhyVerdict{};
+    const blocklist::MatchSource source = noteListed(name, len);
+    if (source == blocklist::MatchSource::kMainList && pauseLeft_) {
+      v_->layer = WhyLayer::kDevicePause;
+      v_->secondsLeft = pauseLeft_;
+    }
+    switch (source) {
+      case blocklist::MatchSource::kNone: break;
+      case blocklist::MatchSource::kCustomAllow: return dns::ListStep::kAllowed;
+      case blocklist::MatchSource::kCustomBlock: return dns::ListStep::kOwnBlock;
+      case blocklist::MatchSource::kMainList: return dns::ListStep::kMainList;
+    }
+    return dns::ListStep::kNone;
+  }
+  void recordRefused(uint32_t) override {}
+
+  family::Trace familyTrace(const char* name, size_t len) const {
+    family::Trace t;
+    t.skipServices = skipServices_;
+    t.skipSafeSearch = skipSafeSearch_;
+    t.skipAllow = skipped(skip_ == WhyLayer::kProfileAllow, name, len);
+    t.skipBlock = skipped(skip_ == WhyLayer::kProfileBlock, name, len);
+    return t;
+  }
   bool banned(uint32_t client, uint8_t& profile) override {
     askedBan_ = true;
     profile = client != 0;  // whyFamily() finds out which one
     if (skip_ == WhyLayer::kBan || client == 0 || !src_.whyBanned(client)) return false;
-    verdict_.layer = WhyLayer::kBan;
+    v_->layer = WhyLayer::kBan;
     return true;
   }
   dns::FamilyStep family(const dns::Query& q, uint8_t, dns::RewriteAnswer& rewrite) override {
     family::Explained e;
-    e.trace = skipFamily_;
+    e.trace = familyTrace(q.qname, q.qnameLen);
     e.skip = skipClosure_;
     const dns::FamilyStep step = src_.whyFamily(q, client_, rewrite, e);
-    if (step == dns::FamilyStep::kNone) return step;
-    offset_ = e.trace.offset;
-    verdict_.profileId = e.id;
-    snprintf(verdict_.profile, sizeof(verdict_.profile), "%s", e.profile);
+    if (step != dns::FamilyStep::kNone) noteFamily(e, q.qname);
+    return step;
+  }
+  void noteFamily(const family::Explained& e, const char* name) {
+    v_->profileId = e.id;
+    snprintf(v_->profile, sizeof(v_->profile), "%s", e.profile);
     switch (e.trace.layer) {
       case family::Layer::kNone: break;
       case family::Layer::kPause:
       case family::Layer::kBedtime:
-        verdict_.layer =
-            e.trace.layer == family::Layer::kPause ? WhyLayer::kProfilePause : WhyLayer::kBedtime;
-        verdict_.closure = e.closure;
+        v_->layer = e.trace.layer == family::Layer::kPause ? WhyLayer::kProfilePause : WhyLayer::kBedtime;
+        v_->closure = e.closure;
         break;
       case family::Layer::kAllow:
       case family::Layer::kBlock:
-        verdict_.layer =
+        v_->layer =
             e.trace.layer == family::Layer::kAllow ? WhyLayer::kProfileAllow : WhyLayer::kProfileBlock;
-        snprintf(verdict_.rule, sizeof(verdict_.rule), "%s", q.qname + offset_);
+        snprintf(v_->rule, sizeof(v_->rule), "%s", name + e.trace.offset);
         break;
       case family::Layer::kService: {
-        verdict_.layer = WhyLayer::kService;
+        v_->layer = WhyLayer::kService;
         size_t n = 0;
-        for (size_t i = 0; i < family::kServiceCount && n < sizeof(verdict_.service); i++)
+        for (size_t i = 0; i < family::kServiceCount && n < sizeof(v_->service); i++)
           if (e.trace.services & (1u << i))
-            n += static_cast<size_t>(snprintf(verdict_.service + n, sizeof(verdict_.service) - n, "%s%s",
-                                              n ? ", " : "", family::serviceName(i)));
+            n += static_cast<size_t>(snprintf(v_->service + n, sizeof(v_->service) - n, "%s%s", n ? ", " : "",
+                                              family::serviceName(i)));
         break;
       }
-      case family::Layer::kSafeSearch: verdict_.layer = WhyLayer::kSafeSearch; break;
-      case family::Layer::kRelay: verdict_.layer = WhyLayer::kPrivateRelay; break;
+      case family::Layer::kSafeSearch: v_->layer = WhyLayer::kSafeSearch; break;
+      case family::Layer::kRelay: v_->layer = WhyLayer::kPrivateRelay; break;
     }
-    return step;
   }
   bool rewrite(const dns::Query& q, dns::RewriteAnswer& out) override {
     char rule[kWhyRuleText] = {0};
     if (skip_ == WhyLayer::kRewrite || !src_.whyRewrite(q, out, rule)) return false;
-    verdict_ = WhyVerdict{};  // it also answers a name that the profile allows
-    memcpy(verdict_.rule, rule, sizeof(rule));
-    verdict_.layer = WhyLayer::kRewrite;
+    *v_ = WhyVerdict{};  // it also answers a name that the profile allows
+    memcpy(v_->rule, rule, sizeof(rule));
+    v_->layer = WhyLayer::kRewrite;
     return true;
   }
   bool blockingOn() override {
     if (skip_ == WhyLayer::kPaused || src_.whyBlockingOn()) return true;
-    verdict_.layer = WhyLayer::kPaused;
+    v_->layer = WhyLayer::kPaused;
     return false;
   }
   bool listPaused(uint32_t client, uint8_t) override {
@@ -137,44 +222,48 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources {
     return pauseLeft_ != 0;
   }
   bool listed(const dns::Query& q, bool rulesOnly) override {
-    blocklist::MatchTrace trace;
-    trace.skipAllow = skipAllow_;
-    trace.skipBlock = skipBlock_;
-    const WhyMatch m = src_.whyListed(q, trace);
-    switch (trace.source) {
-      case blocklist::MatchSource::kNone: return false;
-      case blocklist::MatchSource::kCustomAllow:
-        verdict_.layer = m.timed ? WhyLayer::kTimedAllow : WhyLayer::kAllowRule;
-        verdict_.secondsLeft = m.secondsLeft;
-        break;
-      case blocklist::MatchSource::kCustomBlock: verdict_.layer = WhyLayer::kBlockRule; break;
-      case blocklist::MatchSource::kMainList: verdict_.layer = WhyLayer::kBlocklist; break;
-    }
-    offset_ = trace.offset;
-    snprintf(verdict_.rule, sizeof(verdict_.rule), "%s", q.qname + trace.offset);
-    if (m.result != blocklist::MatchResult::kBlocked) return false;
-    if (rulesOnly && trace.source == blocklist::MatchSource::kMainList) {
-      verdict_.layer = WhyLayer::kDevicePause;
-      verdict_.secondsLeft = pauseLeft_;
+    const blocklist::MatchSource source = noteListed(q.qname, q.qnameLen);
+    if (source == blocklist::MatchSource::kNone || source == blocklist::MatchSource::kCustomAllow)
+      return false;
+    if (rulesOnly && source == blocklist::MatchSource::kMainList) {
+      v_->layer = WhyLayer::kDevicePause;
+      v_->secondsLeft = pauseLeft_;
       return false;
     }
-    verdict_.profileId = 0;  // for everyone, also if safe search was next
-    verdict_.profile[0] = 0;
+    v_->profileId = 0;  // for everyone, also if safe search was next
+    v_->profile[0] = 0;
     return true;
+  }
+  blocklist::MatchSource noteListed(const char* name, size_t len) {
+    blocklist::MatchTrace trace;
+    trace.skipAllow = skipped(skip_ == WhyLayer::kAllowRule || skip_ == WhyLayer::kTimedAllow, name, len);
+    trace.skipBlock = skipped(skip_ == WhyLayer::kBlockRule, name, len);
+    const WhyMatch m = src_.whyListed(name, len, trace);
+    switch (trace.source) {
+      case blocklist::MatchSource::kNone: return trace.source;
+      case blocklist::MatchSource::kCustomAllow:
+        v_->layer = m.timed ? WhyLayer::kTimedAllow : WhyLayer::kAllowRule;
+        v_->secondsLeft = m.secondsLeft;
+        break;
+      case blocklist::MatchSource::kCustomBlock: v_->layer = WhyLayer::kBlockRule; break;
+      case blocklist::MatchSource::kMainList: v_->layer = WhyLayer::kBlocklist; break;
+    }
+    snprintf(v_->rule, sizeof(v_->rule), "%s", name + trace.offset);
+    return trace.source;
   }
   void record(uint32_t, bool) override {}
 
   IWhySources& src_;
   dns::RewriteAnswer answer_;
-  WhyVerdict verdict_;
+  WhyVerdict* v_ = nullptr;  // in the report: the web task's stack is small
   uint32_t client_ = 0;
   bool askedPolicy_ = false, askedBan_ = false;
-  size_t offset_ = 0;
+  bool noAnswer_ = false;
+  dns::AnswerVerdict refused_;
   uint32_t pauseLeft_ = 0;
   WhyLayer skip_ = WhyLayer::kNone;
-  size_t skipAllow_ = blocklist::MatchTrace::kNoRule;
-  size_t skipBlock_ = blocklist::MatchTrace::kNoRule;
-  family::Trace skipFamily_;
+  char skipRule_[kWhyRuleText] = {0};
+  bool skipServices_ = false, skipSafeSearch_ = false;
   family::Closure::By skipClosure_ = family::Closure::By::kNothing;
 };
 
@@ -211,6 +300,7 @@ const char* whyLayerName(WhyLayer l) {
     case WhyLayer::kSafeSearch: return "safe_search";
     case WhyLayer::kPrivateRelay: return "private_relay";
     case WhyLayer::kDevicePause: return "device_pause";
+    case WhyLayer::kRebind: return "rebind";
   }
   return "?";
 }
@@ -254,9 +344,10 @@ bool explain(IWhySources& src, const char* name, uint32_t client, const dns::Loc
   out.profilesIncomplete = src.whyProfilesIncomplete();
   out.bansIncomplete = src.whyBansIncomplete();
   Probe probe(src);
-  out.now = probe.run(q, client, zones);
+  probe.run(q, client, zones, out.now);
+  out.noAnswer = probe.noAnswer();
   out.hasNext = probe.skipDecider();
-  if (out.hasNext) out.next = probe.run(q, client, zones);
+  if (out.hasNext) probe.run(q, client, zones, out.next);
   return true;
 }
 
@@ -298,7 +389,13 @@ void describeAfterAllow(const WhyReport& r, char* out, size_t cap) {
       break;
     case WhyLayer::kBlockRule:
     case WhyLayer::kBlocklist:  // the rule has ended or was removed meanwhile
-      snprintf(out, cap, "%s is still blocked (%s)", name, v.rule);
+      if (v.leadsTo[0])
+        snprintf(out, cap, "%s is still blocked: it leads to %s (%s)", name, v.leadsTo, v.rule);
+      else
+        snprintf(out, cap, "%s is still blocked (%s)", name, v.rule);
+      break;
+    case WhyLayer::kRebind:
+      snprintf(out, cap, "%s is still blocked: it points into your home network (%s)", name, v.leadsTo);
       break;
     case WhyLayer::kBedtime:
     case WhyLayer::kProfilePause: {

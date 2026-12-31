@@ -190,6 +190,7 @@ void applyLiveConfig(const config::AppConfig& c) {
   if (gHelp) gHelp->setOn(c.helpPage);
   gButtonPause.store(c.buttonPause);
   platform::statusLight().configure(c.light, c.lightPin);
+  if (gPolicy) gPolicy->setChecks(c.checks);
   if (gQueryLog) gQueryLog->setLevel(c.queryLog);           // a stricter level erases the log
   if (gHistory) gHistory->counters().setLevel(c.queryLog);  // and today's names and devices
   platform::LockGuard g(gRebootMutex);
@@ -864,6 +865,7 @@ void setup() {
     gLog.log(hal::LogLevel::kError, "boot", "no memory for the help page: it stays off");
   }
   gPolicy = new app::AppPolicy(gClients, gProfiles->store(), *gBlocklist, *gRewrites, gHelp);
+  gPolicy->setChecks(gConfig.checks);
 
   WiFi.setHostname(gHostname);  // before starting Wi-Fi, for the DHCP hostname
   if (!web::connectWifi(gConfig.ip, gKv))
