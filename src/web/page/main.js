@@ -125,7 +125,8 @@ function draw() {
         (st.v === "home" ? "" : NAV.find((n) => n[0] === st.v)[1] + " – ")
       : "") + "S3 AdBlock";
   next = next.flat(9).filter(Boolean);
-  const real = inside && !st.first,
+  const y = scrollY,
+    real = inside && !st.first,
     first = real && !seen[name],
     same = frame === name + !!st.first,
     put = () => {
@@ -141,7 +142,7 @@ function draw() {
           e._u(e._c.d);
         }
       marks();
-      steady();
+      steady(y);
     };
   if (same) flip(put);
   else put();

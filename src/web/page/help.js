@@ -4,9 +4,10 @@
 // under a finger just then.
 let HP = null,
   RQ = new Map(),
-  SEEN = null, // where each of its buttons is, {data-k: place}
-  SEENW = 0, // the width of the window then
-  HOLD = 0; // until then a tap on them does nothing
+  SEENW = 0, // the width of the window when the rows were measured
+  SENDING = 0, // an answer is under way
+  STANDS; // the timer of stands()
+const SPOT = new Map(); // {data-k: where that button is on the page, and since when}
 const helpOn = () => !!(S && S.help && S.help.on),
   helpErr = () => (HP && HP.err) || REFUSED.has("help"),
   // After a restart the numbers begin again.
@@ -24,12 +25,49 @@ const helpOn = () => !!(S && S.help && S.help.on),
   // The device behind an address and hardware address, if it is still the same one.
   askedBy = ({ ip, mac }) => {
     const c = (mac && S.clients.find((x) => x.key !== "ip" && macOf(x) === mac)) || client(ip);
-    return c && (!mac || !macOf(c) || macOf(c) === mac) ? c : null;
+    return c && (!macOf(c) || macOf(c) === mac) ? c : null;
   },
   whoAsks = (a) => {
     const c = askedBy(a);
     return c ? label(idOf(c)) : a.ip || a.mac || "unknown device";
+  },
+  // Nobody the owner has named. Without its hardware address it may be the one that has the address now.
+  strange = (a) => {
+    const c = askedBy(a) || (!a.mac && client(a.ip));
+    return !S.devicesIncomplete && !(c && (c.name || c.profile));
+  },
+  // For what sends at once: only if the button has stood at its place for a second, whatever moved it. A finger
+  // may have been on its way to what was there before.
+  calm = (f, one) => (e) => {
+    const b = e.currentTarget;
+    if (b._busy) return;
+    stands();
+    const t = performance.now() - (SPOT.get(b.dataset.k) || 0).t < 1000 ? MOVED : one && SENDING ? WAIT1 : "";
+    if (!t) return f(e);
+    // Said once, and never in place of an error.
+    if (!$$(".tst").some((x) => x.matches("[role=alert]") || x.textContent === t)) toast(t);
   };
+const MOVED = "The list has just changed. Look again, then tap.",
+  WAIT1 = "One moment, your last answer is still being sent.";
+// Where the buttons are that send at once. Looked at after each drawing, four times a second and at the press,
+// so it doesn't matter what moved them. Places on the page, not in the window: scrolling doesn't count.
+function stands() {
+  const now = performance.now(),
+    gone = new Set(SPOT.keys());
+  for (const e of $$(".rq .acts button,[data-k^=pp],.dv .rnd")) {
+    const r = e.getBoundingClientRect(),
+      k = e.dataset.k,
+      x = r.left + r.width / 2,
+      y = r.top + r.height / 2 + scrollY,
+      s = SPOT.get(k);
+    gone.delete(k);
+    // Heights are fractions, so a place can be rounded another way without having moved.
+    if (!s || Math.abs(x - s.x) > 2 || Math.abs(y - s.y) > 2) SPOT.set(k, { x, y, t: now });
+  }
+  for (const k of gone) SPOT.delete(k);
+  clearTimeout(STANDS);
+  if (SPOT.size) STANDS = setTimeout(stands, 250);
+}
 async function readHelp() {
   const j = await get("/api/help"),
     now = new Map(j.asks.map((a) => [rqKey(a), { ...a, at: Date.now() }]));
@@ -42,13 +80,10 @@ async function readHelp() {
 }
 // The rows on the screen, without the copies that fade out (flip()).
 const rqLis = () => $$(".rq li").filter((e) => !e.closest("[inert]"));
-// After each drawing. No row gets smaller again, so what is below it stays where it is. If a button came or
-// moved all the same, a finger may already be on its way to what was there: nothing is sent for a second.
-function steady() {
-  const L = rqLis(),
-    spot = (e) =>
-      e ? [e.offsetLeft || 0, e.offsetTop || 0].map((n, i) => n + spot(e.offsetParent)[i]) : [0, 0];
-  if (!L.length) return (SEEN = null);
+// After each drawing. No row gets smaller again, so what is below it stays where it is. y: how far the page was
+// scrolled before. If it got too short for that, everything is somewhere else in the window.
+function steady(y = scrollY) {
+  const L = rqLis();
   if (SEENW !== innerWidth) {
     SEENW = innerWidth;
     for (const e of L) {
@@ -61,11 +96,8 @@ function steady() {
     a.px = Math.max(a.px || 0, e.offsetHeight || 0);
     e.style.minHeight = a.px + "px";
   }
-  const now = new Map(L.flatMap((e) => $$(".acts button", e)).map((e) => [e.dataset.k, spot(e)]));
-  // Heights are fractions, so a place can be rounded another way without having moved.
-  if (SEEN && [...now].some(([k, at]) => !SEEN.has(k) || at.some((n, i) => Math.abs(n - SEEN.get(k)[i]) > 2)))
-    HOLD = Date.now() + 1000;
-  SEEN = now;
+  if (Math.abs(scrollY - y) > 2) SPOT.clear();
+  stands();
 }
 // The Devices page is opened: what was answered before is over.
 function openHelp() {
@@ -84,9 +116,11 @@ function pausedTil(d) {
 async function answerRq(k, how) {
   const a = RQ.get(k);
   if (!a) return false;
+  SENDING++;
   const r = await post("/api/help/answer", { id: a.id, name: a.name, answer: how });
   LAST.help = 0;
   await settle(r);
+  SENDING--;
   // The question stays open only while the request can still be answered.
   if (!r.ok || r.bad) return r.status === 404 || !waits(RQ.get(k) || {});
   const but = /hour|always/.test(how) && odd(r);
@@ -141,12 +175,19 @@ function rqRow([k, a]) {
   const w = waits(a),
     p = S.rulesState,
     say1 = (t, how, words, cls, x) =>
-      sm(t, (ev) => HOLD > Date.now() || work("Answering", () => answerRq(k, how))(ev), {
-        l: `${words}: ${a.name}`,
-        cls,
-        k: "r" + how + k,
-        ...x,
-      }),
+      sm(
+        t,
+        calm(
+          work("", () => answerRq(k, how)),
+          1,
+        ),
+        {
+          l: `${words}: ${a.name}`,
+          cls,
+          k: "r" + how + k,
+          ...x,
+        },
+      ),
     rules =
       ruled(a) && !noStore() && !p.blockIncomplete
         ? [
@@ -181,7 +222,7 @@ function rqRow([k, a]) {
       style: a.px ? `min-height:${a.px}px` : null,
     },
     nm(a.name),
-    sub("Asked by ", B(whoAsks(a)), `, ${span(a.ago)} ago`),
+    sub("Asked by ", B(whoAsks(a)), strange(a) ? ", a device without a name" : "", `, ${span(a.ago)} ago`),
     w ? sub(rqWhy(a)) : sub(rqState(a)),
     w
       ? acts(

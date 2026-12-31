@@ -289,7 +289,7 @@ function profCard(p, cls) {
       : acts(
           p.pause
             ? [
-                btn(p.bedtime ? "End the pause" : "Resume", endPause(p), {
+                btn(p.bedtime ? "End the pause" : "Resume", calm(endPause(p)), {
                   k: "pp" + p.id,
                   i: "play",
                   cls: "main",

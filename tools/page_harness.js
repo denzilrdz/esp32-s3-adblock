@@ -11,6 +11,7 @@ globalThis.Date = class extends RealDate {
     return NOW;
   }
 };
+Object.defineProperty(globalThis, "performance", { value: { now: () => NOW }, configurable: true });
 const DONE = new Set(); // timers: [fn, at]
 globalThis.setTimeout = (fn, ms = 0, ...a) => {
   const t = { fn: () => fn(...a), ms };
@@ -128,8 +129,10 @@ class El {
         if (p[0] === "#") return this.id === p.slice(1);
         if (p[0] === ":") return false;
         if (p[0] !== "[") return this.nodeName === p.toUpperCase();
-        const [, k, v] = /^\[([\w-]+)(?:="?([^"\]]*)"?)?\]$/.exec(p);
-        return k in this.at && (v === undefined || this.at[k] === v);
+        const [, k, from, v] = /^\[([\w-]+)(?:(\^?)="?([^"\]]*)"?)?\]$/.exec(p);
+        return (
+          k in this.at && (v === undefined || (from ? String(this.at[k]).startsWith(v) : this.at[k] === v))
+        );
       });
     });
   }
@@ -149,7 +152,8 @@ class El {
     document.activeElement = this;
   }
   getBoundingClientRect() {
-    return { left: 0, top: 0, width: 100, height: 20, bottom: 20, right: 100 };
+    const top = (this.offsetTop || 0) - scrollY;
+    return { left: 0, top, width: 100, height: 20, bottom: top + 20, right: 100 };
   }
   showModal() {
     this.at.open = "";
@@ -224,9 +228,12 @@ const inside = (e, q) =>
     .flatMap((x) => [...(x.matches(q) ? [x] : []), ...x.querySelectorAll(q)]);
 const button = (e, words) =>
   inside(e, "button").find((b) => text(b).startsWith(words) || b.at["aria-label"] === words);
+// Somebody who takes their time: what stands on the page has stood there for a while.
+const waited = () => SPOT.forEach((s) => (s.t = -1e9));
 const press = (e, words) => {
   const b = words === undefined ? e : button(e, words);
   assert.ok(b, "no button: " + words);
+  waited();
   return b.onclick({ currentTarget: b, target: b, preventDefault() {} });
 };
 const flush = async (n = 30) => {

@@ -294,7 +294,7 @@ function devicesPage() {
             : rnd(
                 d.off ? "play" : "pause",
                 (d.off ? "Resume " : "Pause ") + label(d.ip),
-                askPause(d),
+                calm(askPause(d)),
                 "p" + d.ip,
               ),
         ),

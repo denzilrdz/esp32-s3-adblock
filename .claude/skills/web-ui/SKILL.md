@@ -136,7 +136,7 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 - A form that takes a while to fill in gives `sheet()` its `changed()`: then taps beside it do nothing, and Cancel
   and Escape ask first.
 - Requests of the help page (`help.js`): anybody at home can send one, so nothing opens by itself (only the number in the
-  menu), new ones come at the end, and no row goes away or shrinks while the page is open. If a button comes or moves all the same, none of them sends anything for a second (`steady()`). "Always" asks again and
+  menu), new ones come at the end, and no row goes away or shrinks while the page is open. What sends at once there goes through `calm()`: it only sends if the button has stood at its place for a second, whatever moved it, and says so otherwise. Add such buttons to the selector in `stands()`. "Always" asks again and
   names the site; long names wrap with the end in bold (`nm()`). Offer a rule only if the blocklist itself blocks the name.
 - Profiles (`family.js`): show the blocker's `untilText`, never a time converted from `until`; always send `was`
   (the name as it was read). `was` only protects against another name:
