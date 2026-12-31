@@ -8,8 +8,8 @@ namespace diag {
 
 class WifiSignal {
  public:
-  static constexpr int kWeakBelowDbm = -75;
-  static constexpr int kFineAboveDbm = -70;
+  static constexpr int kWeakBelowDbm = -80;
+  static constexpr int kFineAboveDbm = -75;
   static constexpr uint32_t kHoldMs = 5 * 60 * 1000;
   static constexpr uint32_t kSampleMs = 10000;  // how often to call sample()
 

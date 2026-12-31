@@ -1909,8 +1909,10 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
   PSRAM's. While the light is off the pin isn't touched.
 - The Wi-Fi supervisor drives it every 500 ms, before that the wait for the Wi-Fi and the setup pages. The
   DNS tasks have nothing to do with it. RMT sends the 24 bits by itself in 30 µs, only when the colour
-  changes, and the wait for it ends after 10 ms (the core's `rgbLedWrite()` would wait forever). After 3
-  failures it gives up until the setting changes.
+  changes, and the wait for it ends after 10 ms (the core's `rgbLedWrite()` would wait forever). A write
+  that came late (a flash write holds up the interrupt) is repeated. After 3 failures in a row
+  `diag::LightDriver` waits a minute before it tries again, and the log says so once. Switched off or moved
+  to the other pin, the light first gets dark, however long that takes, and only then the pin is released.
 - The LED keeps its colour while it has power, also over a restart. So the first look after a start always
   writes. Firmware that doesn't know the light (up to v0.10.0) leaves it as it was until the board is unplugged.
 
@@ -2136,8 +2138,8 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
     records upstream latency into a second one; `bootCount`/`crashCount` and the
     rolled-back image id are written to NVS once in `setup()` (`diag::recordBoot()`,
     `diag::rolledBackThisBoot()`), never on the DNS path.
-  - **`wifi_weak` is an average** (`diag::WifiSignal`): it starts after 5 minutes below -75 dBm and ends after
-    5 minutes above -70 dBm, so a signal that jumps doesn't raise an alarm again and again. Time without
+  - **`wifi_weak` is an average** (`diag::WifiSignal`): it starts after 5 minutes below -80 dBm and ends after
+    5 minutes above -75 dBm, so a signal that jumps doesn't raise an alarm again and again. Time without
     Wi-Fi doesn't count. Up to v0.10.0 one reading below -80 dBm was enough. Which access point it is (BSSID,
     channel) is only in `/api/stats`, after the login: a BSSID can tell where somebody lives.
   - **Not measurable:** datagrams lwIP drops when the UDP receive queue (16, §4.1) is
@@ -2249,7 +2251,7 @@ BOOT button that is a press of it (§8.4).
     station configuration, so it holds for every reconnect; WEP and WPA-only never worked).
   - Several access points with that name: the driver searches all channels and takes the strongest one
     that passes this limit (`WiFi.setScanMethod()`, `setSortMethod()`), at the start and after each lost
-    connection. So a louder open twin still isn't joined. A connection that works is never left for a
+    connection. It can't see whether that one has internet (a repeater that lost its router). So a louder open twin still isn't joined. A connection that works is never left for a
     better one, and 802.11k/v roaming is off.
   - Joining without a password takes a form that said so (field `o`). A typed name with an
     empty password gets that page first.

@@ -135,8 +135,9 @@ update,** or a daily update replaces it.
   Change_: it keeps the password, but not a static IP.
 - **With several access points of one name, such as a mesh or a repeater, the blocker joins the
   strongest one,** not the first it finds. It chooses at the start and after a lost connection, and stays
-  with a connection that works.
-- The warning about a weak Wi-Fi signal comes after some minutes below -75 dBm and ends above -70 dBm. Before,
+  with a connection that works. A repeater without internet can be the strongest one: switch it off, or the
+  blocker has no internet either.
+- The warning about a weak Wi-Fi signal comes after some minutes below -80 dBm and ends above -75 dBm. Before,
   a single reading below -80 dBm raised it.
 - Your Wi-Fi password is refused as the dashboard password in the setup.
 - Names under `.lan`, `.internal` and `home.arpa` stay in your network: the blocker answers "no

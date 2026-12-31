@@ -616,6 +616,8 @@ void showLight(bool look) {
   static bool wrong = false;
   if (look && platform::statusLight().used()) wrong = somethingIsWrong();
   platform::statusLight().tick(wrong, !gClients.blockingOn());
+  if (platform::statusLight().takeFailed())
+    gLog.log(hal::LogLevel::kWarn, "light", "the status light can't be driven; trying again every minute");
 }
 
 // Wi-Fi and the checker must keep being supervised while loopTask is blocked

@@ -5,7 +5,9 @@
 #include <cstring>
 #include <initializer_list>
 #include <string>
+#include <vector>
 
+#include "diag/light_driver.h"
 #include "diag/status_light.h"
 #include "diag/wifi_signal.h"
 #include "util/button_hold.h"
@@ -265,6 +267,118 @@ static void test_what_counts_as_a_problem() {
   TEST_ASSERT_FALSE(diag::anyUpstreamUsable(s, 0));
 }
 
+// ---- the LED behind it
+
+struct FakeLed final : hal::ILightOutput {
+  std::string log;  // "48:0,6,2" per write, "!" after a failed one, "release 48"
+  int fail = 0;     // so many writes fail
+  bool lit = true;  // left on by the last run
+  std::vector<uint32_t> times;
+  const uint32_t* now = nullptr;
+  bool write(uint8_t pin, uint8_t r, uint8_t g, uint8_t b) override {
+    times.push_back(*now);
+    log += std::to_string(pin) + (r || g || b ? "+" : "-");
+    const bool ok = fail <= 0;
+    if (!ok) fail--;
+    log += ok ? " " : "! ";
+    if (ok) lit = r || g || b;
+    return ok;
+  }
+  void release(uint8_t pin) override { log += "release" + std::to_string(pin) + " "; }
+};
+
+struct Driven {
+  FakeLed led;
+  diag::LightDriver driver{led};
+  uint32_t t = 0xFFFFFC00;
+  LightMode mode = LightMode::kAlways;
+  uint8_t pin = 48;
+  bool paused = false;
+  int reports = 0;
+  Driven() { led.now = &t; }
+  std::string run(int steps, uint32_t step = 500) {
+    led.log.clear();
+    for (int i = 0; i < steps; i++, t += step) {
+      driver.tick(mode, pin, false, paused, t);
+      if (driver.takeFailed()) reports++;
+    }
+    return led.log;
+  }
+};
+
+static void test_led_off_never_touches_the_pin() {
+  Driven d;
+  d.mode = LightMode::kOff;
+  TEST_ASSERT_EQUAL_STRING("", d.run(100).c_str());
+  d.pin = 38;
+  TEST_ASSERT_EQUAL_STRING("", d.run(100).c_str());
+}
+
+static void test_led_is_written_on_change_and_left_dark() {
+  Driven d;
+  TEST_ASSERT_EQUAL_STRING("48+ ", d.run(100).c_str());
+  d.pin = 38;
+  TEST_ASSERT_EQUAL_STRING("48- release48 38+ ", d.run(100).c_str());
+  d.mode = LightMode::kOff;
+  TEST_ASSERT_EQUAL_STRING("38- release38 ", d.run(100).c_str());
+  d.mode = LightMode::kProblems;  // lit since before the restart, perhaps
+  TEST_ASSERT_EQUAL_STRING("38- ", d.run(100).c_str());
+  d.mode = LightMode::kOff;
+  TEST_ASSERT_EQUAL_STRING("release38 ", d.run(100).c_str());  // is dark already
+}
+
+static void test_late_writes_over_weeks_do_not_freeze_it() {
+  Driven d;
+  d.run(2);
+  for (int i = 0; i < 20; i++) {
+    d.paused = !d.paused;
+    d.led.fail = 1;
+    TEST_ASSERT_EQUAL_STRING("48+! 48+ ", d.run(3).c_str());
+    d.run(200);
+  }
+  TEST_ASSERT_EQUAL(0, d.reports);
+}
+
+static void test_off_after_a_late_write_is_dark() {
+  for (int fail = 1; fail <= 7; fail++) {
+    Driven d;
+    d.run(2);
+    d.paused = true;
+    d.led.fail = fail;  // while the colour changes, and while it is switched off
+    d.run(1);
+    d.mode = LightMode::kOff;
+    d.run(400);
+    TEST_ASSERT_FALSE(d.led.lit);
+    TEST_ASSERT_EQUAL_STRING("", d.run(10).c_str());  // and released
+  }
+}
+
+static void test_led_failures_in_a_row_wait_a_minute() {
+  Driven d;
+  d.led.fail = 1000;
+  d.run(1200);  // 10 minutes
+  TEST_ASSERT_EQUAL(1, d.reports);
+  TEST_ASSERT_INT_WITHIN(3, 30, d.led.times.size());  // three a minute
+  d.led.fail = 0;
+  d.run(130);
+  TEST_ASSERT_TRUE(d.led.lit);
+  d.paused = true;
+  d.led.fail = 1000;
+  d.run(20);
+  TEST_ASSERT_EQUAL(2, d.reports);  // a new series
+  d.mode = LightMode::kOff;         // doesn't wait for the minute
+  d.led.fail = 0;
+  TEST_ASSERT_EQUAL_STRING("48- release48 ", d.run(1).c_str());
+}
+
+static void test_one_late_write_counts_once_in_a_fast_loop() {
+  Driven d;  // the setup pages come by every 2 ms
+  d.led.fail = 1;
+  d.run(1000, 2);
+  TEST_ASSERT_EQUAL(2, d.led.times.size());
+  TEST_ASSERT_EQUAL(0, d.reports);
+}
+
 // ---- Wi-Fi signal
 
 struct Signal {
@@ -285,7 +399,7 @@ static void test_weak_signal_needs_minutes() {
   s.at(-60, 10);
   s.at(-85, 4);
   TEST_ASSERT_FALSE(s.signal.weak());
-  s.at(-85, 3);
+  s.at(-85, 4);
   TEST_ASSERT_TRUE(s.signal.weak());
   s.at(-60, 4);
   TEST_ASSERT_TRUE(s.signal.weak());
@@ -295,26 +409,28 @@ static void test_weak_signal_needs_minutes() {
 }
 
 static void test_weak_signal_limits() {
-  Signal at75, at76, back70, back69;
-  at75.at(-75, 60);
-  TEST_ASSERT_FALSE(at75.signal.weak());
-  at76.at(-76, 60);
-  TEST_ASSERT_TRUE(at76.signal.weak());
-  back70.at(-80, 10);
-  back70.at(-70, 60);
-  TEST_ASSERT_TRUE(back70.signal.weak());
-  back69.at(-80, 10);
-  back69.at(-69, 60);
-  TEST_ASSERT_FALSE(back69.signal.weak());
+  Signal at80, at81, back75, back74;
+  at80.at(-60, 5);
+  at80.at(-80, 60);  // many homes work well with this
+  TEST_ASSERT_FALSE(at80.signal.weak());
+  at81.at(-60, 5);
+  at81.at(-81, 60);
+  TEST_ASSERT_TRUE(at81.signal.weak());
+  back75.at(-85, 10);
+  back75.at(-75, 60);
+  TEST_ASSERT_TRUE(back75.signal.weak());
+  back74.at(-85, 10);
+  back74.at(-74, 60);
+  TEST_ASSERT_FALSE(back74.signal.weak());
 }
 
 static void test_a_signal_that_jumps_gives_one_warning() {
   Signal s;
-  s.at(-78, 600, 6);  // -84 and -72 in turn for 10 hours
+  s.at(-83, 600, 6);  // -89 and -77 in turn for 10 hours
   TEST_ASSERT_TRUE(s.signal.weak());
   TEST_ASSERT_EQUAL(1, s.changes);
   Signal ok;
-  ok.at(-72, 600, 6);
+  ok.at(-77, 600, 6);
   TEST_ASSERT_EQUAL(0, ok.changes);
 }
 
@@ -353,6 +469,12 @@ int main() {
   RUN_TEST(test_light_modes);
   RUN_TEST(test_light_is_dim_and_its_pins_are_safe);
   RUN_TEST(test_what_counts_as_a_problem);
+  RUN_TEST(test_led_off_never_touches_the_pin);
+  RUN_TEST(test_led_is_written_on_change_and_left_dark);
+  RUN_TEST(test_late_writes_over_weeks_do_not_freeze_it);
+  RUN_TEST(test_off_after_a_late_write_is_dark);
+  RUN_TEST(test_led_failures_in_a_row_wait_a_minute);
+  RUN_TEST(test_one_late_write_counts_once_in_a_fast_loop);
   RUN_TEST(test_weak_signal_needs_minutes);
   RUN_TEST(test_weak_signal_limits);
   RUN_TEST(test_a_signal_that_jumps_gives_one_warning);
