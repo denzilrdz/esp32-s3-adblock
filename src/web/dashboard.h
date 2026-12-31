@@ -32,12 +32,14 @@
 #include "hal/kv_store.h"
 #include "hal/logger.h"
 #include "help/help_desk.h"
+#include "help/help_page.h"
 #include "platform/psram.h"
 #include "platform/rtos.h"
 #include "tasks/dns_service.h"
 #include "update/firmware_file.h"
 #include "util/upload_limit.h"
 #include "util/write_pacer.h"
+#include "web/bounded_route.h"
 
 namespace web {
 
@@ -108,7 +110,9 @@ class Dashboard {
  private:
   // kRead: logged in, any method, also during setup (GET /api/stats, /api/config).
   // kAuth / kAuthDuringSetup: logged in, POST + CSRF checks; only the latter during setup.
-  enum class Access { kPublic, kRead, kAuth, kAuthDuringSetup };
+  // kHelp: the help page (lib/core/help), while the owner has it on; without a login, from this
+  // network only. kHelpPost: the same with the POST + CSRF checks.
+  enum class Access { kPublic, kRead, kAuth, kAuthDuringSetup, kHelp, kHelpPost };
   struct Check {
     bool ok;
     int code;
@@ -133,7 +137,7 @@ class Dashboard {
   void firmwareFailed();  // notes the reason Update has for handleFirmwareUploadDone()
   // Registers a route that refuses oversized bodies (web/bounded_route.h).
   void route(const char* uri, HTTPMethod method, std::function<void()> fn,
-             std::function<void()> upload = nullptr);
+             std::function<void()> upload = nullptr, int maxBody = BoundedRoute::kMaxBody);
   void sendText(int code, const String& text);
   void sendVersionedHeaders();
   void saveAndRestart(const char* why);  // after the answer was sent
@@ -156,6 +160,9 @@ class Dashboard {
   void handleLogout();
   void handlePassword();
   void handleRule(bool add);
+  // `seconds` 0: for good. Returns the HTTP status, with what to tell the owner.
+  int addAllowRule(const String& domain, uint32_t seconds, uint32_t client, String& msg);
+  int ruleAnswer(rules::RuleStatus st, bool timed, bool add, String& msg) const;
   void handleRulesLoad();
   void handleRewrite(bool add);
   void handleRewritesReset();
@@ -179,9 +186,19 @@ class Dashboard {
   String allowedText(const String& domain, uint32_t client);  // dashboard_why.cpp
   void handleCheckStart();                                    // dashboard_check.cpp
   void handleCheck();                                         // dashboard_check.cpp
-  void handleLog();                                           // dashboard_log.cpp
-  void handleLogClear();                                      // dashboard_log.cpp
-  void handleHistory();                                       // dashboard_history.cpp
+  // dashboard_help.cpp
+  bool helpOn() const;
+  void sendReply(const help::Reply& r);
+  void handleHelp();
+  void handleHelpState();
+  void handleHelpPause();
+  void handleHelpAsk();
+  void handleHelpRequests();
+  void handleHelpAnswer();
+  void handleHelpClear();
+  void handleLog();       // dashboard_log.cpp
+  void handleLogClear();  // dashboard_log.cpp
+  void handleHistory();   // dashboard_history.cpp
   void handleStorageReset();
   void handleBlocklistSettings();
   void handleListUpload();

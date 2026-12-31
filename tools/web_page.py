@@ -21,6 +21,7 @@ import re
 
 PAGE = pathlib.Path(__file__).resolve().parent.parent / "src/web/page"
 FONT = PAGE / "outfit.woff2"
+HELP = PAGE.parent / "help"  # the page for people without the password: one document
 # One scope, in this order.
 SCRIPT = "ui data parts entry check home activity family devices blocking settings main".split()
 
@@ -226,6 +227,24 @@ def dashboard() -> str:
     return text.replace("{{sum}}", _sha256(script)).strip()
 
 
+def help_page(name: str = "index.html") -> str:
+    """The document at /help, with its style and script inside. "off.html": while the owner
+    has not switched it on."""
+
+    def read(file: str) -> str:
+        return (HELP / file).read_text(encoding="utf-8")
+
+    # Before the script and style, in which white space can matter, are put in.
+    text = re.sub(r">\s+<", "><", read(name)).replace("// help.js", "{{js}}")
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\s+/>", ">", text)
+    text = re.sub(r" ?\{\{js\}\} ?", lambda _: small_script(read("help.js")), text)
+    text = re.sub(
+        r" ?/\* help\.css \*/ ?", lambda _: small_style(read("help.css")), text
+    )
+    return text.strip()
+
+
 def compress(data: bytes) -> bytes:
     """gzip level 9 with no file name and mtime 0: same input, same bytes."""
     out = io.BytesIO()
@@ -314,9 +333,29 @@ def header(page: str, script: str, font: bytes) -> str:
     )
 
 
+def help_header(page: str, off: str) -> str:
+    return (
+        "#pragma once\n"
+        "// Generated from src/web/help/ by tools/embed_page.py: do not edit.\n"
+        "#include <pgmspace.h>\n"
+        "#include <stdint.h>\n\n"
+        "namespace web {\n\n"
+        'constexpr const char* kHelpScriptSources = "%s";\n'
+        "%s%s\n"
+        "}  // namespace web\n"
+    ) % (
+        script_sources(page),
+        _array("kHelpGz", compress(page.encode("utf-8"))),
+        _array("kHelpOffGz", compress(off.encode("utf-8"))),
+    )
+
+
 def write_header(path: pathlib.Path, page: str, script: str, font: bytes) -> None:
+    write_changed(path, header(page, script, font))
+
+
+def write_changed(path: pathlib.Path, text: str) -> None:
     """Rewrites the header only when it changes, so an unchanged page isn't rebuilt."""
-    text = header(page, script, font)
     try:
         current = path.read_text(encoding="utf-8")
     except OSError:

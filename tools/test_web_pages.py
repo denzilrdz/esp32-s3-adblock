@@ -22,12 +22,14 @@ import unittest
 
 from web_page import (
     FONT,
+    HELP,
     PAGE,
     SCRIPT,
     app_script,
     compress,
     dashboard,
     font_name,
+    help_page,
     inline_scripts,
     script_name,
     script_sources,
@@ -778,9 +780,32 @@ class DashboardServerTest(unittest.TestCase):
     def test_rule_and_ban_changes_that_are_not_saved_are_errors(self):
         # The page said "ok" for a rule that was gone after a restart.
         self.assertIn('"not saved: storage is full or failing"', self.src)
-        body = self.src[self.src.index("void Dashboard::handleRule(bool add)") :]
-        body = body[: body.index("\n}\n")]
-        self.assertIn("sendText(507, kNotSaved)", body)
+
+        def body(sig, src=self.src):
+            text = src[src.index(sig) :]
+            return text[: text.index("\n}\n")]
+
+        self.assertRegex(
+            body("int Dashboard::ruleAnswer("),
+            r"RuleStatus::kNotSaved: msg = kNotSaved; return 507;",
+        )
+        # Its code reaches the browser from the dashboard's own route...
+        add = body("int Dashboard::addAllowRule(")
+        self.assertIn("const int code = ruleAnswer(st, seconds != 0, true, msg);", add)
+        self.assertIn("if (code != 200) return code;", add)
+        rule = body("void Dashboard::handleRule(bool add)")
+        self.assertIn("code = addAllowRule(d, seconds, client, msg);", rule)
+        self.assertRegex(rule, r"code = ruleAnswer\(add \? ")
+        self.assertTrue(rule.endswith("sendText(code, msg);"))
+        # ...and from the answer to a request, which then stays open.
+        help_src = (ROOT / "src/web/dashboard_help.cpp").read_text(encoding="utf-8")
+        answer = body("void Dashboard::handleHelpAnswer()", help_src)
+        self.assertRegex(
+            answer,
+            r"const int code = addAllowRule\([^;]*;\s+if \(code != 200\) \{\s+"
+            r"sendText\(code, msg\);\s+return;",
+        )
+        self.assertLess(answer.index("addAllowRule("), answer.index("help->answer("))
         errors = self.src[self.src.index("int deviceError(") :]
         errors = errors[: errors.index("\n}\n")]
         self.assertIn("default: text = kNotSaved; return 507;", errors)
@@ -1014,6 +1039,59 @@ class DashboardServerTest(unittest.TestCase):
         self.assertEqual(self.src.count("pageCsp("), 2)
 
 
+class HelpPageTest(unittest.TestCase):
+    """The page for people without the password. It has the origin of the dashboard, so a fault
+    in its script would act with the owner's session."""
+
+    def setUp(self):
+        self.page = help_page()
+        self.js = (HELP / "help.js").read_text(encoding="utf-8")
+
+    def test_size(self):
+        self.assertLess(len(compress(self.page.encode())), 6 * 1024)
+        self.assertLess(len(compress(help_page("off.html").encode())), 2 * 1024)
+
+    def test_nothing_left_out_and_nothing_from_elsewhere(self):
+        for page in (self.page, help_page("off.html")):
+            self.assertEqual(external_loads(page), [])
+            self.assertNotRegex(page, r"help\.(js|css)|\{\{|/\*")
+            self.assertIn("prefers-color-scheme:", page.replace(": light", ":"))
+        self.assertEqual(len(inline_scripts(self.page)), 1)
+        self.assertEqual(inline_scripts(help_page("off.html")), [])
+
+    def test_script_makes_no_markup_and_reads_no_address(self):
+        for bad in (
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+            "Function(",
+            "location",
+            "URL(",
+            "href",
+        ):
+            self.assertNotIn(bad, self.js)
+
+    def test_script_knows_every_state_of_the_firmware(self):
+        src = (ROOT / "lib/core/help/help_page.cpp").read_text(encoding="utf-8")
+        states = re.search(r"kStates\[\] = \{(.*?)\};", src, re.S).group(1)
+        notes = self.js[self.js.index("const NOTES") : self.js.index("const BUTTONS")]
+        for name in re.findall(r'"(\w+)"', states):
+            self.assertRegex(notes, rf"\b{name}: ")
+        desk = (ROOT / "lib/core/help/help_desk.cpp").read_text(encoding="utf-8")
+        answers = re.search(r"kAnswers\[\] = \{(.*?)\};", desk).group(1)
+        for name in re.findall(r'"(\w+)"', answers):
+            self.assertRegex(self.js, rf"\b{name}: \[")
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_parses(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as f:
+            f.write(inline_scripts(self.page)[0])
+            f.flush()
+            subprocess.run(["node", "--check", f.name], check=True)
+
+
 class RouteAccessTest(unittest.TestCase):
     """Who may call each route of the dashboard. A new route has to be listed here."""
 
@@ -1026,7 +1104,13 @@ class RouteAccessTest(unittest.TestCase):
         "ANY /api/health": "kPublic",
         "POST /api/login": "kPublic, from this page",
         "POST /api/logout": "kPublic, from this page",
+        # The help page: only while the owner has it on.
+        "GET /help": "kHelp",
+        "GET /help/state": "kHelp",
+        "POST /help/pause": "kHelpPost",
+        "POST /help/ask": "kHelpPost",
         # Reading, with a login.
+        "GET /api/help": "kRead",
         "GET /api/stats": "kRead",
         "GET /api/stats/settings": "kRead",
         "GET /api/config": "kRead",
@@ -1042,6 +1126,8 @@ class RouteAccessTest(unittest.TestCase):
         "POST /api/rules/add": "kAuth",
         "POST /api/rules/remove": "kAuth",
         "POST /api/rules/load": "kAuth",
+        "POST /api/help/answer": "kAuth",
+        "POST /api/help/clear": "kAuth",
         "POST /api/check/start": "kAuth",
         "POST /api/rewrites/add": "kAuth",
         "POST /api/rewrites/remove": "kAuth",
@@ -1073,6 +1159,7 @@ class RouteAccessTest(unittest.TestCase):
     # The first thing in a handler. Uploads ask at the start (test_uploads) and at the end.
     GUARDS = (
         r"if \(!guard\(Access::(\w+)\)\) return;",
+        r"const Check c = check\(Access::(kHelp)\);",  # answers "off" with a page
         r"if \(!uploadDoneAllowed\(\)\)()",
         r"if \(!profilesWritable\(\)\) return;()",  # asks for kAuth first (its own test)
     )
@@ -1139,6 +1226,33 @@ class RouteAccessTest(unittest.TestCase):
             text = re.sub(r"//[^\n]*", "", f.read_text(encoding="utf-8"))
             want = f.name in ("dashboard.cpp", "portal.cpp")
             self.assertEqual(len(re.findall(added, text)), want, f.name)
+
+    def test_help_page_checks(self):
+        """Without a login, so the order counts: headers, Host, on, own network, then the
+        checks of a POST. Another site must not learn whether the page is on."""
+        body = self.src[self.src.index("Dashboard::check(Access access) {") :]
+        body = body[: body.index("\n}\n")]
+        steps = (
+            'sendHeader("Cross-Origin-Resource-Policy", "same-origin")',
+            "hostAllowed(",
+            "if (!helpOn()) return",
+            "isPrivateIpv4(ntohl(static_cast<uint32_t>(s.client().remoteIP())))",
+            "access == Access::kHelpPost ? postChecks()",
+            "!hasSession()",
+        )
+        at = [body.find(x) for x in steps]
+        self.assertNotIn(-1, at)
+        self.assertEqual(at, sorted(at))
+        on = self.src[self.src.index("bool Dashboard::helpOn()") :]
+        self.assertIn("!ctx_.passwords->mustChange()", on[: on.index("\n}\n")])
+        # The router's address stands for others, too.
+        self.assertIn(
+            "s.router = ip == static_cast<uint32_t>(WiFi.gatewayIP());", self.src
+        )
+        for name in ("pause", "ask"):
+            self.assertRegex(
+                self.src, rf'"/help/{name}", HTTP_POST,[^;]*;[^;]*help::kMaxBody\)'
+            )
 
     def test_uploads(self):
         done = self.src[self.src.index("bool Dashboard::uploadDoneAllowed() {") :]
@@ -1461,9 +1575,32 @@ class WhyAndTimedAllowTest(unittest.TestCase):
         self.assertEqual(
             body.splitlines()[1].strip(), "if (!guard(Access::kAuth)) return;"
         )
-        change = body.index("addTimedAllow(")
+        change = body.index("addAllowRule(")
         for check in ("only allow rules", "parseAllowSeconds(", "diag::whyClient("):
             self.assertLess(body.index(check), change, check)
+        self.assertIn(
+            "seconds ? ctx_.blocklist->addTimedAllow(",
+            self.body(self.dash, "int Dashboard::addAllowRule("),
+        )
+
+    def test_an_answer_is_checked_before_anything_changes(self):
+        src = (ROOT / "src/web/dashboard_help.cpp").read_text(encoding="utf-8")
+        body = self.body(src, "void Dashboard::handleHelpAnswer()")
+        self.assertEqual(
+            body.splitlines()[1].strip(), "if (!guard(Access::kAuth)) return;"
+        )
+        change = body.index("addAllowRule(")
+        for check in (
+            "help::parseAnswer(",
+            "if (rule && !storageOk()) {",
+            "r->answer != Answer::kNone",
+            "explainLasting(",
+            "help::mayAllow(",
+            "if (may.code != 200) {",
+        ):
+            self.assertLess(body.index(check), change, check)
+        # Nobody's sites in the log.
+        self.assertNotRegex(src, r"log->|gLog")
 
     def test_a_download_does_not_let_a_timed_rule_run_on(self):
         # loopTask is busy for minutes then; the supervisor task never is. What the two
@@ -1487,11 +1624,12 @@ class WhyAndTimedAllowTest(unittest.TestCase):
         self.assertIn("p.stale", state)
 
     def test_an_unreadable_timed_file_has_its_own_advice(self):
-        # An import doesn't replace that file.
-        body = self.body(self.dash, "void Dashboard::handleRule(bool add)")
+        # An import doesn't replace that file. How the text gets out, for both routes:
+        # test_rule_and_ban_changes_that_are_not_saved_are_errors.
+        body = self.body(self.dash, "int Dashboard::ruleAnswer(")
         self.assertRegex(
             body,
-            r"kTimedNotLoaded:\s+sendText\(507, !storageOk\(\) \? kNoStorage : add \? kTimedNotAdded : kTimedNotRemoved\)",
+            r"kTimedNotLoaded:\s+msg = !storageOk\(\) \? kNoStorage : add \? kTimedNotAdded : kTimedNotRemoved;\s+return 507;",
         )
         for name in ("kTimedNotAdded", "kTimedNotRemoved"):
             text = self.dash[self.dash.index(f"constexpr const char* {name}") :]

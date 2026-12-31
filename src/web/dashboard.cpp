@@ -18,8 +18,8 @@
 #include "rules/rules_json.h"
 #include "util/civil_time.h"
 #include "util/compact_json.h"
+#include "util/net.h"
 #include "util/send_deadline.h"
-#include "web/bounded_route.h"
 #include "web/portal.h"
 
 namespace web {
@@ -291,9 +291,22 @@ bool Dashboard::hasSession() {
 
 Dashboard::Check Dashboard::check(Access access) {
   WebServer& s = *ctx_.server;
+  const bool help = access == Access::kHelp || access == Access::kHelpPost;
+  if (help) {  // before any answer: another site must not see whether the page is on
+    s.sendHeader("Cache-Control", "no-store");
+    s.sendHeader("Cross-Origin-Resource-Policy", "same-origin");
+    s.sendHeader("X-Content-Type-Options", "nosniff");
+    s.sendHeader("X-Frame-Options", "DENY");
+  }
   if (!auth::hostAllowed(s.header("Host").c_str(), WiFi.localIP().toString().c_str(), ctx_.hostname))
     return {false, 403, "unknown Host header (use the device IP or its .local name)"};
   if (access == Access::kPublic) return {true, 200, ""};
+  if (help) {
+    if (!helpOn()) return {false, 403, help::kOffText};
+    if (!util::isPrivateIpv4(ntohl(static_cast<uint32_t>(s.client().remoteIP()))))
+      return {false, 403, "only for devices in this network"};
+    return access == Access::kHelpPost ? postChecks() : Check{true, 200, ""};
+  }
   if (access != Access::kRead) {
     const Check c = postChecks();
     if (!c.ok) return c;
@@ -326,8 +339,8 @@ bool Dashboard::reply(const Check& c) {
 }
 
 void Dashboard::route(const char* uri, HTTPMethod method, std::function<void()> fn,
-                      std::function<void()> upload) {
-  ctx_.server->addHandler(new BoundedRoute(uri, method, std::move(fn), std::move(upload)));
+                      std::function<void()> upload, int maxBody) {
+  ctx_.server->addHandler(new BoundedRoute(uri, method, std::move(fn), std::move(upload), maxBody));
 }
 
 void Dashboard::begin() {
@@ -374,6 +387,13 @@ void Dashboard::begin() {
   route("/api/rewrites/add", HTTP_POST, [this]() { handleRewrite(true); });
   route("/api/rewrites/remove", HTTP_POST, [this]() { handleRewrite(false); });
   route("/api/rewrites/reset", HTTP_POST, [this]() { handleRewritesReset(); });
+  route("/help", HTTP_GET, [this]() { handleHelp(); });  // these four without a login
+  route("/help/state", HTTP_GET, [this]() { handleHelpState(); });
+  route("/help/pause", HTTP_POST, [this]() { handleHelpPause(); }, nullptr, help::kMaxBody);
+  route("/help/ask", HTTP_POST, [this]() { handleHelpAsk(); }, nullptr, help::kMaxBody);
+  route("/api/help", HTTP_GET, [this]() { handleHelpRequests(); });
+  route("/api/help/answer", HTTP_POST, [this]() { handleHelpAnswer(); });
+  route("/api/help/clear", HTTP_POST, [this]() { handleHelpClear(); });
   route("/api/log", HTTP_GET, [this]() { handleLog(); });
   route("/api/log/clear", HTTP_POST, [this]() { handleLogClear(); });
   route("/api/history", HTTP_GET, [this]() { handleHistory(); });
@@ -554,6 +574,7 @@ void Dashboard::handleStats() {
   j << "],\"devicesIncomplete\":" << b(ctx_.clients->devices().namesIncomplete())
     << ",\"bansIncomplete\":" << b(ctx_.clients->devices().bansIncomplete())
     << ",\"family\":{\"profiles\":" << profiles.size() << ",\"incomplete\":" << b(profiles.incomplete())
+    << "},\"help\":{\"on\":" << b(helpOn()) << ",\"waiting\":" << (ctx_.help ? ctx_.help->waiting() : 0)
     << "}";
   if (live) j << "}";
   if (!j.ok()) {
@@ -706,7 +727,8 @@ void Dashboard::handleGetConfig() {
     << ",\"ip_gw\":" << q(fixed ? String(c.ip.gateway) : WiFi.gatewayIP().toString());
   j << ",\"tz\":" << q(c.timezone) << ",\"log\":" << c.logLevel;
   j << ",\"rb_mode\":" << q(sched::rebootModeName(c.reboot.mode)) << ",\"rb_day\":" << c.reboot.weekday
-    << ",\"rb_time\":" << q(rbTime) << ",\"qlog\":" << q(diag::queryLogLevelName(c.queryLog)) << "}";
+    << ",\"help\":" << b(c.helpPage) << ",\"rb_time\":" << q(rbTime)
+    << ",\"qlog\":" << q(diag::queryLogLevelName(c.queryLog)) << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
     return;
@@ -871,31 +893,46 @@ void Dashboard::handleRule(bool add) {
     sendText(400, "client must be an IPv4 address of your network");
     return;
   }
+  String msg;
+  int code;
+  if (add && allow)
+    code = addAllowRule(d, seconds, client, msg);
+  else
+    code = ruleAnswer(add ? ctx_.blocklist->addRule(allow, d) : ctx_.blocklist->removeRule(allow, d), false,
+                      add, msg);
+  sendText(code, msg);
+}
+
+int Dashboard::addAllowRule(const String& domain, uint32_t seconds, uint32_t client, String& msg) {
   bool thisRunOnly = false;
-  switch (timed ? ctx_.blocklist->addTimedAllow(d, seconds, thisRunOnly)
-          : add ? ctx_.blocklist->addRule(allow, d)
-                : ctx_.blocklist->removeRule(allow, d)) {
-    case rules::RuleStatus::kOk: {
-      String msg = add && allow ? allowedText(d, client) : String();
-      if (!msg.length()) msg = "ok";
-      if (thisRunOnly) msg += "; the clock isn't set yet, so a restart ends it";
-      sendText(200, msg);
-      break;
-    }
-    case rules::RuleStatus::kInvalidDomain: sendText(400, "invalid domain"); break;
-    case rules::RuleStatus::kNotFound: sendText(400, "not found"); break;
+  const rules::RuleStatus st = seconds ? ctx_.blocklist->addTimedAllow(domain, seconds, thisRunOnly)
+                                       : ctx_.blocklist->addRule(true, domain);
+  const int code = ruleAnswer(st, seconds != 0, true, msg);
+  if (code != 200) return code;
+  const String now = allowedText(domain, client);
+  if (now.length()) msg = now;
+  if (thisRunOnly) msg += "; the clock isn't set yet, so a restart ends it";
+  return code;
+}
+
+int Dashboard::ruleAnswer(rules::RuleStatus st, bool timed, bool add, String& msg) const {
+  switch (st) {
+    case rules::RuleStatus::kOk: msg = "ok"; return 200;
+    case rules::RuleStatus::kInvalidDomain: msg = "invalid domain"; return 400;
+    case rules::RuleStatus::kNotFound: msg = "not found"; return 400;
     case rules::RuleStatus::kListFull:
-      sendText(409, "list full (" +
-                        String(timed ? rules::TimedAllowTable::kMax : app::BlocklistManager::kMaxRules) +
-                        " rules): remove one first");
-      break;
-    case rules::RuleStatus::kNotSaved: sendText(507, kNotSaved); break;
-    case rules::RuleStatus::kNotLoaded: sendText(507, storageOk() ? kNotLoaded : kNoStorage); break;
+      msg = "list full (" + String(timed ? rules::TimedAllowTable::kMax : app::BlocklistManager::kMaxRules) +
+            " rules): remove one first";
+      return 409;
+    case rules::RuleStatus::kNotSaved: msg = kNotSaved; return 507;
+    case rules::RuleStatus::kNotLoaded: msg = storageOk() ? kNotLoaded : kNoStorage; return 507;
     case rules::RuleStatus::kTimedNotLoaded:
-      sendText(507, !storageOk() ? kNoStorage : add ? kTimedNotAdded : kTimedNotRemoved);
-      break;
-    case rules::RuleStatus::kNoMemory: sendText(507, "not saved: not enough free memory"); break;
+      msg = !storageOk() ? kNoStorage : add ? kTimedNotAdded : kTimedNotRemoved;
+      return 507;
+    case rules::RuleStatus::kNoMemory: break;
   }
+  msg = "not saved: not enough free memory";
+  return 507;
 }
 
 // After a start without the custom rules, or one that could not read a list to its end.
