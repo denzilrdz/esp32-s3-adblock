@@ -87,7 +87,7 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 | Dashboard login       | login screen, hashed password, setup code, lockout              | password                    | Basic Auth                                                                 |
 | Answer cache          | yes (PSRAM)                                                     | yes                         | no                                                                         |
 | Local DNS records     | rewrites, permanent or timed: IPv4, IPv6, CNAME, `*.` wildcards | permanent A/AAAA and CNAME  | no                                                                         |
-| Slow upstream answer  | other queries keep flowing; SERVFAIL after 2.5 to 4 s           | other queries keep flowing  | stalls every client                                                        |
+| Slow upstream answer  | other queries keep flowing; SERVFAIL after 2.5 to 5 s           | other queries keep flowing  | stalls every client                                                        |
 | DHCP server, IPv6 DNS | not yet                                                         | yes                         | no                                                                         |
 
 ## Quick start

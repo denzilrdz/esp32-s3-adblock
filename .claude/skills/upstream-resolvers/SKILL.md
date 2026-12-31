@@ -94,9 +94,10 @@ created at boot in `startDnsService()`).
 
 ## Timing
 
-- Total deadline 2.5 s per query from `submit()`, and `maxAgeMs` (4 s) from its arrival: `dns_up`
-  passes the time in its queue as `ageMs`. Don't lower it to 2.5 s: queries that waited for a slow
-  handshake would fail although the connection is open now.
+- Total deadline 2.5 s per query from `submit()`; from its arrival no new connect after 4 s
+  (`maxConnectAgeMs`) and nothing at all after 5 s (`maxAgeMs`). `dns_up` passes the time in its queue as
+  `ageMs`. Between the two a query only goes over an open connection: one limit for both let a burst
+  behind a dead first upstream fail although the second one was connected by then.
 - Hedge to the next healthy upstream after 1.2 s. The hedge blames the first upstream
   only if there is no trustworthy sign of life since the query went out (slow is not down).
 - At most `maxTlsConnections` (2) DoT/DoH connections at once: a new one closes the

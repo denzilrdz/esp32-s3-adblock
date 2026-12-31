@@ -647,8 +647,9 @@ void DnsService::tcpLoop() {
 
     const uint64_t now = clock_.monotonicMs();
     for (uint8_t i = 0; i < cfg_.tcpMaxConns; i++) {
-      // Upstream answers (or SERVFAILs) within 2.5 s, far below the idle limit, so
-      // in-flight queries never need to exempt a connection from these deadlines.
+      // Upstream answers (or SERVFAILs) within ForwarderConfig::maxAgeMs plus the connects
+      // that are running then: about 7 s without internet, below the idle limit (10 s). So
+      // in-flight queries don't exempt a connection from these deadlines.
       if (tcp_[i].fd < 0) continue;
       if (now - tcp_[i].lastMs >= cfg_.tcpIdleMs ||
           (tcp_[i].partialSince && now - tcp_[i].partialSince >= kTcpPartialFrameMs))

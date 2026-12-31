@@ -1347,12 +1347,17 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
   compiled into the prebuilt library). A full handshake (ECDHE + certificate chain)
   measured **~1.5 s** on the DevKitC-1 (9.9.9.9, 2026-10-15); a resumed one skips the
   ECDHE and certificate cost _(verify on hardware: resumed handshake time)_.
-- **Deadlines:** a query has 2.5 s from `submit()`, but at most 4 s from its arrival (`maxAgeMs`).
-  `dns_up` connects for one query after the other, and without internet each connect takes 1 s: in an
-  outage at a real home, lookups that waited in the queue failed after up to 14 s, long after their
-  clients had given up. One that is too old gets SERVFAIL without a connect. A connect that is already running can
-  still add 1 s, or up to 3 s if the handshake hangs. Not 2.5 s from the arrival: on a slow line the queries behind a
-  handshake of almost 3 s would fail, although its connection could answer them. If the active upstream does not answer
+- **Deadlines:** a query has 2.5 s from `submit()`, but at most 5 s from its arrival (`maxAgeMs`), and
+  no connect is started for it once it is 4 s old (`maxConnectAgeMs`). `dns_up` connects for one query
+  after the other, and without internet each connect takes 1 s: in an outage at a real home, lookups that
+  waited in the queue failed after up to 14 s, long after their clients had given up. An older one still
+  goes over a connection that is open; without one it gets SERVFAIL at once. That matters after a quiet
+  time with a dead first upstream: the connection to the next one is open after about 4.5 s, and then answers
+  the rest of the burst. Connects that are running can still add 1 s each, or up to 3 s if a handshake
+  hangs. Lookups given up early don't count as failures of an upstream, as nobody was asked. So where only
+  encrypted DNS is blocked, it takes longer until every encrypted upstream is Down and plain DNS (if
+  allowed) takes over. In a simulation: no real change with a steady lookup per second (35 s), but about
+  2 min instead of 1 when lookups come in bursts every 10 s. If the active upstream does not answer
   within 1.2 s, the query is re-sent once to the next healthy upstream. At the
   deadline the client gets SERVFAIL (upstream sent nothing, W8). A hedge counts as a
   failure only if the upstream sent no reply at all since the query went out: one
