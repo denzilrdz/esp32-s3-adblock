@@ -528,6 +528,7 @@ class DashboardLogicTest(unittest.TestCase):
           ['saved profiles damaged', {answer: () => six, stats: {family: {profiles: 0, incomplete: true}}}, 'Lookups reach the blocker', /arrived\. Limits of a profile may still apply\.$/, 'ok'],
           ['the same, and unclear', {answer: () => six, stats: {family: {profiles: 0, incomplete: true}}, reach: i => i ? false : null}, 'Couldn’t tell for sure', /Try again\. Limits of a profile may still apply\.$/, ''],
           ['of a router', {answer: () => ({...six, same: 0, via: ['192.168.1.31']}), you: '192.168.1.9', shut: 503}, 'Lookups reach the blocker', /tell your devices apart then\. Limits of a profile may still apply\.$/, 'ok'],
+          ['of one that is only named', {answer: () => ({...six, via: [r]}), stats: {clients: [{ip: r, profile: 4, seen: true}], family: {profiles: 1}}}, 'Lookups reach the blocker', /All 6 test lookups from this browser arrived\.$/, 'ok'],
           ['of a device that did not ask', {answer: () => ({...six, same: 0, via: [r]}), shut: 503}, 'Lookups reach the blocker', /tell your devices apart then\.$/, 'ok'],
           ['bedtime, none arrived', {answer: () => ({seen: 0}), shut: {state: 'bedtime', bedtime: {}}}, 'No lookups arrived', /secure DNS/, 'bad'],
           ['a paused one asked as well', {answer: () => ({...six, via: [r]}), stats: {clients: [{ip: r, banned: true, seen: true}]}}, 'Lookups reach the blocker', /All 6/, 'ok'],
@@ -1013,6 +1014,25 @@ class DashboardLogicTest(unittest.TestCase):
         await move('2'); assert.deepEqual(SENT.map(x => x[1]), [{device: LAP, id: '2', was: 'Guests'}]);
         for (const [P, v] of [[strict(), '2'], [strict(LAP), '3']]) { home1({}, {}, ...strict()); now1(P); await move(v); assert.equal(SENT.length, 1, v) }
         home1({}, {}, ...strict()); GET['/api/profiles'] = () => 503; await move('2'); assert.deepEqual(SENT, []);
+        // The page and the blocker see it differently, as after a restart: asked once at most, then it is done.
+        const odd1 = (P, clients) => { now1(P, {clients}); HI = null };
+        for (const [P, clients, v, asks] of [[strict(LAP), [C[0], C[1], {...C[2], profile: 0}], '2', 0], [strict(LAP), [C[0], C[1], {...C[2], key: 'ip', profile: 0}], '2', 0], [strict(), [C[0], C[1], {...C[2], profile: 3}], '2', 1], [strict(LAP), [C[0], C[1], {...C[2], profile: 9}], '2', 0]]) {
+          home1({}, {}, ...strict()); odd1(P, clients); for (let i = 0; i < asks; i++) { await move(v); assert.deepEqual(SENT, []) } await move(v); assert.equal(SENT.length, 1, JSON.stringify(clients[2])) }
+        // Not in the list of clients: the profile that has it is shown, so it isn't asked about.
+        S.clients = [C[0]]; PR = someProfiles({}, ...strict(LAP)); assert.equal(listed({ip: '192.168.1.31', mac: LAP, key: 'mac'}).name, 'Strict'); assert.equal(listed({ip: '192.168.1.77', mac: ''}), undefined);
+        // The form, for a device the blocker hasn't seen since its restart, and after a clash.
+        for (const same of [1, 0]) {
+          d = open1(); tick('Laptop', true); if (!same) tick('Xbox', true); const P = strict(LAP); if (!same) P[0].services = []; odd1(P, [C[0], C[1]]); await save(); assert.deepEqual(SENT, []); assert.match(top1(d), same ? /is in “Strict” now/ : /leaves “Strict”/); await save(); assert.equal(sent().length, 1, 'same ' + same); assert.ok(!dialog()) }
+        // In two profiles, by each of its addresses: the one that counts on the blocker.
+        for (const [profile, name] of [[1, 'Kids'], [2, 'Guests'], [0, 'Kids']]) { const P = strict(); P[1].devices = ['192.168.1.12']; home1({}, {clients: [{...C[0], profile}]}, ...P); assert.equal(place({xs: [SAM], d: devices().list[0]}).name, name) }
+        // Unticked again: nothing would be moved, so nothing is said about it. Of two only one is left.
+        d = open1(); tick('Laptop', true); now1(strict(LAP)); await save(); tick('Laptop', false); assert.doesNotMatch(text(d), /Save again|now\./); tick('Laptop', true); assert.match(top1(d), /Laptop is in “Strict” now\..*move it/); tick('Laptop', false); press(d, 'Cancel'); assert.ok(!dialog());
+        d = open1('New profile'); d.querySelector('#fn').value = 'Mine'; tick('Laptop', true); tick('Sam', true); now1(P4); await save('Create'); assert.match(top1(d), /move them/); tick('Sam', false); assert.equal(top1(d), 'Laptop is in “Strict” now. Nothing was saved. Save again to move it to “Mine”.');
+        // The number is another profile's by now: the name counts too, and so does the number of a new one with that name.
+        for (const b of [{id: 1, name: 'B'}, {id: 2, name: 'A'}, undefined]) assert.ok(!samePl({id: 1, name: 'A'}, b) && !samePl(b, {id: 1, name: 'A'}));
+        const P11 = strict(); P11[1].name = 'Others'; P11[1].devices = [LAP]; const guests = strict(); guests[1].devices = [LAP]; const inG = C.map(c => c.name === 'Laptop' ? {...c, profile: 2} : c);
+        home1({}, {clients: inG}, ...guests); now1(P11); await move('3'); assert.deepEqual(SENT, []); assert.match(said(), /Laptop is in “Others” now/); await move('3'); assert.equal(SENT.length, 1);
+        home1({}, {clients: inG}, ...guests); press(document.querySelector('#app'), 'Edit the profile Kids'); tick('Laptop', true); now1(P11); await save(); assert.deepEqual(SENT, []); assert.match(top1(dialog()), /^Laptop is in “Others” now/); await save(); assert.equal(sent().length, 1);
         // Deleting: a device that came in while the question was open keeps its limits.
         d = open1(); await press(d, 'Delete this profile'); const P9 = strict(); P9[0].devices.push(LAP); now1(P9); await press(dialog(), 'Delete'); await flush(); assert.deepEqual(SENT, []); assert.match(said(), /“Kids” was changed elsewhere in the meantime\. Nothing was deleted/);
         // Resuming ends the pause that was shown, not a longer one.
@@ -1134,7 +1154,8 @@ class DashboardLogicTest(unittest.TestCase):
           [[u('a', 'down', true), u('b', 'down', false)], ['No answer', 'No answer'], 2], [[u('a', 'up'), u('b', 'down')], ['Works', 'No answer'], 1], [[u('a', 'degraded'), u('b', 'down', true)], ['In reserve', 'No answer'], 1],
         ]) {
           at('settings'); S.upstreams = U; draw(); assert.equal(U.filter(isDown).length, down); connections('cn'); const d = document.querySelectorAll('dialog[open]').at(-1);
-          assert.deepEqual(inside(d, 'li').map(l => /(Works|No answer|In reserve)$/.exec(text(l))[0]), pills); d.close(); }
+          assert.deepEqual(inside(d, 'li').map(l => /(Works|No answer|In reserve)$/.exec(text(l))[0]), pills); d.close();
+          assert.equal((/(\d) of \d not answering/.exec(text(document.querySelector('#app'))) || [0, '0'])[1], String(down)); }
         assert.deepEqual(issWords('dns_slow')[0], 'Lookups were slow in the last few minutes.');
         """)
 

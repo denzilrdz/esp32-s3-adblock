@@ -138,6 +138,12 @@ function place(o) {
     P = profs().filter((p) => inProf(p, L).some((q) => same1(q, o)));
   return P.find((p) => o.d && p.id === (client(o.d.ip) || {}).profile) || P[0];
 }
+// The same for the device list. What the blocker says about a device it knows counts: after a restart it
+// can know one by its address only, and then finds another profile than place() does.
+const listed = (d) => {
+  const c = (d.key === "mac" && S.clients.find((x) => x.key === "mac" && macOf(x) === d.mac)) || client(d.ip);
+  return c ? profOf(c.profile) : place({ xs: byMac(d) ? [d.mac, d.ip] : [d.ip], d });
+};
 // Numbers are used again, so the name counts too.
 const samePl = (a, b) => (a ? !!b && a.id === b.id && a.name === b.name : !b),
   isIn = (names, p) =>
@@ -413,7 +419,11 @@ function editP(p) {
       at: new Map(), // the profile of each device, as this form shows it
     },
     D = p ? inProf(p, L) : [];
-  e.look = () => [...D, ...L].forEach((k) => e.at.set(k, place(k.xs ? k : { xs: [], d: k })));
+  // `on`, the chosen ones, exactly as elsewhere() looks for them: else it could ask about them for ever.
+  e.look = (on = []) => {
+    for (const k of [...D, ...L]) e.at.set(k, place(k.xs ? k : { xs: [], d: k }));
+    for (const o of on) e.at.set(o.k, place(o));
+  };
   e.look();
   let d, first;
   const again = () => d._live(),
@@ -592,10 +602,10 @@ function editP(p) {
         ownSites = e.allow.length + e.block.length;
       return form(
         (el, b) => saveP(e, p, D, el, b, x),
-        e.note || e.put
+        e.note || putWords(e, chosen1())
           ? note("pw", 1, "warn", [
               e.note,
-              e.put,
+              putWords(e, chosen1()),
               e.note && e.id && backWords(e, chosen1()),
               e.note && outWords(e, chosen1()),
             ])
@@ -677,7 +687,7 @@ function editP(p) {
     p ? "pe" + p.id : "pn",
     1,
     null,
-    () => e.note || e.put || snap() !== first,
+    () => e.note || snap() !== first,
   );
   first = snap();
 }
@@ -782,30 +792,31 @@ function toTop() {
 // Somebody has put chosen devices into another profile than the form shows: true, and it says which.
 // Saving again is a decision then. to: the profile that is changed; who is in it already is fine.
 function elsewhere(e, on, to, name) {
-  const by = new Map();
-  let n = 0;
-  for (const o of on) {
-    const p = place(o);
-    if (samePl(p, e.at.get(o.k)) || (to && samePl(p, to))) continue;
-    by.set(p, [...(by.get(p) || []), nameOfDev(o)]);
-    n++;
-  }
-  if (!n) return false;
-  e.look();
-  e.put = [
-    e.note && " ",
-    B([...by].map(([p, a]) => isIn(a, p)).join(". ") + "."),
-    ` Nothing was saved. Save again to move ${n > 1 ? "them" : "it"} to “${name}”.`,
-  ];
+  const X = on.filter((o) => !samePl(place(o), e.at.get(o.k)) && !(to && samePl(place(o), to)));
+  if (!X.length) return false;
+  e.look(on);
+  e.put = { ks: X.map((o) => o.k), name };
   toTop();
   return true;
+}
+// The words for that, for those that are still ticked.
+function putWords(e, on) {
+  const X = e.put ? on.filter((o) => e.put.ks.includes(o.k)) : [],
+    P = [...new Set(X.map((o) => e.at.get(o.k)))];
+  return X.length
+    ? [
+        e.note && " ",
+        B(P.map((p) => isIn(X.filter((o) => e.at.get(o.k) === p).map(nameOfDev), p)).join(". ") + "."),
+        ` Nothing was saved. Save again to move ${X.length > 1 ? "them" : "it"} to “${e.put.name}”.`,
+      ]
+    : null;
 }
 // The profile isn't any more what this form began with. now: how it is, or nothing. Saving again is a
 // decision then, and everything that is shown is sent.
 function clash(e, D, now) {
   e.all = 1;
   e.put = null;
-  e.look();
+  e.look(chosen(e, D));
   toTop();
   if (!now) {
     Object.assign(e, { id: 0, other: 0 });
@@ -915,7 +926,7 @@ async function moveTo(d, id, p, from, sure1) {
     return draw();
   }
   if (!(await sure("live", "prof")) || (await moved(d))) return draw();
-  const now = place({ xs: [], d });
+  const now = listed(d);
   if (!samePl(now, from) && !(now && samePl(now, p))) {
     draw();
     return toast(`${isIn([label(d.ip)], now)}. Nothing was changed. Choose again to move it.`, null, 1);
@@ -926,23 +937,23 @@ async function moveTo(d, id, p, from, sure1) {
   if (r.ok && !r.bad) toast(plain(r.text));
   draw();
 }
-const profRow = (d, P = profs()) =>
+const profRow = (d, P = profs(), from = listed(d)) =>
   P.length
     ? row(
         "Profile",
-        d.profile ? "" : "No limits",
+        from ? "" : "No limits",
         fixed1()
-          ? (profOf(d.profile) || { name: "Everyone" }).name
+          ? (from || { name: "Everyone" }).name
           : sel(
               "Profile of " + label(d.ip),
               [[0, "Everyone"], ...P.map((p) => [p.id, p.name])],
-              d.profile || 0,
+              from ? from.id : 0,
               (v) =>
                 moveTo(
                   d,
                   v,
                   P.find((p) => p.id === +v),
-                  P.find((p) => p.id === d.profile),
+                  from,
                 ),
               "pr" + d.ip,
               "lt",
