@@ -93,6 +93,7 @@ function draw() {
   app ||= $("#app");
   const on = document.activeElement,
     k = on && on.dataset && on.dataset.k,
+    row1 = on && on.closest && on.closest(".rq li"),
     inside = st.ph === "in",
     name = inside ? st.v : st.ph;
   let next;
@@ -140,6 +141,7 @@ function draw() {
           e._u(e._c.d);
         }
       marks();
+      steady();
     };
   if (same) flip(put);
   else put();
@@ -150,12 +152,19 @@ function draw() {
   }
   for (const d of $$("dialog[open]")) if (d._live && S) d._live();
   // The focused control may be gone: a changed "why" panel has another one in its place.
-  if (k && (!document.activeElement || document.activeElement === document.body) && !fo(k) && st.open)
-    fo("a1") || fo("o" + st.open);
+  if (k && (!document.activeElement || document.activeElement === document.body) && !fo(k)) {
+    if (st.open) fo("a1") || fo("o" + st.open);
+    else if (row1) {
+      // Answered elsewhere: the row is another element by now.
+      const e = rqLis().find((x) => x.dataset.id === row1.dataset.id);
+      if (e) e.focus({ preventScroll: true });
+    }
+  }
 }
 const refit = () => {
   for (const e of $$(".ln,.bars", app)) if (e._u) e._u();
   marks();
+  steady();
 };
 
 let y0 = 0;

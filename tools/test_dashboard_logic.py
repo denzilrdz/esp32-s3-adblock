@@ -1169,7 +1169,7 @@ class DashboardLogicTest(unittest.TestCase):
         const aRequest = (o = {}) => ({id: 1, name: 'shop.example', ip: '192.168.1.12', mac: 'aa:bb:cc:dd:ee:12', ago: 120, state: 'waiting', outcome: 'blocked', by: 'blocklist', ...o});
         const HELPS = {on: true, waiting: 1}, items = () => inside(document.querySelector('#app'), 'li').filter(l => l.parentElement.at.class === 'rq'), acts1 = l => inside(l, 'button').map(text);
         // The page is opened with these requests.
-        const helps = async (asks, s = {}, paused = []) => { home1({}, {help: {...HELPS, waiting: asks.filter(waits).length}, ...s}); HP = null; RQ.clear(); GET['/api/help'] = () => ({on: true, max: 16, asks, paused}); CF = {...aConfig(), help: true}; openHelp(); await fresh('help'); return page() };
+        const helps = async (asks, s = {}, paused = []) => { home1({}, {help: {...HELPS, waiting: asks.filter(waits).length}, ...s}); HP = SEEN = null; HOLD = 0; RQ.clear(); REFUSED.clear(); draw(); GET['/api/help'] = () => ({on: true, max: 16, asks, paused}); CF = {...aConfig(), help: true}; openHelp(); await fresh('help'); return page() };
         const next = async (asks, paused = []) => { GET['/api/help'] = () => ({on: true, max: 16, asks, paused}); await fresh('help') };
         const helpSent = () => SENT.filter(x => x[0] === '/api/help/answer').map(x => x[1]);
     """
@@ -1179,16 +1179,16 @@ class DashboardLogicTest(unittest.TestCase):
         // What is offered, and why. Only what the blocker would do.
         for (const [o, s, say1, buttons] of [
           [{}, {}, /Asked by Sam, 2 minutes ago.*Allowing it holds for everyone at home, and for everything below this name\./, ['Allow for 1 hour', 'Always allow', 'No']],
-          [{by: 'block'}, {}, /You blocked this yourself\. Look under Blocking/, ['Try again', 'No']],
+          [{by: 'block'}, {}, /You blocked this yourself\. Look under Blocking/, ['Tell them to try again', 'No']],
           // The blocklist has it too, but a rule would not help against the limits.
-          [{limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Try again', 'No']], [{by: 'service', limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Try again', 'No']],
+          [{limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Tell them to try again', 'No']], [{by: 'service', limited: true}, {}, /The limits of “Kids” block it\. Change them/, ['Change them', 'Tell them to try again', 'No']],
           // Asked again while the hour runs.
-          [{outcome: 'forwarded', by: 'allow_until'}, {}, /Open for a while already\. Allowing it holds for everyone at home/, ['Always allow', 'Try again', 'No']], [{outcome: 'forwarded', by: 'allow_until'}, {rulesState: {allowIncomplete: true}}, /Open for a while/, ['Try again', 'No']],
-          [{outcome: 'forwarded', by: 'allow_until', limited: true}, {}, /The limits of “Kids”/, ['Change them', 'Try again', 'No']], [{outcome: 'forwarded', by: 'allow_until'}, {rulesState: {blockIncomplete: true}}, /Nothing can be allowed now/, ['Try again', 'No']],
-          [{outcome: 'forwarded', by: 'none'}, {}, /The site itself isn’t blocked, but perhaps something it needs\. See what Sam was refused/, ['Try again', 'No']],
-          [{outcome: 'forwarded', by: 'none'}, {storage: 'unreadable'}, /can’t read its storage, so nothing is blocked/, ['Try again', 'No']], [{}, {storage: 'unreadable'}, /can’t read its storage/, ['Try again', 'No']],
-          [{}, {rulesState: {blockIncomplete: true}}, /Nothing can be allowed now, because some sites you blocked couldn’t be read\. Look under Blocking/, ['Try again', 'No']],
-          [{}, {rulesState: {allowIncomplete: true}}, /for everyone/, ['Allow for 1 hour', 'No']], [{}, {rulesState: {timedIncomplete: true}}, /for everyone/, ['Always allow', 'No']], [{}, {rulesState: {allowIncomplete: true, timedIncomplete: true}}, /for everyone/, ['Try again', 'No']],
+          [{outcome: 'forwarded', by: 'allow_until'}, {}, /Open for a while already\. Allowing it holds for everyone at home/, ['Always allow', 'Tell them to try again', 'No']], [{outcome: 'forwarded', by: 'allow_until'}, {rulesState: {allowIncomplete: true}}, /Open for a while/, ['Tell them to try again', 'No']],
+          [{outcome: 'forwarded', by: 'allow_until', limited: true}, {}, /The limits of “Kids”/, ['Change them', 'Tell them to try again', 'No']], [{outcome: 'forwarded', by: 'allow_until'}, {rulesState: {blockIncomplete: true}}, /Nothing can be allowed now/, ['Tell them to try again', 'No']],
+          [{outcome: 'forwarded', by: 'none'}, {}, /The site itself isn’t blocked, but perhaps something it needs\. See what Sam was refused/, ['Tell them to try again', 'No']],
+          [{outcome: 'forwarded', by: 'none'}, {storage: 'unreadable'}, /can’t read its storage, so nothing is blocked/, ['Tell them to try again', 'No']], [{}, {storage: 'unreadable'}, /can’t read its storage/, ['Tell them to try again', 'No']],
+          [{}, {rulesState: {blockIncomplete: true}}, /Nothing can be allowed now, because some sites you blocked couldn’t be read\. Look under Blocking/, ['Tell them to try again', 'No']],
+          [{}, {rulesState: {allowIncomplete: true}}, /for everyone/, ['Allow for 1 hour', 'No']], [{}, {rulesState: {timedIncomplete: true}}, /for everyone/, ['Always allow', 'No']], [{}, {rulesState: {allowIncomplete: true, timedIncomplete: true}}, /for everyone/, ['Tell them to try again', 'No']],
           // Another device has the address by now: no name that would be wrong.
           [{mac: 'aa:bb:cc:dd:ee:77'}, {}, /Asked by 192\.168\.1\.12,/, ['Allow for 1 hour', 'Always allow', 'No']], [{ip: '192.168.1.99'}, {}, /Asked by Sam,/, ['Allow for 1 hour', 'Always allow', 'No']], [{ip: '192.168.1.99', mac: ''}, {}, /Asked by 192\.168\.1\.99,/, ['Allow for 1 hour', 'Always allow', 'No']],
         ]) { await helps([aRequest(o)], s); assert.equal(items().length, 1); assert.match(text(items()[0]), say1); assert.deepEqual(acts1(items()[0]), buttons, JSON.stringify([o, s])) }
@@ -1197,8 +1197,10 @@ class DashboardLogicTest(unittest.TestCase):
         // Nobody asks: no card. The page is off, or older firmware: nothing is asked for either.
         assert.doesNotMatch(await helps([]), /Requests/); assert.doesNotMatch(await helps([aRequest({state: 'no'})]), /Requests/); assert.equal(wants('home').help, 0); assert.equal(wants('devices').help, 20);
         for (const help of [undefined, {on: false, waiting: 0}]) { await helps([aRequest()], {help}); assert.doesNotMatch(page(), /Requests/); assert.equal(wants('devices').help, 0) }
+        // The list was read before, and is refused now: not "1 waiting" in the menu and nothing here.
+        await helps([]); S.help.waiting = 1; GET['/api/help'] = () => 503; GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({help: HELPS, clients: C}); await fresh('help'); assert.match(page(), /Requests.*can’t be shown right now/);
         // No answer yet, or none that helps.
-        home1({}, {help: HELPS}); RQ.clear(); HP = null; draw(); assert.ok(document.querySelector('.wait')); GET['/api/help'] = () => 503; await fresh('help'); assert.match(page(), /Requests.*can’t be shown right now/); assert.ok(!st.busy);
+        home1({}, {help: HELPS}); RQ.clear(); REFUSED.clear(); HP = null; draw(); assert.ok(document.querySelector('.wait')); GET['/api/help'] = () => 503; await fresh('help'); assert.match(page(), /Requests.*can’t be shown right now/); assert.ok(!st.busy);
         // The number in the menu, on every page.
         const bdg = () => inside(document.querySelector('#app'), '.bdg').map(text); await helps([aRequest(), aRequest({id: 2})]); assert.deepEqual(bdg(), ['2 waiting']); st.v = 'home'; draw(); assert.deepEqual(bdg(), ['2 waiting']); S.help.waiting = 0; draw(); assert.deepEqual(bdg(), []);
         // Gone after signing out.
@@ -1209,7 +1211,7 @@ class DashboardLogicTest(unittest.TestCase):
         self.run_page(self.HELP + r"""
         const done1 = state => { GET['/api/help'] = () => ({on: true, asks: [aRequest({state, ...(state === 'hour' && {left: 3600})}), aRequest({id: 2, name: 'b.example'})], paused: []}) };
         for (const [word, o, how, reply1, said1, line] of [
-          ['Allow for 1 hour', {}, 'hour', 'shop.example is allowed for 1 h', /^Allowed for 1 hour$/, /Allowed until 4:30 PM/], ['No', {}, 'no', 'answered', /^Answered: no$/, /Answered: no/], ['Try again', {by: 'block'}, 'done', 'answered', /^Answered: try again$/, /Answered: try again/],
+          ['Allow for 1 hour', {}, 'hour', 'shop.example is allowed for 1 h', /^Allowed for 1 hour$/, /Allowed until 4:30 PM/], ['No', {}, 'no', 'answered', /^Answered: no$/, /Answered: no/], ['Tell them to try again', {by: 'block'}, 'done', 'answered', /^Answered: try again$/, /Answered: try again/],
           ['Allow for 1 hour', {}, 'hour', 'rule set, but Sam is banned: every name stays blocked for it', /Rule set, but Sam is paused/, /Allowed until/],
           ['Allow for 1 hour', {}, 'hour', 'shop.example is allowed for 1 h; your own block rule shop.example was off after a failed start, and this goes over it', /your own block rule shop\.example was off after a failed start, and this goes over it/, /Allowed until/],
         ]) {
@@ -1224,20 +1226,24 @@ class DashboardLogicTest(unittest.TestCase):
         // Refused: the reason in full, and the request goes on waiting.
         for (const [r, t] of [[[409, 'You blocked something below this site yourself, and a rule for the site would open it. Look under Blocking.'], /You blocked something below this site yourself/], [[507, 'the storage can\'t be read; nothing changed'], /storage can't be read/], [[409, 'You blocked this yourself. Look under Blocking.'], /You blocked this yourself/], [[404, 'this request is over: load the list again'], /^This request is over\.$/]]) {
           await helps([aRequest()]); quiet(); reply = () => r; await press(items()[0], 'Allow for 1 hour'); await flush(); assert.match(document.querySelector('.tst span').textContent, t); assert.ok(acts1(items()[0]).length); }
+        // Not answered, whatever was refused: it doesn't say so, and the buttons stay.
+        for (const r of [[404, 'this request is over: load the list again'], [0, ''], [507, 'x']]) for (const w of ['No', 'Allow for 1 hour']) { await helps([aRequest()]); quiet(); reply = () => r; await press(items()[0], w); await flush(); assert.doesNotMatch(document.querySelector('.tst span').textContent, /Answered|Allowed/, w + r[0]); assert.ok(acts1(items()[0]).length) }
+        // The first choice only when nothing blocks it any more.
+        for (const [o, main1] of [[{by: 'block'}, 0], [{limited: true}, 0], [{outcome: 'forwarded', by: 'allow_until'}, 0], [{outcome: 'forwarded', by: 'none'}, 1]]) { await helps([aRequest(o)]); assert.equal(button(items()[0], 'Tell them').at.class.includes('main'), !!main1, JSON.stringify(o)) }
         // After a failed start the list didn't know that the owner blocked it. The refusal says so, and the row does then.
         await helps([aRequest()]); quiet(); reply = () => { GET['/api/help'] = () => ({on: true, asks: [aRequest({by: 'block'})], paused: []}); return [409, 'You blocked this yourself. Change it under Blocking.'] };
-        await press(items()[0], 'Allow for 1 hour'); await flush(); assert.match(document.querySelector('.tst span').textContent, /^You blocked this yourself\. Change it under Blocking\.$/); assert.match(text(items()[0]), /You blocked this yourself\. Look under Blocking/); assert.deepEqual(acts1(items()[0]), ['Try again', 'No']);
+        await press(items()[0], 'Allow for 1 hour'); await flush(); assert.match(document.querySelector('.tst span').textContent, /^You blocked this yourself\. Change it under Blocking\.$/); assert.match(text(items()[0]), /You blocked this yourself\. Look under Blocking/); assert.deepEqual(acts1(items()[0]), ['Tell them to try again', 'No']);
         // Clearing.
         await helps([aRequest()]); assert.ok(!words().includes('Clear the requests'));
-        for (const [w, d] of [['Only devices', {unknown: 1}], ['All requests', {}]]) { await helps([aRequest(), aRequest({id: 2})]); press(document.querySelector('#app'), 'Clear the requests'); assert.deepEqual(SENT, []); GET['/api/help'] = () => ({on: true, asks: [], paused: []}); await press(dialog(), w); await flush(); assert.deepEqual(SENT, [['/api/help/clear', d]]); assert.ok(!dialog()); assert.equal(items().length, 2); assert.match(text(items()[1]), /No longer waiting/) }
+        for (const [w, d] of [['Only devices', {unknown: 1}], ['All requests', {}]]) { await helps([aRequest(), aRequest({id: 2})]); press(document.querySelector('#app'), 'Clear the requests'); assert.deepEqual(SENT, []); GET['/api/help'] = () => ({on: true, asks: [], paused: []}); reply = () => [200, w === 'All requests' ? 'all requests are gone' : 'the requests of devices without a name or profile are gone']; await press(dialog(), w); await flush(); assert.match(said(), w === 'All requests' ? /All requests are gone\./ : /The requests of devices without a name or profile are gone\./); assert.equal(document.activeElement.at['data-k'], 'rq'); assert.deepEqual(SENT, [['/api/help/clear', d]]); assert.ok(!dialog()); assert.equal(items().length, 2); assert.match(text(items()[1]), /No longer waiting/) }
         """)
 
     def test_requests_do_not_move_under_a_finger(self):
         self.run_page(self.HELP + r"""
         const names = () => items().map(l => text(l.querySelector('.n')));
         const a = aRequest({name: 'a.example'}), b = aRequest({id: 2, name: 'b.example'}), c = aRequest({id: 3, name: 'c.example'});
-        await helps([a, b]); items().forEach(l => (l.offsetHeight = 150)); await next([b, c]); assert.deepEqual(names(), ['a.example', 'b.example', 'c.example']); assert.match(text(items()[0]), /No longer waiting/);
-        assert.equal(items()[0].at.style, 'min-height:150px'); await next([b, c]); assert.equal(items()[0].at.style, 'min-height:150px'); assert.equal(items()[1].at.style, undefined);
+        await helps([a, b]); items().forEach(l => (l.offsetHeight = 150)); draw(); await next([b, c]); items()[0].offsetHeight = 60; assert.deepEqual(names(), ['a.example', 'b.example', 'c.example']); assert.match(text(items()[0]), /No longer waiting/);
+        assert.equal(items()[0].at.style, 'min-height:150px'); await next([b, c]); assert.equal(items()[0].at.style, 'min-height:150px'); assert.equal(items()[1].at.style, 'min-height:150px');
         // Answered elsewhere, and one that was never seen waiting.
         await next([{...b, state: 'no'}, c, aRequest({id: 4, name: 'd.example', state: 'always'})]); assert.deepEqual(names(), ['a.example', 'b.example', 'c.example']); assert.match(text(items()[1]), /Answered: no/);
         // The page is opened again: only what waits.
@@ -1246,8 +1252,35 @@ class DashboardLogicTest(unittest.TestCase):
         await next([aRequest({id: 3, name: 'x.example'})]); assert.deepEqual(names(), ['c.example', 'x.example']);
         // Buttons that turned into others do nothing for a second.
         await helps([aRequest({by: 'block'})]); await next([aRequest()]); assert.deepEqual(acts1(items()[0]).slice(0, 1), ['Allow for 1 hour']); await press(items()[0], 'Allow for 1 hour'); assert.deepEqual(SENT, []); NOW += 1100; await press(items()[0], 'Allow for 1 hour'); assert.equal(helpSent().length, 1);
+        // A layout: each line of a row is 40 high, and its buttons stand at its end.
+        const lines = l => 40 * (1 + inside(l, 'button').length), low = l => Math.max(lines(l), parseFloat(l.style.minHeight ?? (l.at.style || '').split(':')[1]) || 0), li1 = b => b.closest('li');
+        const lay = on => { for (const [k, get] of [['offsetHeight', function () { return this.nodeName === 'LI' ? low(this) : 0 }], ['offsetTop', function () { if (this.nodeName !== 'BUTTON' || !this.closest('.rq')) return 0; const L = items(), i = L.indexOf(li1(this)); return L.slice(0, i + 1).reduce((s, l) => s + low(l), 0) - 40 * (inside(L[i], 'button').length - inside(L[i], 'button').indexOf(this)) }]]) on ? Object.defineProperty(El.prototype, k, {get, configurable: true}) : delete El.prototype[k] };
+        lay(1); const spots = i => inside(items()[i], 'button').map(b => [text(b), b.offsetTop]), tap = async (i, w) => { SENT.length = 0; await press(items()[i], w); await flush(); return helpSent().length };
+        // The row above gets smaller: nothing moves, but its own buttons are others now, so all of them rest for a second.
+        const B1 = [aRequest(), aRequest({id: 2, name: 'b.example'})]; await helps(B1); const at0 = spots(1); assert.equal(await tap(1, 'No'), 1);
+        for (const o of [{by: 'block'}, {outcome: 'forwarded', by: 'none'}, {limited: true}, {state: 'no'}, {by: 'allow_until', outcome: 'forwarded'}]) { await helps(B1); await next([aRequest(o), B1[1]]); assert.deepEqual(spots(1), at0, JSON.stringify(o)) }
+        // It gets larger: the ones below move, and "No" lies where another button was.
+        await helps([aRequest({by: 'block'}), B1[1]]); const at1 = spots(1); await next(B1); assert.notDeepEqual(spots(1), at1); assert.equal(await tap(1, 'No'), 0); assert.equal(await tap(0, 'Allow for 1 hour'), 0); NOW += 1100; assert.equal(await tap(1, 'No'), 1);
+        // Everything that changes the buttons counts, not only what the request says.
+        for (const s of [{storage: 'unreadable'}, {rulesState: {blockIncomplete: true}}, {rulesState: {allowIncomplete: true}}, {rulesState: {timedIncomplete: true}}]) {
+          await helps([aRequest()], s); S = {...S, storage: 'ok', rulesState: {}}; draw(); assert.equal(await tap(0, 'No'), 0, JSON.stringify(s)); NOW += 1100;
+          await helps([aRequest()]); S = {...S, ...s}; draw(); // here the first one only goes, and the others stay where they are
+          if (!(s.rulesState || {}).timedIncomplete) assert.equal(await tap(0, 'No'), 0, JSON.stringify(s)); NOW += 1100; assert.equal(await tap(0, 'No'), 1) }
+        // Nothing changed, or a row only lost its buttons: no rest.
+        await helps(B1); await next(B1); assert.equal(await tap(1, 'No'), 1); await helps(B1); await next([aRequest({state: 'no'}), B1[1]]); assert.equal(await tap(1, 'No'), 1);
+        // Another width: measured anew.
+        await helps(B1); await next([aRequest({by: 'block'}), B1[1]]); const tall = items()[0].offsetHeight; innerWidth = 800; refit(); assert.ok(items()[0].offsetHeight < tall); innerWidth = 390; lay(0);
+        // The question "Always allow this site?" has no rest, as it was opened on purpose. It closes when the request is over.
+        for (const [r, asks, open2] of [[[409, 'this request has been answered already'], [aRequest({state: 'no'})], 0], [[404, 'this request is over: load the list again'], 503, 0], [[409, 'You blocked something below this site yourself.'], [aRequest()], 1], [[0, ''], [aRequest()], 1]]) {
+          await helps([aRequest()]); await press(items()[0], 'Always allow'); HOLD = NOW + 1000; reply = () => { GET['/api/help'] = () => asks === 503 ? 503 : ({on: true, asks, paused: []}); return r }; await press(dialog(), 'Always allow'); await flush(); assert.equal(helpSent().length, 1); assert.equal(!!dialog(), !!open2, r[1]); if (dialog()) dialog().close() }
+        // The focus was on a button of a request that somebody else answered: it is on the row.
+        await helps([aRequest(), aRequest({id: 2, name: 'b.example'})]); button(items()[0], 'No').focus(); const gone1 = El.prototype.remove; El.prototype.remove = function () { gone1.call(this); if (document.activeElement && !document.activeElement.isConnected) document.activeElement = document.body }; await next([aRequest({state: 'always'}), aRequest({id: 2, name: 'b.example'})]); El.prototype.remove = gone1; assert.equal(document.activeElement, items()[0]);
+        // A copy that fades out isn't a row.
+        await helps([aRequest()]); const ghost = h('div', {inert: ''}, h('ul', {class: 'rq'}, h('li', {'data-id': 'old'}, h('div', {class: 'acts'}, h('button', {'data-k': 'x'}, 'No'))))); document.body.append(ghost); draw(); assert.equal(await tap(0, 'No'), 1); ghost.remove();
+        // The same number and name from another device is another request.
+        await helps([aRequest()]); await next([aRequest({ip: '192.168.1.20', mac: ''})]); assert.equal(items().length, 2); assert.match(text(items()[0]), /No longer waiting/);
         // The card doesn't come while a device is open or the page is read further down.
-        await helps([]); assert.equal(wants('devices').help, 20); st.dopen = '192.168.1.12'; assert.equal(wants('devices').help, 0); st.dopen = ''; scrollY = 700; assert.equal(wants('devices').help, 0); await helps([aRequest()]); assert.equal(wants('devices').help, 20); scrollY = 0;
+        await helps([]); assert.equal(wants('devices').help, 20); st.dopen = '192.168.1.12'; assert.equal(wants('devices').help, 0); st.dopen = ''; scrollY = 700; assert.equal(wants('devices').help, 0); scrollY = 0; const at2 = document.activeElement; document.activeElement = {id: 'dq'}; assert.equal(wants('devices').help, 0); document.activeElement = at2; assert.equal(wants('devices').help, 20); await helps([aRequest()]); scrollY = 700; assert.equal(wants('devices').help, 20); scrollY = 0;
         """)
 
     def test_a_device_that_paused_ad_blocking_for_itself(self):
@@ -1266,7 +1299,13 @@ class DashboardLogicTest(unittest.TestCase):
         assert.doesNotMatch(at1(undefined), /Help page/); assert.match(at1(false), /Help pagePeople at home can open it without the password/); assert.doesNotMatch(page(), /\/help/); assert.match(at1(true), /s3adblock\.local\/help or 192\.168\.1\.53\/helpNobody is asking for anything\./); assert.match(at1(true, 2), /2 requests are waiting/);
         at1(false); await press(sw()); assert.deepEqual(SENT, [['/api/config', {help: 1}]]); assert.equal(CF.help, true);
         at1(false); reply = () => [403, 'set a dashboard password first']; await press(sw()); assert.equal(CF.help, false); assert.match(said(), /Set a dashboard password first\./);
-        at1(true); await press(sw()); assert.deepEqual(SENT, [['/api/config', {help: 0}]]); at1(true, 1); press(sw()); assert.deepEqual(SENT, []); assert.match(text(dialog()), /requests that are waiting are forgotten/); await press(dialog(), 'Switch off'); await flush(); assert.deepEqual(SENT, [['/api/config', {help: 0}]]); assert.equal(CF.help, false); assert.equal(RQ.size, 0);
+        at1(true); await press(sw()); assert.deepEqual(SENT, [['/api/config', {help: 0}]]); at1(true, 1); press(sw()); assert.deepEqual(SENT, []); assert.match(text(dialog()), /requests that are waiting are forgotten/); await press(dialog(), 'Switch off'); await flush(); assert.deepEqual(SENT, [['/api/config', {help: 0}]]); assert.equal(CF.help, false);
+        // What was shown before is gone, also when it is switched on again.
+        at1(true); HP = {on: true, asks: [], paused: [], at: NOW}; RQ.set('x', aRequest()); GET['/api/stats'] = () => aStats({help: {on: false, waiting: 0}}); await press(sw()); await flush(); assert.equal(HP, null); assert.equal(RQ.size, 0);
+        // The blocker's own word counts: changed in another browser, or the answer got lost.
+        const isOn = () => sw().at['aria-checked']; at1(true); S.help.on = false; draw(); assert.equal(isOn(), 'false'); assert.doesNotMatch(page(), /\/help/); at1(false); S.help.on = true; draw(); assert.equal(isOn(), 'true');
+        at1(false); reply = () => [0, '']; await press(sw()); await flush(); assert.equal(isOn(), 'false'); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({help: {on: true, waiting: 0}}); await fresh('full'); assert.equal(isOn(), 'true');
+        at1(false); reply = () => { GET['/api/stats'] = () => aStats({help: {on: true, waiting: 0}}); return [507, 'x'] }; await press(sw()); await flush(); assert.equal(isOn(), 'true');
         // In a profile: only sent when it was changed, and never to firmware that doesn't know it.
         const open1 = (help, o) => { home1({}, {help}, aProfile(o)); press(document.querySelector('#app'), 'Edit the profile Kids'); return dialog() };
         let d = open1({on: false, waiting: 0}, {helpPause: false}); assert.match(text(d), /Help pageMay not pause ad blocking.*The help page is off/); press(d, 'May pause ad blocking for 5 minutes'); assert.match(text(d), /Help pageMay pause ad blocking/); await save(); assert.deepEqual(sent(), [{helpPause: true, id: 1, was: 'Kids'}]);

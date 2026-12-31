@@ -642,6 +642,8 @@ nav a {
   text-align: center;
 }
 .rq li {
+  display: flex;
+  flex-direction: column;
   padding: 18px 0 20px;
   border-bottom: 1px solid var(--track);
   outline-offset: 4px;
@@ -667,7 +669,8 @@ nav a {
   margin-top: 4px;
 }
 .rq .acts {
-  margin-top: 12px;
+  margin-top: auto;
+  padding-top: 12px;
 }
 .rq .off > * {
   opacity: 0.62;
