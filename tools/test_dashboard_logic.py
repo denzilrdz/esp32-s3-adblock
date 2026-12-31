@@ -712,7 +712,7 @@ class DashboardLogicTest(unittest.TestCase):
         for (const [way, answer] of [['none yet', {role: 'main', main: {seen: null}}], ['long ago', {role: 'main', main: {seen: {ago: 1810}}}], ['refused', 503], ['silent', new TypeError('x')]])
           for (const [name, o, title, words, kind] of [
             ['all', {answer: () => six}, 'Lookups reach the blocker', /^All 6 test lookups from this browser arrived\.$/, 'ok'],
-            ['some', {answer: () => ({seen: 4}), reach: yes}, 'Another DNS server may answer too', /^4 of 6 test lookups arrived\. Some went to another DNS server\. If that is your second blocker, all is well\. If you have only this one, remove the other server/, ''],
+            ['some', {answer: () => ({seen: 4}), reach: yes}, 'Another DNS server may answer too', /^4 of 6 test lookups arrived\. Some went to another DNS server\. If that is your second blocker, all is well\. If you have no other ad blocker, remove the other server/, ''],
             ['also elsewhere', {answer: () => six, reach: i => i === 3}, 'Another DNS server may answer too', /^6 of 6 .*another DNS server as well\. If that is your second blocker/, ''],
             ['a fetch never ends', {answer: () => six, reach: i => i ? false : null}, 'Couldn’t tell for sure', /isn’t clear/, ''],
             ['none', {answer: () => ({seen: 0}), reach: yes}, 'No lookups arrived here', /^If you have a second blocker, they may all have gone there: check there too\. If not, this browser uses another/, ''],
@@ -736,7 +736,7 @@ class DashboardLogicTest(unittest.TestCase):
         GET['/api/stats'] = () => aStats({clients: []}); GET['/api/history'] = today(['192.168.1.31']);
         open(); await go({answer: () => ({seen: 0})}); assert.match(page(), /No lookups arrived/); assert.match(page(), /No other device has asked the blocker yet/); assert.match(page(), /1 of 2 done/);
         // The steps go by the same verdict, and don't undo what two blockers need.
-        for (const [role, second, some, seen] of [['none', /Leave the second DNS empty/, /Only some lookups/], ['main', /As the second DNS, enter only the address of your second blocker/, /That is fine/, {ago: 60}], ['main', /Leave the second DNS empty.*Only if you have a second blocker, enter its address there/, /If you have only this one/, null], ['follower', /As the second DNS, enter only the address of the main blocker/, /That is fine/]]) {
+        for (const [role, second, some, seen] of [['none', /Leave the second DNS empty/, /Only some lookups/], ['main', /As the second DNS, enter only the address of your second blocker/, /That is fine/, {ago: 60}], ['main', /Leave the second DNS empty.*Only if you have a second blocker, enter its address there/, /If you have no other ad blocker/, null], ['follower', /As the second DNS, enter only the address of the main blocker/, /That is fine/]]) {
           GET['/api/stats'] = () => aStats({clients: [], follow: role, blocklist: {...aStats().blocklist, entries: 5}}); GET['/api/follow'] = () => ({role, main: {seen}}); open(); S.follow = role; FO = {role, main: {seen}, at: NOW}; CK.open = 0; draw(); assert.match(page(), second); if (/^As/.test(second.source)) assert.doesNotMatch(page(), /Leave the second/);
           open(); S.follow = role; draw(); await go({answer: () => ({seen: 3})}); assert.match(page(), some); assert.equal(!!CK.b, /fine/.test(some.source), role);
         }

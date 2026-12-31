@@ -1,7 +1,10 @@
 // "Is it working?": do this browser's lookups reach the blocker? It asks for six names that are used
 // once, and the blocker says which of these lookups arrived. That is a hint, never a proof
 // (ARCHITECTURE.md §5.10), so the words say what arrived, not how the network is set up.
-const TRY = "Try again.";
+const TRY = "Try again.",
+  // Many run one next to this blocker. Ads are blocked there too, limits for a child's device aren't.
+  PIHOLE =
+    "If that is another ad blocker of yours, such as a Pi-hole, ads are blocked there too, but your rules, profiles and pauses here don’t count there.";
 async function checkMe() {
   endCheck();
   const me = (TR = { on: 1, t: "Checking…", x: "This takes a few seconds.", end: new AbortController() });
@@ -147,7 +150,7 @@ function verdict(r, all, elsewhere, open, two) {
     return {
       bad: 1,
       t: "No lookups arrived",
-      x: "This browser probably uses another DNS server. Common causes: secure DNS in the browser, a VPN, iCloud Private Relay, or a DNS server set in the router.",
+      x: "This browser probably uses another DNS server. Common causes: secure DNS in the browser, a VPN, iCloud Private Relay, or a DNS server set in the router. If your first DNS server is another ad blocker of yours, such as a Pi-hole, they may all have gone there.",
     };
   // Whether a device that asks has no internet can't be told without its profile.
   const f1 = S.family || {},
@@ -167,19 +170,19 @@ function verdict(r, all, elsewhere, open, two) {
   if (maybe && (n < all || also))
     return {
       t: "Another DNS server may answer too",
-      x: `${some} Some went to another DNS server${n < all ? "" : " as well"}. If that is your second blocker, all is well. If you have only this one, remove the other server from the router or this device.${limits}`,
+      x: `${some} Some went to another DNS server${n < all ? "" : " as well"}. If that is your second blocker, all is well. If you have no other ad blocker, remove the other server from the router or this device.${limits}`,
     };
   if (n < all && !two)
     return {
       bad: 1,
       t: "Only some lookups reach the blocker",
-      x: `${n} of ${all} arrived. Often a second DNS server is set in the router or on this device: remove it, then check again.`,
+      x: `${n} of ${all} arrived. Often a second DNS server is set in the router or on this device. ${PIHOLE} If not, remove it, then check again.`,
     };
   if (also && !two)
     return {
       bad: 1,
       t: "Another DNS server probably answers too",
-      x: "The lookups arrive, but this browser probably also uses another DNS server, so ads can get through. Look for a second DNS server in the router or on this device. If this computer runs its own web server, that can cause this message too.",
+      x: `The lookups arrive, but this browser probably also uses another DNS server, so ads can get through. Look for a second DNS server in the router or on this device. ${PIHOLE} If this computer runs its own web server, that can cause this message too.`,
     };
   if (open && !two)
     return {
