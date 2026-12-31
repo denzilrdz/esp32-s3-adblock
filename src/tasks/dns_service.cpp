@@ -740,7 +740,9 @@ void DnsService::upstreamLoop() {
     const uint64_t batchStart = clock_.monotonicMs();
     for (int i = 0; i < kMaxSubmissionsPerPoll && xQueueReceive(upQ_, &idx, wait) == pdTRUE; ++i) {
       wait = 0;
-      if (!forwarder_->submit(idx, pool_[idx].q)) onFailure(idx, pool_[idx].q);
+      // With its time in the queue: the connects of others may have held it up for seconds.
+      const uint32_t ageMs = (nowUs() - pool_[idx].client.arrivalUs) / 1000;
+      if (!forwarder_->submit(idx, pool_[idx].q, ageMs)) onFailure(idx, pool_[idx].q);
       // Each submit() may block up to ForwarderConfig::maxBlockingMs (one connect to
       // an unreachable upstream), so feed per query: draining several queued queries
       // before one feed exceeded the 5 s watchdog and crash-looped the board while

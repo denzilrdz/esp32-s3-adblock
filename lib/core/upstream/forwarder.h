@@ -7,7 +7,8 @@
 //  - Each query gets a fresh random upstream ID and lives in a fixed in-flight table;
 //    replies must match ID and question (late or forged replies are ignored).
 //  - A query unanswered after hedgeAfterMs is re-sent to the next healthy upstream;
-//    at totalDeadlineMs the client gets SERVFAIL via the sink. Silence counts against
+//    at totalDeadlineMs, or maxAgeMs after it arrived, the client gets SERVFAIL via the
+//    sink. Silence counts against
 //    an upstream at most once per hedgeAfterMs, and never if it answered anything since
 //    the query was sent: a burst of queries stuck on a slow authoritative server must
 //    not take encrypted DNS down (and push the LAN onto plain DNS).
@@ -36,6 +37,11 @@ namespace upstream {
 
 struct ForwarderConfig {
   uint32_t totalDeadlineMs = 2500;
+  // From the arrival of the query, with its time in the queue of dns_up: clients give up after
+  // about 5 s, and during an outage queries waited up to 14 s behind the connects of others.
+  // Longer than the handshake on a slow line (connectTimeoutMs): the queries that waited for it
+  // still get an answer over the new connection.
+  uint32_t maxAgeMs = 4000;
   uint32_t hedgeAfterMs = 1200;
   // TCP connect + TLS handshake. A full handshake measured ~1.5 s on the ESP32-S3
   // (2026-10-15), so this stays at 3 s; the TCP stage alone is capped much lower in
@@ -128,9 +134,9 @@ class Forwarder {
   Forwarder(const Forwarder&) = delete;
   Forwarder& operator=(const Forwarder&) = delete;
 
-  // Queues a validated cache-miss query. False if the in-flight table is full
-  // (caller should answer SERVFAIL). May call the sink synchronously.
-  bool submit(uint32_t token, const dns::Query& q);
+  // Queues a validated cache-miss query that arrived `ageMs` ago. False if the in-flight
+  // table is full (caller should answer SERVFAIL). May call the sink synchronously.
+  bool submit(uint32_t token, const dns::Query& q, uint32_t ageMs = 0);
 
   // Sends pending queries, receives replies (blocking at most waitMs once), and
   // enforces hedging/deadlines.

@@ -1,5 +1,7 @@
 #include "upstream/forwarder.h"
 
+#include <algorithm>
+
 namespace upstream {
 
 using hal::LogLevel;
@@ -229,9 +231,10 @@ uint16_t Forwarder::freshId(int u) {
   return id;
 }
 
-bool Forwarder::submit(uint32_t token, const dns::Query& q) {
+bool Forwarder::submit(uint32_t token, const dns::Query& q, uint32_t ageMs) {
   if (!q.hasQuestion) return false;
   callStartMs_ = clock_.monotonicMs();
+  const uint32_t left = ageMs < cfg_.maxAgeMs ? cfg_.maxAgeMs - ageMs : 0;
   for (size_t i = 0; i < kMaxInFlight; i++) {  // the last slot is the probe's
     Slot& s = slots_[i];
     if (s.used) continue;
@@ -242,7 +245,7 @@ bool Forwarder::submit(uint32_t token, const dns::Query& q) {
     s.token = token;
     s.q = q;
     s.arrivalMs = now;
-    s.deadlineMs = now + cfg_.totalDeadlineMs;
+    s.deadlineMs = now + std::min(cfg_.totalDeadlineMs, left);
     lastSubmitMs_ = now;
     trySend(s);
     return true;

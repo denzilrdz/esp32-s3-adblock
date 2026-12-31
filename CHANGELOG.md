@@ -213,6 +213,8 @@ For scripts:
   once, and a provider that is only slow is no longer given up as down. One that has really
   stopped answering is noticed, so the plain-DNS fallback can take over if you allowed it.
 - A burst of queries can no longer hold up answers that are already on their way.
+- While the internet is down, a lookup fails after a few seconds. Lookups that had to wait their turn
+  took up to 14 s, longer than devices wait for an answer.
 - The board gets back on its feet by itself when the router loses its address, when Wi-Fi drops
   during a blocklist download, or when the DNS service can't start at first. The dashboard stays
   reachable in the last case.

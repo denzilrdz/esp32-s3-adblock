@@ -87,7 +87,7 @@ blocklist every day on its own**. No Raspberry Pi, no SD card, no OS to patch.
 | Dashboard login       | login screen, hashed password, setup code, lockout              | password                    | Basic Auth                                                                 |
 | Answer cache          | yes (PSRAM)                                                     | yes                         | no                                                                         |
 | Local DNS records     | rewrites, permanent or timed: IPv4, IPv6, CNAME, `*.` wildcards | permanent A/AAAA and CNAME  | no                                                                         |
-| Slow upstream answer  | other queries keep flowing; SERVFAIL at 2.5 s                   | other queries keep flowing  | stalls every client                                                        |
+| Slow upstream answer  | other queries keep flowing; SERVFAIL after 2.5 to 4 s           | other queries keep flowing  | stalls every client                                                        |
 | DHCP server, IPv6 DNS | not yet                                                         | yes                         | no                                                                         |
 
 ## Quick start
@@ -250,7 +250,7 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 - **Encrypted upstream DNS**: DNS-over-TLS to Cloudflare (1.1.1.1) and Quad9
   (9.9.9.9) by fixed IP, certificates verified, TLS sessions resumed; DNS-over-HTTPS
   fallback; plain DNS only as a last resort (and you can switch that off).
-- **Stays up**: health-tracked fallback chain with backoff, answers within 2.5 s or a
+- **Stays up**: health-tracked fallback chain with backoff, answers within a few seconds or a
   clean SERVFAIL, PSRAM answer cache, watchdog on every task, automatic rollback of
   bad firmware updates, Wi-Fi supervision.
 - **Self-updating blocklist**: daily at 02:00 local time (configurable). Unchanged

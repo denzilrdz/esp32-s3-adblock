@@ -1577,6 +1577,15 @@ class QueryLogTest(unittest.TestCase):
         # BADVERS (16) doesn't fit the reply's header: the code is passed along.
         self.assertIn("out, n, errorRcode)", block)
 
+    def test_the_time_in_the_queue_counts(self):
+        # During an outage lookups failed after up to 14 s: the deadline began at submit().
+        src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+        self.assertRegex(
+            src[src.index("void DnsService::upstreamLoop()") :],
+            r"const uint32_t ageMs = \(nowUs\(\) - pool_\[idx\]\.client\.arrivalUs\) / 1000;"
+            r"\s+if \(!forwarder_->submit\(idx, pool_\[idx\]\.q, ageMs\)\)",
+        )
+
     def test_every_reply_of_the_pipeline_is_recorded(self):
         src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
         start = src.index("size_t DnsService::processQuery(")

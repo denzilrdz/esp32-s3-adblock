@@ -992,6 +992,113 @@ static void test_successful_connect_after_deadline_does_not_send_expired_query()
   TEST_ASSERT_TRUE(sink.results.back().ok);
 }
 
+static void test_a_query_that_waited_too_long_is_not_tried() {
+  const upstream::ForwarderConfig cfg;
+  for (const uint32_t age : {cfg.maxAgeMs, cfg.maxAgeMs + 10000}) {
+    sink.results.clear();
+    TEST_ASSERT_TRUE(fwd->submit(1, query("old.example"), age));
+    TEST_ASSERT_EQUAL(1, sink.results.size());
+    TEST_ASSERT_FALSE(sink.results[0].ok);
+  }
+  TEST_ASSERT_EQUAL(0, fwd->inFlight());
+  for (const FakeTransport* t : {dot1.get(), dot2.get(), doh.get(), plain.get()})
+    TEST_ASSERT_EQUAL(0, t->connects);
+  for (size_t i = 0; i < 4; i++) {
+    TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(i).stats.failed);
+    TEST_ASSERT_TRUE(fwd->upstreamStatus(i).state == HealthState::kUnknown);
+  }
+}
+
+static void test_a_query_that_waited_has_the_rest_of_its_time() {
+  const upstream::ForwarderConfig cfg;
+  fwd->submit(1, query("open.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.at(0).ok);
+  fwd->submit(2, query("waited.example"), cfg.maxAgeMs - 1000);
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.at(1).ok);  // over the open connection
+  dot1->mode = FakeTransport::Mode::kSilent;
+  fwd->submit(3, query("silent.example"), cfg.maxAgeMs - 1000);
+  fakeClock.advanceMs(999);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  fakeClock.advanceMs(1);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(3, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[2].ok);
+  TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.failed);  // too little time to blame it
+}
+
+static void test_a_query_that_did_not_wait_has_the_whole_deadline() {
+  const upstream::ForwarderConfig cfg;
+  for (FakeTransport* t : {dot1.get(), dot2.get(), doh.get()}) t->mode = FakeTransport::Mode::kSilent;
+  // A short wait costs nothing either.
+  for (const uint32_t age : {uint32_t{0}, cfg.maxAgeMs - cfg.totalDeadlineMs}) {
+    sink.results.clear();
+    fwd->submit(1, query("silent.example"), age);
+    fakeClock.advanceMs(cfg.totalDeadlineMs - 1);
+    fwd->poll(0);
+    TEST_ASSERT_EQUAL(0, sink.results.size());
+    fakeClock.advanceMs(1);
+    fwd->poll(0);
+    TEST_ASSERT_EQUAL(1, sink.results.size());
+  }
+}
+
+// Queries that arrived together, taken from the queue as dns_up does it: one submit(), then a
+// poll(). Returns how long each took.
+static std::vector<uint32_t> drainQueue(uint32_t queries) {
+  const uint64_t arrival = fakeClock.monotonicMs();
+  std::vector<uint32_t> took(queries);
+  size_t seen = 0;
+  const auto note = [&] {
+    for (; seen < sink.results.size(); seen++)
+      took[sink.results[seen].token] = static_cast<uint32_t>(fakeClock.monotonicMs() - arrival);
+  };
+  for (uint32_t i = 0; i < queries; i++) {
+    fwd->submit(i, query("q" + std::to_string(i) + ".example"),
+                static_cast<uint32_t>(fakeClock.monotonicMs() - arrival));
+    note();
+    fwd->poll(0);
+    note();
+  }
+  for (int i = 0; i < 1000 && seen < queries; i++) {
+    fakeClock.advanceMs(10);
+    fwd->poll(0);
+    note();
+  }
+  TEST_ASSERT_EQUAL(queries, seen);
+  return took;
+}
+
+static void test_queued_queries_fail_in_time_while_no_upstream_can_be_reached() {
+  // Seen on the board during an outage: SERVFAIL after up to 14 s, because each query in the queue
+  // got the whole deadline only when its turn came.
+  const upstream::ForwarderConfig cfg;
+  constexpr uint32_t kConnectMs = 1003;             // no answer to the SYN (kTcpConnectMs in TlsStream)
+  std::vector<std::unique_ptr<FakeTransport>> six;  // as many as the default chain has encrypted ones
+  std::vector<upstream::ITransport*> chain;
+  for (int i = 0; i < 6; i++) {
+    six.push_back(std::make_unique<FakeTransport>("dot", TransportKind::kDoT, true, true));
+    downAll(*six.back());
+    six.back()->onConnect = [] { fakeClock.advanceMs(kConnectMs); };
+    chain.push_back(six.back().get());
+  }
+  fwd = std::make_unique<Forwarder>(cfg, chain.data(), chain.size(), fakeClock, fakeRandom, logger, sink);
+  for (const uint32_t ms : drainQueue(10))  // one connect in submit() and one in poll() may be running
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(cfg.maxAgeMs + 2 * kConnectMs, ms);
+  for (const Result& r : sink.results) TEST_ASSERT_FALSE(r.ok);
+  fwd.reset();  // before its transports
+}
+
+static void test_queries_behind_a_slow_handshake_are_still_answered() {
+  // A slow line: the first one runs out of time, the others need the connection it made.
+  dot1->onConnect = [] { fakeClock.advanceMs(2800); };
+  drainQueue(6);
+  for (const Result& r : sink.results) TEST_ASSERT_EQUAL(r.token != 0, r.ok);
+  TEST_ASSERT_EQUAL(1, dot1->connects);
+}
+
 static void test_deadline_does_not_blame_an_upstream_that_had_no_time_to_answer() {
   // Found on hardware: a blackholed primary used up most of each query's 2.5 s budget
   // in its connect timeout, the query then reached the healthy secondary with ~0.1 s
@@ -1730,6 +1837,11 @@ int main(int, char**) {
   RUN_TEST(test_reply_flood_cannot_trap_poll);
   RUN_TEST(test_slow_failing_connects_respect_the_blocking_budget);
   RUN_TEST(test_successful_connect_after_deadline_does_not_send_expired_query);
+  RUN_TEST(test_a_query_that_waited_too_long_is_not_tried);
+  RUN_TEST(test_a_query_that_waited_has_the_rest_of_its_time);
+  RUN_TEST(test_a_query_that_did_not_wait_has_the_whole_deadline);
+  RUN_TEST(test_queued_queries_fail_in_time_while_no_upstream_can_be_reached);
+  RUN_TEST(test_queries_behind_a_slow_handshake_are_still_answered);
   RUN_TEST(test_deadline_does_not_blame_an_upstream_that_had_no_time_to_answer);
   RUN_TEST(test_deadline_blames_an_upstream_that_had_time_to_answer);
   RUN_TEST(test_failed_doh_does_not_reconnect_for_each_queued_query);
