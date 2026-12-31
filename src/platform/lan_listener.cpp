@@ -18,6 +18,11 @@ namespace {
 constexpr u16_t kDhcpServer = 67, kMdns = 5353;
 constexpr uint32_t kRetryMs = 5000;
 
+// senderMac() relies on these.
+#if IP_REASSEMBLY || ETH_PAD_SIZE || ETHARP_SUPPORT_VLAN
+#error "lwIP is built differently: check where the Ethernet header is (senderMac)"
+#endif
+
 // The MAC that sent the packet being handled. ethernet_input() hands it on in the same buffer, so its
 // Ethernet header is still in front of the IP header. The ARP table can't tell: it has 10 entries. False:
 // from the board itself, which has no such header.
