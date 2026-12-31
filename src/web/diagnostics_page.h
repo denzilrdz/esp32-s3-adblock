@@ -43,7 +43,7 @@ async function request(download){
    $('mins').replaceChildren();pair($('mins'),'Internal heap',bytes(d.lifetimeHeapMin));pair($('mins'),'PSRAM',bytes(d.lifetimePsramMin));$('memory').hidden=false;
    $('boots').replaceChildren(...d.boots.map((b,i)=>{const card=el('section'),dl=el('dl');card.className='card';card.append(el('h2',(i===0?'Current boot':'Previous boot')+' #'+b.boot),dl);
     pair(dl,'Restart reason',b.restartCause+(b.restartNote?' · '+b.restartNote:''));
-    pair(dl,'Wi-Fi disconnect events',b.wifiDisconnects);pair(dl,'Last non-local Wi-Fi reason code',b.wifiReason||'None recorded');
+    pair(dl,'Wi-Fi disconnect events',b.wifiDisconnects);pair(dl,'Last non-local Wi-Fi reason code',b.lastWifiReason||'None recorded');
     pair(dl,'Upstream DNS failures',b.upstreamFailures);pair(dl,'Blocklist update failures',b.blocklistFailures);
     pair(dl,'Last blocklist failure',b.lastBlocklistFailure||'None recorded');
     pair(dl,'Minimum heap',bytes(b.heapMin));pair(dl,'Minimum PSRAM',bytes(b.psramMin));return card}));
