@@ -1426,6 +1426,21 @@ static void test_bans_by_address_are_tied_again_once_nothing_is_missing() {
   }
 }
 
+// It asked while bans were missing, and nothing about it changes after the reset.
+static void test_a_device_seen_before_the_reset_is_tied_after_it() {
+  Net n("192.168.1.21\n192.168.1.22\n");
+  n.fs.shortReadPath = kBans;
+  n.fs.shortReadAt = 15;
+  n.boot();
+  TEST_ASSERT_TRUE(n.ask(ip(21), 2));
+  startAgainAt(n, true, 15);  // the same again: the list isn't read anew
+  TEST_ASSERT_TRUE(n.again(ip(21)));
+  DeviceStatus why;
+  const auto l = n.store->completeBans(why);
+  TEST_ASSERT_EQUAL(1, l->bans());
+  TEST_ASSERT_TRUE(l->ban(0).sameMac(at(0, 2).mac));
+}
+
 static void test_a_line_cut_short_bans_nobody_else() {
   Net n("192.168.1.20\n192.168.1.21\n");
   n.fs.shortReadPath = kBans;
@@ -1721,6 +1736,7 @@ int main() {
   RUN_TEST(test_bans_that_could_be_read_hold_while_the_file_is_damaged);
   RUN_TEST(test_a_ban_without_its_mac_does_not_move_while_bans_are_missing);
   RUN_TEST(test_bans_by_address_are_tied_again_once_nothing_is_missing);
+  RUN_TEST(test_a_device_seen_before_the_reset_is_tied_after_it);
   RUN_TEST(test_a_line_cut_short_bans_nobody_else);
   RUN_TEST(test_without_memory_bans_count_as_incomplete);
   RUN_TEST(test_without_a_file_system_bans_and_names_count_as_not_loaded);
