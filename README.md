@@ -118,7 +118,7 @@ Needs [PlatformIO](https://platformio.org/) (CLI or the VS Code extension) and P
 
 1. On your phone, join the Wi-Fi network **`S3-AdBlock-XXXX`**. The blocker opens it when it
    starts for the first time.
-2. A setup page opens. **No page after a few seconds?** Stay on this Wi-Fi, even if your
+2. A setup page opens ([this is how it looks](docs/img/setup-dark.png)). **No page after a few seconds?** Stay on this Wi-Fi, even if your
    phone says it has no internet, and open **`http://192.168.4.1`** in the browser.
 3. Tap your home network and enter its password. Only 2.4 GHz networks work; for a hidden
    one, choose _Other network_, and if yours is missing, _Search again_.
@@ -327,7 +327,8 @@ Everything else you need is in the [quick start](#quick-start).
 
 - An internet outage of 60 seconds: no lookup waited longer than about 4 seconds for its answer.
 - Profiles: a bedtime that starts and ends on time, and a pause.
-- The help page.
+- The help page, with its requests answered on the dashboard.
+- Bursts of up to 16 lookups at the same moment: none of 5,250 lookups in 450 bursts was lost.
 - Setup, and a password reset with **BOOT**.
 - Updates over Wi-Fi, wrong and slow uploads, and damaged storage.
 
@@ -416,6 +417,10 @@ survives updates):
 - **Blocking:** the blocklist, your own allowed and blocked sites, and redirects.
 - **Settings:** everything else, including the colours (six accents, dark or light, kept in
   each browser).
+
+<img src="docs/img/phone-dark.png" alt="The Home page on a phone: blocked today, a button for a site that isn't working, and a menu at the bottom" width="260" />
+
+<img src="docs/img/colours.png" alt="The Home page on a phone in each of the six accents: blue, green, pink, violet, orange and grey" width="100%" />
 
 The page needs Safari 16.4, Chrome 111, Firefox 113 or newer.
 
@@ -609,7 +614,14 @@ address and the type of browser.
 
 A profile limits the devices you put in it; all others are at _Everyone_, without limits. There are up
 to 8 profiles for 96 devices. _Devices → New profile_ makes one; only a name is needed. The page then shows for
-each profile whether it has internet, until when, and a button to pause it. A profile can have:
+each profile whether it has internet, until when, and a button to pause it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/family-dark.png" />
+  <img src="docs/img/family-light.png" alt="The Devices page: the profiles Kids and Living room, each with internet until its bedtime, their devices, what is blocked, and a button to pause" width="100%" />
+</picture>
+
+A profile can have:
 
 - **Bedtimes**: no internet on the days and between the times you choose. They start once the blocker
   knows the time, so after a power cut the internet can be open for a moment.
@@ -659,8 +671,15 @@ that reset is refused (507): see `storage_unreadable` under [Troubleshooting](#t
   1 hour or for good, or say no. "Allow" opens it for all devices, as every allow rule, and only works if
   the block list blocks that site. While "1 hour" runs you can still choose "always".
 
+<img src="docs/img/help-dark.png" alt="The help page on a phone: a button to pause ad blocking for 5 minutes, a field to ask for a site, one request that was allowed for an hour and one that waits for the owner" width="260" />
+
 It is **off** until you switch it on under _Settings → Access and setup → Help page_. The address to give to the
 people at home is shown there. Requests that wait are counted in the menu of the dashboard; answer them under _Devices → Requests_.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/requests-dark.png" />
+  <img src="docs/img/requests-light.png" alt="The Requests card: one site with the buttons Allow for 1 hour, Always allow and No, and one that the limits of the Kids profile block" width="100%" />
+</picture>
 
 A device with a profile can only ask, unless you allow the pause in that profile: _Devices → Edit_ on the
 profile _→ Help page → May pause ad blocking for 5 minutes_. All other devices can pause.
@@ -695,7 +714,14 @@ have paused and asked.
 
 A site is broken: open it again, then look for its name under _Activity → Blocked_ and select
 it. The dashboard says what decides about the name and offers _Allow for 1 hour_ or _Always
-allow_. Scripts can ask and allow too:
+allow_.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/activity-dark.png" />
+  <img src="docs/img/activity-light.png" alt="The Activity page: the lookups, and beside them why app-measurement.com was blocked, with the buttons Allow for 1 hour and Always allow" width="100%" />
+</picture>
+
+Scripts can ask and allow too:
 
 ```bash
 curl -u admin:<password> 'http://s3adblock.local/api/why?name=x.ads.example.com'
