@@ -733,10 +733,10 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   - an intrusive doubly-linked LRU list over the same pool;
   - payloads in a PSRAM slab arena (default 2 MB, 128-byte blocks, chained).
   - 16-bit indices link entries and blocks (up to 65,535 each); default metadata
-    occupies 576 KiB instead of 768 KiB.
+    occupies 512 KiB (28-byte entries plus the bucket and block links).
   - Everything is allocated once at boot, so the hot path does no `malloc`.
 - **TTL handling:**
-  - We store the insertion time and per-record TTL offsets.
+  - We store the full 64-bit insertion time and the entry TTL; record TTLs are read from the answer.
   - On a hit, every record's TTL is rewritten as `ttl - age`. An entry expires when
     its minimum TTL reaches 0.
   - TTLs are clamped to between `min_ttl` (default 0) and `max_ttl` (default
@@ -1100,12 +1100,12 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Item                                                                        | Default                                                                                                                                                                                             |
 | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                       |
-| Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                     |
+| Response cache: 28-byte entries, links, and payload arena                   | 512 KiB + 2 MiB                                                                                                                                                                                     |
 | Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                             |
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                               |
 | Stats, client table (96 clients), custom sets                               | < 0.2 MB                                                                                                                                                                                            |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                          |
-| **Free**                                                                    | about 0.8 MB at a 1M-name list (4.06 MiB list + 2.56 MiB cache + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
+| **Free**                                                                    | about 0.8 MB at a 1M-name list (4.06 MiB list + 2.50 MiB cache + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two 1M lists never fit: the update swaps through the file-backed bridge (§6) |
 
 ### Sockets (lwIP: `CONFIG_LWIP_MAX_SOCKETS = 16`, fixed in the prebuilt libs)
 
