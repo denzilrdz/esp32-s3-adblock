@@ -56,6 +56,9 @@
     ["192.168.1.12", "a6:83:e7:3b:5f:90", 12, 0.22, "Sam's phone", "phone"],
     ["192.168.1.20", "00:11:32:7a:c4:08", 4, 0.03, "NAS", "other"],
     ["192.168.1.23", "b8:27:eb:19:e2:61", 6, 0.08],
+    ["192.168.1.26", "02:00:5e:10:20:26", 5, 0.29, "", "", "Pine-Tab-8", "tablet"], // from here on: what was found
+    ["192.168.1.27", "02:00:5e:10:20:27", 6, 0.38, "", "", "Bedroom TV", "tv"],
+    ["192.168.1.28", "02:00:5e:10:20:28", 1, 0.12, "", "", "", "smart"],
     ["192.168.1.31", "64:1c:ae:52:9d:17", 21, 0.41, "Living room TV", "tv"],
     ["192.168.1.32", "dc:a6:32:8e:40:bb", 9, 0.33, "Kitchen tablet", "tablet"],
     ["192.168.1.40", "50:ec:50:0d:77:2a", 7, 0.47, "Speaker", "speaker"],
@@ -154,7 +157,7 @@
   }
 
   // Settings that an older visit in this tab doesn't have yet.
-  const LATER = { btn_pause: false, led: "off", led_pin: 48, cname: true, rebind: false };
+  const LATER = { btn_pause: false, led: "off", led_pin: 48, cname: true, rebind: false, find_names: true };
   function fresh(now) {
     const cfg = {
       hostname: "s3adblock",
@@ -193,11 +196,13 @@
       boot: now - (3 * 1440 + 7 * 60 + 42) * MIN,
       restart: "power on",
       n: { q: 0, b: 0, tcp: 0, local: 0, cache: 0, fwd: 0, fail: 0, rw: 0 },
-      clients: CLIENTS.map(([ip, mac, w, br, name, type]) => ({
+      clients: CLIENTS.map(([ip, mac, w, br, name, type, found, foundType]) => ({
         ip,
         mac,
         name: name || "",
         type: type || "",
+        found,
+        foundType,
         w,
         br,
         a: 0,
@@ -1041,6 +1046,8 @@
         key: isShared(c) ? "ip" : "mac",
         seen: c.w > 0,
         ...(profileOf(c) ? { profile: profileOf(c).id } : {}),
+        ...(st.cfg.find_names && c.found ? { found: c.found } : {}),
+        ...(st.cfg.find_names && c.foundType ? { foundType: c.foundType } : {}),
       })),
       devicesIncomplete: false,
       bansIncomplete: false,
@@ -1097,7 +1104,7 @@
   const entry = (c) => ({ mac: c.mac, ...(c.ip && { ip: c.ip }), ...(isShared(c) && { shared: true }) });
   const NOTREAD = "the saved profiles can't be read";
   const SHARED = "several devices share this hardware address (a repeater?): use the IP address";
-  const TYPES = "phone tablet laptop tv speaker console camera printer watch other".split(" ");
+  const TYPES = "phone tablet laptop tv speaker console camera printer watch smart other".split(" ");
   const device = (a) =>
     st.clients.find((c) => (a.has("mac") ? c.mac === a.get("mac").toLowerCase() : c.ip === a.get("ip")));
 

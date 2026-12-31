@@ -3917,6 +3917,9 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.leads = [await lead('data.shop.example'), await lead('camera.example')];
   await post('/api/config', {cname: 0, rebind: 1}); out.leads.push(await lead('data.shop.example'), await lead('camera.example')); await post('/api/config', {cname: 1, rebind: 0});
   await add({d: 'data.shop.example'}); out.leads.push(await lead('data.shop.example')); await post('/api/rules/remove', {list: 'allow', d: 'data.shop.example'});
+  const foundOnes = async () => (await get('/api/stats')).clients.filter(c => 'found' in c || 'foundType' in c).map(c => [c.name, c.type, c.found || '', c.foundType || '']);
+  const saved = async () => (await get('/api/settings/export')).devices.length;
+  out.found = [cfg.find_names, await foundOnes(), await saved(), await post('/api/config', {find_names: 0}), await foundOnes(), (await get('/api/config')).find_names, (await post('/api/config', {find_names: 1}))[0], await foundOnes(), await saved()];
   const k1 = await post('/api/key/new'); out.key = [k1, (await post('/api/key/new'))[0], (await post('/api/key/new', {replace: 1}))[0], (await get('/api/config')).key, 'key' in (await get('/api/settings/export')).settings, (await post('/api/key/remove'))[0], (await get('/api/config')).key];
   const role = async () => { const x = await get('/api/follow'); return [x.role, (await get('/api/stats')).follow, x.main ? x.main.seen : x.follow ? x.follow.state : ''] };
   out.pair = [await role(), (await post('/api/follow/key'))[0], await role(), (await post('/api/follow/start', {address: '192.168.1.5', key: 'A'.repeat(28)}))[0], (await post('/api/follow/key/remove'))[0], await role()];
@@ -4129,6 +4132,14 @@ class DemoSiteTest(unittest.TestCase):
             [False, "off", 48, True, False, False, -1, True, "none", False, True]
             + [True, 0],
         )
+        # What was found is never the owner's, not in a backup, and gone with the setting.
+        on, some, saved, off, none, now, again, back, saved2 = res["found"]
+        self.assertEqual([on, off[0], none, now, again], [True, 200, [], False, 200])
+        self.assertEqual([back, saved2], [some, saved])
+        self.assertGreaterEqual(len(some), 3)
+        self.assertTrue(all(f[:2] == ["", ""] for f in some), some)
+        # One of them only says what it is.
+        self.assertIn(["", "", "", "smart"], some)
         self.assertEqual(
             res["settingTexts"],
             [
