@@ -132,10 +132,19 @@ update,** or a daily update replaces it.
   because the blocker now keeps answering DNS meanwhile.
 - Uploads of lists, firmware and settings are cut off after 5 minutes.
 - Refused settings and failed updates say in plain words what is wrong.
+- **In the first minute or so after an update the blocker doesn't restart on request.** Such a restart undid
+  the update. Settings that need one, _Restart_, _Change Wi-Fi_, a second update and a settings
+  file are refused with a message, and nothing is changed; try again a minute later. A reset with
+  **BOOT** and the scheduled restart wait by themselves. Cutting the power still undoes the update.
 - The blocker's own address (127.x) can't be banned any more. That ban never did anything.
 - Going back to 0.10.0 is possible, but it ignores device names, can lose rewrites without an end,
   applies bans to the last known IP address, and it erases the storage if it can't read it at a
-  start. Export your settings first.
+  start. Export your settings first. This is also true if an update is undone by itself:
+  - Profiles stop working: **children's devices have no limits until you update again.** The profiles
+    stay stored.
+  - "Allow for an hour", the help page and the choice what is remembered are gone.
+  - An uploaded blocklist is replaced at the next daily update.
+
   Its Wi-Fi setup has the fault described under _Security_, so don't set up the Wi-Fi with it.
 
 For scripts:
@@ -160,6 +169,10 @@ For scripts:
 - A firmware upload that failed at the very end, or had two files, could still start after the next
   restart.
 - A `factory-…` image uploaded as an update is refused before anything is written.
+- A power cut while other DNS servers were being saved could reset all other settings, and allow
+  unencrypted DNS again. Now only the choice of servers is repaired.
+- A settings file with only an update time for the blocklist no longer changes its address, and an
+  import that could save the settings only in part says so.
 - A settings file with letters such as é or ü written as they are (not as `\u00e9`) was read
   wrongly.
 
