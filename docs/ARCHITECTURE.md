@@ -1417,7 +1417,10 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
   hangs. Lookups given up early don't count as failures of an upstream, as nobody was asked. So where only
   encrypted DNS is blocked, it takes longer until every encrypted upstream is Down and plain DNS (if
   allowed) takes over. In a simulation: no real change with a steady lookup per second (35 s), but about
-  2 min instead of 1 when lookups come in bursts every 10 s. If the active upstream does not answer
+  2 min instead of 1 when lookups come in bursts every 10 s. Probably more common is a network that
+  blocks only port 853: DoH works, but the four DoT connects before it use up the 4 s, so it isn't tried
+  until enough of them are Down. In a simulation the first answer came after 37 s instead of 31 s with a
+  burst every 10 s, and after 143 s instead of 87 s in a quiet home with one a minute. If the active upstream does not answer
   within 1.2 s, the query is re-sent once to the next healthy upstream. At the
   deadline the client gets SERVFAIL (upstream sent nothing, W8). A hedge counts as a
   failure only if the upstream sent no reply at all since the query went out: one
