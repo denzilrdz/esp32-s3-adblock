@@ -640,6 +640,12 @@ void Dashboard::handleStats() {
       << ",\"name\":" << q(dev.name) << ",\"type\":\"" << clients::deviceTypeName(dev.type) << "\",\"key\":\""
       << (dev.key.hasMac && !dev.key.shared ? "mac" : "ip") << "\",\"seen\":" << b(dev.seen);
     if (dev.profile) j << ",\"profile\":" << dev.profile;
+    clients::FoundView found;  // only a claim of the device: the page says so
+    if (ctx_.finder && ctx_.finder->find(dev.key, found)) {
+      if (*found.name) j << ",\"found\":" << q(found.name);
+      if (found.type != clients::DeviceType::kNone)
+        j << ",\"foundType\":\"" << clients::deviceTypeName(found.type) << "\"";
+    }
     j << "}";
   }
   const family::ProfileStore& profiles = ctx_.profiles->store();
@@ -795,7 +801,7 @@ void Dashboard::handleGetConfig() {
   j << ",\"pad\":" << b(c.padding) << ",\"ad\":" << b(c.passAd) << ",\"blk_ttl\":" << c.blockedTtl;
   j << ",\"ff_canary\":" << b(c.firefoxCanary) << ",\"icloud\":" << b(c.icloudRelay)
     << ",\"priv_rev\":" << b(c.privateReverse) << ",\"cname\":" << b(c.checks.cname)
-    << ",\"rebind\":" << b(c.checks.rebind);
+    << ",\"rebind\":" << b(c.checks.rebind) << ",\"find_names\":" << b(c.findNames);
   char rbTime[8];
   snprintf(rbTime, sizeof(rbTime), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
   j << ",\"hostname\":" << q(c.hostname);

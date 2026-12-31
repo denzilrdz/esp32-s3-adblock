@@ -26,6 +26,7 @@
 #include "app/history.h"
 #include "app/rewrites.h"
 #include "auth/auth.h"
+#include "clients/device_finder.h"
 #include "config/config.h"
 #include "diag/boot_record.h"
 #include "diag/dns_check.h"
@@ -44,6 +45,7 @@
 #include "platform/esp_random.h"
 #include "platform/hung_start.h"
 #include "platform/lan_link.h"
+#include "platform/lan_listener.h"
 #include "platform/listen_backlog.h"
 #include "platform/littlefs_fs.h"
 #include "platform/littlefs_partition.h"
@@ -93,8 +95,9 @@ app::BlocklistManager* gBlocklist = nullptr;
 app::RewriteManager* gRewrites = nullptr;
 app::ProfileManager* gProfiles = nullptr;
 app::AppPolicy* gPolicy = nullptr;
-help::HelpDesk* gHelp = nullptr;   // null if there was no memory for it or its lock
-diag::DnsCheck* gCheck = nullptr;  // null if there was no memory for its lock
+help::HelpDesk* gHelp = nullptr;           // null if there was no memory for it or its lock
+clients::DeviceFinder* gFinder = nullptr;  // null if there was no memory for it or its lock
+diag::DnsCheck* gCheck = nullptr;          // null if there was no memory for its lock
 app::DnsService* gDns = nullptr;
 follow::Follower* gFollower = nullptr;    // null if there was no memory for its lock
 diag::QueryLog* gQueryLog = nullptr;      // never null once setup() has made it
@@ -191,6 +194,7 @@ void applyLiveConfig(const config::AppConfig& c) {
   if (gProfiles) gProfiles->timeZoneChanged();
   gLog.setLevel(static_cast<hal::LogLevel>(c.logLevel));
   if (gHelp) gHelp->setOn(c.helpPage);
+  if (gFinder) gFinder->setOn(c.findNames);
   gButtonPause.store(c.buttonPause);
   platform::statusLight().configure(c.light, c.lightPin);
   if (gPolicy) gPolicy->setChecks(c.checks);
@@ -300,6 +304,27 @@ void saveFromSupervisor(bool ownTask) {
   }
   gSaveAsked.store(true);
   for (int i = 0; i < 10 && gSaveAsked.load(); i++) platform::sleepFed(200);
+}
+
+// Names of devices from the network. Without its memory everything else runs as usual.
+void createFinder() {
+  static platform::HalLock lock;
+  static platform::LanListener listener;
+  struct Room {
+    clients::LanInbox inbox;
+    alignas(clients::DeviceFinder) uint8_t finder[sizeof(clients::DeviceFinder)];
+  };
+  void* const mem = lock.ensure() ? platform::allocLarge(sizeof(Room)) : nullptr;
+  if (!mem) {
+    gLog.log(hal::LogLevel::kWarn, "boot", "no memory to find names of devices");
+    return;
+  }
+  Room* const room = new (mem) Room;
+  listener.begin(room->inbox);
+  gFinder = new (room->finder)
+      clients::DeviceFinder(room->inbox, listener, gClients.devices(), gFs, platform::flashPacing(gClock),
+                            platform::kLargeMemory, lock, gRandom, gLog, gClock);
+  gFinder->begin(gConfig.findNames);
 }
 
 // Upstream chain from the settings (ARCHITECTURE.md §7.1): DoT, then DoH, then plain.
@@ -863,6 +888,7 @@ void setup() {
   gProfiles = new app::ProfileManager(gFs, gClock, gLog);
   gProfiles->begin(gHostname);
   gClients.begin(gHistory, &gProfiles->store());
+  createFinder();
   gRewrites = new app::RewriteManager(gFs, gClock, gLog);
   gRewrites->begin();
   static platform::HalLock helpLock;
@@ -918,6 +944,7 @@ void setup() {
   ctx.queryLog = gQueryLog;
   ctx.history = &gHistory->counters();
   ctx.help = gHelp;
+  ctx.finder = gFinder;
   ctx.check = gCheck;
   ctx.follow = followService;
   ctx.beforeRestart = []() { gHistory->saveNow(); };
@@ -992,6 +1019,7 @@ void loop() {
       break;
     case diag::WaitingReset::Due::kNo: break;
   }
+  if (gFinder) gFinder->tick();
   static uint32_t lastSlow = 0;
   if (millis() - lastSlow > 2000) {
     lastSlow = millis();

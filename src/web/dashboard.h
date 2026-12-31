@@ -22,6 +22,7 @@
 #include "app/rewrites.h"
 #include "auth/auth.h"
 #include "auth/read_key.h"
+#include "clients/device_finder.h"
 #include "config/backup.h"
 #include "config/config.h"
 #include "diag/dns_check.h"
@@ -84,11 +85,12 @@ struct DashboardContext {
   app::RewriteManager* rewrites = nullptr;
   app::ProfileManager* profiles = nullptr;
   app::DnsService* dns = nullptr;
-  diag::QueryLog* queryLog = nullptr;  // never null once set up; may be unavailable
-  diag::History* history = nullptr;    // the same
-  help::HelpDesk* help = nullptr;      // null: no memory for it at boot
-  diag::DnsCheck* check = nullptr;     // null: no memory for its lock at boot
-  follow::Service* follow = nullptr;   // null: no memory for its lock at boot
+  diag::QueryLog* queryLog = nullptr;       // never null once set up; may be unavailable
+  diag::History* history = nullptr;         // the same
+  help::HelpDesk* help = nullptr;           // null: no memory for it at boot
+  clients::DeviceFinder* finder = nullptr;  // null: no memory for it at boot
+  diag::DnsCheck* check = nullptr;          // null: no memory for its lock at boot
+  follow::Service* follow = nullptr;        // null: no memory for its lock at boot
   auth::PasswordStore* passwords = nullptr;
   auth::LoginGuard* logins = nullptr;
   auth::SessionStore* sessions = nullptr;
