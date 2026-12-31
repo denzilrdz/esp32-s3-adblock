@@ -23,10 +23,24 @@
   const P = new URLSearchParams(location.search),
     V = P.get("v") || "hero";
   const G = Object.assign(
-    { rx: 40, rz: -27, k: 0.82, l1: 74, l2: 46, rh: 26, px: 250, py: 300, pz: 190, kl: 70 },
     {
-      hero: { W: 1600, H: 1070, x: 690, y: 520, s: 0.76 },
-      cover: { W: 1280, H: 640, x: 850, y: 330, s: 0.485, px: 200, py: 215 },
+      rx: 37,
+      rz: -19,
+      k: 0.84,
+      l1: 70,
+      l2: 44,
+      rh: 26,
+      px: 330,
+      py: 250,
+      pz: 170,
+      kl: 62,
+      kx: -104,
+      ky: 52,
+      ks: 1.06,
+    },
+    {
+      hero: { W: 1600, H: 1100, x: 690, y: 520, s: 0.76 },
+      cover: { W: 1280, H: 640, x: 846, y: 318, s: 0.475, px: 262, py: 215 },
     }[V],
   );
   for (const k in G) if (P.has(k)) G[k] = +P.get(k);
@@ -150,7 +164,7 @@
     });
   (async () => {
     const [NB, FL, PH] = await Promise.all(
-      ["desk-nobars.png", "desk-flat.png", P.get("ph") || "ph-family.png"].map(load),
+      ["desk-nobars.png", "desk-flat.png", P.get("ph") || "phone.png"].map(load),
     );
     await document.fonts.load("300 60px Outfit");
     await document.fonts.load("500 30px Outfit");
@@ -173,11 +187,24 @@
     if (V !== "cover") {
       shadow(dx - 10, dy + 30, -46, DW + 40, DH + 10, 60, 0.3, 34);
     }
-    slab(dx - B, dy - B, 0, DW + 2 * B, DH + 2 * B, T, 42, metal, "#6b7484");
-    at(dx - B + 1.4, dy - B + 1.4, T);
-    rr(DW + 2 * B - 2.8, DH + 2 * B - 2.8, 41);
-    X.fillStyle = "#000";
-    X.fill();
+    const frame = (x, y, z, W, H, r, f) => {
+      at(x, y, z);
+      rr(W, H, r);
+      X.fillStyle = lit(W, H, [
+        [0, "#4b5362"],
+        [0.35, "#8a94a5"],
+        [0.6, "#5a6372"],
+        [1, "#c3cbd8"],
+      ]);
+      X.fill();
+      at(x + f, y + f, z);
+      rr(W - 2 * f, H - 2 * f, r - f);
+      X.fillStyle = "#000";
+      X.fill();
+    };
+    const F = B + 5;
+    slab(dx - F, dy - F, 0, DW + 2 * F, DH + 2 * F, T, 48, metal, "#6b7484");
+    frame(dx - F, dy - F, T, DW + 2 * F, DH + 2 * F, 48, 5);
     face(NB, 3, 0, 0, dx, dy, T, DW, DH, 28);
     // the label of the chart would stand behind the first column
     at(dx, dy, T);
@@ -337,13 +364,13 @@
       PT = 30;
     shadow(px + 6, py + 30, pz - 90, 390, 844, 66, 0.6, 30);
     slab(
-      px - pb,
-      py - pb,
+      px - pb - 3,
+      py - pb - 3,
       pz,
-      390 + 2 * pb,
-      844 + 2 * pb,
+      396 + 2 * pb,
+      850 + 2 * pb,
       PT,
-      66,
+      69,
       [
         [0, "#171a20"],
         [0.5, "#3a414d"],
@@ -351,10 +378,7 @@
       ],
       "#aab3c2",
     );
-    at(px - pb + 1.6, py - pb + 1.6, pz + PT);
-    rr(390 + 2 * pb - 3.2, 844 + 2 * pb - 3.2, 65);
-    X.fillStyle = "#000";
-    X.fill();
+    frame(px - pb - 3, py - pb - 3, pz + PT, 396 + 2 * pb, 850 + 2 * pb, 69, 4);
     // the status bar pushes the page down a little; the scroll bar of the browser stays out
     const top = 46;
     at(px, py, pz + PT);
@@ -375,30 +399,50 @@
     X.fillStyle = "#fff";
     X.font = "500 15px Outfit";
     X.fillText("7:32", 44, 31);
-    const kc = [px + 12, py + top + 12, 355, 324],
+    const kc = [px + 12, py + top + 175, 355, 324],
       KZ = pz + PT;
     at(kc[0], kc[1], KZ);
     rr(kc[2], kc[3], 30);
     X.fillStyle = "#050607";
     X.fill();
-    const kl = G.kl ?? 84;
-    shadow(kc[0] + 8, kc[1] + 14, KZ, kc[2] - 10, kc[3] - 10, 30, 0.9, 13);
+    fine(kc[0], kc[1], KZ, kc[2], kc[3], 30, "#1c2027", 1);
+    // the card is a little bigger than its place and clearly sticks out on one side, so that no edge runs along the phone's
+    const kl = G.kl,
+      kx = kc[0] + G.kx,
+      ky = kc[1] + (G.ky ?? 0),
+      KW = 355 * G.ks,
+      KH = 324 * G.ks;
+    X.save();
+    at(px - pb, py - pb, KZ);
+    X.save();
+    X.beginPath();
+    X.roundRect(0, 0, 390 + 2 * pb, 844 + 2 * pb, 66);
+    X.clip();
+    shadow(kx + 16, ky + 14, KZ, KW - 20, KH - 62, 30, 0.7, 11);
+    X.restore();
+    X.restore();
     slab(
-      kc[0],
-      kc[1],
+      kx,
+      ky,
       KZ + kl,
-      kc[2],
-      kc[3],
+      KW,
+      KH,
       10,
-      30,
+      32,
       [
         [0, "#15181d"],
         [1, "#3b424e"],
       ],
       "#59616f",
     );
-    face(PH, 3, 12, 12, kc[0], kc[1], KZ + kl + 10.4, kc[2], kc[3], 30);
-    fine(kc[0], kc[1], KZ + kl + 10.4, kc[2], kc[3], 30, "#4a515d", 1.2);
+    at(kx, ky, KZ + kl + 10.4);
+    X.save();
+    rr(KW, KH, 32);
+    X.clip();
+    X.imageSmoothingQuality = "high";
+    X.drawImage(PH, 12 * 3, 175 * 3, 355 * 3, 324 * 3, 0, 0, KW, KH);
+    X.restore();
+    fine(kx, ky, KZ + kl + 10.4, KW, KH, 32, "#5a6270", 1.3);
     if (V === "cover") {
       X.setTransform(Q, 0, 0, Q, 0, 0);
       X.save();

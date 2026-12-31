@@ -1,10 +1,10 @@
 // Pictures of the demo for scene.html: a function for Playwright, `await capture(browser, url, dir)`.
-// Writes desk-flat.png, desk-nobars.png and ph-family.png, and returns the 24 pairs for `vals` in the scene.
+// Writes desk-flat.png, desk-nobars.png and phone.png, and returns the 24 pairs for `vals` in the scene.
 module.exports = async (browser, url, dir) => {
   let vals;
   for (const [name, width, height, query] of [
     ["desk", 1280, 1064, ""],
-    ["phone", 390, 844, "?see=family#devices"],
+    ["phone", 390, 844, "#devices"],
   ]) {
     const ctx = await browser.newContext({
       viewport: { width, height },
@@ -27,12 +27,17 @@ module.exports = async (browser, url, dir) => {
     await page.evaluate(() => {
       document.querySelector(".demo").remove();
       document.documentElement.style.background = document.body.style.background = "#000";
-      // the menu would cut through the words of this card
-      for (const c of document.querySelectorAll(".card"))
-        if (/^Everyone else/.test(c.innerText)) for (const x of c.children) x.style.visibility = "hidden";
+      for (const card of document.querySelectorAll(".card")) {
+        if (/^Requests/.test(card.innerText)) card.remove();
+        // the menu would cut through this button
+        else if (/^Living room/.test(card.innerText))
+          for (const b of card.querySelectorAll("button"))
+            if (/Pause/.test(b.innerText)) b.style.visibility = "hidden";
+      }
+      window.scrollTo(0, 0);
     });
     await page.waitForTimeout(300);
-    if (name === "phone") await page.screenshot({ path: dir + "/ph-family.png" });
+    if (name === "phone") await page.screenshot({ path: dir + "/phone.png" });
     else {
       await page.screenshot({ path: dir + "/desk-flat.png" });
       vals = await page.evaluate(() => {

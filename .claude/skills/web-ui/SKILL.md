@@ -194,7 +194,7 @@ keep the most frequent colours as they are, median-cut the rest and map each pix
 
 The two tilted pictures (`docs/img/hero.webp`, also on the installer, and `installer/social-preview.png`) come from
 `tools/hero/`: serve a folder with `scene.html`, the demo as `demo/` and the pictures of `capture.js` (Playwright;
-it also returns the numbers for `vals`), put the font's name from `demo/` into the scene, open `scene.html?v=hero` (1600 × 1070, scale 2) and `?v=cover`
+it also returns the numbers for `vals`), put the font's name from `demo/` into the scene, open `scene.html?v=hero` (1600 × 1100, scale 2) and `?v=cover`
 (1280 × 640) and take a screenshot with `omitBackground` once the title is `done`. Pillow: hero cropped, 2000 px wide, WebP quality
 86; cover as PNG. The columns are the real numbers of the chart. The link preview is also uploaded by hand in the repository settings.
 
