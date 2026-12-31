@@ -659,7 +659,7 @@ function editP(p) {
               set(
                 row(
                   "May pause ad blocking for 5 minutes",
-                  "This pauses the blocklist, which also stops malware and phishing. Limits, bedtimes and sites you blocked stay on.",
+                  "The blocklist also protects from malware and phishing. That is off for these 5 minutes too. Limits, bedtimes and sites you blocked stay on.",
                   tgl(
                     e.helpPause,
                     "May pause ad blocking for 5 minutes",
