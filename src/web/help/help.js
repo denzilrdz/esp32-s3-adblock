@@ -156,6 +156,16 @@
     }
   };
 
+  // Not after a press: one at a time. A newer one would make the answer to the last one worthless, and
+  // with slow answers none would ever be shown.
+  let looking = false;
+  const look = async () => {
+    if (looking || busy) return;
+    looking = true;
+    await load();
+    looking = false;
+  };
+
   // One request at a time: the blocker has a single task for all pages. A second press of the same
   // button does nothing; the other button waits for its turn.
   const act = async (id, button, work) => {
@@ -202,23 +212,16 @@
   document.addEventListener("visibilitychange", () => {
     if (!seen()) return;
     until = performance.now() + 600000;
-    if (!busy) load();
+    look();
   });
   setInterval(() => {
     if (!state || !seen()) return;
     tick();
-    if (!busy && (state.pause === "on" || state.pause === "used") && !left(state.left)) load();
+    if ((state.pause === "on" || state.pause === "used") && !left(state.left)) look();
   }, 1000);
   setInterval(() => {
-    if (
-      state &&
-      seen() &&
-      !busy &&
-      performance.now() < until &&
-      state.asks.some((a) => a.state === "waiting")
-    )
-      load();
+    if (state && seen() && performance.now() < until && state.asks.some((a) => a.state === "waiting")) look();
   }, 20000);
   until = performance.now() + 600000;
-  load();
+  look();
 })();

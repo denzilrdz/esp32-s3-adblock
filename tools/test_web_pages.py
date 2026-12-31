@@ -1090,6 +1090,113 @@ class HelpPageTest(unittest.TestCase):
         for name in re.findall(r'"(\w+)"', answers):
             self.assertRegex(self.js, rf"\b{name}: \[")
 
+    # A browser with its own clock: run(ms) lets it pass. Each answer takes `takes` ms.
+    BROWSER = r"""
+    const assert = require('node:assert/strict');
+    let now = 0, timers = [], ids = 0, takes = 50, open = 0, most = 0, calls = [], onVisibility;
+    const later = (fn, ms, every) => { timers.push({id: ++ids, at: now + ms, fn, every}); return ids };
+    globalThis.setTimeout = (fn, ms) => later(fn, ms);
+    globalThis.setInterval = (fn, ms) => later(fn, ms, ms);
+    globalThis.clearTimeout = id => { timers = timers.filter(t => t.id !== id) };
+    Object.defineProperty(globalThis, 'performance', {value: {now: () => now}});
+    Object.defineProperty(globalThis, 'localStorage', {value: {getItem: () => '00000000000000a1', setItem() {}}});
+    const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)) };
+    const run = async ms => {
+      const end = now + ms;
+      for (await flush(); ; await flush()) {
+        const t = timers.filter(t => t.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+        if (!t) break;
+        now = t.at;
+        if (t.every) t.at += t.every; else timers = timers.filter(x => x !== t);
+        t.fn();
+      }
+      now = end;
+    };
+    class El {
+      constructor() { Object.assign(this, {at: {}, kids: [], classList: {toggle() {}}, textContent: '', value: ''}) }
+      setAttribute(k, v) { this.at[k] = v }
+      getAttribute(k) { return this.at[k] ?? null }
+      removeAttribute(k) { delete this.at[k] }
+      append(...k) { this.kids.push(...k) }
+      replaceChildren(...k) { this.kids = k }
+    }
+    const els = {}, $ = id => els[id] ??= new El();
+    globalThis.document = {visibilityState: 'visible', getElementById: $, createElement: () => new El(),
+      addEventListener: (_, fn) => { onVisibility = fn }};
+    const show = v => { document.visibilityState = v ? 'visible' : 'hidden'; onVisibility() };
+    let state = () => ({ip: '192.168.1.20', pause: 'ready', asks: []});
+    globalThis.fetch = (path, o) => {
+      calls.push([now, path, o.body && String(o.body)]); most = Math.max(most, ++open);
+      const text = o.method ? 'ok' : JSON.stringify(state(o));
+      return new Promise((ok, no) => {
+        o.signal.addEventListener('abort', () => { open--; no(new Error('abort')) });
+        later(() => { if (o.signal.aborted) return; open--; ok({ok: true, text: async () => text}) }, takes);
+      });
+    };
+    const waiting = () => ({ip: '192.168.1.20', pause: 'ready', asks: [{name: 'a.example', state: 'waiting'}]});
+    """
+
+    def run_page(self, body: str) -> None:
+        js = self.BROWSER + "(async () => {\n%s\n})();" % body.replace("PAGE", self.js)
+        r = subprocess.run(
+            ["node", "-e", js], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_asks_only_while_somebody_looks_and_waits(self):
+        self.run_page(r"""
+        state = waiting;
+        PAGE
+        await run(1000);
+        assert.equal(calls.length, 1);
+        await run(60000);
+        assert.equal(calls.length, 4);  // every 20 s
+        show(false);
+        await run(300000);
+        assert.equal(calls.length, 4);  // nobody looks
+        show(true);
+        await run(1000);
+        assert.equal(calls.length, 5);
+        await run(3600000);
+        assert.ok(calls.length >= 33 && calls.length <= 36, calls.length);  // for 10 minutes
+        const n = calls.length;
+        state = () => ({...waiting(), asks: [{name: 'a.example', state: 'no'}]});
+        show(true);
+        await run(300000);
+        assert.equal(calls.length, n + 1);  // answered: nothing to ask for
+        assert.equal(most, 1);
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_script_waits_for_a_slow_answer(self):
+        # The pause ends: the page looks again. With answers slower than a second it asked every
+        # second, dropped every answer for the next one and never showed the button.
+        self.run_page(r"""
+        const from = now, end = 5000;
+        state = () => now < end ? {ip: '192.168.1.20', pause: 'on', left: Math.ceil((end - now) / 1000), asks: []}
+          : {ip: '192.168.1.20', pause: 'ready', asks: []};
+        PAGE
+        await run(1000);
+        assert.equal($('pp').textContent, 'End the pause now');
+        takes = 3000;
+        await run(65000);
+        assert.equal($('pp').textContent, 'Pause for 5 minutes');
+        assert.equal(most, 1);
+        assert.ok(calls.length <= 3, calls.length);
+        show(true), show(true);
+        await run(1000);
+        assert.equal(open, 1);
+        // An answer to a press comes from after it, also if a look was on its way.
+        await run(5000);
+        show(true);
+        await run(500);
+        const n = calls.length;
+        $('pp').onclick();
+        await run(10000);
+        assert.deepEqual(calls.slice(n).map(c => c[1]), ['/help/pause', '/help/state?k=00000000000000a1']);
+        """)
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_script_parses(self):
         with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as f:
