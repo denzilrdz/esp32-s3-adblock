@@ -284,7 +284,11 @@ static void test_names_as_they_are_shown() {
       {"acme_box", "acme box", "acme_box"},
       {"-a--b-", "-a--b-", "-a--b-"},
       {"danas-mac.local", "danas mac", "danas-mac"},
-      {"danas-pc.home.example", "danas pc", "danas-pc.home.example"},
+      {"danas-pc.home.example", "danas pc.home.example", "danas-pc.home.example"},
+      {"danas-pc.fritz.box", "danas pc", "danas-pc"},
+      {"nas.LAN", "nas", "nas"},
+      {"den.home.arpa", "den", "den"},
+      {"John.Smith-PC", "John.Smith PC", "John.Smith-PC"},
       {"Dr. Dana's phone", "Dr. Dana's phone", "Dr. Dana's phone"},
       {"K\xC3\xBC"
        "che-TV",
@@ -297,9 +301,9 @@ static void test_names_as_they_are_shown() {
       {"Dada", "Dada", "Dada"},
       {"", "-", "-"},
       {"   ", "-", "-"},
-      {".local", "-", ".local"},
+      {".local", "-", "-"},
       {"localhost", "-", "-"},
-      {"LOCALHOST.localdomain", "-", "LOCALHOST.localdomain"},
+      {"LOCALHOST.localdomain", "-", "-"},
       {"unknown", "-", "-"},
       {"android", "-", "-"},
       {"android-1a2b3c4d5e6f7a8b", "-", "-"},
@@ -358,7 +362,8 @@ static void test_types_by_a_word() {
       {"Google Home Mini", DeviceType::kSpeaker},
       {"PS5-123", DeviceType::kConsole},
       {"XBOX", DeviceType::kConsole},
-      {"Switch", DeviceType::kConsole},
+      {"Nintendo Switch", DeviceType::kConsole},
+      {"XBOXONE", DeviceType::kConsole},
       {"Acme-LaserJet-200", DeviceType::kPrinter},
       {"front-camera", DeviceType::kCamera},
       {"MacBookPro18,3", DeviceType::kLaptop},
@@ -375,7 +380,36 @@ static void test_types_by_a_word() {
       {"shellyswitch25-1a2b3c", DeviceType::kSmart},
       {"tuya-switch", DeviceType::kSmart},
       {"wled-shelf", DeviceType::kSmart},
+      {"Galaxy-Book3", DeviceType::kLaptop},
+      {"Danas-MBP", DeviceType::kLaptop},
+      {"Nest-Hub", DeviceType::kSpeaker},
+      {"LGTV", DeviceType::kTv},
+      {"FIRETV", DeviceType::kTv},
+      {"androidtv", DeviceType::kTv},
+      {"Front-Cam", DeviceType::kCamera},
+      {"Reolink-1", DeviceType::kCamera},
+      {"IPCAMERA", DeviceType::kCamera},
+      {"HP1A2B3C", DeviceType::kPrinter},
+      {"NPIA1B2C3", DeviceType::kPrinter},
+      {"BRWA1B2C3D4E5F6", DeviceType::kPrinter},
+      {"BRN1A2B3C4D5E6F", DeviceType::kPrinter},
+      {"EPSONAB12CD", DeviceType::kPrinter},
+      {"shellyplus1-1a2b3c", DeviceType::kSmart},
+      {"HP-Laptop", DeviceType::kLaptop},
+      {"K\xC3\xBC"
+       "che-TV",
+       DeviceType::kTv},
+      {"Men\xC3\xBCTV", DeviceType::kTv},
+      {"Dana\xE2\x80\x99s\xE2\x80\x99tv", DeviceType::kTv},  // a curly apostrophe
       // Only whole words.
+      {"Men\xC3\xBCtab", DeviceType::kNone},
+      {"Gem\xC3\xBCtv", DeviceType::kNone},
+      {"tab\xC3\xA9", DeviceType::kNone},
+      {"Switch", DeviceType::kNone},  // a light, more often than a console
+      {"Light-Switch", DeviceType::kNone},
+      {"HPE", DeviceType::kNone},
+      {"BRNO-7", DeviceType::kNone},
+      {"Camille", DeviceType::kNone},
       {"activity", DeviceType::kNone},
       {"nativtvx", DeviceType::kNone},
       {"Watchtower", DeviceType::kNone},
@@ -478,7 +512,7 @@ static void test_what_the_services_tell() {
       {"_printer", {"x", {"ty=Acme TV 200"}}, "Acme TV 200", DeviceType::kPrinter},
       {"_ipp", {"Acme", {}}, "", DeviceType::kPrinter},
       {"_androidtvremote2", {"Den", {}}, "Den", DeviceType::kTv},
-      {"_hap", {"Acme bridge", {"md=B1"}}, "Acme bridge", DeviceType::kSmart},
+      {"_hap", {"Hallway TV", {"md=Light Switch"}}, "", DeviceType::kSmart},
       {"_matter", {"1A2B-3C4D", {}}, "", DeviceType::kSmart},
       {"_spotify-connect", {"SpotifyConnect", {}}, "", DeviceType::kSpeaker},
   };
@@ -592,17 +626,27 @@ static void test_the_better_source_wins_in_any_order() {
   } while (std::next_permutation(order, order + 4));
 }
 
-static void test_the_same_source_may_rename_and_a_type_stays() {
+static void test_the_same_source_may_rename() {
   auto t = std::make_unique<FoundDevices>();
   t->learn(hint(1, "Den", 1, DeviceType::kTv, TypeFrom::kWord), true);
   const uint32_t r = t->revision();
   t->learn(hint(1, "Den", 1, DeviceType::kTv, TypeFrom::kWord), true);  // REQUEST right after DISCOVER
   TEST_ASSERT_EQUAL_UINT32(r, t->revision());
+  t->learn(hint(1, "Den", 1, DeviceType::kSpeaker, TypeFrom::kWord), true);  // the same name: no new guess
+  TEST_ASSERT_EQUAL_STRING("tv:Den", nameOf(*t, 1).c_str());
   t->learn(hint(1, "Kitchen", 1, DeviceType::kSpeaker, TypeFrom::kWord), true);
-  TEST_ASSERT_EQUAL_STRING("tv:Kitchen", nameOf(*t, 1).c_str());
+  TEST_ASSERT_EQUAL_STRING("speaker:Kitchen", nameOf(*t, 1).c_str());
+  t->learn(hint(1, "Dana", 1), true);  // no word in it any more
+  TEST_ASSERT_EQUAL_STRING(":Dana", nameOf(*t, 1).c_str());
+  t->learn(hint(1, "", 0, DeviceType::kPrinter, TypeFrom::kService), true);
+  t->learn(hint(1, "Acme TV", 1, DeviceType::kTv, TypeFrom::kWord), true);  // what it offers is surer
+  TEST_ASSERT_EQUAL_STRING("printer:Acme TV", nameOf(*t, 1).c_str());
+  t->learn(hint(3, "Den", 9, DeviceType::kTv, TypeFrom::kService), true);  // a wrong claim ...
+  t->learn(hint(3, "Hall", 9, DeviceType::kSpeaker, TypeFrom::kService), true);
+  TEST_ASSERT_EQUAL_STRING("speaker:Hall", nameOf(*t, 3).c_str());  // ... until the same source says better
   TEST_ASSERT_NOT_EQUAL(r, t->revision());
   t->learn(hint(2, "", 0), true);  // says nothing: no entry
-  TEST_ASSERT_EQUAL(1, t->count());
+  TEST_ASSERT_EQUAL(2, t->count());
 }
 
 static void test_a_flood_of_made_up_macs() {
@@ -615,17 +659,25 @@ static void test_a_flood_of_made_up_macs() {
   for (uint16_t i = 0; i < 40; i++) TEST_ASSERT_EQUAL_STRING(":Mine", nameOf(*t, i).c_str());
   TEST_ASSERT_EQUAL_STRING(":Forged", nameOf(*t, 10999).c_str());
   TEST_ASSERT_EQUAL_STRING("-", nameOf(*t, 1000).c_str());
-  // Full of devices that use the blocker: strangers find no room, another such device does.
-  for (uint16_t i = 40; i < 96; i++) t->learn(hint(i, "Mine", 1), true);
-  TEST_ASSERT_TRUE(t->allClients());
+  // Full of devices that use the blocker: strangers have their few places.
+  for (uint16_t i = 40; i < 88; i++) t->learn(hint(i, "Mine", 1), true);
+  uint32_t full = t->revision();
   t->learn(hint(5000, "Forged", 1), false);
-  TEST_ASSERT_EQUAL_STRING("-", nameOf(*t, 5000).c_str());
+  TEST_ASSERT_EQUAL_STRING(":Forged", nameOf(*t, 5000).c_str());
+  for (uint16_t i = 0; i < 88; i++) TEST_ASSERT_EQUAL_STRING(":Mine", nameOf(*t, i).c_str());
+  TEST_ASSERT_EQUAL_UINT32(full, t->revision());
   t->learn(hint(0, "Mine", 1), true);  // heard again: not the oldest any more
   t->learn(hint(200, "New", 1), true);
   TEST_ASSERT_EQUAL_STRING(":New", nameOf(*t, 200).c_str());
   TEST_ASSERT_EQUAL_STRING(":Mine", nameOf(*t, 0).c_str());
   TEST_ASSERT_EQUAL_STRING("-", nameOf(*t, 1).c_str());
-  TEST_ASSERT_TRUE(t->allClients());
+  full = t->revision();
+  t->markClient(hint(5000, "", 0).mac);  // a stranger that asks for a name now
+  TEST_ASSERT_EQUAL_STRING(":Forged", nameOf(*t, 5000).c_str());
+  TEST_ASSERT_EQUAL_STRING("-", nameOf(*t, 2).c_str());
+  TEST_ASSERT_NOT_EQUAL(full, t->revision());
+  const std::string text = textOf(*t);
+  TEST_ASSERT_EQUAL(FoundDevices::kMaxClients, std::count(text.begin(), text.end(), '\n'));
 }
 
 static void test_the_file() {
@@ -653,7 +705,7 @@ static void test_the_file() {
   for (uint16_t i = 0; i < 96; i++)
     t->learn(hint(i, longest.c_str(), 10, DeviceType::kSpeaker, TypeFrom::kWord), true);
   const std::string full = textOf(*t);
-  TEST_ASSERT_EQUAL(96, std::count(full.begin(), full.end(), '\n'));
+  TEST_ASSERT_EQUAL(88, std::count(full.begin(), full.end(), '\n'));
 }
 
 static void test_a_damaged_file() {
@@ -695,12 +747,15 @@ static void test_the_queue_is_bounded() {
       taken++;
     }
   TEST_ASSERT_EQUAL(8, taken);
+  for (int i = 0; i < 100; i++) q->claim(1, 5);
   for (uint32_t i = 0; i < 8; i++, q->pop()) {
     TEST_ASSERT_TRUE(q->front(p));
     TEST_ASSERT_EQUAL(i, p.data[0]);
     TEST_ASSERT_EQUAL(i, p.from);
   }
   TEST_ASSERT_FALSE(q->front(p));
+  for (int i = 0; i < 100; i++)  // looked at and left: takes nothing from others
+    TEST_ASSERT_NOT_NULL(q->claim(1, 900));
   for (int i = 0; i < 100; i++)  // emptied at once, but not more than so many in a second
     if (q->claim(1, 900)) {
       q->publish(1, 0);
@@ -732,6 +787,12 @@ struct Arp final : hal::IArpTable {
   std::map<uint32_t, uint16_t> table;
 };
 
+struct FileLock final : hal::ITryLock {
+  bool tryLock(uint32_t) override { return !busy && !held && (held = true); }
+  void unlock() override { held = false; }
+  bool held = false, busy = false;  // busy: another task has it
+};
+
 struct Lan final : hal::ILanListener {
   void listen(bool on) override { listening = on; }
   void ask(const uint8_t* msg, size_t len) override { asked.emplace_back(msg, msg + len); }
@@ -742,6 +803,7 @@ struct Lan final : hal::ILanListener {
 struct Home {
   MemFileSystem fs;
   TestLock storeLock, lock;
+  FileLock fileLock;
   Arp arp;
   Lan lan;
   CapturingLogger log;
@@ -755,6 +817,7 @@ struct Home {
   explicit Home(bool on = true) {
     fs.onWrite = [this] {
       TEST_ASSERT_FALSE(lock.held || storeLock.held);
+      TEST_ASSERT_TRUE(fileLock.held);
       writes++;
     };
     boot(on);
@@ -764,25 +827,28 @@ struct Home {
     store.reset(new clients::DeviceStore(fs, {}, HeapMemory::get(), storeLock, arp, log, clock));
     store->begin(nullptr);
     inbox.reset(new clients::LanInbox);
-    finder.reset(
-        new clients::DeviceFinder(*inbox, lan, *store, fs, {}, HeapMemory::get(), lock, random, log, clock));
+    finder.reset(new clients::DeviceFinder(*inbox, lan, *store, fs, {}, HeapMemory::get(), lock, fileLock,
+                                           random, log, clock));
     finder->begin(on);
   }
   void lookup(uint8_t address, uint16_t mac) {
     arp.table[ip(address)] = mac;
     store->checkBanned(ip(address));
   }
-  void receive(const Bytes& p) {
+  void receive(const Bytes& p) {  // as LanListener
+    if (!inbox->open || !clients::mayBeDhcpRequest(p.data(), p.size())) return;
     if (uint8_t* room = inbox->dhcp.claim(p.size(), static_cast<uint32_t>(clock.monotonicMs()))) {
       memcpy(room, p.data(), p.size());
-      inbox->dhcp.publish(p.size(), 0);
+      inbox->dhcp.publish(p.size());
     }
   }
-  void answer(const Bytes& p, uint8_t address) {
+  // `mac`: who sent it; 0: the one that has the address.
+  void answer(const Bytes& p, uint8_t address, uint16_t mac = 0) {
+    if (!inbox->open) return;
     uint8_t* room = inbox->mdns.claim(p.size(), static_cast<uint32_t>(clock.monotonicMs()));
     TEST_ASSERT_NOT_NULL(room);
     memcpy(room, p.data(), p.size());
-    inbox->mdns.publish(p.size(), ip(address));
+    inbox->mdns.publish(p.size(), ip(address), hint(mac ? mac : arp.table[ip(address)], "", 0).mac);
   }
   void wait(uint64_t ms) {
     for (uint64_t t = 0; t < ms; t += 1000) {
@@ -861,8 +927,14 @@ static void test_mdns_answers() {
   n.answer(mdns("_airplay", {tv}, ip(10), id), 10);  // never asked the blocker for a name
   n.finder->tick();
   TEST_ASSERT_EQUAL_STRING("tv:Den", n.found(1).c_str());
-  // Too late, and an old one again.
+  // Another device has the address now, and never asked the blocker for a name.
   n.lookup(11, 2);
+  id = n.waitFor("_airplay");
+  n.answer(mdns("_airplay", {tv}, ip(11), id), 11, 77);
+  n.finder->tick();
+  TEST_ASSERT_EQUAL_STRING("-", n.found(2).c_str());
+  TEST_ASSERT_EQUAL_STRING("-", n.found(77).c_str());
+  // Too late, and an old one again.
   id = n.waitFor("_airplay");
   n.wait(4000);
   n.answer(mdns("_airplay", {tv}, ip(11), id), 11);
@@ -885,7 +957,6 @@ static void test_mdns_answers() {
 
 static void test_several_devices_behind_one_mac() {
   Home n;
-  n.receive(dhcp(1, "Repeater"));
   for (int i = 0; i < 3; i++)
     for (uint8_t address : {20, 21}) {
       n.lookup(address, 1);
@@ -894,12 +965,148 @@ static void test_several_devices_behind_one_mac() {
   clients::DeviceView v;
   TEST_ASSERT_TRUE(n.store->describe(ip(20), v));
   TEST_ASSERT_TRUE(v.key.shared);
+  n.receive(dhcp(1, "Repeater"));
+  n.finder->tick();
   clients::FoundView f;
   TEST_ASSERT_FALSE(n.finder->find(v.key, f));
+  n.wait(10 * kMinute);
+  TEST_ASSERT_EQUAL_STRING("<none>", n.file().c_str());  // no client of ours by this MAC
   const uint16_t id = n.waitFor("_airplay");
   n.answer(mdns("_airplay", {{"Den", {"model=AppleTV11,1"}}}, ip(20), id), 20);
   n.finder->tick();
   TEST_ASSERT_EQUAL_STRING(":Repeater", n.found(1).c_str());  // nobody's answer counts for all of them
+}
+
+// 200 saved devices that are long gone, then new ones.
+static void test_a_full_table_takes_new_devices() {
+  Home n;
+  std::string text;
+  for (uint16_t i = 1000; i < 1200; i++) {
+    char line[60];
+    snprintf(line, sizeof(line), "02:00:00:00:%02x:%02x 1 0 - Old\n", i >> 8, i & 255);
+    text += line;
+  }
+  n.fs.put(kFile, Bytes(text.begin(), text.end()));
+  n.boot();
+  n.receive(dhcp(1, "New"));  // joins before its first lookup
+  n.finder->tick();
+  TEST_ASSERT_EQUAL_STRING(":New", n.found(1).c_str());
+  n.lookup(20, 1);
+  n.wait(3000);
+  n.lookup(21, 2);
+  n.receive(dhcp(2, "Second"));  // known already: at once safe from the others
+  for (uint16_t i = 0; i < 12; i++) {
+    n.receive(dhcp(static_cast<uint16_t>(4000 + i), "Forged"));
+    n.finder->tick();
+  }
+  TEST_ASSERT_EQUAL_STRING(":Second", n.found(2).c_str());
+  for (uint16_t i = 0; i < 300; i++) {
+    n.receive(dhcp(static_cast<uint16_t>(5000 + i), "Forged"));
+    n.wait(1000);
+  }
+  TEST_ASSERT_EQUAL_STRING(":New", n.found(1).c_str());
+  TEST_ASSERT_EQUAL_STRING(":Second", n.found(2).c_str());
+  TEST_ASSERT_EQUAL_STRING(":Old", n.found(1199).c_str());
+  n.lookup(22, 3);
+  n.receive(dhcp(3, "Third"));
+  n.finder->tick();
+  TEST_ASSERT_EQUAL_STRING(":Third", n.found(3).c_str());
+}
+
+static void test_off_on_and_a_restart_bring_nothing_back() {
+  Home n;
+  n.lookup(20, 1);
+  n.receive(dhcp(1, "Box"));
+  n.wait(6 * kMinute);
+  n.receive(dhcp(1, "Heard before"));
+  n.finder->setOn(false);
+  n.finder->setOn(true);
+  n.finder->tick();
+  TEST_ASSERT_EQUAL_STRING("-", n.found(1).c_str());  // nor what was waiting in the queue
+  n.receive(dhcp(1, "Box"));
+  n.wait(2 * kHour);
+  n.finder->setOn(false);
+  n.finder->setOn(true);
+  n.boot();  // the power went before the next tick()
+  TEST_ASSERT_EQUAL_STRING("-", n.found(1).c_str());
+}
+
+static void test_what_is_not_worth_a_place() {
+  const Bytes good = dhcp(1, "Box");
+  TEST_ASSERT_TRUE(clients::mayBeDhcpRequest(good.data(), good.size()));
+  for (size_t n : {size_t{1}, size_t{239}}) TEST_ASSERT_FALSE(clients::mayBeDhcpRequest(good.data(), n));
+  for (size_t at : {0, 1, 2, 236, 239}) {
+    Bytes p = good;
+    p[at] ^= 1;
+    TEST_ASSERT_FALSE(clients::mayBeDhcpRequest(p.data(), p.size()));
+  }
+  const Bytes reply = mdns("_airplay", {}, 0, 7);
+  TEST_ASSERT_TRUE(clients::mayBeMdnsReply(reply.data(), reply.size(), 7));
+  TEST_ASSERT_FALSE(clients::mayBeMdnsReply(reply.data(), reply.size(), 8));
+  TEST_ASSERT_FALSE(clients::mayBeMdnsReply(reply.data(), 11, 7));
+}
+
+static void test_a_few_packets_per_round() {
+  Home n;
+  for (uint16_t i = 1; i <= 8; i++) n.receive(dhcp(i, "Box"));
+  n.finder->tick();
+  TEST_ASSERT_EQUAL_STRING(":Box", n.found(4).c_str());
+  TEST_ASSERT_EQUAL_STRING("-", n.found(5).c_str());
+  n.finder->tick();
+  TEST_ASSERT_EQUAL_STRING(":Box", n.found(8).c_str());
+}
+
+static void test_when_it_is_saved() {
+  Home n;
+  n.lookup(20, 1);
+  n.receive(dhcp(1, "Box"));
+  n.wait(5 * kMinute - 1000);
+  TEST_ASSERT_EQUAL(0, n.writes);
+  n.wait(2000);
+  TEST_ASSERT_GREATER_THAN(0, n.writes);
+  // A planned restart doesn't wait for the hour, and writes nothing if nothing changed.
+  int writes = n.writes;
+  n.finder->saveNow();
+  TEST_ASSERT_EQUAL(writes, n.writes);
+  n.receive(dhcp(1, "Den"));
+  n.finder->tick();
+  n.finder->saveNow();
+  n.boot();
+  TEST_ASSERT_EQUAL_STRING(":Den", n.found(1).c_str());
+  n.finder->setOn(false);
+  writes = n.writes;
+  n.finder->saveNow();
+  TEST_ASSERT_EQUAL(writes, n.writes);
+}
+
+static void test_switched_off_while_the_file_is_being_saved() {
+  Home n;
+  n.lookup(20, 1);
+  n.receive(dhcp(1, "Box"));
+  n.wait(6 * kMinute);
+  n.fileLock.busy = true;
+  n.finder->setOn(false);
+  n.finder->setOn(true);
+  TEST_ASSERT_EQUAL_STRING("-", n.found(1).c_str());
+  n.fileLock.busy = false;
+  n.receive(dhcp(1, "New"));
+  n.finder->tick();
+  TEST_ASSERT_EQUAL_STRING("<none>", n.file().c_str());
+  n.receive(dhcp(1, "New"));
+  n.wait(2 * kHour);
+  TEST_ASSERT_EQUAL_STRING("02:00:00:00:00:01 1 0 - New\n", n.file().c_str());
+}
+
+static void test_each_service_has_its_own_rank() {
+  const Instance all{"Den", {"fn=Den", "ty=Den"}};
+  std::vector<uint8_t> ranks = {clients::kDhcpNameRank};
+  for (const char* s :
+       {"_printer", "_ipp", "_androidtvremote2", "_companion-link", "_airplay", "_googlecast"}) {
+    Hint h;
+    TEST_ASSERT_TRUE(readMdns(mdns(s, {all}, ip(9)), s, h));
+    TEST_ASSERT_GREATER_THAN_MESSAGE(ranks.back(), h.nameRank, s);
+    ranks.push_back(h.nameRank);
+  }
 }
 
 static void test_one_question_per_minute_in_turn() {
@@ -949,7 +1156,8 @@ static void test_off_and_on_between_two_ticks_forgets_too() {
   TEST_ASSERT_EQUAL_STRING("-", n.found(1).c_str());
   n.finder->tick();
   TEST_ASSERT_EQUAL_STRING("-", n.found(1).c_str());
-  TEST_ASSERT_EQUAL_STRING("<none>", n.file().c_str());
+  n.wait(2 * kHour);
+  TEST_ASSERT_EQUAL_STRING("<none>", n.file().c_str());  // nor an empty one
 }
 
 static void test_a_start_with_the_setting_off() {
@@ -986,8 +1194,8 @@ static void test_without_memory_nothing_is_found() {
   Home n;
   n.finder.reset();
   HeapMemory::limit = 1000;
-  clients::DeviceFinder f(*n.inbox, n.lan, *n.store, n.fs, {}, HeapMemory::get(), n.lock, n.random, n.log,
-                          n.clock);
+  clients::DeviceFinder f(*n.inbox, n.lan, *n.store, n.fs, {}, HeapMemory::get(), n.lock, n.fileLock,
+                          n.random, n.log, n.clock);
   TEST_ASSERT_FALSE(f.begin(true));
   f.setOn(false);
   f.setOn(true);
@@ -1038,7 +1246,7 @@ int main(int, char**) {
   RUN_TEST(test_answers_that_do_not_fit);
   RUN_TEST(test_mdns_cut_at_every_byte);
   RUN_TEST(test_the_better_source_wins_in_any_order);
-  RUN_TEST(test_the_same_source_may_rename_and_a_type_stays);
+  RUN_TEST(test_the_same_source_may_rename);
   RUN_TEST(test_a_flood_of_made_up_macs);
   RUN_TEST(test_the_file);
   RUN_TEST(test_a_damaged_file);
@@ -1047,6 +1255,13 @@ int main(int, char**) {
   RUN_TEST(test_names_that_change_all_the_time_write_once_an_hour);
   RUN_TEST(test_mdns_answers);
   RUN_TEST(test_several_devices_behind_one_mac);
+  RUN_TEST(test_a_full_table_takes_new_devices);
+  RUN_TEST(test_off_on_and_a_restart_bring_nothing_back);
+  RUN_TEST(test_what_is_not_worth_a_place);
+  RUN_TEST(test_a_few_packets_per_round);
+  RUN_TEST(test_when_it_is_saved);
+  RUN_TEST(test_switched_off_while_the_file_is_being_saved);
+  RUN_TEST(test_each_service_has_its_own_rank);
   RUN_TEST(test_one_question_per_minute_in_turn);
   RUN_TEST(test_switched_off_forgets_everything);
   RUN_TEST(test_off_and_on_between_two_ticks_forgets_too);

@@ -209,9 +209,15 @@ bool nextReboot(util::CivilTime& out) {
   return gReboots && gReboots->next(out);
 }
 
-// Planned restarts in the maintenance task: the hourly totals are saved first.
-void saveAndRestart(const char* why) {
+// What is otherwise saved once per hour: the hourly totals, and names of devices.
+void saveBeforeRestart() {
   if (gHistory) gHistory->saveNow();
+  if (gFinder) gFinder->saveNow();
+}
+
+// Planned restarts in the maintenance task.
+void saveAndRestart(const char* why) {
+  saveBeforeRestart();
   delay(200);
   platform::restart(why);
 }
@@ -309,12 +315,13 @@ void saveFromSupervisor(bool ownTask) {
 // Names of devices from the network. Without its memory everything else runs as usual.
 void createFinder() {
   static platform::HalLock lock;
+  static platform::HalLongLock fileLock;
   static platform::LanListener listener;
   struct Room {
     clients::LanInbox inbox;
     alignas(clients::DeviceFinder) uint8_t finder[sizeof(clients::DeviceFinder)];
   };
-  void* const mem = lock.ensure() ? platform::allocLarge(sizeof(Room)) : nullptr;
+  void* const mem = lock.ensure() && fileLock.valid() ? platform::allocLarge(sizeof(Room)) : nullptr;
   if (!mem) {
     gLog.log(hal::LogLevel::kWarn, "boot", "no memory to find names of devices");
     return;
@@ -323,7 +330,7 @@ void createFinder() {
   listener.begin(room->inbox);
   gFinder = new (room->finder)
       clients::DeviceFinder(room->inbox, listener, gClients.devices(), gFs, platform::flashPacing(gClock),
-                            platform::kLargeMemory, lock, gRandom, gLog, gClock);
+                            platform::kLargeMemory, lock, fileLock, gRandom, gLog, gClock);
   gFinder->begin(gConfig.findNames);
 }
 
@@ -947,7 +954,7 @@ void setup() {
   ctx.finder = gFinder;
   ctx.check = gCheck;
   ctx.follow = followService;
-  ctx.beforeRestart = []() { gHistory->saveNow(); };
+  ctx.beforeRestart = saveBeforeRestart;
   ctx.passwords = gPasswords;
   ctx.logins = &gLogins;
   ctx.sessions = &gSessions;

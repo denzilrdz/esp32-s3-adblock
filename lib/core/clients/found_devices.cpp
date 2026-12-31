@@ -51,57 +51,55 @@ const FoundDevice* FoundDevices::find(const uint8_t* mac) const {
   return nullptr;
 }
 
-FoundDevice* FoundDevices::add(const uint8_t* mac, bool client) {
+void FoundDevices::removeOldest(bool client) {
   FoundDevice* e = nullptr;
-  if (count_ < kMax) {
-    e = &entries_[count_++];
-  } else {
-    const bool strangers = !allClients();
-    if (!strangers && !client) return nullptr;
-    for (FoundDevice& o : entries_)
-      if (o.client != strangers && (!e || o.heard < e->heard)) e = &o;
-    if (e->client) {
-      clients_--;
-      revision_++;
-    }
-  }
-  *e = FoundDevice{};
-  memcpy(e->mac, mac, 6);
-  e->client = client;
-  clients_ += client;
-  return e;
+  for (size_t i = 0; i < count_; i++)
+    if (entries_[i].client == client && (!e || entries_[i].heard < e->heard)) e = &entries_[i];
+  if (!e) return;
+  *e = entries_[--count_];
+  clients_ -= client;  // what comes in its place counts as a change
 }
 
 void FoundDevices::learn(const Hint& h, bool client) {
   if (!h.nameLen && h.type == DeviceType::kNone) return;
   if (client) markClient(h.mac);
   FoundDevice* e = get(h.mac);
-  if (!e && !(e = add(h.mac, client))) return;
+  if (!e) {
+    if (client && clients_ == kMaxClients) removeOldest(true);
+    if (count_ == kMax) removeOldest(false);  // there is one: clients can't have all places
+    e = &entries_[count_++];
+    *e = FoundDevice{};
+    memcpy(e->mac, h.mac, 6);
+    e->client = client;
+    clients_ += client;
+  }
   e->heard = ++heard_;
-  bool changed = false;
-  if (h.nameLen && h.nameRank >= e->nameRank &&
-      (h.nameLen != e->nameLen || memcmp(h.name, e->name, h.nameLen) != 0)) {
-    memcpy(e->name, h.name, h.nameLen);
-    e->name[h.nameLen] = 0;
-    e->nameLen = h.nameLen;
-    changed = true;
-  }
-  if (h.nameLen && h.nameRank > e->nameRank) {
+  bool changed = false, renamed = false;
+  if (h.nameLen && h.nameRank >= e->nameRank) {
+    if (h.nameLen != e->nameLen || memcmp(h.name, e->name, h.nameLen) != 0) {
+      renamed = h.nameRank == e->nameRank;
+      memcpy(e->name, h.name, h.nameLen);
+      e->name[h.nameLen] = 0;
+      e->nameLen = h.nameLen;
+      changed = true;
+    }
+    changed |= h.nameRank != e->nameRank;
     e->nameRank = h.nameRank;
-    changed = true;
   }
-  if (h.typeFrom > e->typeFrom) {
+  const bool anew = renamed && (e->typeFrom == h.typeFrom || e->typeFrom == TypeFrom::kWord);
+  if (h.typeFrom > e->typeFrom || anew) {
+    changed |= h.type != e->type || h.typeFrom != e->typeFrom;
     e->type = h.type;
     e->typeFrom = h.typeFrom;
-    changed = true;
   }
   if (changed && e->client) revision_++;
 }
 
 void FoundDevices::markClient(const uint8_t* mac) {
-  FoundDevice* e = get(mac);
-  if (!e || e->client) return;
-  e->client = true;
+  const FoundDevice* known = find(mac);
+  if (!known || known->client) return;
+  if (clients_ == kMaxClients) removeOldest(true);
+  get(mac)->client = true;  // removeOldest() may have moved it
   clients_++;
   revision_++;
 }
@@ -114,7 +112,7 @@ void FoundDevices::clear() {
 void FoundDevices::parse(const char* text, size_t len) {
   clear();
   const char* const end = text + len;
-  while (text < end && count_ < kMax) {
+  while (text < end) {
     const char* stop = static_cast<const char*>(memchr(text, '\n', static_cast<size_t>(end - text)));
     if (!stop) return;  // cut off
     Hint h;

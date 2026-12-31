@@ -36,12 +36,16 @@ constexpr uint8_t kDhcpNameRank = 1;
 
 // A name as it may be shown: the rules of parseSavedDeviceName(), cut to kMaxNameChars characters.
 // False for words that name no device ("localhost", "SpotifyConnect", "android-1a2b3c4d"). `host`: a host
-// name from DHCP, so the domain goes and "Acme-Nova-5" becomes "Acme Nova 5".
+// name from DHCP, so "Acme-Nova-5" becomes "Acme Nova 5". The usual domains of home networks go (".local").
 bool cleanFoundName(const char* text, size_t len, bool host, char (&out)[kMaxNameBytes + 1], size_t& outLen);
 
 // The better one of what `out` has and what the words of a text say. `from`: how sure a word in it is.
 void guessByWords(const char* text, size_t len, TypeFrom from, Hint& out);
 void guessByDhcpClass(const char* text, size_t len, Hint& out);  // option 60
+
+// Quick looks in lwIP's thread, before a packet takes a place in the queue.
+bool mayBeDhcpRequest(const uint8_t* pkt, size_t len);
+bool mayBeMdnsReply(const uint8_t* pkt, size_t len, uint16_t id);
 
 // A DISCOVER, REQUEST or INFORM of a client (without the UDP header). False: it isn't one, or any
 // option in it is cut off or there twice.

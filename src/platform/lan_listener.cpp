@@ -4,6 +4,7 @@
 #include <esp_netif.h>
 #include <esp_netif_net_stack.h>
 #include <esp_wifi.h>
+#include <lwip/ip.h>
 #include <lwip/netif.h>
 #include <lwip/tcpip.h>
 
@@ -17,11 +18,17 @@ namespace {
 constexpr u16_t kDhcpServer = 67, kMdns = 5353;
 constexpr uint32_t kRetryMs = 5000;
 
-template <typename Queue>
-void take(Queue& queue, const pbuf* p, const ip_addr_t* from) {
-  uint8_t* const room = queue.claim(p->tot_len, millis());
-  if (room && pbuf_copy_partial(p, room, p->tot_len, 0) == p->tot_len)
-    queue.publish(p->tot_len, ip_2_ip4(from)->addr);
+// The MAC that sent the packet being handled. ethernet_input() hands it on in the same buffer, so its
+// Ethernet header is still in front of the IP header. The ARP table can't tell: it has 10 entries. False:
+// from the board itself, which has no such header.
+bool senderMac(const ip_addr_t* from, uint8_t (&mac)[6]) {
+  const netif* const nif = ip_current_input_netif();
+  const uint8_t* const ip = reinterpret_cast<const uint8_t*>(ip4_current_header());
+  if (!nif || !ip || !(nif->flags & NETIF_FLAG_ETHERNET)) return false;
+  if (ip4_addr_cmp(ip_2_ip4(from), netif_ip4_addr(nif)) || ip4_addr_isloopback(ip_2_ip4(from))) return false;
+  if (ip[-2] != 0x08 || ip[-1] != 0x00) return false;  // IPv4
+  memcpy(mac, ip - 8, sizeof(mac));
+  return true;
 }
 
 }  // namespace
@@ -79,6 +86,7 @@ void LanListener::send(void* arg) {
                       ? pbuf_alloc(PBUF_TRANSPORT, static_cast<u16_t>(l.msgLen_), PBUF_RAM)
                       : nullptr;
   if (p) {
+    l.askedId_ = static_cast<uint16_t>(l.msg_[0] << 8 | l.msg_[1]);
     ip_addr_t everybody;
     IP_ADDR4(&everybody, 224, 0, 0, 251);
     if (pbuf_take(p, l.msg_, static_cast<u16_t>(l.msgLen_)) == ERR_OK)
@@ -88,16 +96,28 @@ void LanListener::send(void* arg) {
   l.sending_ = false;
 }
 
-void LanListener::dhcp(void* arg, udp_pcb*, pbuf* p, const ip_addr_t* from, u16_t) {
+// What can't be a request is dropped before it takes a place from a real one.
+void LanListener::dhcp(void* arg, udp_pcb*, pbuf* p, const ip_addr_t*, u16_t) {
   if (!p) return;
-  if (from && pbuf_get_at(p, 0) == 1)
-    take(static_cast<LanListener*>(arg)->inbox_->dhcp, p, from);  // a request
+  clients::LanInbox& in = *static_cast<LanListener*>(arg)->inbox_;
+  uint8_t* const room = in.open ? in.dhcp.claim(p->tot_len, millis()) : nullptr;
+  if (room && pbuf_copy_partial(p, room, p->tot_len, 0) == p->tot_len &&
+      clients::mayBeDhcpRequest(room, p->tot_len))
+    in.dhcp.publish(p->tot_len);
   pbuf_free(p);
 }
 
 void LanListener::mdns(void* arg, udp_pcb*, pbuf* p, const ip_addr_t* from, u16_t port) {
   if (!p) return;
-  if (from && port == kMdns) take(static_cast<LanListener*>(arg)->inbox_->mdns, p, from);
+  const LanListener& l = *static_cast<LanListener*>(arg);
+  clients::LanInbox& in = *l.inbox_;
+  uint8_t mac[6];
+  uint8_t* const room = in.open && from && port == kMdns && senderMac(from, mac)
+                            ? in.mdns.claim(p->tot_len, millis())
+                            : nullptr;
+  if (room && pbuf_copy_partial(p, room, p->tot_len, 0) == p->tot_len &&
+      clients::mayBeMdnsReply(room, p->tot_len, l.askedId_))
+    in.mdns.publish(p->tot_len, ip_2_ip4(from)->addr, mac);
   pbuf_free(p);
 }
 

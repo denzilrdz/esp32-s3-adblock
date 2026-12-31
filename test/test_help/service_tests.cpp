@@ -718,11 +718,15 @@ void test_a_name_that_was_found_makes_nobody_known() {
     void listen(bool) override {}
     void ask(const uint8_t*, size_t) override {}
   } lan;
+  struct Free final : hal::ITryLock {
+    bool tryLock(uint32_t) override { return true; }
+    void unlock() override {}
+  } fileLock;
   House h;
   FakeRandom random;
   const auto inbox = std::make_unique<clients::LanInbox>();
-  clients::DeviceFinder finder(*inbox, lan, h.devices, h.fs, {}, HeapMemory::get(), h.lock, random, h.log,
-                               h.clock);
+  clients::DeviceFinder finder(*inbox, lan, h.devices, h.fs, {}, HeapMemory::get(), h.lock, fileLock, random,
+                               h.log, h.clock);
   TEST_ASSERT_TRUE(finder.begin(true));
   const uint32_t a = h.lookup(20, 1);
   uint8_t request[240 + 3 + 6] = {1, 1, 6};
@@ -733,7 +737,7 @@ void test_a_name_that_was_found_makes_nobody_known() {
   uint8_t* const room = inbox->dhcp.claim(sizeof(request), 0);
   TEST_ASSERT_NOT_NULL(room);
   memcpy(room, request, sizeof(request));
-  inbox->dhcp.publish(sizeof(request), 0);
+  inbox->dhcp.publish(sizeof(request));
   finder.tick();
   const Situation s = help::situationOf(h.b, a);
   clients::FoundView found;

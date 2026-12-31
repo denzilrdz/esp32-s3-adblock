@@ -36,8 +36,9 @@ class LanListener final : public hal::ILanListener {
   uint32_t triedMs_ = 0;                                // the caller's
   uint8_t msg_[clients::kMdnsQuestionBytes];            // lwIP's while sending_
   size_t msgLen_ = 0;
-  udp_pcb* dhcp_ = nullptr;  // lwIP's thread only
+  udp_pcb* dhcp_ = nullptr;  // from here on lwIP's thread only
   udp_pcb* mdns_ = nullptr;
+  uint16_t askedId_ = 0;  // of the last question
 };
 
 }  // namespace platform

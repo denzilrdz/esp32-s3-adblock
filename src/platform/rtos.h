@@ -74,6 +74,17 @@ class HalLock final : public hal::ILock {
   Mutex m_;
 };
 
+// LongLock for core code.
+class HalLongLock final : public hal::ITryLock {
+ public:
+  bool valid() const { return l_.valid(); }
+  bool tryLock(uint32_t waitMs) override { return l_.tryLock(waitMs); }
+  void unlock() override { l_.unlock(); }
+
+ private:
+  LongLock l_;
+};
+
 class LockGuard {
  public:
   explicit LockGuard(Mutex& m) : m_(m) { m_.lock(); }

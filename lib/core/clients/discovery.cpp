@@ -22,6 +22,9 @@ bool isLetter(char c) {
 bool isAlnum(char c) {
   return isDigit(c) || isLetter(c);
 }
+bool isHex(char c) {
+  return isDigit(c) || (lower(c) >= 'a' && lower(c) <= 'f');
+}
 // Part of a character outside ASCII.
 bool isHigh(char c) {
   return static_cast<uint8_t>(c) >= 0x80;
@@ -45,24 +48,48 @@ bool contains(const char* text, size_t len, const char* part) {
   return false;
 }
 
+// The letter outside ASCII that text[i] is part of is a Latin one, such as an umlaut (U+00C0 to U+024F).
+// Signs such as a curly apostrophe are none, and Chinese is written next to "TV" without a space.
+bool isLatin(const char* text, size_t i) {
+  while (i && (static_cast<uint8_t>(text[i]) & 0xC0) == 0x80) i--;
+  const uint8_t c = static_cast<uint8_t>(text[i]);
+  return c >= 0xC3 && c <= 0xC9;
+}
+
 // Does a word begin or end between text[i - 1] and text[i]? "LivingRoomTV55" has four words.
 bool wordEdge(const char* text, size_t len, size_t i) {
   if (i == 0 || i == len) return true;
   const char a = text[i - 1], b = text[i];
-  if (!isAlnum(a) || !isAlnum(b)) return !isHigh(a) || !isHigh(b);
-  const bool camel = a >= 'a' && a <= 'z' && b >= 'A' && b <= 'Z';
-  return camel || isDigit(a) != isDigit(b);
+  const bool latinA = isHigh(a) && isLatin(text, i - 1), latinB = isHigh(b) && isLatin(text, i);
+  if ((!isAlnum(a) && !latinA) || (!isAlnum(b) && !latinB)) return true;
+  const bool upper = b >= 'A' && b <= 'Z';
+  if (latinA || latinB) return latinA && upper;
+  return (a >= 'a' && a <= 'z' && upper) || isDigit(a) != isDigit(b);
+}
+
+// A row of kWords at text[i]: a space in it also stands for "-" or "_", and a "#" at its end for the rest
+// of the word being a number of 6 or more hexadecimal digits, as printers call themselves.
+bool wordAt(const char* text, size_t len, size_t i, const char* word) {
+  if (!wordEdge(text, len, i)) return false;
+  for (; *word && *word != '#'; word++, i++) {
+    if (i == len) return false;
+    const bool gap = *word == ' ' && (text[i] == '-' || text[i] == '_');
+    if (!gap && lower(text[i]) != *word) return false;
+  }
+  if (!*word) return wordEdge(text, len, i);
+  size_t digits = 0;
+  for (; i < len && isHex(text[i]); i++) digits++;
+  return digits >= 6 && (i == len || (!isAlnum(text[i]) && !isHigh(text[i])));
 }
 
 bool hasWord(const char* text, size_t len, const char* word) {
-  const size_t n = strlen(word);
-  for (size_t i = 0; i + n <= len; i++)
-    if (sameText(text + i, word, n) && wordEdge(text, len, i) && wordEdge(text, len, i + n)) return true;
+  for (size_t i = 0; i < len; i++)
+    if (wordAt(text, len, i, word)) return true;
   return false;
 }
 
-// The first row that fits wins: "Pixel Watch" is a watch, "ThinkPad" no pad. Smart home comes late, as
-// every other type is more exact.
+// The first row that fits wins: "Pixel Watch" is a watch, "ThinkPad" no pad. "switch" is
+// missing on purpose: most of them switch a light. Smart home comes last, as every other type is more exact.
 constexpr struct {
   const char* word;
   DeviceType type;
@@ -74,6 +101,10 @@ constexpr struct {
     {"appletv", DeviceType::kTv},
     {"smarttv", DeviceType::kTv},
     {"lgwebostv", DeviceType::kTv},
+    {"lgtv", DeviceType::kTv},
+    {"firetv", DeviceType::kTv},
+    {"androidtv", DeviceType::kTv},
+    {"googletv", DeviceType::kTv},
     {"bravia", DeviceType::kTv},
     {"chromecast", DeviceType::kTv},
     {"roku", DeviceType::kTv},
@@ -87,9 +118,15 @@ constexpr struct {
     {"ps4", DeviceType::kConsole},
     {"ps5", DeviceType::kConsole},
     {"xbox", DeviceType::kConsole},
+    {"xboxone", DeviceType::kConsole},
     {"nintendo", DeviceType::kConsole},
     {"steamdeck", DeviceType::kConsole},
     {"printer", DeviceType::kPrinter},
+    {"hp#", DeviceType::kPrinter},
+    {"npi#", DeviceType::kPrinter},
+    {"brw#", DeviceType::kPrinter},
+    {"brn#", DeviceType::kPrinter},
+    {"epson#", DeviceType::kPrinter},
     {"laserjet", DeviceType::kPrinter},
     {"officejet", DeviceType::kPrinter},
     {"deskjet", DeviceType::kPrinter},
@@ -99,8 +136,11 @@ constexpr struct {
     {"kyocera", DeviceType::kPrinter},
     {"lexmark", DeviceType::kPrinter},
     {"camera", DeviceType::kCamera},
+    {"cam", DeviceType::kCamera},
     {"webcam", DeviceType::kCamera},
     {"ipcam", DeviceType::kCamera},
+    {"ipcamera", DeviceType::kCamera},
+    {"reolink", DeviceType::kCamera},
     {"doorbell", DeviceType::kCamera},
     {"speaker", DeviceType::kSpeaker},
     {"soundbar", DeviceType::kSpeaker},
@@ -109,9 +149,12 @@ constexpr struct {
     {"google home", DeviceType::kSpeaker},
     {"nest mini", DeviceType::kSpeaker},
     {"nest audio", DeviceType::kSpeaker},
+    {"nest hub", DeviceType::kSpeaker},
     {"sonos", DeviceType::kSpeaker},
     {"echo", DeviceType::kSpeaker},
     {"macbook", DeviceType::kLaptop},
+    {"mbp", DeviceType::kLaptop},
+    {"galaxy book", DeviceType::kLaptop},
     {"imac", DeviceType::kLaptop},
     {"macmini", DeviceType::kLaptop},
     {"mac", DeviceType::kLaptop},
@@ -135,6 +178,8 @@ constexpr struct {
     {"tasmota", DeviceType::kSmart},
     {"shelly", DeviceType::kSmart},
     {"shellyplug", DeviceType::kSmart},
+    {"shellyplus", DeviceType::kSmart},
+    {"shellypro", DeviceType::kSmart},
     {"shellyswitch", DeviceType::kSmart},
     {"tuya", DeviceType::kSmart},
     {"wled", DeviceType::kSmart},
@@ -144,7 +189,6 @@ constexpr struct {
     {"tapo", DeviceType::kSmart},
     {"kasa", DeviceType::kSmart},
     {"meross", DeviceType::kSmart},
-    {"switch", DeviceType::kConsole},  // after the makes: most of them sell switches too
 };
 
 // Option 60: how it begins, and what must be in it. dhcpcd names the processor. A computer stays one
@@ -178,6 +222,10 @@ void suggest(DeviceType type, TypeFrom from, Hint& out) {
 constexpr const char* kNoNames[] = {"localhost", "unknown", "android", "none",
                                     "null",      "default", "linux",   "spotifyconnect"};
 
+// What routers and mDNS put behind a name.
+constexpr const char* kDomains[] = {".local",     ".localdomain", ".lan",      ".home",
+                                    ".home.arpa", ".internal",    ".fritz.box"};
+
 // Nothing a person would call it by: a word above, no letters at all, or a long number with or without
 // "android" before it.
 bool noName(const char* s, size_t len) {
@@ -191,7 +239,7 @@ bool noName(const char* s, size_t len) {
     if (n < sizeof(word)) word[n++] = lower(s[i]);
     all++;
     if (i < from) continue;
-    const bool digit = isDigit(s[i]) || (lower(s[i]) >= 'a' && lower(s[i]) <= 'f');
+    const bool digit = isHex(s[i]);
     hex &= digit;
     digits += digit;
   }
@@ -235,7 +283,8 @@ struct Option {
 // ---- mDNS ---------------------------------------------------------------------------------
 
 // From the weakest name to the best one. `name`: the TXT key with the name, "" = the name of the
-// instance, null = it has none that a person would know. Without a type the model or a word tells it.
+// instance, null = it has none that a person would know, or as with HomeKit several: one per bridge. Without
+// a type the model or a word tells it.
 constexpr struct MdnsService {
   const char* domain;
   const char* name;
@@ -245,7 +294,7 @@ constexpr struct MdnsService {
 } kServices[] = {
     {"_matter._tcp.local", nullptr, nullptr, DeviceType::kSmart, TypeFrom::kSmart},
     {"_spotify-connect._tcp.local", nullptr, nullptr, DeviceType::kSpeaker, TypeFrom::kMusic},
-    {"_hap._tcp.local", "", "md", DeviceType::kSmart, TypeFrom::kSmart},
+    {"_hap._tcp.local", nullptr, nullptr, DeviceType::kSmart, TypeFrom::kSmart},
     {"_printer._tcp.local", "ty", nullptr, DeviceType::kPrinter, TypeFrom::kService},
     {"_ipp._tcp.local", "ty", nullptr, DeviceType::kPrinter, TypeFrom::kService},
     {"_androidtvremote2._tcp.local", "", nullptr, DeviceType::kTv, TypeFrom::kService},
@@ -279,11 +328,11 @@ bool txtValue(const uint8_t* txt, size_t len, const char* key, Option& out) {
 bool cleanFoundName(const char* text, size_t len, bool host, char (&out)[kMaxNameBytes + 1], size_t& outLen) {
   outLen = 0;
   while (len && text[len - 1] == 0) len--;  // some DHCP clients count the final NUL
-  if (host) {
-    const char* dot = static_cast<const char*>(len ? memchr(text, '.', len) : nullptr);
-    if (dot && !memchr(text, ' ', len)) len = static_cast<size_t>(dot - text);
-  } else if (len > 6 && sameText(text + len - 6, ".local", 6)) {
-    len -= 6;
+  for (const char* d : kDomains) {
+    const size_t n = strlen(d);
+    if (n > len || !sameText(text + len - n, d, n)) continue;
+    len -= n;
+    break;
   }
   if (!parseSavedDeviceName(text, cutAt(text, len, kMaxNameChars), out, outLen)) outLen = 0;
   if (!outLen || noName(out, outLen)) return outLen = 0, false;
@@ -305,11 +354,15 @@ void guessByDhcpClass(const char* text, size_t len, Hint& out) {
     if (startsWith(text, len, c.begin) && contains(text, len, c.part)) return suggest(c.type, c.from, out);
 }
 
+// A request (1) from Ethernet or Wi-Fi (1), with a MAC of 6 bytes.
+bool mayBeDhcpRequest(const uint8_t* pkt, size_t len) {
+  return len >= kDhcpHead + sizeof(kCookie) && pkt[0] == 1 && pkt[1] == 1 && pkt[2] == 6 &&
+         memcmp(pkt + kDhcpHead, kCookie, sizeof(kCookie)) == 0;
+}
+
 bool parseDhcpRequest(const uint8_t* pkt, size_t len, Hint& out) {
   out = Hint{};
-  // A request (1) from Ethernet or Wi-Fi (1), with a MAC of 6 bytes.
-  if (len < kDhcpHead + sizeof(kCookie) || pkt[0] != 1 || pkt[1] != 1 || pkt[2] != 6) return false;
-  if (memcmp(pkt + kDhcpHead, kCookie, sizeof(kCookie)) != 0) return false;
+  if (!mayBeDhcpRequest(pkt, len)) return false;
   uint8_t any = 0;
   for (size_t i = 0; i < 6; i++) any |= out.mac[i] = pkt[kDhcpMac + i];
   if (!any || (out.mac[0] & 1)) return false;
@@ -362,10 +415,15 @@ size_t buildMdnsQuestion(size_t service, uint16_t id, uint8_t* out, size_t cap) 
   return at + 4;
 }
 
+// To the question with this id, without an error.
+bool mayBeMdnsReply(const uint8_t* pkt, size_t len, uint16_t id) {
+  return len >= dns::kHeaderSize && util::readU16Be(pkt) == id &&
+         (util::readU16Be(pkt + 2) & 0xF80F) == 0x8000;
+}
+
 bool parseMdnsReply(const uint8_t* pkt, size_t len, size_t service, uint16_t id, uint32_t from, Hint& out) {
   out = Hint{};
-  if (service >= kServiceCount || len < dns::kHeaderSize || util::readU16Be(pkt) != id) return false;
-  if ((util::readU16Be(pkt + 2) & 0xF80F) != 0x8000) return false;  // a reply without an error
+  if (service >= kServiceCount || !mayBeMdnsReply(pkt, len, id)) return false;
   const MdnsService& s = kServices[service];
   uint8_t asked[dns::kMaxNameWire];
   const size_t askedLen = dns::encodeName(s.domain, strlen(s.domain), asked, sizeof(asked));
