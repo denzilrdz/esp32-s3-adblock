@@ -55,6 +55,8 @@ class DashboardLogicTest(unittest.TestCase):
                 HARNESS.read_text(encoding="utf-8"),
                 whole_page(),
                 ANSWERS,
+                # Node ends with 0 when a test waits for something that never comes.
+                "process.once('beforeExit', () => { console.error('never ended'); process.exit(3) });",
                 "(async () => {" + code + "})().then(() => process.exit(0),",
                 "e => { console.error(e); process.exit(1) });",
             ]
