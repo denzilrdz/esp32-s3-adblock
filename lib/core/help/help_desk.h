@@ -71,7 +71,7 @@ class HelpDesk {
   // kOk also if it is paused already, and then nothing changes. `waitS`: kUsedUp for so long.
   PauseResult pause(const Visitor& v, uint32_t& waitS) { return tryPause(v, waitS, true); }
   PauseResult canPause(const Visitor& v, uint32_t& waitS) { return tryPause(v, waitS, false); }
-  void endPause(const Visitor& v);
+  bool endPause(const Visitor& v);  // false: there was none
 
   // `browser`: the key of the one that asks. `name` in normal form. The same again: kOk.
   AskResult ask(const Visitor& v, uint64_t browser, const char* name, uint32_t& waitS);
@@ -85,12 +85,14 @@ class HelpDesk {
   bool next(uint32_t& after, Request& out);
   bool find(uint32_t id, Request& out);
   bool answer(uint32_t id, Answer a);  // false: gone, or answered already
-  void clear(bool onlyUnknown);        // the requests
+  // The requests: all, or those of unknown devices. Also what unknown devices have used up, as they can
+  // hold every place that others like them could get. A pause that runs goes on.
+  void clear(bool onlyUnknown);
   bool nextPaused(size_t& cursor, clients::DeviceKey& who, uint32_t& leftS);
 
  private:
   template <size_t N>
-  struct Use {  // one device; free once all times are over
+  struct Use {  // one device; free once all times and the pause are over
     Visitor who;
     uint64_t times[N] = {0};  // when each use stops counting
     uint64_t pausedUntil = 0;
@@ -114,6 +116,8 @@ class HelpDesk {
   static Use<N>* placeFor(Uses<N>& uses, const Visitor& v, uint64_t now);
   template <size_t N>
   static void count(Uses<N>& uses, Use<N>& own, const Visitor& v, uint64_t now);
+  template <size_t N>
+  static void forgetUnknown(Uses<N>& uses, uint64_t now);
   Entry* freeEntry(const Visitor& v);
   void forgetOld(uint64_t now);
   void countPaused(uint64_t now);

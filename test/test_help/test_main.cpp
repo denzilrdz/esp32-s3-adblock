@@ -323,6 +323,33 @@ static void test_a_flood_pushes_out_nothing_that_waits() {
   TEST_ASSERT_EQUAL(0, d.all().size());
 }
 
+// A strange device with many addresses has all places that unknown devices can get, for an hour or
+// two. The owner's button gives them back.
+static void test_clearing_also_frees_the_places_of_unknown_devices() {
+  for (const bool onlyUnknown : {true, false}) {
+    Desk d;
+    const Visitor guest = visitor(ip(20)), known = visitor(ip(21), 5, true);
+    for (int i = 0; i < 4; i++) d.pause(known), d.desk.endPause(known);
+    for (unsigned i = 1; i <= 16; i++) d.pause(visitor(ip(i, 7)));
+    for (unsigned i = 1; i <= 16; i++) d.desk.endPause(visitor(ip(i, 7)));
+    d.pause(visitor(ip(16, 7)));  // one runs
+    for (unsigned i = 1; i <= 16; i++) {
+      d.ask(visitor(ip(i, 7)), "x.example", i);
+      for (const Request& r : d.all()) d.desk.answer(r.id, Answer::kNo);
+    }
+    same(PauseResult::kBusy, d.pause(guest));
+    same(AskResult::kFull, d.ask(guest, "shop.example"));
+    d.desk.clear(onlyUnknown);
+    same(PauseResult::kOk, d.pause(guest));
+    same(AskResult::kOk, d.ask(guest, "shop.example"));
+    TEST_ASSERT_TRUE(d.paused(visitor(ip(16, 7))));  // what runs is no count: its owner sees the time
+    same(PauseResult::kUsedUp, d.pause(known));      // a known device keeps its count
+    d.clock.advanceMs(5 * kMin);
+    TEST_ASSERT_FALSE(d.desk.anyPaused() && d.paused(visitor(ip(16, 7))));
+    same(PauseResult::kOk, d.pause(visitor(ip(16, 7))));
+  }
+}
+
 static void test_open_requests_are_forgotten() {
   Desk d;
   d.ask(visitor(ip(20)), "a.example", kAnna);
@@ -413,11 +440,50 @@ static void test_sites() {
   TEST_ASSERT_EQUAL_STRING("someone.github.io", site("someone.github.io").c_str());
   TEST_ASSERT_EQUAL_STRING("xn--bcher-kva.example", site("xn--bcher-kva.example").c_str());
   TEST_ASSERT_EQUAL_STRING("go.com", site("go.com").c_str());
+  // Names below them are somebody's own.
+  for (const char* own :
+       {"my-site-1.s3.amazonaws.com", "my.s3.eu-west-1.amazonaws.com", "x-1.eu-west-1.elb.amazonaws.com",
+        "ec2-1-2-3-4.compute-1.amazonaws.com", "home.duckdns.org", "x.blob.core.windows.net",
+        "app-abc.a.run.app", "x.nyc3.digitaloceanspaces.com", "s3.example", "www.shop.example",
+        "device-metrics-us-2.amazon.com", "x.www.github.io"})
+    TEST_ASSERT_EQUAL_STRING(own, site(own).c_str());
   TEST_ASSERT_EQUAL_STRING("t.co", site("t.co").c_str());
-  for (const char* bad :
-       {"", "com", "localhost", "co.uk", "*.co.uk", "https://com.au/", "github.io", "cloudfront.net",
-        "192.168.1.1", "http://8.8.8.8/", "a..b", "<b>.example", "b\xC3\xBC.example", "a b.example",
-        "javascript:alert(1)", "\"x\".example", "a.example\nb.example"})
+  for (const char* bad : {"duckdns.org",
+                          "s3.amazonaws.com",
+                          "s3.eu-west-1.amazonaws.com",
+                          "s3-eu-west-1.amazonaws.com",
+                          "s3-website.eu-central-1.amazonaws.com",
+                          "s3.dualstack.us-east-1.amazonaws.com",
+                          "eu-west-1.elb.amazonaws.com",
+                          "compute-1.amazonaws.com",
+                          "eu-west-1.compute.amazonaws.com",
+                          "execute-api.us-east-1.amazonaws.com",
+                          "amazonaws.com",
+                          "https://Pages.dev/",
+                          "web.app",
+                          "blob.core.windows.net",
+                          "a.run.app",
+                          "storage.googleapis.com",
+                          "ngrok-free.app",
+                          "gitlab.io",
+                          "nyc3.digitaloceanspaces.com",
+                          "",
+                          "com",
+                          "localhost",
+                          "co.uk",
+                          "*.co.uk",
+                          "https://com.au/",
+                          "github.io",
+                          "cloudfront.net",
+                          "192.168.1.1",
+                          "http://8.8.8.8/",
+                          "a..b",
+                          "<b>.example",
+                          "b\xC3\xBC.example",
+                          "a b.example",
+                          "javascript:alert(1)",
+                          "\"x\".example",
+                          "a.example\nb.example"})
     TEST_ASSERT_EQUAL_STRING_MESSAGE("-", site(bad).c_str(), bad);
   TEST_ASSERT_EQUAL_STRING("-", site(std::string(300, 'a') + ".example").c_str());
   TEST_ASSERT_EQUAL_STRING("", out);
@@ -497,7 +563,14 @@ static void test_when_a_device_may_pause() {
   p.expect(PauseState::kReady, 200, "Ad blocking is paused for this device for 5 minutes.");
   p.expect(PauseState::kOn, 200, "Ad blocking is already paused.");
   TEST_ASSERT_EQUAL(400, p.pause("").code);
+  TEST_ASSERT_EQUAL_STRING("Ad blocking is on again.", p.pause("0").text);
   TEST_ASSERT_EQUAL(200, p.pause("0").code);
+  TEST_ASSERT_EQUAL_STRING("There was no pause for this device.", p.pause("0").text);  // ended already
+  p.pause();
+  p.clock.advanceMs(5 * kMin);
+  TEST_ASSERT_EQUAL_STRING("There was no pause for this device.", p.pause("0").text);  // over
+  p.desk.setOn(false), p.desk.setOn(true);
+  p.pause(), p.pause("0");
   same(PauseState::kReady, p.state());
   for (int i = 0; i < 3; i++) p.pause(), p.pause("0");
   p.expect(PauseState::kUsed, 429, "You have paused 4 times in an hour. Try again in 60 minutes.");
@@ -549,6 +622,11 @@ static void test_asking() {
   TEST_ASSERT_EQUAL_STRING("{\"ip\":\"192.168.1.20\",\"pause\":\"unseen\",\"asks\":[]}", p.json("").c_str());
   for (const char* key : {"00000000000000b2", "a1", "00000000000000A1", "00000000000000a1 "})
     TEST_ASSERT_TRUE(p.json(key).find("shop") == std::string::npos);  // somebody else, or no key
+  // Somebody's page made the key 0: no key isn't that one.
+  p.ask("zero.example", "0000000000000000");
+  TEST_ASSERT_TRUE(p.json("0000000000000000").find("zero") != std::string::npos);
+  TEST_ASSERT_TRUE(p.json("").find("zero") == std::string::npos);
+  TEST_ASSERT_TRUE(p.json("000000000000000g").find("zero") == std::string::npos);
   p.desk.answer(p.all()[0].id, Answer::kHour);
   TEST_ASSERT_TRUE(p.json().find("\"state\":\"hour\",\"left\":3600}") != std::string::npos);
   p.ask("b.example"), p.ask("c.example");
@@ -649,6 +727,7 @@ int main(int, char**) {
   RUN_TEST(test_limits_for_one_device);
   RUN_TEST(test_asking_again_after_an_answer_replaces_it);
   RUN_TEST(test_a_flood_pushes_out_nothing_that_waits);
+  RUN_TEST(test_clearing_also_frees_the_places_of_unknown_devices);
   RUN_TEST(test_open_requests_are_forgotten);
   RUN_TEST(test_random_use);
   RUN_TEST(test_dns_tasks_ask_while_pages_change_things);

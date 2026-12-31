@@ -47,17 +47,55 @@ bool oneOf(std::string_view s, const std::string_view (&list)[N]) {
   return false;
 }
 
-// Endings below which everybody can have a name. Not all of them: the owner sees the name too.
+// Endings below which everybody can have a name: a rule for one would open all of them. Only the
+// better-known ones: the owner sees the name too. Hosting, storage, tunnels, then names for homes.
+constexpr std::string_view kShared[] = {
+    "000webhostapp.com", "appspot.com", "azureedge.net", "azurefd.net", "azurestaticapps.net",
+    "azurewebsites.net", "b-cdn.net", "backblazeb2.com", "bitbucket.io", "blogspot.com", "cloudapp.net",
+    "cloudfront.net", "cloudfunctions.net", "deno.dev", "digitaloceanspaces.com", "elasticbeanstalk.com",
+    "firebaseapp.com", "firebaseio.com", "fly.dev", "framer.app", "github.io", "gitlab.io", "glitch.me",
+    "googleusercontent.com", "herokuapp.com", "hf.space", "lovable.app", "myshopify.com", "neocities.org",
+    "netlify.app", "notion.site", "ondigitalocean.app", "onrender.com", "pages.dev", "r2.dev",
+    "readthedocs.io", "replit.app", "run.app", "a.run.app", "storage.googleapis.com", "streamlit.app",
+    "supabase.co", "surge.sh", "trafficmanager.net", "translate.goog", "vercel.app", "wasabisys.com",
+    "web.app", "webflow.io", "weebly.com", "wixsite.com", "wordpress.com", "workers.dev", "windows.net",
+    "core.windows.net", "blob.core.windows.net", "web.core.windows.net", "cloudapp.azure.com",
+    // tunnels
+    "loca.lt", "ngrok.app", "ngrok.dev", "ngrok.io", "ngrok-free.app", "ngrok-free.dev", "trycloudflare.com",
+    "ts.net",
+    // names for homes
+    "ddns.net", "duckdns.org", "dyndns.org", "dynu.net", "freeddns.org", "hopto.org", "myftp.org",
+    "myfritz.net", "no-ip.org", "noip.me", "servebeer.com", "servehttp.com", "synology.me", "sytes.net",
+    "zapto.org",
+    // sold like a country's own
+    "eu.org", "uk.com", "us.com", "de.com", "co.com"};
+// The part for a region is shared as well: "nyc3.digitaloceanspaces.com".
+constexpr std::string_view kWithRegion[] = {
+    "cloudapp.azure.com", "digitaloceanspaces.com", "wasabisys.com",    "backblazeb2.com",
+    "elb.amazonaws.com",  "compute.amazonaws.com",  "rds.amazonaws.com"};
+constexpr std::string_view kSecond[] = {"ac",  "co",  "com", "edu", "go",  "gob", "gouv", "gov",
+                                        "ltd", "mil", "ne",  "net", "nom", "or",  "org",  "plc"};
+
+// amazonaws.com itself and its services: "s3.eu-west-1.amazonaws.com", "compute-1.amazonaws.com".
+// Below them come the customers' names.
+bool sharedAtAmazon(std::string_view name) {
+  constexpr std::string_view kEnd = ".amazonaws.com";
+  if (name == kEnd.substr(1)) return true;
+  if (name.size() < kEnd.size() || name.substr(name.size() - kEnd.size()) != kEnd) return false;
+  const std::string_view first = name.substr(0, name.find('.'));
+  static constexpr std::string_view kServices[] = {"compute", "compute-1", "elb", "execute-api", "rds"};
+  const std::string_view rest = name.substr(first.size() + 1);
+  if (oneOf(first, kServices)) return true;
+  // A bucket can be called "s3-...", but it has the service after it.
+  return first.substr(0, 2) == "s3" && (first.size() == 2 || first[2] == '-') && rest.substr(0, 2) != "s3";
+}
+
 bool sharedEnding(std::string_view name) {
-  static constexpr std::string_view kHosting[] = {
-      "amazonaws.com",  "appspot.com",     "azureedge.net", "azurewebsites.net", "blogspot.com",
-      "cloudfront.net", "firebaseapp.com", "github.io",     "herokuapp.com",     "netlify.app",
-      "pages.dev",      "vercel.app",      "web.app",       "workers.dev"};
-  static constexpr std::string_view kSecond[] = {"ac",  "co",  "com", "edu", "go",  "gob", "gouv", "gov",
-                                                 "ltd", "mil", "ne",  "net", "nom", "or",  "org",  "plc"};
+  if (oneOf(name, kShared) || sharedAtAmazon(name)) return true;
   const size_t dot = name.find('.');
-  if (name.find('.', dot + 1) != std::string_view::npos) return false;
-  return oneOf(name, kHosting) || (name.size() - dot == 3 && oneOf(name.substr(0, dot), kSecond));
+  if (oneOf(name.substr(dot + 1), kWithRegion)) return true;
+  return name.find('.', dot + 1) == std::string_view::npos && name.size() - dot == 3 &&
+         oneOf(name.substr(0, dot), kSecond);
 }
 
 }  // namespace
@@ -88,8 +126,8 @@ PauseState pauseState(HelpDesk& desk, const Situation& s, uint32_t& leftS) {
 Reply setPause(HelpDesk& desk, const Situation& s, const char* on) {
   if (!desk.isOn()) return reply(403, kOffText);
   if (!strcmp(on, "0")) {
-    desk.endPause(s.who);
-    return reply(200, "Ad blocking is on again.");
+    return reply(200,
+                 desk.endPause(s.who) ? "Ad blocking is on again." : "There was no pause for this device.");
   }
   if (strcmp(on, "1") != 0) return reply(400, "on must be 1 or 0");
   uint32_t left;

@@ -79,7 +79,7 @@ HelpDesk::Use<N>* HelpDesk::placeFor(Uses<N>& uses, const Visitor& v, uint64_t n
   Use<N>* free = nullptr;
   size_t unknown = 0;
   for (Use<N>& u : uses) {
-    const bool used = *std::max_element(u.times, u.times + N) > now;
+    const bool used = *std::max_element(u.times, u.times + N) > now || u.pausedUntil > now;
     if (used && same(u.who.key, v.key)) return &u;
     if (!used)
       free = &u;
@@ -95,6 +95,17 @@ void HelpDesk::count(Uses<N>& uses, Use<N>& own, const Visitor& v, uint64_t now)
   own.who = v;
   for (Use<N>& u : uses)
     if (maybeSame(u.who.key, v.key)) *std::min_element(u.times, u.times + N) = now + kHourMs;
+}
+
+template <size_t N>
+void HelpDesk::forgetUnknown(Uses<N>& uses, uint64_t now) {
+  for (Use<N>& u : uses) {
+    if (u.who.known) continue;
+    if (u.pausedUntil > now)
+      std::fill(u.times, u.times + N, 0);
+    else
+      u = {};
+  }
 }
 
 // A free place, else that of the oldest answered request.
@@ -172,12 +183,17 @@ PauseResult HelpDesk::tryPause(const Visitor& v, uint32_t& waitS, bool doIt) {
   return PauseResult::kOk;
 }
 
-void HelpDesk::endPause(const Visitor& v) {
+bool HelpDesk::endPause(const Visitor& v) {
   const uint64_t now = clock_.monotonicMs();
   Guard g(lock_);
-  for (auto& u : pauses_)
-    if (same(u.who.key, v.key)) u.pausedUntil = 0;
+  bool ended = false;
+  for (auto& u : pauses_) {
+    if (!same(u.who.key, v.key)) continue;
+    ended |= u.pausedUntil > now;
+    u.pausedUntil = 0;
+  }
   countPaused(now);
+  return ended;
 }
 
 // ---- The requests
@@ -282,9 +298,12 @@ bool HelpDesk::answer(uint32_t id, Answer a) {
 }
 
 void HelpDesk::clear(bool onlyUnknown) {
+  const uint64_t now = clock_.monotonicMs();
   Guard g(lock_);
   for (Entry& e : entries_)
     if (!onlyUnknown || !e.who.known) e.id = 0;
+  forgetUnknown(pauses_, now);
+  forgetUnknown(asks_, now);
 }
 
 bool HelpDesk::nextPaused(size_t& cursor, clients::DeviceKey& who, uint32_t& leftS) {
