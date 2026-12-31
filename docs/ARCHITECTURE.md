@@ -2524,6 +2524,9 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
     `dns_up` and the maintenance task on core 1 into a watchdog reset.
 - **Names that devices give themselves** (§5.9) are hostile input from anybody at home:
   - The parsers read fixed buffers without allocating, refuse what doesn't fit, and are fuzzed (`discovery`).
+  - **The work for one packet is bounded,** not only its length: 32 records, each instance once, words only in the first 64
+    bytes of a text. Tests and the fuzzer count the steps (`kMaxDiscoverySteps`). Before that, a few made-up answers could
+    have held `loop()` up until the watchdog restarted the board.
   - **What remains:** a device can appear under the name of another one, and push wrong names and types into the
     display. It gains nothing else by it. The owner's own name always wins; bans and profiles go by the MAC.
     **A wrong claim stays** until the same source or a better one says something else, also after a restart. One forged

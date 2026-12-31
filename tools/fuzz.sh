@@ -44,7 +44,7 @@ python3 fuzz/make_seeds.py "$out/seeds"
 core=()
 while IFS= read -r f; do core+=("$f"); done < <(git ls-files 'lib/core/**/*.cpp')
 flags=(-std=gnu++17 -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined
-  -fno-sanitize-recover=all -Ilib/core -Itest)
+  -fno-sanitize-recover=all -DADBLOCK_COUNT_STEPS -Ilib/core -Itest)
 
 status=0
 for t in "${targets[@]}"; do

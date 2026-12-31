@@ -1,6 +1,6 @@
 // libFuzzer target: what devices say about themselves. The first byte picks a DHCP request, an mDNS
 // answer (its id and sender are made to fit) or the file with what was found. Anyone at home can send
-// the first two.
+// the first two. No packet may take much more work than others (clients::kMaxDiscoverySteps).
 
 #include <cstddef>
 #include <cstdint>
@@ -43,6 +43,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   } else {
     clients::Hint h;
     bool ok;
+    clients::discoverySteps = 0;
     if (pick >= clients::mdnsServiceCount()) {
       ok = clients::parseDhcpRequest(data, size, h);
     } else {
@@ -50,6 +51,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       ok = clients::parseMdnsReply(data, size, pick, id, 0x0901A8C0, h);  // 192.168.1.9
       h.mac[0] = 2;
     }
+    if (clients::discoverySteps > clients::kMaxDiscoverySteps) abort();
     if (!ok) return 0;
     check(h);
     table->clear();

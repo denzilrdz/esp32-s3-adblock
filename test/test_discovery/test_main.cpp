@@ -583,6 +583,103 @@ static void test_mdns_cut_at_every_byte() {
   expectType(DeviceType::kNone, h, "cut text");
 }
 
+static void test_only_the_start_of_a_text_is_searched() {
+  const auto typeOf = [](const std::string& s) {
+    Hint h;
+    clients::guessByWords(s.data(), s.size(), TypeFrom::kWord, h);
+    return h.type;
+  };
+  TEST_ASSERT_TRUE(typeOf(std::string(61, '-') + "tv") == DeviceType::kTv);
+  TEST_ASSERT_TRUE(typeOf(std::string(61, '-') + "tv-and-more") == DeviceType::kTv);
+  TEST_ASSERT_TRUE(typeOf(std::string(61, '-') + "tablet") == DeviceType::kNone);  // no "tab" by cutting
+  TEST_ASSERT_TRUE(typeOf(std::string(65, '-') + "tv") == DeviceType::kNone);
+}
+
+static void test_an_instance_named_twice() {
+  Hint h;
+  const Instance group{"g", {"fn=All rooms", "md=Google Cast Group"}},
+      own{"o", {"fn=Kitchen", "md=Nest Audio"}};
+  TEST_ASSERT_TRUE(readMdns(mdns("_googlecast", {group, group, own}, ip(9)), "_googlecast", h));
+  TEST_ASSERT_EQUAL_STRING("Kitchen", h.name);
+  Bytes p = mdns("_googlecast", {own}, ip(9));  // the first text counts
+  const std::string other = "fn=Den";
+  Bytes txt(1, static_cast<uint8_t>(other.size()));
+  txt.insert(txt.end(), other.begin(), other.end());
+  record(p, {"o", "_googlecast", "_tcp", "local"}, 16, txt);
+  TEST_ASSERT_TRUE(readMdns(p, "_googlecast", h));
+  TEST_ASSERT_EQUAL_STRING("Kitchen", h.name);
+}
+
+// ---- how much work one packet can make -----------------------------------------------------
+
+// The texts that take the most work each: no UTF-8, half a word at every place, only edges, a long number.
+static std::vector<std::string> nasty(size_t len) {
+  std::vector<std::string> all = {std::string(len, '\x80'), std::string(len, '\xC3')};
+  for (const char* s : {"\xC3\xBC", "\xC3\xBC\x80\x80", "s-", "shellypl-", "chromecast audi-", "nintend ",
+                        "sS", "a1", "epson00000", "\xE2\x80\x99", ":arm6", "udhcp"}) {
+    std::string t = s;
+    while (t.size() < len) t += s;
+    all.push_back(t.substr(0, len));
+  }
+  return all;
+}
+
+static void test_the_work_of_a_dhcp_request_is_bounded() {
+  Hint h;
+  uint64_t worst = 0;
+  const auto look = [&](const Bytes& p) {
+    clients::discoverySteps = 0;
+    readDhcp(p, h);
+    worst = std::max(worst, clients::discoverySteps);
+  };
+  for (const std::string& name : nasty(255))
+    for (const std::string& kind : nasty(248))
+      for (const char* begin : {"", "dhcpcd-", "MSFT "}) look(dhcp(1, name, begin + kind));
+  Bytes pads = dhcpHead(1);  // nothing but padding
+  pads.resize(1024);
+  look(pads);
+  printf("worst DHCP request: %llu steps\n", static_cast<unsigned long long>(worst));
+  TEST_ASSERT_LESS_OR_EQUAL_UINT64(clients::kMaxDiscoverySteps, worst);
+}
+
+static void test_the_work_of_an_mdns_answer_is_bounded() {
+  Hint h;
+  uint64_t worst = 0;
+  const auto look = [&](const char* service, const Bytes& p) {
+    if (p.size() > 1472) return;  // more than one packet
+    clients::discoverySteps = 0;
+    readMdns(p, service, h);
+    worst = std::max(worst, clients::discoverySteps);
+  };
+  const auto pointers = [](Bytes p, const std::string& service, const std::string& instance, int more) {
+    Bytes target;
+    name(target, {instance, service, "_tcp", "local"});
+    for (int i = 0; i < more; i++) record(p, {service, "_tcp", "local"}, 12, target);
+    return p;
+  };
+  for (const std::string& text : nasty(249)) {
+    for (const char* service : {"_googlecast", "_airplay", "_ipp"}) {
+      const std::string key = service[1] == 'g' ? "fn=" : service[1] == 'i' ? "ty=" : "model=";
+      const Instance one{text.substr(0, 63), {key + text, "md=" + text}};
+      look(service, pointers(mdns(service, {one}, ip(9)), service, one.name, 3));
+      std::vector<Instance> four;
+      for (char c : {'a', 'b', 'c', 'd'})
+        four.push_back({c + text.substr(0, 20), {key + text.substr(0, 110), "md=" + text.substr(0, 110)}});
+      look(service, mdns(service, four, ip(9)));
+    }
+  }
+  // Many small records, and texts of nothing but empty strings.
+  Bytes p = pointers(mdns("_airplay", {{"Den", {}}}, ip(9)), "_airplay", "Den", 3);
+  while (p.size() < 1430) record(p, {"x"}, 16, {0});
+  look("_airplay", p);
+  p = pointers(mdns("_airplay", {{"Den", {}}}, ip(9)), "_airplay", "Den", 3);
+  const std::vector<std::string> den = {"Den", "_airplay", "_tcp", "local"};
+  record(p, den, 16, Bytes(1100, 0));
+  look("_airplay", p);
+  printf("worst mDNS answer: %llu steps\n", static_cast<unsigned long long>(worst));
+  TEST_ASSERT_LESS_OR_EQUAL_UINT64(clients::kMaxDiscoverySteps, worst);
+}
+
 // ---- the table ----------------------------------------------------------------------------
 
 static Hint hint(uint16_t mac, const char* name, uint8_t rank, DeviceType type = DeviceType::kNone,
@@ -1257,6 +1354,10 @@ int main(int, char**) {
   RUN_TEST(test_a_group_and_a_shared_printer_are_no_device);
   RUN_TEST(test_answers_that_do_not_fit);
   RUN_TEST(test_mdns_cut_at_every_byte);
+  RUN_TEST(test_only_the_start_of_a_text_is_searched);
+  RUN_TEST(test_an_instance_named_twice);
+  RUN_TEST(test_the_work_of_a_dhcp_request_is_bounded);
+  RUN_TEST(test_the_work_of_an_mdns_answer_is_bounded);
   RUN_TEST(test_the_better_source_wins_in_any_order);
   RUN_TEST(test_the_same_source_may_rename);
   RUN_TEST(test_a_new_name_keeps_the_type_another_source_told);

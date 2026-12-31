@@ -40,6 +40,8 @@ constexpr uint8_t kDhcpNameRank = 1;
 bool cleanFoundName(const char* text, size_t len, bool host, char (&out)[kMaxNameBytes + 1], size_t& outLen);
 
 // The better one of what `out` has and what the words of a text say. `from`: how sure a word in it is.
+// Only the first kMaxGuessBytes are searched: what comes later tells no more, and it is work for each row.
+constexpr size_t kMaxGuessBytes = 64;
 void guessByWords(const char* text, size_t len, TypeFrom from, Hint& out);
 void guessByDhcpClass(const char* text, size_t len, Hint& out);  // option 60
 
@@ -60,5 +62,12 @@ constexpr size_t kMdnsQuestionBytes = 64;  // enough for all of them
 // The answer that came from `from` (network byte order). False: it doesn't fit the question, speaks for
 // another address (a sleep proxy), or says nothing.
 bool parseMdnsReply(const uint8_t* pkt, size_t len, size_t service, uint16_t id, uint32_t from, Hint& out);
+
+#ifdef ADBLOCK_COUNT_STEPS
+// Tests and fuzzing: the rounds of all loops over what a packet says, about one per byte looked at. A packet
+// that takes far more than others would hold loop() up until the watchdog restarts the board.
+extern uint64_t discoverySteps;
+constexpr uint64_t kMaxDiscoverySteps = 100000;  // for the worst packet
+#endif
 
 }  // namespace clients

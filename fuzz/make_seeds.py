@@ -76,13 +76,14 @@ def dhcp(name: bytes, program: bytes) -> bytes:
     return head.ljust(236, b"\0") + b"\x63\x82\x53\x63" + options + b"\xff"
 
 
-def service(zone: str, instance: str, txt: list[bytes]) -> bytes:
+def service(zone: str, instance: str, txt: list[bytes], times: int = 1) -> bytes:
     """An mDNS answer to a question of our own, from 192.168.1.9."""
-    msg = struct.pack(">HHHHHH", 7, 0x8400, 1, 2, 0, 1)
+    msg = struct.pack(">HHHHHH", 7, 0x8400, 1, 1 + times, 0, 1)
     msg += qname(zone) + struct.pack(">HH", 12, 1)
     target = bytes([len(instance)]) + instance.encode() + b"\xc0\x0c"
     texts = b"".join(bytes([len(t)]) + t for t in txt)
-    msg += b"\xc0\x0c" + struct.pack(">HHIH", 12, 1, 10, len(target)) + target
+    pointer = b"\xc0\x0c" + struct.pack(">HHIH", 12, 1, 10, len(target)) + target
+    msg += pointer * times
     msg += target + struct.pack(">HHIH", 16, 0x8001, 10, len(texts)) + texts
     return (
         msg + qname("box.local") + struct.pack(">HHIH4B", 1, 1, 10, 4, 192, 168, 1, 9)
@@ -220,6 +221,12 @@ def seeds():
             "tv": b"\7" + service("_airplay._tcp.local", "Den", [b"model=AppleTV11,1"]),
             "cast": b"\x08"
             + service("_googlecast._tcp.local", "x", [b"fn=Den", b"md=Nest Mini"]),
+            # As much work as possible: no UTF-8, the same instance four times.
+            "slow_dhcp": b"\x80" + dhcp(b"\x80" * 255, b"dhcpcd-" + b":arm" * 62),
+            "slow_mdns": b"\x08"
+            + service(
+                "_googlecast._tcp.local", "x", [b"fn=" + b"\x80" * 249] * 2, times=4
+            ),
             "file": b"\xff02:00:00:00:00:01 9 5 tv Den\n02:00:00:00:00:02 0 1 smart \n",
         },
         "follow": {

@@ -21,6 +21,8 @@ network as hostile.
 - [ ] Downloaded blocklists pass the full validation in the `blocklist` skill
       **before** they replace anything.
 - [ ] Native tests cover malformed and truncated input for any parser you touched.
+- [ ] The **work** per packet is bounded too: multiply the nested loops (places × table rows × records), and assume
+      text that is no UTF-8. Count the steps in a test (`discoverySteps`); a slow parser in `loop()` ends in a watchdog restart.
 - [ ] A new parser of untrusted input gets a libFuzzer target in `fuzz/` (and its name
       in the `fuzz.yml` matrix); after changing one, run `tools/fuzz.sh <target> 300`
       (Linux clang or Homebrew `llvm`). CI fuzzes PRs that touch `lib/core`.

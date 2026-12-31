@@ -8,7 +8,17 @@
 
 namespace clients {
 
+#ifdef ADBLOCK_COUNT_STEPS
+uint64_t discoverySteps = 0;
+#endif
+
 namespace {
+
+inline void step([[maybe_unused]] size_t n = 1) {
+#ifdef ADBLOCK_COUNT_STEPS
+  discoverySteps += n;
+#endif
+}
 
 char lower(char c) {
   return static_cast<char>(dns::asciiLower(static_cast<uint8_t>(c)));
@@ -31,8 +41,10 @@ bool isHigh(char c) {
 }
 
 bool sameText(const char* a, const char* b, size_t n) {
-  for (size_t i = 0; i < n; i++)
+  for (size_t i = 0; i < n; i++) {
+    step();
     if (lower(a[i]) != lower(b[i])) return false;
+  }
   return true;
 }
 
@@ -43,15 +55,21 @@ bool startsWith(const char* text, size_t len, const char* with) {
 
 bool contains(const char* text, size_t len, const char* part) {
   const size_t n = strlen(part);
-  for (size_t i = 0; i + n <= len; i++)
+  for (size_t i = 0; i + n <= len; i++) {
+    step();
     if (sameText(text + i, part, n)) return true;
+  }
   return false;
 }
 
 // The letter outside ASCII that text[i] is part of is a Latin one, such as an umlaut (U+00C0 to U+024F).
 // Signs such as a curly apostrophe are none, and Chinese is written next to "TV" without a space.
 bool isLatin(const char* text, size_t i) {
-  while (i && (static_cast<uint8_t>(text[i]) & 0xC0) == 0x80) i--;
+  // The text may be no UTF-8 at all: no character has more than 3 such bytes.
+  for (int back = 0; back < 3 && i && (static_cast<uint8_t>(text[i]) & 0xC0) == 0x80; back++) {
+    step();
+    i--;
+  }
   const uint8_t c = static_cast<uint8_t>(text[i]);
   return c >= 0xC3 && c <= 0xC9;
 }
@@ -67,24 +85,43 @@ bool wordEdge(const char* text, size_t len, size_t i) {
   return (a >= 'a' && a <= 'z' && upper) || isDigit(a) != isDigit(b);
 }
 
+// The start of a text with its word edges, looked for once and not for each of the rows of kWords.
+struct Words {
+  Words(const char* t, size_t n) : text(t), len(n < kMaxGuessBytes ? n : kMaxGuessBytes) {
+    for (size_t i = 0; i <= len; i++) {
+      step();
+      edge[i] = wordEdge(t, n, i);
+    }
+  }
+  const char* text;
+  size_t len;
+  bool edge[kMaxGuessBytes + 1];
+};
+
 // A row of kWords at text[i]: a space in it also stands for "-" or "_", and a "#" at its end for the rest
 // of the word being a number of 6 or more hexadecimal digits, as printers call themselves.
-bool wordAt(const char* text, size_t len, size_t i, const char* word) {
-  if (!wordEdge(text, len, i)) return false;
+bool wordAt(const Words& w, size_t i, const char* word) {
+  if (!w.edge[i]) return false;
   for (; *word && *word != '#'; word++, i++) {
-    if (i == len) return false;
-    const bool gap = *word == ' ' && (text[i] == '-' || text[i] == '_');
-    if (!gap && lower(text[i]) != *word) return false;
+    step();
+    if (i == w.len) return false;
+    const bool gap = *word == ' ' && (w.text[i] == '-' || w.text[i] == '_');
+    if (!gap && lower(w.text[i]) != *word) return false;
   }
-  if (!*word) return wordEdge(text, len, i);
+  if (!*word) return w.edge[i];
   size_t digits = 0;
-  for (; i < len && isHex(text[i]); i++) digits++;
-  return digits >= 6 && (i == len || (!isAlnum(text[i]) && !isHigh(text[i])));
+  for (; i < w.len && isHex(w.text[i]); i++) {
+    step();
+    digits++;
+  }
+  return digits >= 6 && (i == w.len || (!isAlnum(w.text[i]) && !isHigh(w.text[i])));
 }
 
-bool hasWord(const char* text, size_t len, const char* word) {
-  for (size_t i = 0; i < len; i++)
-    if (wordAt(text, len, i, word)) return true;
+bool hasWord(const Words& w, const char* word) {
+  for (size_t i = 0; i < w.len; i++) {
+    step();
+    if (wordAt(w, i, word)) return true;
+  }
   return false;
 }
 
@@ -209,6 +246,8 @@ constexpr struct {
     {"udhcp", "", DeviceType::kSmart, TypeFrom::kSmart},
 };
 
+constexpr size_t kMaxClassBytes = 128;  // the processor comes after the name of the kernel
+
 // Smart home is the weakest guess wherever it comes from, except for a stronger source of the same.
 void suggest(DeviceType type, TypeFrom from, Hint& out) {
   if (type == DeviceType::kSmart) from = TypeFrom::kSmart;
@@ -260,6 +299,7 @@ size_t cutAt(const char* s, size_t len, size_t chars) {
 
 void setName(const char* text, size_t len, bool host, uint8_t rank, Hint& out) {
   size_t n = 0;
+  step(4 * len + 32 * kMaxNameChars);  // several rounds over it, and the tables of parseSavedDeviceName()
   if (!cleanFoundName(text, len, host, out.name, n)) {
     out.name[0] = 0;
     return;
@@ -306,12 +346,13 @@ constexpr size_t kServiceCount = sizeof(kServices) / sizeof(kServices[0]);
 
 constexpr char kInfo[] = "_device-info._tcp.local";
 constexpr uint16_t kTypeA = 1, kTypePtr = 12, kTypeTxt = 16;
-constexpr size_t kMaxQuestions = 4, kMaxRecords = 64, kMaxInstances = 4;
+constexpr size_t kMaxQuestions = 4, kMaxRecords = 32, kMaxInstances = 4;
 
 // The value of a key in a TXT record.
 bool txtValue(const uint8_t* txt, size_t len, const char* key, Option& out) {
   const size_t k = strlen(key);
   for (size_t i = 0; i < len;) {
+    step();
     const size_t n = txt[i++];
     if (n > len - i) return false;
     if (n > k && txt[i + k] == '=' && sameText(reinterpret_cast<const char*>(txt) + i, key, k)) {
@@ -345,11 +386,13 @@ bool cleanFoundName(const char* text, size_t len, bool host, char (&out)[kMaxNam
 }
 
 void guessByWords(const char* text, size_t len, TypeFrom from, Hint& out) {
+  const Words words(text, len);
   for (const auto& w : kWords)
-    if (hasWord(text, len, w.word)) return suggest(w.type, from, out);
+    if (hasWord(words, w.word)) return suggest(w.type, from, out);
 }
 
 void guessByDhcpClass(const char* text, size_t len, Hint& out) {
+  if (len > kMaxClassBytes) len = kMaxClassBytes;
   for (const auto& c : kClasses)
     if (startsWith(text, len, c.begin) && contains(text, len, c.part)) return suggest(c.type, c.from, out);
 }
@@ -369,6 +412,7 @@ bool parseDhcpRequest(const uint8_t* pkt, size_t len, Hint& out) {
 
   Option name, kind, message;
   for (size_t i = kDhcpHead + sizeof(kCookie); i < len && pkt[i] != kEnd;) {
+    step();
     const uint8_t code = pkt[i++];
     if (code == kPad) continue;
     if (i == len) return false;
@@ -445,6 +489,7 @@ bool parseMdnsReply(const uint8_t* pkt, size_t len, size_t service, uint16_t id,
   dns::Rr rr;
   for (size_t i = 0; i < records; i++, at = rr.end) {
     if (!dns::readRr(pkt, len, at, rr)) return false;
+    step(rr.fixed - rr.start + askedLen);  // the names, below as well
     if (rr.type == kTypeA && rr.rdlen == 4) {
       addresses = true;
       own |= memcmp(pkt + rr.rdata, &from, 4) == 0;
@@ -458,6 +503,7 @@ bool parseMdnsReply(const uint8_t* pkt, size_t len, size_t service, uint16_t id,
   for (size_t k = 0; k < found; k++) {
     uint8_t wire[dns::kMaxNameWire];
     size_t wireLen = 0;
+    step(sizeof(wire));
     if (!dns::readName(pkt, len, instances[k], wire, wireLen)) continue;
     const size_t label = wire[0];
     if (!label || wireLen != 1 + label + askedLen ||
@@ -466,6 +512,13 @@ bool parseMdnsReply(const uint8_t* pkt, size_t len, size_t service, uint16_t id,
       continue;
     uint8_t shown[dns::kMaxLabel];
     memcpy(shown, wire + 1, label);
+    for (size_t i = 0; i < wireLen; i++) wire[i] = dns::asciiLower(wire[i]);
+    bool again = false;  // named twice
+    for (size_t i = 0; i < k && !again; i++) {
+      step(wireLen);
+      again = dns::nameEquals(pkt, len, instances[i], wire, wireLen);
+    }
+    if (again) continue;
     const Option instance{shown, label};
     // A printer that a computer shares: "Laser @ Dana's Mac".
     if (contains(instance.text(), label, " @ ")) continue;
@@ -473,18 +526,23 @@ bool parseMdnsReply(const uint8_t* pkt, size_t len, size_t service, uint16_t id,
     // nameEquals() wants lower case; a length is never a letter. macOS adds a record with the model for
     // every service it answers: the same instance below _device-info.
     uint8_t info[1 + dns::kMaxLabel + kMdnsQuestionBytes];
-    for (size_t i = 0; i < wireLen; i++) wire[i] = dns::asciiLower(wire[i]);
     memcpy(info, wire, 1 + label);
     const size_t infoLen =
         1 + label + dns::encodeName(kInfo, sizeof(kInfo) - 1, info + 1 + label, sizeof(info) - 1 - label);
     at = first;
-    for (size_t i = 0; i < records && dns::readRr(pkt, len, at, rr); i++, at = rr.end) {
+    bool ownText = false, infoText = false;  // only the first record of each kind counts
+    for (size_t i = 0; i < records && !(ownText && infoText) && dns::readRr(pkt, len, at, rr);
+         i++, at = rr.end) {
+      step(rr.fixed - rr.start);
       if (rr.type != kTypeTxt) continue;
-      if (dns::nameEquals(pkt, len, rr.start, wire, wireLen)) {
+      step(wireLen + infoLen);
+      if (!ownText && dns::nameEquals(pkt, len, rr.start, wire, wireLen)) {
+        ownText = true;
         if (s.name && *s.name) txtValue(pkt + rr.rdata, rr.rdlen, s.name, name);
         if (s.model) txtValue(pkt + rr.rdata, rr.rdlen, s.model, model);
-      } else if (!model.len && dns::nameEquals(pkt, len, rr.start, info, infoLen)) {
-        txtValue(pkt + rr.rdata, rr.rdlen, "model", model);
+      } else if (!infoText && dns::nameEquals(pkt, len, rr.start, info, infoLen)) {
+        infoText = true;
+        if (!model.len) txtValue(pkt + rr.rdata, rr.rdlen, "model", model);
       }
     }
     if (s.name && !*s.name) name = instance;
