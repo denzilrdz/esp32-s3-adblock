@@ -330,6 +330,34 @@ static void test_response_matches_id_and_question_case_insensitively() {
   TEST_ASSERT_FALSE(dns::responseMatches(wrongType.data(), wrongType.size(), 0x4242, q));
 }
 
+static void test_question_match_fast_path_and_fallback() {
+  const Query q = parseOk(makeQuery("example.com", dns::kTypeA));
+  Bytes plain = ResponseBuilder(1, "example.com", dns::kTypeA).build();
+  TEST_ASSERT_TRUE(dns::matchesQuestion(plain.data(), plain.size(), q));
+  for (size_t n = 0; n < plain.size(); n++)
+    TEST_ASSERT_FALSE(dns::matchesQuestion(plain.data(), n, q));
+  plain.back() = 2;  // wrong class
+  TEST_ASSERT_FALSE(dns::matchesQuestion(plain.data(), plain.size(), q));
+  // A compressed question points to the name after the type and class. Do not
+  // mistake its two-byte pointer for the uncompressed name's length.
+  Bytes compressed(plain.begin(), plain.begin() + dns::kHeaderSize);
+  compressed.insert(compressed.end(), {0xc0, 18, 0, 1, 0, 1});
+  putName(compressed, "ExAmPlE.com");
+  TEST_ASSERT_TRUE(dns::responseMatches(compressed.data(), compressed.size(), 1, q));
+  compressed[13] = 12;  // pointer loop
+  TEST_ASSERT_FALSE(dns::responseMatches(compressed.data(), compressed.size(), 1, q));
+}
+
+static void test_question_case_mask_across_maximum_name() {
+  const std::string name = std::string(63, 'A') + "." + std::string(63, 'b') + "." +
+                           std::string(63, 'C') + "." + std::string(61, 'D');
+  const Bytes packet = makeQuery(name, dns::kTypeA);
+  const Query q = parseOk(packet);
+  TEST_ASSERT_EQUAL(255, q.qnameWireLen);
+  dns::writeQuestionName(q, out);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(packet.data() + dns::kHeaderSize, out, q.qnameWireLen);
+}
+
 static void test_inspect_collects_ttls_and_strips_trailing_opt() {
   Bytes r = ResponseBuilder(1, "example.com", dns::kTypeA)
                 .answerA(300, 1, 2, 3, 4)
@@ -525,6 +553,8 @@ static void test_replies_echo_the_question_case_exactly() {
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_replies_echo_the_question_case_exactly);
+  RUN_TEST(test_question_match_fast_path_and_fallback);
+  RUN_TEST(test_question_case_mask_across_maximum_name);
   RUN_TEST(test_parse_valid_query_lowercases_name);
   RUN_TEST(test_parse_root_name);
   RUN_TEST(test_parse_edns_fields_and_udp_limit_clamping);
