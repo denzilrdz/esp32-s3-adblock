@@ -44,7 +44,8 @@ V2_BUCKETS = 1 << V2_PREFIX_BITS
 # Default daily-driver list: ads + trackers + malware, WhatsApp/social keep working.
 # ~180k entries (~1 MB in format v2). Hagezi's wildcard lists drop subdomains the
 # firmware's parent matching already covers. The stricter published lists: site_lists.py.
-# Hagezi's lists from the project's own mirrors: its GitHub account answers 404 since 31 Dec 2026. Never go
+# Hagezi's lists from the project's own mirrors: its GitHub account answers 404 since 31 Dec 2026
+# (the README of that repository names both, still to be read on jsDelivr as of July 2026). Never go
 # back to that address: whoever gets the free name could put a list of their own there. And not
 # jsDelivr, whose copy stopped in July 2026.
 HAGEZI = "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/"
@@ -251,8 +252,9 @@ def addresses(src: str) -> list:
     return [src]
 
 
-def check_age(src: str, text: str, now: float) -> None:
-    """Raises BuildError if a mirror's copy is too old, or doesn't say how old it is."""
+def check_copy(src: str, text: str, names: int, now: float) -> None:
+    """Raises BuildError if a mirror's copy is too old, doesn't say how old it is, or has fewer
+    `names` than it says (cut off)."""
     if not src.startswith((HAGEZI, HAGEZI_2)):
         return
     m = re.search(
@@ -262,9 +264,19 @@ def check_age(src: str, text: str, now: float) -> None:
     )
     if not m:
         raise BuildError(f"no date in {src}")
-    made = datetime.datetime.strptime(m[1] + " +0000", "%d %b %Y %H:%M %z")
-    if now - made.timestamp() > MAX_AGE_DAYS * 86400:
+    try:
+        made = datetime.datetime.strptime(m[1] + " +0000", "%d %b %Y %H:%M %z")
+    except ValueError:
+        raise BuildError(f"no such date as {m[1]} in {src}") from None
+    age = now - made.timestamp()
+    if age > MAX_AGE_DAYS * 86400:
         raise BuildError(f"{src} is an old copy, of {m[1]}")
+    if age < -86400:
+        raise BuildError(f"{src} has a date in the future, {m[1]}")
+    # 0.1%: an odd entry that parse_source() skips must not stop the lists.
+    m = re.search(r"^# Number of entries: (\d{1,9})\s*$", text[:4096], re.M)
+    if m and names < 0.999 * int(m[1]):
+        raise BuildError(f"only {names:,} of {int(m[1]):,} names in {src}: cut off")
 
 
 def read_source(src: str) -> str:
@@ -276,7 +288,7 @@ def read_source(src: str) -> str:
         try:
             with urllib.request.urlopen(url, timeout=180) as answer:
                 text = answer.read().decode("utf-8", "ignore")
-            check_age(url, text, time.time())
+            check_copy(url, text, len(parse_source(text)[0]), time.time())
             return text
         except Exception as e:
             failed.append(f"{url}: {e}")

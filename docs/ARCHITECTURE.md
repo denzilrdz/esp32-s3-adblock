@@ -1391,7 +1391,7 @@ stateDiagram-v2
   theirs again; the CRC check above then skips the swap. Two copies of Strong (1.77 MiB each)
   should fit in PSRAM together (budget: §11), so its update needs no file-backed bridge.
   Hagezi's lists have two addresses, both mirrors of that project; the second is asked if the first fails, has too few
-  names or a copy older than 7 days. If a source of the default list fails, nothing is deployed and the published lists stay.
+  names, a copy older than 7 days, or one with fewer names than its header says. If a source of the default list fails, nothing is deployed and the published lists stay.
 - **Flash space:** the temp file and the live file coexist. With about 7.9 MB of
   LittleFS, each may be up to about 3.9 MB (≈ 900k names). The updater checks free
   space before downloading. A failed install can leave the live file and `.old` behind,

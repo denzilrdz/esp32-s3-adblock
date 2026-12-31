@@ -72,11 +72,16 @@ python3 -m unittest discover -s tools -p 'test_*.py'
     video, updates) and at least 50,000 names. Each source is downloaded once per run;
   - **a source needs at least `MIN_NAMES`**, about half of what it had in Dec 2026: a moved file
     often leaves a stub with HTTP 200. If one really shrinks that far, lower its number;
-  - **Hagezi's lists come from the project's GitLab mirror**, and from its Codeberg mirror if that one fails, is too
-    short or is old (`addresses()`, `check_age()` in `build_blocklist.py`; a `::warning::` says so). Its GitHub account
-    answers 404 since 31 Dec 2026: don't use that address again even if it answers, as the name could get another owner,
-    nor jsDelivr (stopped in July 2026). A copy older than 7 days, or without a date, counts as failed. StevenBlack has no second
-    address: its own mirror (`sbc.io`) has no HTTPS. The time limits hold for both addresses together;
+  - **Hagezi's lists come from the project's GitLab mirror**, and from its Codeberg mirror if
+    that one fails, is too short or is old (`addresses()`, `check_copy()` in
+    `build_blocklist.py`; a `::warning::` says so). Its GitHub account answers 404 since 31 Dec
+    2026: don't use that address again even if it answers, as the name could get another owner,
+    nor jsDelivr (stopped in July 2026). That old copy of the repository's README names both
+    mirrors as the project's own. A copy counts as failed if it is older than 7 days, has no
+    date or one in the future, or has fewer names than its header says. StevenBlack has no
+    second address: its own mirror (`sbc.io`) has no HTTPS. The time limits hold for both
+    addresses together. Codeberg answers within a second or two or not at all, so it gets tries
+    of 10 s until the time is up;
   - a list that really halves or doubles is refused every day until someone runs Actions →
     blocklist → Run workflow with that list as `accept-size-jump` (skips that comparison only).
     If the default is among them, accept it first: without it nothing is deployed;

@@ -18,7 +18,7 @@ and there is no new one to replace it. A damaged one
 that can't be replaced is left out by the daily run (boards refuse it anyway), but only if Pages
 sends the same damaged file twice; without --rebuild it fails the run.
 
-A source with far fewer names than usual (MIN_NAMES) counts as failed, and so does an old copy of
+A source with far fewer names than usual (MIN_NAMES) counts as failed, and so does an old or cut copy of
 Hagezi's lists. Those have a second address, for when the first fails (build_blocklist.py). So does a list with less
 than half or more than double the names of its published version. If such a jump is right:
 Actions -> blocklist -> Run workflow, with that list as "accept-size-jump" (here: ACCEPT_SIZE_JUMP=<id>).
@@ -90,6 +90,8 @@ MIN_NAMES = {
 
 # Seconds. The job has 20 minutes, and the default list must not wait for the others' sources.
 TRY_SECONDS = 30  # without any data
+# The same for the second address: Codeberg starts to answer within a second or two, or not at all.
+SECOND_TRY_SECONDS = 10
 MAX_SECONDS = 100  # for one file, all tries and addresses together
 FIRST_SECONDS = 30  # of these for the first address, if there is a second one
 EXTRA_SECONDS = 240  # for all sources that only the other lists need
@@ -202,21 +204,23 @@ def read_all(answer, deadline: float) -> bytes:
     return bytes(body)
 
 
-def download(url: str, seconds: float):
-    """(HTTP status, body); status 0 if no answer arrived. Up to three tries in `seconds`,
-    one if the server says that there is no such file."""
+def download(url: str, seconds: float, second=False):
+    """(HTTP status, body); status 0 if no answer arrived. All in `seconds`: up to three tries, or
+    for the `second` address short ones until the time is up. One if there is no such file.
+    """
     status = 0
     deadline = time.monotonic() + seconds
-    for attempt in range(3):
-        if attempt:
-            time.sleep(5 * attempt)
-        left = deadline - time.monotonic()
-        if left <= 0:
+    for attempt in range(100 if second else 3):
+        pause = 5 if second and attempt else 5 * attempt
+        if deadline - time.monotonic() <= pause:
             break
+        time.sleep(pause)
+        left = deadline - time.monotonic()
         try:
             request = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
             with urllib.request.urlopen(
-                request, timeout=min(TRY_SECONDS, left)
+                request,
+                timeout=min(SECOND_TRY_SECONDS if second else TRY_SECONDS, left),
             ) as answer:
                 return answer.status, read_all(answer, deadline)
         except urllib.error.HTTPError as e:
@@ -289,20 +293,22 @@ class Sources:
             if address != addresses[-1]:
                 left = min(left, FIRST_SECONDS)
             try:
-                parsed = self.load_from(address, left, MIN_NAMES[url])
-            except BuildError as e:
-                failed.append(str(e))
+                parsed = self.load_from(address, left, MIN_NAMES[url], bool(failed))
+            except Exception as e:  # whatever is in that file: only this source fails
+                failed.append(
+                    str(e) if isinstance(e, BuildError) else f"{address}: {e!r}"
+                )
                 continue
             if failed:
                 warn(f"used {address}, because: {failed[0]}")
             return parsed
         return "; ".join(failed)
 
-    def load_from(self, url: str, seconds: float, min_names: int):
+    def load_from(self, url: str, seconds: float, min_names: int, second: bool):
         if seconds <= 0:
             raise BuildError(f"no time left to download {url}")
         print(f"  downloading {url} ...", file=sys.stderr)
-        status, body = self.web(url, seconds)
+        status, body = self.web(url, seconds, second)
         if status != 200:
             raise BuildError(f"cannot download {url} (HTTP {status})")
         text = body.decode("utf-8", "ignore")
@@ -311,7 +317,7 @@ class Sources:
             raise BuildError(
                 f"only {len(parsed[0]):,} names in {url}: a broken or moved source"
             )
-        build_blocklist.check_age(url, text, self.now)
+        build_blocklist.check_copy(url, text, len(parsed[0]), self.now)
         return parsed
 
 
@@ -426,8 +432,9 @@ def make_site(repo: str, rebuild: bool, web, now: int, clock, accept_jump: str):
         if rebuild:
             try:
                 good = build(want, sources, old, now, accept_jump == want.id)
-            except BuildError as e:
-                warn(f"{want.id}: not updated, {e}")
+            except Exception as e:  # never at the expense of the default list
+                why = str(e) if isinstance(e, BuildError) else repr(e)
+                warn(f"{want.id}: not updated, {why}")
                 # An error page can come with status 200 too. Only a file that starts like a
                 # list can be a damaged list.
                 if status == 200 and not body.startswith(b"ADBL"):

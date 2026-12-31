@@ -249,7 +249,38 @@ class BuildBlocklistTests(unittest.TestCase):
         self.assertEqual(
             build_blocklist.addresses("https://x.example/a"), ["https://x.example/a"]
         )
-        build_blocklist.check_age(build_blocklist.DEFAULT_SOURCES[0], "", time.time())
+        build_blocklist.check_copy(build_blocklist.DEFAULT_SOURCES[0], "", 0, 0)
+
+    def test_dates_and_counts_of_a_copy(self):
+        now = 1_798_675_200  # 31 Dec 2026 00:00 UTC
+        for date, count, good in (
+            ("30 Dec 2026 23:00", 1000, True),
+            ("24 Dec 2026 00:01", 1000, True),
+            ("23 Dec 2026 23:59", 1000, False),
+            ("31 Dec 2026 23:59", 1000, True),  # clocks differ
+            ("1 Jan 2027 00:01", 1000, False),
+            ("32 Dec 2026 23:00", 1000, False),
+            ("30 Foo 2026 23:00", 1000, False),
+            ("30 Dec 2026 25:61", 1000, False),
+            ("30 Dec 0000 23:00", 1000, False),
+            ("30.12.2026", 1000, False),
+            ("30 Dec 2026 23:00", 1001, True),
+            ("30 Dec 2026 23:00", 1002, False),
+            ("30 Dec 2026 23:00", 50, True),
+            ("30 Dec 2026 23:00", None, True),  # doesn't say
+            ("30 Dec 2026 23:00", "many", True),
+        ):
+            text = f"# Title: x\n# Last modified: {date} UTC\n"
+            if count is not None:
+                text += f"# Number of entries: {count}\n"
+            for base in (build_blocklist.HAGEZI, build_blocklist.HAGEZI_2):
+                with self.subTest(date=date, count=count):
+                    args = (base + "light-onlydomains.txt", text, 1000, now)
+                    if good:
+                        build_blocklist.check_copy(*args)
+                    else:
+                        with self.assertRaises(build_blocklist.BuildError):
+                            build_blocklist.check_copy(*args)
 
     def test_a_large_change_against_the_previous_list_fails(self):
         names = "\n".join("0.0.0.0 d%d.example.com" % i for i in range(200))

@@ -65,8 +65,9 @@ class FakeWeb:
         self.cached = {}  # Pages' CDN: what it serves without a query string
         self.now = lambda: 0  # the time of the run
         self.made = {}  # URL -> age in days, None: no date
+        self.lines = {}  # URL -> more lines for its header
 
-    def __call__(self, url, seconds):
+    def __call__(self, url, seconds, second=False):
         plain = url.split("?")[0]
         if "?" not in url and url in self.cached:
             return 200, self.cached[url]
@@ -85,6 +86,7 @@ class FakeWeb:
             made = time.gmtime(self.now() - days * 86400)
             date = time.strftime("# Last modified: %d %b %Y %H:%M UTC\n", made)
             page = b"# Title: a list\n" + date.encode() + page
+        page = self.lines.get(plain, b"") + page
         return 200, page
 
     def publish(self, site):
@@ -525,6 +527,52 @@ class SiteListsTest(unittest.TestCase):
             self.assertIn(LIGHT, said)
             self.assertIn(second(LIGHT), said)
 
+    def test_no_error_in_an_extra_stops_the_default_list(self):
+        self.publish()
+        self.now += 86400
+        self.web.pages[LIGHT] = text(names("light", 61))
+        for lines in (
+            b"# Last modified: 32 Dec 2026 23:00 UTC\n",
+            b"# Last modified: 30 Foo 2026 23:00 UTC\n",
+            b"# Last modified: 30 Dec 2026 25:61 UTC\n",
+            b"# Last modified: 30 Dec 2126 23:00 UTC\n",
+            b"# Number of entries: 82\n",
+        ):
+            self.web.lines = {THREATS: lines}
+            site, _, said = self.run_tool()
+            self.assertEqual(self.index(site)["lists"][0]["built"], self.now)
+            self.assertIn("::warning::strong: not updated", said)
+        # Also one that nobody thought of, while reading or while building.
+        self.web.lines = {}
+        for where in ("check_copy", "encode_v2"):
+            real = getattr(build_blocklist, where)
+            built = []
+
+            def broken(first, *args, real=real, built=built):
+                if (
+                    isinstance(first, str)
+                    and "light" not in first
+                    and "hagezi" in first
+                ):
+                    raise RuntimeError("surprise")
+                if not isinstance(first, str):
+                    built.append(1)
+                    if len(built) > 1:  # the default list comes first
+                        raise RuntimeError("surprise")
+                return real(first, *args)
+
+            with mock.patch.object(build_blocklist, where, broken):
+                site, _, said = self.run_tool()
+            self.assertEqual(self.index(site)["lists"][0]["built"], self.now)
+            self.assertIn("surprise", said)
+
+    def test_a_cut_copy_is_not_used(self):
+        # Without a Content-Length only the header tells.
+        self.web.lines[LIGHT] = b"# Number of entries: 90\n"
+        self.web.pages[second(LIGHT)] = self.web.pages[LIGHT]
+        self.web.lines[second(LIGHT)] = b"# Number of entries: 60\n"
+        self.assertIn("only 60 of 90 names", self.run_tool()[2])
+
     def test_the_second_address_needs_enough_names_too(self):
         self.web.pages[LIGHT] = 404
         self.web.pages[second(LIGHT)] = text(names("light", 29))
@@ -801,6 +849,48 @@ class DownloadTest(unittest.TestCase):
             self.fetch(self.http(404)), ((404, b""), 1)
         )  # an answer, not an error
         self.assertEqual(self.fetch(*[self.http(403)] * 3), ((403, b""), 3))
+
+    def tries(self, second, wait, seconds=100):
+        """(answer, [start of each try], when it gave up); each try fails after `wait` seconds at most."""
+        clock, starts = [0.0], []
+
+        def sleep(n):
+            clock[0] += n
+
+        def urlopen(request, timeout):
+            starts.append(clock[0])
+            clock[0] += min(wait, timeout)
+            raise TimeoutError() if timeout < wait else self.http(504)
+
+        with (
+            mock.patch("urllib.request.urlopen", urlopen),
+            mock.patch("time.monotonic", lambda: clock[0]),
+            mock.patch("time.sleep", sleep),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            answer = site_lists.download("https://x.example/a", seconds, second)
+        return answer, starts, clock[0]
+
+    def test_the_second_address_gets_many_short_tries(self):
+        answer, starts, end = self.tries(True, wait=30)
+        self.assertEqual(answer, (0, b""))
+        self.assertEqual(starts, [0, 15, 30, 45, 60, 75, 90])
+        self.assertLessEqual(end, 100)
+        # 70 s are left if the first address hangs.
+        self.assertEqual(len(self.tries(True, wait=30, seconds=70)[1]), 5)
+        # An answer at once that says "not now": not more than one request every 5 s.
+        answer, starts, end = self.tries(True, wait=0)
+        self.assertEqual((answer, len(starts)), ((504, b""), 20))
+        self.assertLessEqual(end, 100)
+
+    def test_pauses_count_too(self):
+        for wait in (0, 1, 27, 28, 30, 99, 1000):
+            for seconds in (3, 30, 100):
+                for second in (False, True):
+                    _, starts, end = self.tries(second, wait, seconds)
+                    self.assertTrue(starts)
+                    self.assertLessEqual(end, seconds)
+        self.assertEqual(self.tries(False, wait=1000)[1], [0, 35, 75])
 
     def test_a_cut_off_file_is_no_answer(self):
         with mock.patch.object(self.Answer, "headers", {"Content-Length": "3"}):
