@@ -84,8 +84,10 @@ update,** or a daily update replaces it.
   taken over. A version you built yourself, 0.10.0, or an older version can still be installed from a file, after
   a question. This doesn't cover the web installer and USB, ArduinoOTA, or the update from 0.10.0 to this
   version: 0.10.0 can't check signatures.
-- **For forks:** `signing/` holds this project's public keys. Make your own with `tools/make_signing_keys.sh`, which the release
-  workflow needs, or remove them with `--none`: such a build accepts any firmware.
+- **For forks:** `signing/` holds this project's public keys. Remove them with `tools/make_signing_keys.sh --none`: such a
+  build accepts any firmware. The release workflow needs your own keys: run the script again without `--none`. If you took over
+  this project's `v*` tags, also write your first version with your own keys into `installer/min-update-from`, or the
+  workflow stops because the older releases don't know them.
 - The dashboard only runs the scripts it was built with, and checks new firmware from the internet
   against its checksum before it is installed.
 

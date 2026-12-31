@@ -2322,7 +2322,10 @@ Mode `problems` stays dark while blocking is paused. No colour is brighter than 
     slot without its first 16 bytes and the boot slot as it was.
   - **Exceptions** are for a file chosen by hand, each after a question: `?allow=older` (an older version of the
     project) and `?allow=unsigned` (any firmware for this chip: self-built, another target, 0.10.0). The page never sends
-    either for a download.
+    either for a download. "Older" is only checked if the running version is strictly X.Y.Z: a build that calls itself
+    `1.2.0-dev` or the like also takes an older release of the project without a question.
+  - **Couldn't be checked** (`Signature::kFailed`: out of memory, or any mbedTLS error that says nothing about the
+    signature): 507 and "try again", never accepted as signed.
   - **Keys:** `signing/main.pub.pem` and `signing/spare.pub.pem`, built in by `tools/embed_signing_keys.py`. Both
     `NOT SET`: a build without keys, which accepts any firmware (`signedUpdates` in `/api/stats` is false).
     Anything but two different P-256 keys or twice `NOT SET` stops the build. A fork makes its own with
