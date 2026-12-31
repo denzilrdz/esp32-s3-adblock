@@ -60,6 +60,14 @@ def _script(text: str, i: int, in_template: bool) -> tuple[str, int]:
 
     def put(token: str) -> None:
         nonlocal gap
+        # What the formatter puts before a closing bracket: the last comma of a list (not of [,] or
+        # [a,,], where it counts) and the last semicolon of a block. A loop with an empty body there
+        # would become a syntax error, which the tests find.
+        if token in ")]}" and len(out) > 1:
+            if out[-1] == "," and out[-2] not in "[,":
+                out.pop()
+            elif token == "}" and out[-1] == ";" and out[-2] not in "{;":
+                out.pop()
         # A space only where two words, or + + and - -, would run together.
         if gap and out:
             a, b = out[-1][-1], token[0]

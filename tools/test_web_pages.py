@@ -374,8 +374,9 @@ const a = "two  spaces // no comment", b = 'it\'s /* none */', re = /[/"'] +\/\/
 const t = `line  one // kept
   ${[1, 2].map((x) => `<${x + 1}>`).join("  ")} two`;
 let n = 8 / 2 / 2, i = 1;
+const list = [1, 2,], holes = [, ,].length + [1, , ].length, sum = ((a, b,) => { return a + b; })(1, 2,), o = {a: 1,};
 const c = n - -i, d = n + +i, e = typeof a, f = (x) => { return x; };
-console.log(JSON.stringify([a, b, re.source, re.flags, t, n, c, d, e, f(1), "a  // b".replace(/ +\/\/ /, "-")]));
+console.log(JSON.stringify([a, b, re.source, re.flags, t, n, c, d, e, f(1), list, holes, sum, o, ",)", ";}", "a  // b".replace(/ +\/\/ /, "-")]));
 """
         small = small_script(script)
         self.assertLess(len(small), len(script) - 60)
@@ -387,6 +388,8 @@ console.log(JSON.stringify([a, b, re.source, re.flags, t, n, c, d, e, f(1), "a  
         self.assertEqual(out[0].returncode, 0, out[0].stderr)
         self.assertEqual(out[1].returncode, 0, out[1].stderr + small)
         self.assertEqual(out[0].stdout, out[1].stdout)
+        self.assertNotRegex(small, r"sum=\(\(a,b,\)|a\+b;\}|,2,\]|1,\}")
+        self.assertIn('",)",";}"', small)
         css = small_style('a  >  b { content: "x  /* y */"; width: calc(1px + 2px); }')
         self.assertIn('"x  /* y */"', css)
         self.assertIn("calc(1px + 2px)", css)
