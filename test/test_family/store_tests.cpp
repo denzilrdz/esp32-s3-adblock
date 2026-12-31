@@ -210,6 +210,35 @@ void test_a_pause_survives_a_new_name() {
   ASSERT_SAME(FamilyStep::kNone, b.ask(import("Others", other)));
 }
 
+void test_a_pause_goes_only_to_the_profile_that_was_renamed() {
+  const clients::DeviceKey tablet = key("02:00:00:00:00:0a"), phone = key("02:00:00:00:00:0b");
+  uint8_t kids, work;
+  const auto two = [&](const char* a, const clients::DeviceKey& inA, const char* b,
+                       const clients::DeviceKey& inB) {
+    family::ProfileTablePtr t = family::makeProfileTable(HeapMemory::get());
+    t->put(profile(a), kids);
+    t->put(profile(b), work);
+    ASSERT_SAME(Status::kOk, t->assign(kids, inA));
+    ASSERT_SAME(Status::kOk, t->assign(work, inB));
+    return t;
+  };
+  {
+    Board b;
+    ASSERT_SAME(Status::kOk, b.store->replaceAll(*two("Kids", tablet, "Work", phone)));
+    ASSERT_SAME(Status::kOk, b.store->pause(kids, 30));
+    ASSERT_SAME(Status::kOk, b.store->replaceAll(*two("Children", tablet, "Office", phone)));
+    ASSERT_SAME(FamilyStep::kPaused, b.ask(kids));
+    ASSERT_SAME(FamilyStep::kNone, b.ask(work));
+  }
+  // Kids is still there: its tablet only moved to a new profile.
+  Board b;
+  ASSERT_SAME(Status::kOk, b.store->replaceAll(*two("Kids", tablet, "Work", phone)));
+  ASSERT_SAME(Status::kOk, b.store->pause(kids, 30));
+  ASSERT_SAME(Status::kOk, b.store->replaceAll(*two("Kids", phone, "Tablets", tablet)));
+  ASSERT_SAME(FamilyStep::kPaused, b.ask(kids));
+  ASSERT_SAME(FamilyStep::kNone, b.ask(work));
+}
+
 void test_a_pause_and_a_bedtime_at_once() {
   Board b;
   const uint8_t id = b.add(kids());
@@ -648,6 +677,7 @@ void runStoreTests() {
   RUN_TEST(test_without_the_time_the_internet_stays_on);
   RUN_TEST(test_pauses);
   RUN_TEST(test_a_pause_survives_a_new_name);
+  RUN_TEST(test_a_pause_goes_only_to_the_profile_that_was_renamed);
   RUN_TEST(test_a_pause_and_a_bedtime_at_once);
   RUN_TEST(test_a_pause_that_ends_in_a_bedtime);
   RUN_TEST(test_the_day_is_named_from_24_hours_on);

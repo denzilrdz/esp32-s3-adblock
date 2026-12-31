@@ -59,7 +59,10 @@ class Follower {
  public:
   static constexpr const char* kAddressKey = "ff_addr";
   static constexpr const char* kKeyKey = "ff_key";
-  static constexpr const char* kLostKey = "ff_lost";        // Unix time since when there is no good copy
+  static constexpr const char* kLostKey = "ff_lost";  // Unix time since when there is no good copy
+  // The pairing (a hash) that has given this board a good copy: from then on an empty main board is copied
+  // as well. Before that it is more likely the new one, and the two were mixed up.
+  static constexpr const char* kProvenKey = "ff_proven";
   static constexpr const char* kRestartKey = "ff_restart";  // settings that this board restarted for
 
   static constexpr uint32_t kEveryMs = 5 * 60 * 1000;
@@ -132,6 +135,7 @@ class Follower {
   Note take(IBoard& board, const Result& r, bool& restart);
   bool persist();
   void good();
+  uint32_t pairing() const;
   void watchContact();
   void wait(uint32_t ms);
   bool knownRestart(const uint8_t (&digest)[util::kSha256Size]) const;
@@ -159,7 +163,7 @@ class Follower {
   uint64_t counter_ = 0;
 
   // Web task.
-  bool on_ = false, takeEmpty_ = false;
+  bool on_ = false, takeEmpty_ = false, proven_ = false;
   PairingKey key_;
   Note note_ = Note::kNone;
   uint8_t busy_ = 0;      // times in a row that the main board was

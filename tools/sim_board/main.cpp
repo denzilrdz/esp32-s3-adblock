@@ -210,6 +210,7 @@ class Server {
   static Response said(const follow::Said& s) { return {s.code, s.text}; }
 
   Response pull(const Request& r) {
+    if (!r.ownPage) return {403, "missing header"};  // as postChecks() of the firmware
     util::TextBlock out(util::Memory{malloc, free});
     const std::string m = arg(r.body, "m");
     const follow::Said s = board_->service.pull(r.from, m.data(), m.size(), *board_, out);

@@ -196,7 +196,8 @@ python3 tools/follow_board.py <host> <netrc> <new-folder-1> main
 python3 tools/follow_board.py <host> <netrc> <new-folder-2> follower
 ```
 
-It saves the board's settings in the folder first and compares them at the end. `follower` needs port 80 of
+`--rules 1000` adds that many long block and allow rules on the main side for a while and prints the time
+of the copy and the memory. It saves the board's settings in the folder first and compares them at the end. `follower` needs port 80 of
 this computer to be reachable (macOS asks for the firewall), and it replaces the board's settings with the
 simulated board's copy of them, then imports the file again. The board should not restart. If it
 stops in the middle: `POST /api/follow/stop` and `/api/follow/key/remove`, then step 5 above.

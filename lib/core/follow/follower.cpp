@@ -48,7 +48,7 @@ constexpr Words kNotes[] = {
     {"main_busy", "the main blocker is busy; asking again soon"},
     {"main_empty",
      "the main blocker has no rules, devices, rewrites or profiles, and this one does, so nothing was "
-     "copied"},
+     "copied; check that you haven't mixed up the two"},
     {"newer_main",
      "the main blocker has a newer firmware with settings that this one doesn't know, so nothing was copied; "
      "update this blocker"},
@@ -128,6 +128,8 @@ void Follower::begin() {
   uint8_t mark[util::kSha256Size];
   hasRestartMark_ = restarted_ = kv_.getBlob(kRestartKey, mark, sizeof(mark), len);
   if (!kv_.getI64(kLostKey, lostSince_)) lostSince_ = 0;
+  uint32_t proven = 0;
+  proven_ = kv_.getU32(kProvenKey, proven) && proven == pairing();
   on_ = true;
   note_ = Note::kConnecting;
   const Guard g(lock_);
@@ -142,7 +144,7 @@ void Follower::start(const char (&address)[kMaxAddress + 1], const PairingKey& k
   key_ = key;
   note_ = Note::kConnecting;
   failures_ = busy_ = 0;
-  takeEmpty_ = false;
+  takeEmpty_ = proven_ = false;
   everOk_ = changed_ = mainUploaded_ = restartOwed_ = false;
   mainVersion_[0] = 0;
   okMs_ = clock_.monotonicMs();
@@ -163,9 +165,9 @@ bool Follower::stop() {
     // The key first, and overwritten: only a write proves that the flash follows.
     const uint8_t nothing = 0;
     if (!kv_.setBlob(kKeyKey, &nothing, 1)) return false;
-    for (const char* k : {kKeyKey, kAddressKey, kRestartKey, kLostKey}) kv_.erase(k);
+    for (const char* k : {kKeyKey, kAddressKey, kRestartKey, kLostKey, kProvenKey}) kv_.erase(k);
   }
-  on_ = hasRestartMark_ = restarted_ = false;
+  on_ = proven_ = hasRestartMark_ = restarted_ = false;
   lostSince_ = 0;
   key_ = PairingKey{};
   stale_.store(false);
@@ -284,7 +286,22 @@ bool Follower::persist() {
   return kv_.setString(kAddressKey, address) && kv_.setBlob(kKeyKey, key_.bytes, kKeyBytes);
 }
 
+uint32_t Follower::pairing() const {
+  uint8_t digest[util::kSha256Size];
+  util::Sha256 h;
+  h.update(reinterpret_cast<const uint8_t*>("proven"), 6);
+  h.update(key_.bytes, kKeyBytes);
+  h.finish(digest);
+  uint32_t v;
+  memcpy(&v, digest, sizeof(v));
+  return v;
+}
+
 void Follower::good() {
+  if (!proven_ && on_) {  // one write per pairing; if it fails, only an empty copy after a restart is refused
+    proven_ = true;
+    kv_.setU32(kProvenKey, pairing());
+  }
   everOk_ = true;
   failures_ = 0;
   okMs_ = clock_.monotonicMs();
@@ -396,7 +413,7 @@ Note Follower::take(IBoard& board, const Result& r, bool& restart) {
     if (own.noMemory) return Note::kMemory;
     adapt(in, board.settings());
     todo = differences(in, own.data);
-    if (nothingIn(in) && !nothingIn(own.data) && !takeEmpty_) return Note::kMainEmpty;
+    if (nothingIn(in) && !nothingIn(own.data) && !proven_ && !takeEmpty_) return Note::kMainEmpty;
   }
   uint8_t digest[util::kSha256Size];
   digestOf(in.settings, digest);

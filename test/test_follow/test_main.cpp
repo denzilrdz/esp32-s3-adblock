@@ -894,35 +894,65 @@ void test_two_followers_with_one_key() {
 
 // ---- A main board that has lost something
 
-void test_an_empty_main_board_does_not_empty_the_follower() {
+// The owner took the last entry away. Lists that got lost by accident look different: they are incomplete,
+// or the mark of the key is gone.
+void test_the_last_entry_of_the_main_board_goes() {
   Pair p;
   p.main.rule("a.example");
   p.pair();
   TEST_ASSERT_TRUE(p.main.b->store.remove(false, {"a.example", 9}) == rules::RuleStatus::kOk);
   p.main.b->service.changed();
+  p.second.boot();  // it doesn't forget that they are paired
   p.pass(300);
-  p.expect(Note::kMainEmpty);
-  TEST_ASSERT_TRUE(p.second.has("a.example"));
-  p.now();
-  p.expect(Note::kMainEmpty);
-  p.now(true);
   p.expect(Note::kNone);
   TEST_ASSERT_FALSE(p.second.has("a.example"));
-  // That was for this one time.
   p.main.rule("b.example");
   p.pass(300);
   TEST_ASSERT_TRUE(p.second.has("b.example"));
-  TEST_ASSERT_TRUE(p.main.b->store.remove(false, {"b.example", 9}) == rules::RuleStatus::kOk);
-  p.main.b->service.changed();
+}
+
+// The wrong way round: the board that is followed is the new, empty one.
+void test_an_empty_main_board_at_the_first_copy() {
+  Pair p;
+  p.second.rule("a.example");
+  p.makeKey();
+  TEST_ASSERT_EQUAL(200, p.start().code);
+  p.pass();
+  p.expect(Note::kMainEmpty);
+  p.pass(300);
+  // Left over from another pairing: it doesn't count.
+  TEST_ASSERT_TRUE(p.second.kv.setU32(follow::Follower::kProvenKey, 1));
+  p.second.boot();
   p.pass(300);
   p.expect(Note::kMainEmpty);
-  // Also if the attempt itself came to nothing.
+  TEST_ASSERT_TRUE(p.second.has("a.example"));
+  // The owner's "copy anyway" is for one attempt, also if that comes to nothing.
   p.second.wire.reachable = false;
   p.now(true);
   p.second.wire.reachable = true;
   p.pass(300);
   p.expect(Note::kMainEmpty);
+  TEST_ASSERT_TRUE(p.second.has("a.example"));
+  p.now(true);
+  p.expect(Note::kNone);
+  TEST_ASSERT_FALSE(p.second.has("a.example"));
+  // A good copy counts for its pairing, not for the next one.
+  TEST_ASSERT_EQUAL(200, p.second.b->service.stop().code);
+  p.second.rule("b.example");
+  p.makeKey();
+  TEST_ASSERT_EQUAL(200, p.start().code);
+  p.pass(6);
+  p.expect(Note::kMainEmpty);
   TEST_ASSERT_TRUE(p.second.has("b.example"));
+}
+
+void test_a_good_copy_is_noted_once() {
+  Pair p;
+  p.main.rule("a.example");
+  p.pair();
+  const size_t writes = p.second.kv.writes;
+  for (int i = 0; i < 20; i++) p.pass(300);
+  TEST_ASSERT_EQUAL(writes, p.second.kv.writes);
 }
 
 void test_two_empty_boards_share_their_settings() {
@@ -1475,7 +1505,9 @@ int main() {
   RUN_TEST(test_other_answers);
   RUN_TEST(test_a_slow_answer_ends);
   RUN_TEST(test_two_followers_with_one_key);
-  RUN_TEST(test_an_empty_main_board_does_not_empty_the_follower);
+  RUN_TEST(test_the_last_entry_of_the_main_board_goes);
+  RUN_TEST(test_an_empty_main_board_at_the_first_copy);
+  RUN_TEST(test_a_good_copy_is_noted_once);
   RUN_TEST(test_two_empty_boards_share_their_settings);
   RUN_TEST(test_the_main_board_refuses_to_serve_what_is_not_whole);
   RUN_TEST(test_a_loop_and_no_memory_on_the_main_board);

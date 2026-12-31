@@ -204,9 +204,10 @@ class TwoBoardsTest(unittest.TestCase):
         self.again("main_storage")
         self.main.call("/sim/storage", ok="1")
         self.rule("first.example", "remove")
-        self.again("main_empty")
-        self.assertEqual(self.second.rules(), ["first.example"])
+        self.again("ok")  # the owner's wish, not an accident
+        self.assertEqual(self.second.rules(), [])
         self.rule("first.example")
+        self.again("ok")
         # Its rules can't be read any more.
         rules = self.folder / "main/files/custom.txt"
         self.assertTrue(rules.exists())
@@ -283,6 +284,10 @@ class TwoBoardsTest(unittest.TestCase):
         self.assertEqual(self.again("ok")["mainVersion"], "1.2.0")
         code, _ = self.main.call("/api/follow/pull", m="41424602" + "00" * 160)
         self.assertEqual(code, 426)
+        # The simulated board notices, like the real one, if the header is ever left out.
+        url = f"http://127.0.0.1:{self.main.port}/api/follow/pull"
+        code, text = self.main.send(urllib.request.Request(url, b"m=00"))
+        self.assertEqual((code, text), (403, "missing header"))
 
     def test_power_cut_while_a_copy_is_taken_over(self):
         self.pair()
@@ -335,7 +340,7 @@ class TwoBoardsTest(unittest.TestCase):
         )
         self.assertEqual(code, 400)
 
-    def board_script(self, board, role, *options):
+    def board_script(self, board, role, *options, rules=("first.example",)):
         """tools/follow_board.py with a simulated board in place of the real one."""
         netrc = self.folder / "netrc"
         netrc.write_text("machine 127.0.0.1 login admin password unused\n")
@@ -346,20 +351,51 @@ class TwoBoardsTest(unittest.TestCase):
             code = follow_board.main([*args, *options])
         self.assertEqual(code, 0, out.getvalue())
         self.assertEqual(board.status(), {"role": "none"})
-        self.assertEqual(board.rules(), ["first.example"])
+        self.assertEqual(board.rules(), list(rules))
 
     def test_the_script_for_a_real_main_board(self):
         self.rule("first.example")
-        self.board_script(self.main, "main", "--ip", OWN_IP)
+        self.board_script(self.main, "main", "--ip", OWN_IP, "--rules", "200")
+
+    def test_the_script_does_not_begin_with_too_many_rules(self):
+        self.rule("first.example")
+        netrc = self.folder / "netrc"
+        netrc.write_text("machine 127.0.0.1 login admin password unused\n")
+        out = io.StringIO()
+        args = [f"127.0.0.1:{self.main.port}", str(netrc), str(self.folder / "test")]
+        with contextlib.redirect_stdout(out):
+            code = follow_board.main([*args, "main", "--ip", OWN_IP, "--rules", "1000"])
+        self.assertEqual(code, 1)
+        self.assertIn("only 999 fit", out.getvalue())
+        self.assertEqual(self.main.rules(), ["first.example"])
+
+    def test_the_script_with_boards_without_any_entries(self):
+        self.board_script(self.main, "main", "--ip", OWN_IP, rules=())
+        shutil.rmtree(self.folder / "test")
+        self.real_follower([])
+
+    def test_mixed_up(self):
+        """The new, empty board was made the main one: nothing on the other one is lost."""
+        self.second.call("/api/rules/add", list="block", d="mine.example")
+        self.assertEqual(self.begin(self.key())[0], 200)
+        self.wait("main_empty")
+        self.assertEqual(self.second.rules(), ["mine.example"])
+        self.again("ok", empty="1")
+        self.assertEqual(self.second.rules(), [])
 
     def test_the_script_for_a_real_follower(self):
+        self.real_follower(["first.example"])
+
+    def real_follower(self, rules):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = str(s.getsockname()[1])
         board = self.board("real", "--ip", OWN_IP, "--connect", f"127.0.0.1:{port}")
-        board.call("/api/rules/add", list="block", d="first.example")
+        for d in rules:
+            board.call("/api/rules/add", list="block", d=d)
         options = ("--ip", MAIN_IP, "--port", port, "--bind", "127.0.0.1")
-        self.board_script(board, "follower", *options)
+        options += ("--rules", "50")
+        self.board_script(board, "follower", *options, rules=rules)
 
 
 if __name__ == "__main__":
