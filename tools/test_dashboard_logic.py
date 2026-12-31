@@ -66,7 +66,7 @@ class DashboardLogicTest(unittest.TestCase):
             input=js,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=120,  # only against a hang: a busy computer is slow
             env={"TZ": tz, "LANG": "en_US.UTF-8", "PATH": os.environ.get("PATH", "")},
         )
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
@@ -901,7 +901,7 @@ class DashboardLogicTest(unittest.TestCase):
         await pick1('new.bin', signed('1.3.0')); reply = () => [400, BADSIG]; await go1('Install'); assert.equal(st.ph, 'refused');
         assert.match(shown1(), /The signature doesn't match: the file was changed, or somebody else signed it\.(?! Nothing)/); assert.ok(button(G.refused(), 'Choose another file'));
         press(button(G.refused(), 'Install anyway')); let t = text(dialog());
-        assert.match(t, /^Install a file that isn’t from the project\?new\.bin was changed or signed by somebody else\./); assert.doesNotMatch(t, /has no signature/); assert.equal(text(document.activeElement), 'Cancel');
+        assert.match(t, /^Install a file that isn’t from the project\?new\.bin was changed or signed by somebody else\./); assert.match(t, /A release from before the project changed its key looks like this too: take it from the release page only\./); assert.doesNotMatch(t, /has no signature/); assert.equal(text(document.activeElement), 'Cancel');
         SENT = []; reply = () => [200, 'ok']; assert.deepEqual(await go1('Install anyway'), ['/api/firmware?allow=unsigned']);
         // Another board: no way around it. Nor for the other answers.
         for (const [a, words] of [['This file is for another kind of board. Nothing changed.', /another kind of board\. Choose the file for your board\./], ['This version is older than the one you have. Nothing changed.', /older/],
@@ -1058,6 +1058,14 @@ class DashboardLogicTest(unittest.TestCase):
         let t = w1(old, {by: 'cname', leads: T}); assert.match(t, /It led to x\.tracker\.example, which is blocked\./); assert.doesNotMatch(t, /would get an answer|Not on any list/); assert.deepEqual(buttons(old, {by: 'cname', leads: T}), ['Allow for 1 hour', 'Always allow']);
         t = w1(old, {by: 'rebind', leads: '192.168.1.1'}); assert.match(t, /It pointed to 192\.168\.1\.1 in your home network/); assert.doesNotMatch(t, /would get an answer/);
         t = w1(old, {o: 'q', by: 'profile', leads: T}); assert.match(t, /It led to x\.tracker\.example, which a limit of its profile blocked\./); assert.doesNotMatch(t, /would get an answer/); assert.deepEqual(buttons(old, {o: 'q', by: 'profile', leads: T}), []);
+        // The provider gave no address: no rule helps against that.
+        const none0 = /Your DNS provider gave no real address \((0\.0\.0\.0|::)\)\. It may block this name itself\./;
+        for (const [y, r] of [[{by: 'no_address', outcome: 'blocked', leadsTo: '::'}, {by: 'no_address'}], [old, {by: 'no_address', leads: '0.0.0.0'}]]) { t = w1(y, r); assert.match(t, none0); assert.doesNotMatch(t, /would/); assert.deepEqual(buttons(y, r), []) }
+        // An old line without a target: not called free of blocking, as it may lead to a blocked name.
+        t = w1(old, {o: 'b'}); assert.match(t, /can’t say right now where it leads/); assert.doesNotMatch(t, /would get an answer|Not on any list/);
+        t = w1(old, {o: 'q', by: 'profile'}); assert.match(t, /limit of its profile blocked it then\./); assert.doesNotMatch(t, /would get an answer/);
+        // One that was let through then: nothing new to say.
+        assert.match(w1(old, {o: 's'}), /Not on any list/);
         // Known again, and not blocked any more.
         assert.match(w1({by: 'none', outcome: 'forwarded'}, {by: 'cname', leads: T}), /would get an answer now/);
         const g = group([{seq: 1, at: NOW, name: 'shop.example', client: '', outcome: 'blocked', by: 'cname', leadsTo: T, ms: 1}])[0]; assert.deepEqual([g.o, g.by, g.leads], ['b', 'cname', T]);
@@ -1065,6 +1073,9 @@ class DashboardLogicTest(unittest.TestCase):
         for (const a of ['shop.example is still blocked: it leads to x.tracker.example (tracker.example)', 'shop.example is still blocked: it points into your home network (192.168.1.1)']) assert.equal(odd({text: a}), plain(a));
         // A request from the help page for such a name.
         at('devices'); t = text(rqWhy({outcome: 'blocked', by: 'rebind', state: 'waiting', name: 'a.example', ip: '192.168.1.20'})); assert.match(t, /points into your home network, so the blocker refuses it\. If you know it, allow it yourself under Blocking/);
+        const na = {outcome: 'blocked', by: 'no_address', state: 'waiting', name: 'a.example', ip: '192.168.1.20'};
+        assert.match(text(rqWhy(na)), /DNS provider seems to block this site.*A rule here can’t change that/); assert.equal(ruled(na), '');
+        assert.doesNotMatch(text(rqWhy({...na, outcome: 'forwarded', by: 'none'})), /isn’t blocked/);
         """)
 
     # A second blocker. fol(o) draws the page `v` of one that follows; F: what /api/follow says.
@@ -1076,7 +1087,7 @@ class DashboardLogicTest(unittest.TestCase):
         const names = e => inside(e, 'button').filter(b => !b.disabled && !b.closest('fieldset[disabled]')).map(b => b.at['aria-label'] || text(b));
         const put1 = (v, role, x, s = {}) => { for (const d of document.querySelectorAll('dialog')) d.remove(); quiet(); ED = {}; const st1 = () => aStats({rules: R, rewrites: RW, clients: C, family: {profiles: 1}, help: {on: true, waiting: 0}, follow: role, ...s});
           at(v); GET['/api/stats'] = GET['/api/stats?view=live'] = st1; GET['/api/profiles'] = () => someProfiles({}, aProfile()); GET['/api/follow'] = () => ({role, ...x});
-          S = {...st1(), _at: NOW}; PR = someProfiles({}, aProfile()); CF = aConfig({cname: true, rebind: false, help: true, led: 'off', led_pin: 48, btn_pause: false}); FO = {role, ...x}; LAST.follow = NOW; draw(); return text(page()) };
+          S = {...st1(), _at: NOW}; st.ph = 'in'; PR = someProfiles({}, aProfile()); CF = aConfig({cname: true, rebind: false, help: true, led: 'off', led_pin: 48, btn_pause: false}); FO = {role, ...x}; LAST.follow = NOW; draw(); return text(page()) };
         const fol = (v, o, s) => put1(v, 'follower', {follow: F(o)}, s), COPY = /Copied from the main blocker\. Change it there\./;
         const tap = l => { const b = inside(dialog() || page(), 'button').find(x => x.at['aria-label'] === l || text(x) === l); assert.ok(b, l); return press(b) };
         const submit1 = async (w, v) => { const f1 = inside(dialog(), 'form')[0]; for (const k in v) f1.elements[k].value = v[k]; await f1.onsubmit({preventDefault() {}, currentTarget: f1, submitter: button(f1, w)}); await flush() };
@@ -1106,7 +1117,7 @@ class DashboardLogicTest(unittest.TestCase):
         // Requests from the help page: for an hour here, for good there.
         const a = {id: 1, name: 'x.example', ip: '192.168.1.12', mac: '', ago: 5, state: 'waiting', outcome: 'blocked', by: 'blocklist'};
         fol('devices'); let r = rqRow(['k', a]); assert.ok(button(r, 'Allow for 1 hour: x.example')); assert.ok(!button(r, 'Always allow: x.example')); assert.match(text(r), /For good only on the main blocker/);
-        r = rqRow(['k', {...a, limited: true, by: 'service'}]); assert.ok(!button(r, 'Change them'));
+        r = rqRow(['k', {...a, mac: C[0].mac, limited: true, by: 'service'}]); assert.match(text(r), /limits of “Kids” block it/); assert.ok(!button(r, 'Change them'));
         // Lists that can't be read are started again there, too.
         assert.ok(!button(damaged().flat().filter(Boolean)[0] || h('p'), 'Start again')); fol('devices', {}, {bansIncomplete: true, devicesIncomplete: true}); assert.ok(!names(page()).includes('Start again'));
         put1('devices', 'none', {}, {bansIncomplete: true}); assert.ok(names(page()).includes('Start again'));
@@ -1138,7 +1149,7 @@ class DashboardLogicTest(unittest.TestCase):
         self.run_page(self.FOLLOW + r"""
         put1('settings', 'none', {}); let c = cardOf('Second blocker'); assert.match(text(c), /1\. On the main blocker.*2\. On the second one/);
         // Step 1, on the main one.
-        const K = 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345'; tap('Make a key for a second blocker'); assert.match(text(dialog()), /Whoever has the key can read your sites, device names and profiles/); assert.deepEqual(SENT, []);
+        const K = 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345'; tap('Make a key for a second blocker'); assert.match(text(dialog()), /whoever has it can read your sites, device names and profiles, and can change the settings/); assert.deepEqual(SENT, []);
         reply = () => [200, JSON.stringify({key: K})]; GET['/api/follow'] = () => ({role: 'main', main: {storageReset: false, seen: null}}); GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({follow: 'main'});
         press(dialog(), 'Make the key'); await flush(); assert.deepEqual(SENT, [['/api/follow/key', {}]]); assert.equal(text(inside(dialog(), 'textarea')[0]), K); assert.match(text(dialog()), /only now.*Enter it on the second blocker/); assert.match(text(dialog()), /192\.168\.1\.53/);
         const D = dialog(); D.close(); D.remove(); assert.ok(!JSON.stringify([st, FO, CF, GOT, SENT, {...localStorage}, {...sessionStorage}]).includes(K)); assert.match(text(cardOf('Second blocker')), /No other blocker has asked/);
@@ -1192,17 +1203,47 @@ class DashboardLogicTest(unittest.TestCase):
         for (const address of ['x"y', 'javascript:1', 'a/b', '1.2.3.4@evil.example']) assert.ok(!inside(c1({address}), 'a').some(a => /^(http:|java)/.test(a.at.href)), address);
         // New settings came with a copy: this page reads them.
         fol('settings', {changedAgo: 500}); LAST.conf = LAST.full = NOW; GET['/api/follow'] = () => ({role: 'follower', follow: F({changedAgo: 3})}); GOT.length = 0; await fresh('follow'); await flush(); assert.ok(GOT.includes('/api/config')); assert.ok(GOT.includes('/api/stats'));
+        // The first copy since the start counts too; no news doesn't.
+        for (const [was, now, n] of [[null, 3, 1], [3, 8, 0], [null, null, 0]]) { fol('settings', {changedAgo: was}); LAST.conf = LAST.full = LAST.live = NOW; GET['/api/follow'] = () => ({role: 'follower', follow: F({changedAgo: now})}); GOT.length = 0; await fresh('follow'); await flush(); assert.equal(GOT.includes('/api/config'), !!n, was + ' ' + now) }
+        assert.match(saidF(''), /didn’t answer/);
+        // The role changed elsewhere: the page knows at once, and reads the rest again.
+        put1('settings', 'none', {}); LAST.conf = LAST.full = LAST.live = NOW; GET['/api/follow'] = () => ({role: 'follower', follow: F()}); GOT.length = 0; await readFollow(); assert.ok(follows()); assert.equal(LAST.conf, 0); assert.equal(LAST.full, 0);
+        // It can't be read: said on the card, and an older answer stays.
+        fol('settings'); GET['/api/follow'] = () => 503; await readFollow().catch(() => 0); assert.equal(FO.role, 'follower'); FO = null; await readFollow().catch(() => 0); assert.ok(FO.err); draw(); assert.match(text(cardOf('Second blocker')), /can’t be shown right now/);
+        fol('settings'); forget(); assert.equal(FO, null); assert.ok(!follows());
+        // The session ended while the form was open.
+        put1('settings', 'none', {}); tap('Follow another blocker'); await submit1('Follow', {fa: '192.168.1.5', fk: 'K'}); reply = () => [401, 'no']; await press(dialog(), 'Replace and follow'); await flush(); assert.equal(st.ph, 'login'); st.ph = 'in';
         """)
 
     def test_the_card_of_a_main_blocker(self):
         self.run_page(self.FOLLOW + r"""
         const seen = {ago: 12, ip: '192.168.1.6', host: 's3adblock-2', version: '1.0.0', upToDate: false, refused: false}, c1 = o => { put1('settings', 'main', {main: {storageReset: false, seen, ...o}}); return cardOf('Second blocker') };
-        let t = text(c1()); assert.match(t, /s3adblock-2 \(192\.168\.1\.6\) asked less than a minute ago/); assert.doesNotMatch(t, /not up to date|isn’t up to date/); assert.match(t, /lost or stolen.*withdraw the key/); assert.match(text(c1({seen: null})), /No other blocker has asked since the last start/);
-        assert.match(text(c1({storageReset: true})), /nobody gets a copy.*Check your sites, names and profiles, then make a new key/); assert.match(text(c1({seen: {...seen, refused: true}})), /couldn’t give it a copy/);
-        press(c1(), 'New key'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /old key ends.*every blocker that follows/i); reply = () => [200, '{"key":"K-K"}']; await press(dialog(), 'Make a new key'); await flush(); assert.deepEqual(SENT, [['/api/follow/key', {}]]); assert.equal(text(inside(dialog(), 'textarea')[0]), 'K-K'); dialog().close();
-        press(c1(), 'Withdraw the key'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /No blocker can follow this one any more/); await press(dialog(), 'Withdraw the key'); await flush(); assert.deepEqual(SENT, [['/api/follow/key/remove', {}]]);
+        let t = text(c1()); assert.match(t, /s3adblock-2 \(192\.168\.1\.6\) asked less than a minute ago/); assert.doesNotMatch(t, /not up to date|isn’t up to date/); assert.match(t, /count on one blocker only.*lost or stolen, withdraw the key, press “Stop following” on every other one, then pair again with a new key/); assert.match(text(c1({seen: null})), /No other blocker has asked since the last start/);
+        assert.match(text(c1({storageReset: true})), /second one gets nothing from here\. It still has its full list: save a backup there first, then check the entries here, make a new key and pair again/); assert.match(text(c1({seen: {...seen, refused: true}})), /couldn’t give it a copy/);
+        press(c1(), 'New key'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /old key ends.*every blocker that follows.*Keep the key to yourself.*change the settings of every blocker that follows, also its DNS provider/i); reply = () => [200, '{"key":"K-K"}']; await press(dialog(), 'Make a new key'); await flush(); assert.deepEqual(SENT, [['/api/follow/key', {}]]); assert.equal(text(inside(dialog(), 'textarea')[0]), 'K-K'); dialog().close();
+        press(c1(), 'Withdraw the key'); assert.deepEqual(SENT, []); assert.match(text(dialog()), /No blocker can follow this one any more.*trusting this key until you press “Stop following” there/); await press(dialog(), 'Withdraw the key'); await flush(); assert.deepEqual(SENT, [['/api/follow/key/remove', {}]]);
         // It gives no copies while this can't be read, so it can't be paired here either. An older blocker has none of it.
         put1('settings', undefined, {}); assert.ok(!cardOf('Second blocker')); assert.equal(wants('settings').follow, 0); GET['/api/follow'] = () => 503; put1('settings', 'follower', {follow: F()}); FO = null; draw(); assert.ok(cardOf('Second blocker'));
+        """)
+
+    def test_what_counts_on_one_of_two_blockers(self):
+        self.run_page(self.FOLLOW + r"""
+        // Giving up what can't be read: the copy may be the only full list. Only a blocker that is copied says so.
+        const keep1 = /second blocker may still have the full list\. Save a backup there before you go on\. It gets nothing more from here until you make a new key\./;
+        for (const role of ['main', 'none']) {
+          const says = (v, s, name) => { put1(v, role, {}, s); if (s.bad) PR = {...PR, incomplete: true}; draw(); tap(name); const t = text(dialog()); assert.deepEqual(SENT, []); role === 'main' ? assert.match(t, keep1, name) : assert.doesNotMatch(t, /second blocker/) };
+          says('devices', {devicesIncomplete: true}, 'Start again'); says('devices', {bansIncomplete: true}, 'Start again'); says('devices', {bad: 1}, 'Start again');
+          says('blocking', {rewrites: {...RW, incomplete: true}}, 'Keep what can be read');
+          put1('home', role, {}); FIX.storage_unreadable(); role === 'main' ? assert.match(text(dialog()), keep1) : assert.doesNotMatch(text(dialog()), /second blocker/);
+        }
+        // A pause isn't copied.
+        for (const role of ['main', 'follower', 'none']) {
+          const x = {follow: F()}, two = role !== 'none';
+          put1('home', role, x); pauseBox(); assert.equal(/This counts for this blocker only\. Devices may use the other one too\./.test(text(dialog())), two, role);
+          put1('devices', role, x); tap('Pause the internet of Kids'); assert.equal(/To take a child offline, pause on both blockers\./.test(text(dialog())), two, role);
+        }
+        assert.match(text((fol('settings'), cardOf('Second blocker'))), /Pauses, and what is allowed for a while, count on one blocker only/);
+        assert.match(saidF('this one still has its full list: export the settings here first'), /save a backup here first/);
         """)
 
     def test_a_login_says_that_the_blocker_is_paired(self):
@@ -1639,7 +1680,7 @@ class DashboardLogicTest(unittest.TestCase):
           // Asked again while the hour runs.
           [{outcome: 'forwarded', by: 'allow_until'}, {}, /Open for a while already\. Allowing it holds for everyone at home/, ['Always allow', 'Tell them to try again', 'No']], [{outcome: 'forwarded', by: 'allow_until'}, {rulesState: {allowIncomplete: true}}, /Open for a while/, ['Tell them to try again', 'No']],
           [{outcome: 'forwarded', by: 'allow_until', limited: true}, {}, /The limits of “Kids”/, ['Change them', 'Tell them to try again', 'No']], [{outcome: 'forwarded', by: 'allow_until'}, {rulesState: {blockIncomplete: true}}, /Nothing can be allowed now/, ['Tell them to try again', 'No']],
-          [{outcome: 'forwarded', by: 'none'}, {}, /The site itself isn’t blocked, but perhaps something it needs\. See what Sam was refused/, ['Tell them to try again', 'No']],
+          [{outcome: 'forwarded', by: 'none'}, {}, /Nothing blocks this name itself right now, but perhaps something it needs or leads to\. See what Sam was refused/, ['Tell them to try again', 'No']],
           [{outcome: 'forwarded', by: 'none'}, {storage: 'unreadable'}, /can’t read its storage, so nothing is blocked/, ['Tell them to try again', 'No']], [{}, {storage: 'unreadable'}, /can’t read its storage/, ['Tell them to try again', 'No']],
           [{}, {rulesState: {blockIncomplete: true}}, /Nothing can be allowed now, because some sites you blocked couldn’t be read\. Look under Blocking/, ['Tell them to try again', 'No']],
           [{}, {rulesState: {allowIncomplete: true}}, /for everyone/, ['Allow for 1 hour', 'No']], [{}, {rulesState: {timedIncomplete: true}}, /for everyone/, ['Always allow', 'No']], [{}, {rulesState: {allowIncomplete: true, timedIncomplete: true}}, /for everyone/, ['Tell them to try again', 'No']],
@@ -2115,7 +2156,7 @@ class DashboardLogicTest(unittest.TestCase):
         await go1('wrong', [429, 'too many', 25]); assert.equal(st.lock, NOW + 25000); assert.match(text(document.body), /Too many tries.*try again in 25 seconds/);
         await go1('x', [0, '']); assert.doesNotMatch(text(document.body), /That isn’t the password/); assert.match(text(document.body), /didn’t answer/);
         await go1('code', [200, 'setup']); assert.equal(st.ph, 'own');
-        await go1('right', [200, 'ok']); assert.equal(st.ph, 'in');
+        st.pair = 0; await go1('right', [200, 'ok']); assert.equal(st.ph, 'in'); assert.equal(st.pair, 1);
         assert.match(text(G.login()), /Hold the BOOT button on the blocker for 10 seconds, then let go\. It opens its setup network, where you choose your Wi-Fi and a new password\. At the end, press BOOT once, briefly\. A fixed address goes too, your rules and other settings stay\./);
         """)
 

@@ -141,7 +141,7 @@ update,** or a daily update replaces it.
   leads to the real one (a CNAME). The blocker now looks where a name leads. Your block rules and the limits of
   a profile count there as well, and an allow rule for the site's name opens it, except for the limits of a profile: only the
   profile's own allow rule does that. This is on after the
-  update; the switch is under _Settings → Technical details_.
+  update; the switch is under _Settings → Protection_.
 - **Protection against websites that reach into your home** (DNS rebinding), off by default: the blocker can
   refuse public names that point to an address in your network. Plex works with it. A home server with
   a public name needs an allow rule.

@@ -457,6 +457,7 @@ const FIX = {
       [
         B("Unplug the blocker for a few seconds first."),
         " Often everything is back then. If the storage still can’t be read after this restart, it is erased: your blocklist, own sites, pauses, redirects, profiles, device names and history are lost. Settings stay, and the blocklist loads again.",
+        givesUp(),
       ],
       "Restart and erase",
       async () => {

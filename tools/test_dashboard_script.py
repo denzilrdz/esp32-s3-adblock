@@ -62,7 +62,7 @@ class DashboardScriptTest(unittest.TestCase):
             ["node", "-e", js],
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=120,  # only against a hang: a busy computer is slow
             env={"TZ": tz, "LANG": "en_US.UTF-8", "PATH": os.environ.get("PATH", "")},
         )
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
@@ -624,7 +624,7 @@ class DashboardScriptTest(unittest.TestCase):
             DATA.replace("function post(", "function post1(").replace(
                 "async function fresh(", "async function fresh1("
             ),
-            """const sm = (t, go) => ({go}), work = (_, fn) => fn, note = (...x) => x;
+            """const givesUp = () => '', sm = (t, go) => ({go}), work = (_, fn) => fn, note = (...x) => x;
                let answer, asked = [], job;
                const ask = (t, x, v, fn) => { job = fn };
                const post = async (...a) => { asked.push(a); return answer };

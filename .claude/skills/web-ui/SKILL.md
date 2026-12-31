@@ -32,7 +32,7 @@ wrong line into the page and run them: something has to fail.
 `tools/web_page.py` into one scope (so names must be unique): `ui.js` (DOM, motion, colour
 menu), `data.js` (asking the blocker, time, words; no drawing), `parts.js` (cards, fields,
 dialogs), `entry.js` (login, restart, update, first steps), `check.js` ("Is it working?"), `home.js`, `activity.js`,
-`family.js` (profiles, shown on Devices), `help.js` (requests of the help page, shown on Devices), `devices.js`, `blocking.js`, `settings.js`, `main.js` (page change, start).
+`family.js` (profiles, shown on Devices), `help.js` (requests of the help page, shown on Devices), `follow.js` (second blocker), `devices.js`, `blocking.js`, `settings.js`, `main.js` (page change, start).
 
 `tools/embed_page.py` minifies and gzips them into a generated `page_gz.h`. Three files go out:
 
@@ -146,6 +146,13 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   clash it keeps what is typed, says what is different, and the next save sends everything that it shows. Numbers of
   profiles are used again. Times are the blocker's: `wall()`, not the browser's clock. A profile is JSON: `post()` sends a string as such.
   Never offer _Allow_ against a limit, and no text may sound like full protection.
+- Second blocker (`follow.js`): while `follows()`, what is copied can only be changed on the main blocker. A new part that
+  changes something copied goes into `lock()` (switches, choices) or leaves its button out, with `copied()` once in the card;
+  a new copied setting also goes into `COPIED`. What stays free: what ends by itself, and what belongs to this blocker.
+- A name can be blocked because of where it leads (`leadsTo`): then `rule` is about that target, and only the allow rule
+  of the name itself opens it. With `noAnswer` the blocker can't say where it leads: never call such a name "not blocked".
+- Keys (`showKey()`) are shown once: no key in an address, a log, the storage of the browser or a picture.
+- Firmware chosen by hand: `askUnsigned()` asks each time. A download is never sent with `allow`.
 - A 200 whose text says "not saved" or "not applied" is an error to the user (`isBad()`).
 
 ## Security (also security-checklist)

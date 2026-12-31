@@ -347,7 +347,7 @@ async function begin() {
   Object.assign(st, { ph: "in", first: 1, lost: 0, busy: 0 });
   rest = fails = 0; // a wait from before the login is over
   for (const k in LAST) if (k !== "full" || !S) LAST[k] = 0;
-  HI = HL = CF = JB = PR = HP = null;
+  HI = HL = CF = JB = PR = HP = FO = null;
   draw();
   await refresh();
   if (st.ph !== "in" || st.first) return;
@@ -626,6 +626,9 @@ const askUnsigned = (file, k, changed) =>
       changed
         ? " was changed or signed by somebody else."
         : " has no signature of the project. That is normal for a version you built yourself, and for 0.10.0 or older. A file of the project from 1.0.0 on always has a signature: if this is supposed to be one, it was changed, so don’t install it.",
+      changed
+        ? " A release from before the project changed its key looks like this too: take it from the release page only."
+        : "",
       ` ${changed ? "Don’t install it unless you know who made it" : "The same goes for a file you got from somebody else"}: it could read your network’s lookups and passwords.`,
     ],
     "Install anyway",

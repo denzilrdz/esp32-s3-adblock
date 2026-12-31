@@ -143,7 +143,7 @@ const broken1 = (path, what, text, q, lost, done) =>
           () =>
             ask(
               q,
-              lost,
+              lost + givesUp(),
               "Start again",
               async () => {
                 const r = await post(`/api/${path}/reset`, {});

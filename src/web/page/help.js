@@ -166,6 +166,8 @@ function rqWhy(a) {
       link("Blocking", "blocking"),
       ".",
     ];
+  if (a.by === "no_address")
+    return "Your DNS provider seems to block this site: it answers without a real address. A rule here can’t change that.";
   if (ruled(a) && S.rulesState.blockIncomplete)
     return [
       "Nothing can be allowed now, because some sites you blocked couldn’t be read. ",
@@ -178,7 +180,7 @@ function rqWhy(a) {
       (follows() ? " For good only on the main blocker." : "")
     );
   return [
-    "The site itself isn’t blocked, but perhaps something it needs. ",
+    "Nothing blocks this name itself right now, but perhaps something it needs or leads to. ",
     CF && CF.qlog === "full" && c && c.ip
       ? link(`See what ${label(c.ip)} was refused`, "activity", { dev: c.ip, flt: "b" })
       : "Look in Activity for what was refused.",

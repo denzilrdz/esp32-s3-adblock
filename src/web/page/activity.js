@@ -111,10 +111,13 @@ function because({ data: y, r }) {
       to,
       " in your home network. Websites can use that to reach your devices, so the blocker refuses it. Only allow it if you know this name, such as your own server.",
     ],
+    no_address: ["Your DNS provider gave no real address (", to, "). It may block this name itself."],
     none:
-      r.o === "m"
-        ? "Asked for a moment ago, so the blocker still knew the answer."
-        : "Not on any list, so the blocker looked it up.",
+      y.noAnswer && /[bq]/.test(r.o)
+        ? "Nothing blocks the name itself, but the blocker can’t say right now where it leads."
+        : r.o === "m"
+          ? "Asked for a moment ago, so the blocker still knew the answer."
+          : "Not on any list, so the blocker looked it up.",
     own,
     local: own,
     private: ["A name for use at home. ", own],
@@ -155,11 +158,13 @@ const ledTo = ({ data: y, r }) =>
   y.noAnswer && y.by === "none" && r.leads
     ? r.by === "rebind"
       ? ["It pointed to ", B(r.leads), " in your home network."]
-      : [
-          "It led to ",
-          B(r.leads),
-          r.by === "profile" ? ", which a limit of its profile blocked." : ", which is blocked.",
-        ]
+      : r.by === "no_address"
+        ? ["Your DNS provider gave no real address (", B(r.leads), "). It may block this name itself."]
+        : [
+            "It led to ",
+            B(r.leads),
+            r.by === "profile" ? ", which a limit of its profile blocked." : ", which is blocked.",
+          ]
     : null;
 // A limit of a profile stopped it then, but isn't what decides now: "" or what it was.
 const then1 = ({ data: y, r }) =>
@@ -232,7 +237,7 @@ function whyActs(w) {
       [X, o],
     );
   };
-  switch (ledTo(w) ? "blocklist" : y.by) {
+  switch (ledTo(w) ? (r.by === "no_address" ? r.by : "blocklist") : y.by) {
     case "rebind":
     case "blocklist":
       return [
@@ -331,7 +336,7 @@ function why(w) {
             ? RETRY
             : reason(w) || "The blocker gave no reason.",
       // What it was and what it would be now can differ: a rule or the list changed since.
-      y && !w.did && was !== now && !ledTo(w)
+      y && !w.did && was !== now && !(y.noAnswer && y.by === "none")
         ? now
           ? " It would be blocked now."
           : y.by === "paused"

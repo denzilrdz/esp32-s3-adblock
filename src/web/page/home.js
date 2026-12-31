@@ -763,6 +763,7 @@ const pauseBox = () => {
       B("every device"),
       ". For one site, allow just that site instead.",
       S.family && S.family.profiles ? " Bedtimes and limits of profiles stay on." : "",
+      onBoth("This counts for this blocker only. Devices may use the other one too."),
     ],
     (x) => [
       h(

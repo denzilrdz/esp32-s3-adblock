@@ -1134,16 +1134,7 @@ const boxCard = () =>
           ),
           row(
             "Status light",
-            CF.led === "off"
-              ? "Shows on the blocker whether it works"
-              : [
-                  LIGHT[CF.led],
-                  h(
-                    "span",
-                    { class: "gap" },
-                    "Still dark? Not every board has this light, and on some it is on the other pin under Technical details. If red and green are swapped, go by the rhythm.",
-                  ),
-                ],
+            "Shows on the blocker whether it works",
             sel(
               "Status light",
               [
@@ -1158,6 +1149,14 @@ const boxCard = () =>
             ),
           ),
         ),
+        CF.led === "off"
+          ? null
+          : [
+              far(LIGHT[CF.led]),
+              far(
+                "Still dark? Not every board has this light, and on some it is on the other pin under Technical details. If red and green are swapped, go by the rhythm.",
+              ),
+            ],
       );
 
 // ---- technical details, closed by default

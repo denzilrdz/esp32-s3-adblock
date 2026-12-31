@@ -321,7 +321,8 @@ const dropRedirect = (r) =>
 const mendRedirects = () =>
   ask(
     "Keep what can be read?",
-    "The blocker reads the stored redirects once more. What still can’t be read is removed for good; a backup file can bring back those that last always.",
+    "The blocker reads the stored redirects once more. What still can’t be read is removed for good; a backup file can bring back those that last always." +
+      givesUp(),
     "Keep the rest",
     async () => {
       const r = await act("/api/rewrites/reset");

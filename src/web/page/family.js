@@ -176,6 +176,7 @@ const pauseP = (p) => {
           : "This bedtime never ends. If you change it, a pause still goes on. "
         : "",
       mine ? ["The ", B("device you’re using"), " is one of them. It loses internet too."] : "",
+      onBoth("To take a child offline, pause on both blockers."),
     ],
     (x) => [
       !PR.clock

@@ -351,6 +351,14 @@ nav a:active {
   cursor: default;
   pointer-events: none;
 }
+.say + .far,
+.set + .far,
+.far + .far {
+  margin-top: 10px;
+}
+.far + .set {
+  margin-top: 6px;
+}
 .lock {
   display: contents;
 }

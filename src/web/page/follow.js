@@ -24,13 +24,31 @@ const follows = () => !!S && S.follow === "follower",
       : t || "the main blocker";
 // The settings that are copied, by their names in /api/config.
 const COPIED = /^(up_|pad$|ad$|blk_ttl|icloud|ff_canary|priv_rev|tz$|rb_|qlog|help$|cname|rebind)/;
+// A note with some room around it.
+const far = (...k) => h("p", { class: "sub far" }, k);
 // Said in each part that can't be changed here, and where it can be.
 const copied = () =>
-  follows() ? sub("Copied from the ", mainLink("main blocker"), ". Change it there.") : null;
+  follows() ? far("Copied from the ", mainLink("main blocker"), ". Change it there.") : null;
 // Greys out what is in it.
 const lock = (...k) =>
   follows() ? h("fieldset", { class: "lock", disabled: true }, k) : k.length > 1 ? k : k[0];
-const saidF = (t) => sentence(t.replace(/firmware/g, "version").replace(/\brewrite/g, "redirect"));
+const saidF = (t) =>
+  t
+    ? sentence(
+        t
+          .replace(/firmware/g, "version")
+          .replace(/\brewrite/g, "redirect")
+          .replace("export the settings", "save a backup"),
+      )
+    : plain("");
+
+// Before what couldn't be read is given up on a blocker that is copied: the copy may be the only full one.
+const givesUp = () =>
+  S.follow === "main"
+    ? " A second blocker may still have the full list. Save a backup there before you go on. It gets nothing more from here until you make a new key."
+    : "";
+// Devices may use either of two blockers, and a pause isn't copied.
+const onBoth = (t) => (S.follow === "main" || follows() ? " " + t : "");
 
 async function readFollow() {
   const was = FO;
@@ -43,7 +61,8 @@ async function readFollow() {
   const a = was && was.follow,
     b = FO.follow;
   // Something was copied, or the role changed: what this page knows is old.
-  if (S && (S.follow !== FO.role || (a && b && b.changedAgo != null && !(b.changedAgo >= a.changedAgo)))) {
+  const anew = a && b && b.changedAgo != null && (a.changedAgo == null || b.changedAgo < a.changedAgo);
+  if (S && (S.follow !== FO.role || anew)) {
     S.follow = FO.role;
     LAST.full = LAST.conf = LAST.prof = 0;
   }
@@ -60,12 +79,14 @@ async function tellFollow(path, data, good) {
 }
 
 // ---- on the main blocker
+const KEEP =
+  "Keep the key to yourself: whoever has it can read your sites, device names and profiles, and can change the settings of every blocker that follows, also its DNS provider.";
 const askKey = (k, anew) =>
   ask(
     anew ? "Make a new key?" : "Let another blocker copy this one?",
     [
       anew ? "The old key ends for every blocker that follows this one. Each needs the new one. " : null,
-      "Whoever has the key can read your sites, device names and profiles.",
+      KEEP,
     ],
     anew ? "Make a new key" : "Make the key",
     () => newSecret("/api/follow/key", {}, "follow", (v) => pairKey(v, k)),
@@ -76,7 +97,8 @@ const pairKey = (v, k) =>
   showKey(v, k, "Key for the second blocker", [
     " Enter it on the second blocker, under Settings, together with the address of this one: ",
     B(S.ip),
-    ".",
+    ". ",
+    KEEP,
   ]);
 function mainPart(m) {
   const q = m.seen;
@@ -90,7 +112,7 @@ function mainPart(m) {
       ? tip(
           "bad",
           "warn",
-          "The storage of this blocker was started again after the key was made, so nobody gets a copy. Check your sites, names and profiles, then make a new key.",
+          "This blocker has started again without some of its entries, so the second one gets nothing from here. It still has its full list: save a backup there first, then check the entries here, make a new key and pair again.",
         )
       : q && q.refused
         ? tip(
@@ -99,8 +121,9 @@ function mainPart(m) {
             "This blocker couldn’t give it a copy, because its storage or lists can’t be read.",
           )
         : null,
-    sub(
-      "If the second one is lost or stolen, or before you give this one away, withdraw the key. Resetting the blocker with its button doesn’t do that.",
+    far("Pauses, and what is allowed for a while, count on one blocker only."),
+    far(
+      "Withdraw the key before you give this blocker away: resetting it with its button doesn’t do that. If one that follows is lost or stolen, withdraw the key, press “Stop following” on every other one, then pair again with a new key.",
     ),
     fill(),
     acts(
@@ -110,7 +133,7 @@ function mainPart(m) {
         () =>
           ask(
             "Withdraw the key?",
-            "No blocker can follow this one any more. The other one keeps what it has copied.",
+            "No blocker can follow this one any more. The others keep what they have copied. They go on trusting this key until you press “Stop following” there.",
             "Withdraw the key",
             () => tellFollow("key/remove", {}, "The key is withdrawn"),
             "fk2",
@@ -245,12 +268,12 @@ function followPart(p) {
             : null,
         ),
     p.mainUploaded
-      ? sub(
+      ? far(
           "The main blocker uses a list file that somebody uploaded. That isn’t copied: upload the same file here, under Blocking.",
         )
       : null,
-    sub(
-      "Changes there arrive within 5 minutes. The daily list update and a planned restart happen about 90 minutes later than there, so that the two never stop together. Before you give this blocker away, stop following: resetting it with its button doesn’t do that.",
+    far(
+      "Changes there arrive within 5 minutes. The daily list update and a planned restart happen about 90 minutes later than there, so that the two never stop together. Pauses, and what is allowed for a while, count on one blocker only. Before you give this blocker away, stop following: resetting it with its button doesn’t do that.",
     ),
     fill(),
     acts(
@@ -312,7 +335,7 @@ function followCard() {
                       sm("Follow", () => followForm("fw2"), { k: "fw2", l: "Follow another blocker" }),
                     ),
                   ),
-                  sub("Your router has to give out both addresses as DNS servers."),
+                  far("Your router has to give out both addresses as DNS servers."),
                 ],
   );
 }
