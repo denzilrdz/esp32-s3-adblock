@@ -161,6 +161,7 @@ class Dashboard {
   bool uploadTimedOut();
   void wrongFirmwareFile();
   void dropFirmware();    // the request is over: nothing of it is left
+  void checkSignature();  // of the complete file, before it is activated
   void firmwareFailed();  // notes the reason Update has for handleFirmwareUploadDone()
   // Registers a route that refuses oversized bodies (web/bounded_route.h).
   void route(const char* uri, HTTPMethod method, std::function<void()> fn,

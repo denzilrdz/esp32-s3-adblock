@@ -15,6 +15,7 @@
 #include "page_gz.h"  // generated from web/page/ (tools/embed_page.py)
 #include "platform/arp_probe.h"
 #include "platform/restart_info.h"
+#include "platform/signature_check.h"
 #include "platform/watchdog.h"
 #include "rules/rules_json.h"
 #include "util/civil_time.h"
@@ -529,6 +530,7 @@ void Dashboard::handleStats() {
   util::CompactJson<String> j(body, 4096);
   j << "{\"version\":" << q(ctx_.version) << ",\"hostname\":" << q(ctx_.hostname);
   if (!live) j << ",\"updateUrl\":" << q(UPDATE_BASE_URL);
+  j << ",\"signedUpdates\":" << b(platform::signingKeys().any());
   wifi_ap_record_t ap = {};
   const bool joined = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
   char bssid[clients::kMacText] = "";
@@ -1391,6 +1393,33 @@ void Dashboard::firmwareFailed() {
     firmware_.refuse(507, "Couldn't write the update. Your current version keeps running.");
 }
 
+void Dashboard::checkSignature() {
+  static_assert(update::validTarget(FW_TARGET), "FW_TARGET in platformio.ini");
+  const update::SigningKeys& keys = platform::signingKeys();
+  if (!keys.any()) {
+    ctx_.log->log(LogLevel::kInfo, "ota", "this build has no signing keys: any firmware is accepted");
+    return;
+  }
+  platform::EcdsaVerifier verifier;
+  const uint32_t t0 = millis();
+  const update::Signature found = firmware_.file.check(keys, verifier);
+  const bool project = found == update::Signature::kMain || found == update::Signature::kSpare;
+  ctx_.log->log(LogLevel::kInfo, "ota", "signature: %s %s %s (%lu ms)",
+                found == update::Signature::kMain    ? "main key,"
+                : found == update::Signature::kSpare ? "spare key,"
+                                                     : "none of the project",
+                firmware_.file.target(), firmware_.file.version(), static_cast<unsigned long>(millis() - t0));
+  const char* problem =
+      update::signatureProblem(found, firmware_.file, FW_TARGET, ctx_.version, firmware_.allow);
+  if (problem) {
+    Update.abort();
+    firmware_.refuse(400, problem);
+    ctx_.log->log(LogLevel::kWarn, "ota", "firmware upload refused: %s", problem);
+  } else if (!project) {
+    ctx_.log->log(LogLevel::kWarn, "ota", "installed without a signature of the project, as asked");
+  }
+}
+
 void Dashboard::dropFirmware() {
   Update.abort();
   firmware_ = update::FirmwareUpload{};
@@ -1415,6 +1444,7 @@ void Dashboard::handleFirmwareUpload() {
       Update.abort();
       return;
     }
+    firmware_.allow = update::parseAllow(ctx_.server->arg("allow").c_str());
     // It would be written over the version the board goes back to if this one doesn't work.
     if (ctx_.health && !ctx_.health->restartAllowed()) {
       firmware_.refuse(409, kBeingChecked);
@@ -1440,7 +1470,11 @@ void Dashboard::handleFirmwareUpload() {
       wrongFirmwareFile();
       return;
     }
-    if (pacedWrite([&] { return Update.write(u.buf, u.currentSize); }) != u.currentSize) firmwareFailed();
+    if (pacedWrite([&] { return Update.write(u.buf, u.currentSize); }) != u.currentSize) {
+      firmwareFailed();
+      return;
+    }
+    firmware_.file.feed(u.buf, u.currentSize);
   } else if (u.status == UPLOAD_FILE_END) {
     uploadProgress();
     firmware_.endFile();
@@ -1458,7 +1492,8 @@ void Dashboard::handleFirmwareUploadDone() {
   }
   if (firmware_.ready()) {
     uploadProgress();  // end() hashes and verifies the image before activating it
-    if (!Update.end(true)) firmwareFailed();
+    checkSignature();
+    if (firmware_.ready() && !Update.end(true)) firmwareFailed();
   }
   if (!firmware_.ready()) {
     const int status = firmware_.status();

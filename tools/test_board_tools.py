@@ -85,8 +85,18 @@ class BoardUpdate(unittest.TestCase):
         rc, out, uploads = self.run_with([old, old, None, trial, trial, kept])
         self.assertEqual(rc, 0, out)
         path, header, body = uploads[0]
-        self.assertEqual((path, header), ("/api/firmware", "adblock"))
+        self.assertEqual((path, header), ("/api/firmware?allow=unsigned", "adblock"))
         self.assertIn(IMAGE, body)
+
+    def test_a_release_is_checked_by_the_board(self):
+        signed = IMAGE + b"S3ADBLOCK-SIG-1\n"
+        states = [health(7), health(8, True), health(8)]
+        _, _, uploads = self.run_with(states, image=signed)
+        self.assertEqual(uploads[0][0], "/api/firmware")
+        self.assertEqual(board_update.allowed(signed, True), "?allow=older")
+        self.assertEqual(board_update.allowed(IMAGE, True), "?allow=unsigned")
+        for other in (signed + b"x", signed[:-1], b"S3ADBLOCK-SIG-1\n" + IMAGE):
+            self.assertEqual(board_update.allowed(other, False), "?allow=unsigned")
 
     def test_kept_without_an_answer_during_the_trial(self):
         rc, out, _ = self.run_with([health(7), health(8) | {"build": "def5678"}])
