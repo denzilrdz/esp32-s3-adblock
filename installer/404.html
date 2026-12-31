@@ -10,58 +10,111 @@
       content="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
     />
     <style>
+      /* The colours of index.html. */
       :root {
-        --page: #f6f6f4;
-        --ink: #0b0b0b;
-        --ink2: #52514e;
-        --accent: #256abf;
+        color-scheme: dark light;
+        --a: #3b63f5;
+        --card: #101216;
+        --in: #20242c;
+        --pg: #000;
+        --ink: #fff;
+        --ln: #7d828b;
+        --e: #2c3038;
       }
 
-      @media (prefers-color-scheme: dark) {
+      @media (prefers-color-scheme: light) {
         :root {
-          --page: #0d0d0d;
-          --ink: #f0efec;
-          --ink2: #c3c2b7;
-          --accent: #3987e5;
+          --a: #2f56ea;
+          --card: #fff;
+          --in: #eef1f6;
+          --pg: #e1e5ec;
+          --ink: #121112;
+          --ln: #74777e;
+          --e: #d3d7de;
         }
+      }
+
+      * {
+        box-sizing: border-box;
       }
 
       body {
         margin: 0;
-        background: var(--page);
+        background: var(--pg);
         color: var(--ink);
         font:
-          16px/1.55 system-ui,
+          400 16px/1.45 system-ui,
           -apple-system,
           "Segoe UI",
+          Roboto,
           sans-serif;
       }
 
       main {
-        max-width: 520px;
+        max-width: 480px;
         margin: 0 auto;
-        padding: 72px 16px;
+        padding: 48px 12px;
+      }
+
+      h1 {
+        margin: 0;
+        padding: 96px 22px 24px;
+        border-radius: 30px;
+        background: var(--a);
+        color: #fff;
+        font-size: 34px;
+        line-height: 1.08;
+        font-weight: 300;
+        letter-spacing: -0.02em;
+      }
+
+      div {
+        margin-top: 12px;
+        padding: 20px 22px;
+        border: 1px solid var(--e);
+        border-radius: 30px;
+        background: var(--card);
       }
 
       p {
-        color: var(--ink2);
+        margin: 0;
       }
 
       a {
-        color: var(--accent);
+        display: block;
+        min-height: 50px;
+        margin-top: 12px;
+        padding: 12px 20px;
+        border: 1px solid var(--ln);
+        border-radius: 25px;
+        background: var(--in);
+        color: var(--ink);
+        text-align: center;
+        text-decoration: none;
+      }
+
+      a:first-of-type {
+        border-color: transparent;
+        background: var(--ink);
+        color: var(--card);
+      }
+
+      a:focus-visible {
+        outline: 3px solid var(--ink);
+        outline-offset: 3px;
       }
     </style>
   </head>
 
   <body>
     <main>
-      <h1>Page not found</h1>
-      <p>This page doesn't exist. You may be looking for one of these:</p>
-      <ul>
-        <li><a href="/esp32-s3-adblock/">Install the blocker</a> on your own board</li>
-        <li><a href="/esp32-s3-adblock/demo/">Try the dashboard demo</a>, no board needed</li>
-        <li><a href="https://github.com/denzilrdz/esp32-s3-adblock#readme">Read the guide</a> on GitHub</li>
-      </ul>
+      <h1>This page doesn't exist</h1>
+      <div>
+        <p>Were you looking for one of these?</p>
+        <a href="/esp32-s3-adblock/">Install S3 AdBlock</a>
+        <a href="/esp32-s3-adblock/demo/">Try the demo</a>
+        <a href="https://github.com/denzilrdz/esp32-s3-adblock#readme">Read the guide</a>
+      </div>
     </main>
   </body>
 </html>

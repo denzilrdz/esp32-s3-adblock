@@ -271,6 +271,8 @@ For scripts:
   forgotten password, and how to stop using the blocker.
 - Router guide: check the blocker's address before changing DNS, reconnect devices afterwards,
   and use a static IP if the router has no reservations.
+- The README starts with what the blocker does for people and what it can't do. Its comparison with
+  other projects was read again. The web installer looks like the dashboard.
 - The web installer says that installing again always removes the password, Wi-Fi details and
   settings. The supported list size is corrected to 900,000 domains.
 - Issue forms for questions and for sites blocked by mistake.
