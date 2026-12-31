@@ -228,6 +228,8 @@ static Backup sample() {
   config::setField(b.settings, "btn_pause", "1");
   config::setField(b.settings, "led", "always");
   config::setField(b.settings, "led_pin", "38");
+  config::setField(b.settings, "cname", "0");
+  config::setField(b.settings, "rebind", "1");
   config::setField(b.settings, "rb_mode", "weekly");
   config::setField(b.settings, "rb_day", "0");
   config::setField(b.settings, "rb_time", "04:30");
@@ -256,6 +258,8 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"btn_pause\": true"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"led\": \"always\""));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"led_pin\": 38"));
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"cname\": false"));
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"rebind\": true"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"192.168.1.50\""));
   TEST_ASSERT_NULL(strstr(text.c_str(), "pass"));  // never any password field
   for (size_t i = 0; i < config::kKeyCount; i++) {

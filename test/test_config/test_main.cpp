@@ -85,11 +85,11 @@ static void test_every_setting_has_a_plain_error_text() {
   TEST_ASSERT_EQUAL_STRING("Custom DNS address: enter numbers like 9.9.9.9.", config::fieldError("up_cip"));
   TEST_ASSERT_EQUAL_STRING("Time zone: that isn't a valid setting. Pick a city from the list.",
                            config::fieldError("tz"));
-  const char* keys[] = {"hostname", "ip_mode", "ip_addr",   "ip_mask", "ip_gw",     "up_pri",
-                        "up_sec",   "up_doh",  "up_plain",  "up_cip",  "up_cip2",   "up_cname",
-                        "up_cdoh",  "pad",     "ad",        "blk_ttl", "ff_canary", "icloud",
-                        "priv_rev", "tz",      "log",       "rb_mode", "rb_day",    "rb_time",
-                        "qlog",     "help",    "btn_pause", "led",     "led_pin"};
+  const char* keys[] = {"hostname", "ip_mode",  "ip_addr",   "ip_mask", "ip_gw",    "up_pri",    "up_sec",
+                        "up_doh",   "up_plain", "up_cip",    "up_cip2", "up_cname", "up_cdoh",   "pad",
+                        "ad",       "blk_ttl",  "ff_canary", "icloud",  "priv_rev", "tz",        "log",
+                        "rb_mode",  "rb_day",   "rb_time",   "qlog",    "help",     "btn_pause", "led",
+                        "led_pin",  "cname",    "rebind"};
   const std::string tooLong(200, 'x');  // no setting takes this
   for (const char* k : keys) {
     AppConfig c;
@@ -157,6 +157,15 @@ static void test_round_trip_through_nvs() {
   config::setField(c, "led", "problems");
   config::setField(c, "led_pin", "38");
   config::setField(c, "tz", "UTC0");
+  TEST_ASSERT_TRUE(c.checks.cname);    // disguised trackers: on, also after an update from 0.10.0
+  TEST_ASSERT_FALSE(c.checks.rebind);  // would stop Plex and home servers with a public name
+  config::setField(c, "cname", "0");
+  config::setField(c, "rebind", "1");
+  TEST_ASSERT_FALSE(config::requiresRestart(AppConfig{}, [] {
+    AppConfig other;
+    other.checks = {false, true};
+    return other;
+  }()));
   TEST_ASSERT_TRUE(config::save(kv, c));
   AppConfig back;
   TEST_ASSERT_TRUE(config::load(kv, back));
@@ -174,6 +183,8 @@ static void test_round_trip_through_nvs() {
     on.lightPin = 38;
     return on;
   }()));
+  TEST_ASSERT_FALSE(back.checks.cname);
+  TEST_ASSERT_TRUE(back.checks.rebind);
   TEST_ASSERT_EQUAL_STRING("UTC0", back.timezone);
   TEST_ASSERT_FALSE(config::requiresRestart(c, back));
 }
@@ -593,12 +604,15 @@ static void test_a_power_cut_while_the_providers_are_saved() {
       strcpy(after.customIp, "9.9.9.11");
       strcpy(after.customName, "dns.example.net");
     }
-    for (size_t cut = 0; cut <= 30; cut++) {
+    MemKvStore count;
+    TEST_ASSERT_TRUE(config::save(count, before));
+    const size_t writes = count.writes;  // of one save
+    for (size_t cut = 0; cut <= writes; cut++) {
       MemKvStore kv;
       TEST_ASSERT_TRUE(config::save(kv, before));
       kv.failAfter = kv.writes + cut;
       const bool saved = config::save(kv, after);
-      TEST_ASSERT_EQUAL(cut == 30, saved && cut == 30);
+      TEST_ASSERT_EQUAL(cut == writes, saved && cut == writes);
       AppConfig c;
       TEST_ASSERT_TRUE(config::load(kv, c));
       assertOwnSettings(c);
