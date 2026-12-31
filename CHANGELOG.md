@@ -150,6 +150,14 @@ update,** or a daily update replaces it.
 
 For scripts:
 
+- Some errors have other codes:
+  - A rule: 409 if the list is full (was 400), and 507 if it can't be saved, memory is short or the saved list
+    can't be read.
+  - A ban that can't be saved: 507. A rewrite: 507 if the saved ones can't be read; one that only couldn't be saved
+    still answers 200 and says so.
+  - A settings import: 507 if memory is short, or if nothing of it could be saved.
+  - `POST /api/firmware`: 400 for a wrong or damaged file and 507 if it can't be written (was 500).
+  - Whatever needs a restart: 409 while a new version is still being checked.
 - `GET /` always answers compressed: curl needs `--compressed`.
 - Adding an allow rule answers with what now applies to the name, instead of `ok`.
 - `/api/stats` lists devices with a name or ban that haven't asked since the last start (`seen` is
@@ -157,8 +165,12 @@ For scripts:
 - `/api/stats` has new fields: where the blocklist came from (`blocklist.source`,
   `blocklist.from`), whether one is being downloaded (`blocklist.downloading`), whether custom
   rules are not in use (`rulesState`), whether the storage can be read (`storage`), whether the
-  DNS service runs (`dnsRunning`) and how many replies couldn't be sent (`dns.sendFailed`). `/api/health` has the new issues `rules_off`,
-  `rules_incomplete`, `storage_unreadable` and `dns_down`.
+  DNS service runs (`dnsRunning`) and how many replies couldn't be sent (`dns.sendFailed`). Also new: a DNS provider that waits to be
+  tried again (`retryDue`), each device's name, type and profile (`type`, `profile`, and `key`: whether it goes by hardware or IP
+  address), saved data that couldn't be read completely (`devicesIncomplete`, `bansIncomplete`, `rewrites.incomplete`), and
+  the number of profiles and of open requests from the help page (`family`, `help`). `/api/config` has `help` and `qlog`.
+- `/api/health` has the new issues `rules_off`, `rules_incomplete`, `profiles_incomplete`, `bans_incomplete`,
+  `rewrites_incomplete`, `storage_unreadable`, `dns_down` and `blocklist_on_flash`.
 - `POST /api/storage/reset` starts with empty storage if the board can't read it any more.
 
 ### Fixed
