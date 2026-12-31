@@ -149,9 +149,10 @@ void writeDevice(util::CompactJson<Buffer>& j, const clients::DeviceKey& k) {
   j << "\"ip\":\"" << ip << "\",\"mac\":\"" << mac << "\"";
 }
 
-// One request in GET /api/help.
+// One request in GET /api/help. `noAnswer`: WhyReport::noAnswer.
 template <typename Buffer>
-void writeRequest(util::CompactJson<Buffer>& j, const Request& r, const diag::WhyVerdict& v) {
+void writeRequest(util::CompactJson<Buffer>& j, const Request& r, const diag::WhyVerdict& v,
+                  bool noAnswer = false) {
   j << "{\"id\":" << r.id << ",\"name\":" << util::JsonQuoted{r.name, strlen(r.name)} << ",";
   writeDevice(j, r.from.key);
   j << ",\"ago\":" << r.agoS << ",\"state\":\"" << answerName(r.answer) << "\"";
@@ -159,6 +160,7 @@ void writeRequest(util::CompactJson<Buffer>& j, const Request& r, const diag::Wh
   j << ",\"outcome\":\"" << diag::outcomeName(v.outcome) << "\",\"by\":\"" << diag::whyLayerName(v.layer)
     << "\"";
   if (isLimited(v)) j << ",\"limited\":true";
+  if (noAnswer) j << ",\"noAnswer\":true";
   j << "}";
 }
 

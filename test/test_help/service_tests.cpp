@@ -90,7 +90,9 @@ struct House final : diag::IWhySources, help::IOwnRules {
   help::HelpDesk desk{clock, lock};
   dns::LocalZoneOptions zones;
   bool everyonePaused = false;
-  dns::AnswerChecks checks{false, false};  // the cache is empty
+  dns::AnswerChecks checks{false, false};
+  std::vector<uint8_t> cached;  // what the cache has for every name
+  int looks = 0;                // into the cache
   int storageCode = 200;
   int allowed = 0;  // how often allow() was asked
   std::string said;
@@ -163,6 +165,11 @@ struct House final : diag::IWhySources, help::IOwnRules {
   bool whyProfilesIncomplete() override { return profiles.incomplete(); }
   bool whyBansIncomplete() override { return devices.bansIncomplete(); }
   dns::AnswerChecks whyChecks() override { return checks; }
+  const uint8_t* whyAnswer(const dns::Query&, size_t& len) override {
+    looks++;
+    len = cached.size();
+    return len ? cached.data() : nullptr;
+  }
   diag::WhyMatch whyListed(const char* name, size_t len, blocklist::MatchTrace& t) override {
     return store.explain(name, len, t);
   }
@@ -324,6 +331,39 @@ void test_a_name_whose_answer_is_gone_can_be_asked_for_and_opened() {
   timed.ask(phone, "metrics.example");
   TEST_ASSERT_EQUAL(409, timed.answer("metrics.example", "hour").code);
   TEST_ASSERT_EQUAL(200, timed.answer("metrics.example", "always").code);
+}
+
+// So that the page offers what the answer above accepts.
+void test_the_list_says_when_nobody_knows_where_a_name_leads() {
+  const char* const unknown = "\"outcome\":\"forwarded\",\"by\":\"none\",\"noAnswer\":true}";
+  House h;
+  h.checks.cname = true;
+  const uint32_t phone = h.lookup(20, 1);
+  h.ask(phone, "shop.example");  // on the list itself: where it leads doesn't matter
+  h.ask(phone, "metrics.example");
+  const std::string s = h.json();
+  TEST_ASSERT_TRUE_MESSAGE(s.find(unknown) != std::string::npos, s.c_str());
+  TEST_ASSERT_TRUE(s.find("\"by\":\"blocklist\"}") != std::string::npos);
+  h.cached = std::vector<uint8_t>(12, 0);  // an answer that leads nowhere
+  TEST_ASSERT_TRUE(h.json().find("noAnswer") == std::string::npos);
+  h.cached.clear();
+  h.checks.cname = false;  // nobody would look at the answer
+  TEST_ASSERT_TRUE(h.json().find("noAnswer") == std::string::npos);
+  // A full list: a few looks into the cache for each request, and nothing else.
+  House full;
+  full.checks.cname = true;
+  for (unsigned i = 0; i < help::HelpDesk::kMaxRequests; i++) {
+    const uint32_t at = full.lookup(20 + i, static_cast<uint8_t>(1 + i));
+    full.name(at, ("Device " + std::to_string(i)).c_str());
+    TEST_ASSERT_EQUAL(200, full.ask(at, ("m" + std::to_string(i) + ".example").c_str()).code);
+  }
+  full.looks = 0;
+  const std::string all = full.json();
+  size_t found = 0;
+  for (size_t p = 0; (p = all.find(unknown, p)) != std::string::npos; p++) found++;
+  TEST_ASSERT_EQUAL(help::HelpDesk::kMaxRequests, found);
+  TEST_ASSERT_EQUAL(6 * help::HelpDesk::kMaxRequests,
+                    full.looks);  // A, AAAA and HTTPS, each with and without DO
 }
 
 // The device has paused the list, or its internet is off: what the owner sees and may do is what
@@ -653,6 +693,7 @@ void runServiceTests() {
   RUN_TEST(test_an_answer);
   RUN_TEST(test_a_rule_that_is_not_saved_leaves_the_request);
   RUN_TEST(test_a_name_whose_answer_is_gone_can_be_asked_for_and_opened);
+  RUN_TEST(test_the_list_says_when_nobody_knows_where_a_name_leads);
   RUN_TEST(test_a_pause_changes_neither_what_the_owner_sees_nor_may);
   RUN_TEST(test_limits_of_the_profile_are_the_devices_own);
   RUN_TEST(test_the_list_for_the_owner);

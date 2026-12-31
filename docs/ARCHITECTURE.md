@@ -1121,7 +1121,7 @@ words, JSON; `help_service.*`: what is true for the device that asks, and what a
   of unknown devices 2; answered ones stay an hour.
 - **While "1 hour" runs** the name is open, so what holds after it decides: `always` is possible if that is the main list,
   `hour` isn't. Somebody who asks again is told how long the site is still open.
-- **No answer in the cache** (`WhyReport::noAnswer`, §5.13): nobody can say then whether the name leads to a blocked one.
+- **No answer in the cache** (`WhyReport::noAnswer`, §5.13; `"noAnswer":true` at the request in `GET /api/help`): nobody can say then whether the name leads to a blocked one.
   So the request isn't told that the site is open, and `hour` and `always` are possible, after the look at the own block
   rules. For a name that was open anyway the rule changes nothing. But with `rebind` on it also opens a
   name with an address of the home, which the request couldn't do while the answer was known.

@@ -74,7 +74,7 @@ bool writeRequests(Buffer& out, HelpDesk* desk, bool on, const Blocker& b) {
     r->from.key.ip = addressOf(b, r->from.key);
     if (!explainLasting(b, r->name, r->from.key.ip, *report)) *report = diag::WhyReport{};
     if (!first) j << ",";
-    writeRequest(j, *r, report->now);
+    writeRequest(j, *r, report->now, report->noAnswer);
   }
   j << "],\"paused\":[";
   size_t cursor = 0, listed = 0;
