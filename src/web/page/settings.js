@@ -264,17 +264,28 @@ const privacyCard = () =>
         off: "The activity page stays empty.",
       }[CF.qlog],
     ),
-    CF.qlog === "off"
-      ? null
-      : h(
-          "ul",
-          { class: "set" },
-          row(
+    h(
+      "ul",
+      { class: "set" },
+      CF.qlog === "off"
+        ? null
+        : row(
             "Stored activity",
             "Removes all of it now",
             sm("Clear", () => clearLog("cl2"), { k: "cl2", l: "Clear the activity" }),
           ),
-        ),
+      CF.find_names === undefined
+        ? null
+        : lock(
+            now2(
+              "find_names",
+              "Find names of devices",
+              "Devices without a name from you show the name and kind they use at home. Nothing of this goes to the internet. Switching this off forgets them.",
+              null,
+              "Names appear little by little",
+            ),
+          ),
+    ),
   );
 // A setting that holds at once, without the bar for saving.
 let SAVING = 0;

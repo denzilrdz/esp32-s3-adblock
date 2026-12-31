@@ -502,21 +502,26 @@ const me = () => (HI && HI.you) || "",
       .normalize("NFKC")
       .replace(/[\p{Default_Ignorable_Code_Point}\s]/gu, "")
       .toLowerCase(),
+  // A device's name: the owner's, or else the one that the blocker found. That one is only a claim, as any
+  // device can call itself anything.
+  nameOf = (c) => (c && (c.name || c.found)) || "",
   // The one place that turns an address into what a device is called. With the address if the name alone
-  // could mean another one.
+  // could mean another one. No device can change how the owner's names look, so a found name is the one that
+  // gives way, also to one that differs only by a dash or the like.
   label = (ip) => {
-    const n = (client(ip) || {}).name,
-      as = n && alike(n);
-    return !n
-      ? ip || "unknown device"
-      : /\d(\.\d+){3}|([\da-f]{2}:){5}/.test(as) ||
-          S.clients.some((c) => idOf(c) !== ip && c.name && alike(c.name) === as)
-        ? `${n} (${ip})`
-        : n;
+    const c = client(ip),
+      n = nameOf(c);
+    if (!n) return ip || "unknown device";
+    const as = (x) => (c.name ? alike(x) : alike(x).replace(/[\p{P}\p{S}]/gu, "")),
+      me1 = as(n);
+    return /\d([.-]\d+){3}|([\da-f]{2}[:-]){5}/.test(alike(n)) ||
+      S.clients.some((x) => idOf(x) !== ip && [x.name, !c.name && x.found].some((y) => y && as(y) === me1))
+      ? `${n} (${ip})`
+      : n;
   },
   // Those with a name first; numbers in addresses count as numbers.
   byName = (a, b) =>
-    !a.name - !b.name || label(a.ip).localeCompare(label(b.ip), undefined, { numeric: true }),
+    !nameOf(a) - !nameOf(b) || label(a.ip).localeCompare(label(b.ip), undefined, { numeric: true }),
   isMe = (ip) => !!ip && ip === me();
 
 // ---- a site from anything pasted: a full address, a port, a trailing dot. "" if there is none in it.

@@ -284,7 +284,16 @@ function rqRow([k, a]) {
       style: a.px ? `min-height:${a.px}px` : null,
     },
     nm(a.name),
-    sub("Asked by ", B(whoAsks(a)), strange(a) ? ", a device without a name" : "", `, ${span(a.ago)} ago`),
+    sub(
+      "Asked by ",
+      B(whoAsks(a)),
+      foundName(askedBy(a))
+        ? ", a name the device chose itself"
+        : strange(a)
+          ? ", a device without a name"
+          : "",
+      `, ${span(a.ago)} ago`,
+    ),
     w ? sub(rqWhy(a)) : sub(rqState(a)),
     w
       ? acts(
@@ -315,9 +324,9 @@ function clearHelp() {
     });
   sheet(
     "Clear the requests?",
-    "Nobody gets an answer. Devices with a name or profile are the ones you know.",
+    "Nobody gets an answer. Devices that you named or gave a profile are the ones you know.",
     (x) => [
-      btn("Only devices without a name or profile", go1(x, { unknown: 1 }), { cls: "wd" }),
+      btn("Only devices you don’t know", go1(x, { unknown: 1 }), { cls: "wd" }),
       btn("All requests", go1(x, {}), { cls: "wd" }),
       btn("Cancel", x, { cls: "main wd" }),
     ],

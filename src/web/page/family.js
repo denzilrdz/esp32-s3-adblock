@@ -538,7 +538,7 @@ function editP(p) {
             tick(
               o.xs ? !e.gone.has(o) : e.more.has(o.d),
               [nameOfDev(o), o.d && mineTag(o.d.ip)],
-              was1(o),
+              [was1(o), foundName(o.d) && "Name found by itself"].filter(Boolean).join(". "),
               (v) => (o.xs ? e.gone[v ? "delete" : "add"](o) : e.more[v ? "set" : "delete"](o.d, o.d)),
             ),
           ),

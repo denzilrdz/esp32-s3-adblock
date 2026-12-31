@@ -10,8 +10,22 @@ const KINDS = [
   ["camera", "Camera"],
   ["printer", "Printer"],
   ["watch", "Watch"],
+  ["smart", "Smart device"],
   ["other", "Something else"],
 ];
+// The word for a kind, or nothing for one that this page doesn't know.
+const kindOf = (t) => t && (KINDS.find((k) => k[0] === t) || [])[1];
+// The same inside a sentence.
+const kindWord = (t) => (t === "tv" ? kindOf(t) : (kindOf(t) || "").toLowerCase());
+// Whether what it is called is only what it calls itself.
+const foundName = (c) => !!c && !c.name && !!c.found;
+// Said in the list, as anything a device says about itself may be wrong.
+const foundWords = (d) =>
+  foundName(d)
+    ? ["Name found by itself.", h("br")]
+    : !d.name && !d.type && kindOf(d.foundType)
+      ? [`Kind found by itself: ${kindWord(d.foundType)}.`, h("br")]
+      : null;
 // A row acts on the device it shows, by hardware address if the blocker goes by it.
 const target = ({ ip, mac }) => {
   const c = client(ip);
@@ -67,7 +81,11 @@ const askPause = (d) => (e) =>
         "p" + d.ip,
       );
 function nameIt(d) {
-  let type = d.type || "";
+  // What was found is filled in, so that saving keeps it. A device with the owner's name keeps the found kind
+  // as one that was found.
+  const kind = kindOf(d.foundType) && !d.type ? d.foundType : "",
+    mine = foundName(d);
+  let type = d.type || (d.name ? "" : kind);
   sheet(
     d.name ? "Rename this device" : "Name this device",
     "",
@@ -81,23 +99,43 @@ function nameIt(d) {
           const r = await busy(b, "Saving", async () =>
             settle(await tell("/api/devices/set", d, { name, type })),
           );
-          if (r.moved || (r.ok && !r.bad)) x();
+          if (!r.moved && (!r.ok || r.bad)) return;
+          x();
+          // Else it would look as if nothing had been saved.
+          if (!r.moved && !name && foundName(client(d.ip)))
+            toast(`It has no name from you, so the found one is shown: ${label(d.ip)}`);
         },
         fld({
           id: "dn",
           label: "Name",
           ph: "Kitchen tablet",
-          val: d.name,
+          val: nameOf(d),
           clear: 1,
-          hint: d.name ? "Leave it empty to remove the name." : "",
+          hint: mine
+            ? "The device chose this name itself. Save to keep it, or write your own." +
+              (label(d.ip) === d.found
+                ? ""
+                : ` Look twice: it could mean another device. This one has the address ${d.ip}.`)
+            : !d.name
+              ? ""
+              : d.found
+                ? `Leave it empty to use the name that was found: ${d.found}`
+                : "Leave it empty to remove the name.",
         }),
         h(
           "ul",
           { class: "set" },
           row(
             "Kind of device",
-            "",
-            sel("Kind of device", KINDS, type, (v) => (type = v), "", "lt"),
+            kind ? "Found by itself: " + kindWord(kind) : "",
+            sel(
+              "Kind of device",
+              kind ? [["", "As found"], ...KINDS.slice(1)] : KINDS,
+              type,
+              (v) => (type = v),
+              "",
+              "lt",
+            ),
           ),
         ),
         two("Cancel", submit("Save"), x),
@@ -164,7 +202,7 @@ const damaged = () => [
       "Some device names",
       "so no name can be changed. Restart the blocker first, under Settings. If this stays, start again with the names that are left.",
       "Start again with the names that are left?",
-      "Names shown on this page stay. The others are lost.",
+      "Names you gave that are still shown here stay. The others are lost.",
     ),
   S.bansIncomplete &&
     broken1(
@@ -184,7 +222,7 @@ function devicesPage() {
     off = list.filter(shut).length,
     q = st.dq || "",
     o = list
-      .filter((d) => [d.name, d.ip, d.mac].some((x) => (x || "").toLowerCase().includes(q)))
+      .filter((d) => [nameOf(d), d.ip, d.mac].some((x) => (x || "").toLowerCase().includes(q)))
       .sort((a, b) => (st.sort === "n" ? 0 : b[st.sort] - a[st.sort]) || byName(a, b)),
     mx = Math.max(1, ...list.map((d) => d.q)),
     day = today ? sinceWords() : "since the last start",
@@ -283,6 +321,7 @@ function devicesPage() {
             h(
               "span",
               { class: "sub tn brk" },
+              foundWords(d),
               pausedTil(d) && !shut(d) ? `Ad blocking paused until ${clk(pausedTil(d))}. ` : null,
               d.off
                 ? "Internet paused"
@@ -311,16 +350,20 @@ function devicesPage() {
               c
                 ? row(
                     "Name",
-                    d.name || (S.devicesIncomplete ? "Not known" : "None yet"),
+                    foundName(d)
+                      ? [d.found, h("br"), "The device chose this name itself, so it may be wrong."]
+                      : d.name || (S.devicesIncomplete ? "Not known" : "None yet"),
                     noStore() || S.devicesIncomplete || follows()
                       ? null
-                      : sm(d.name ? "Rename" : "Name", () => nameIt(d), {
+                      : sm(d.name ? "Rename" : d.found ? "Keep or change" : "Name", () => nameIt(d), {
                           k: "n" + d.ip,
-                          l: (d.name ? "Rename " : "Name ") + label(d.ip),
+                          l:
+                            (d.name ? "Rename " : d.found ? "Keep or change the name " : "Name ") +
+                            label(d.ip),
                         }),
                   )
                 : null,
-              c && d.name ? row("Address", c.ip || "None at the moment") : null,
+              c && nameOf(d) ? row("Address", c.ip || "None at the moment") : null,
               c ? profRow(d) : null,
               c ? hwRow(d) : null,
               c ? row("Since the last start", many(c.blocked + c.allowed, "lookup", "lookups")) : null,

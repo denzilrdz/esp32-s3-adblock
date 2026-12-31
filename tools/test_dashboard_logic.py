@@ -462,6 +462,117 @@ class DashboardLogicTest(unittest.TestCase):
           at('activity'); S.clients = all; assert.match(text(why({id: 'x', r: {n: 'x.example', ip, o: 'b', t: NOW, x: 1, ms: 1}, data: null})), want) }
         """)
 
+    # Devices whose names the blocker found. FD(n, o) is one of them, put2() makes them the only ones.
+    FOUND = r"""
+        const FD = (n, o = {}) => ({ip: '192.168.1.' + n, mac: 'a8:bb:cc:dd:ee:' + n, name: '', type: '', blocked: 0, allowed: n, banned: false, seen: true, key: 'mac', ...o});
+        const put2 = (...all) => { quiet(); while (dialog()) dialog().close(); at('devices'); st.dopen = st.dq = ''; S.clients = all; GET['/api/stats'] = GET['/api/stats?view=live'] = () => aStats({clients: all}) };
+        const card2 = n => inside(devicesPage(), '.dv').find(x => x.dataset.id === 'v192.168.1.' + n);
+        // What is in the circle of a device: the icon of a kind, or a number.
+        const drawn = e => { const p = inside(e, 'path')[0]; return p ? p.at.d : text(e) }, circle = n => drawn(inside(card2(n), '.dic')[0]);
+    """
+
+    def test_a_found_name_stands_in_until_the_owner_gives_one(self):
+        self.run_page(self.FOUND + r"""
+        const evil = '<img src=x onerror=alert(1)>', CLAIM = /Name found by itself\./;
+        put2(FD(20, {name: 'Radio', type: 'speaker', found: 'box-7', foundType: 'tv'}), FD(21, {found: evil, foundType: 'tv'}), FD(22), FD(23, {name: 'Mine', foundType: 'phone'}), FD(24, {type: 'watch', found: 'Bedroom'}));
+        assert.deepEqual([20, 21, 22, 23, 24].map(n => label('192.168.1.' + n)), ['Radio', evil, '192.168.1.22', 'Mine', 'Bedroom']);
+        // Name and kind each by itself, and the claim is marked in words.
+        assert.deepEqual([20, 21, 22, 23, 24].map(circle), [IC.speaker, IC.tv, '22', IC.phone, IC.watch]);
+        assert.deepEqual([20, 21, 22, 23, 24].map(n => CLAIM.test(text(card2(n)))), [false, true, false, false, true]);
+        assert.equal(inside(devicesPage(), 'img').length, 0); assert.ok(button(devicesPage(), 'Pause the internet of ' + evil));
+        // Sorted and searched by what is shown, not by what is hidden behind the owner's name.
+        st.sort = 'n'; assert.deepEqual(inside(devicesPage(), 'h2').map(text), [evil, 'Bedroom', 'Mine', 'Radio', '192.168.1.22']); st.sort = 'q';
+        for (const [q, n] of [['bedr', 1], ['radio', 1], ['box-7', 0], ['1.24', 1]]) { st.dq = q; assert.equal(inside(devicesPage(), '.dv').length, n, q) } st.dq = '';
+        HI.today.devicesOn = false; assert.match(text(who()), /Bedroom/); assert.ok(inside(who(), '.dic').map(drawn).includes(IC.tv));
+        put2(FD(21, {found: 'Bedroom', banned: true})); assert.match(text(card2(21)), /Name found by itself\.Internet paused/);
+        """)
+
+    def test_a_found_kind_without_a_name(self):
+        self.run_page(self.FOUND + r"""
+        put2(FD(20, {foundType: 'smart'})); assert.equal(label('192.168.1.20'), '192.168.1.20'); assert.equal(circle(20), IC.smart); assert.ok(IC.smart);
+        assert.match(text(card2(20)), /Kind found by itself: smart device\./); assert.doesNotMatch(text(card2(20)), /Name found/);
+        // The owner can choose that kind too, and it is no claim then.
+        assert.deepEqual(KINDS.slice(-2).map(k => k[0]), ['smart', 'other']); put2(FD(20, {type: 'smart'})); assert.equal(circle(20), IC.smart); assert.doesNotMatch(text(card2(20)), /found/);
+        assert.match((put2(FD(20, {foundType: 'tv'})), text(card2(20))), /itself: TV\./);
+        // A kind that this page doesn't know, from newer firmware: a number, no word, no error. Also not one of the page's other icons.
+        for (const k of ['robot', 'lock', 'constructor', '__proto__']) for (const o of [{foundType: k}, {type: k}, {type: k, foundType: 'tv'}]) {
+          put2(FD(20, o)); st.dopen = '192.168.1.20'; assert.equal(circle(20), '20', JSON.stringify(o)); assert.doesNotMatch(text(card2(20)), /found/i); assert.doesNotThrow(() => who());
+          press(card2(20), 'Name 192.168.1.20'); assert.equal(dialog().querySelector('option[selected]').value, o.type || ''); assert.doesNotMatch(text(dialog()), /undefined/);
+        }
+        """)
+
+    def test_a_found_name_like_another_has_its_address_with_it(self):
+        self.run_page(self.FOUND + r"""
+        const A = ' (192.168.1.20)', B1 = ' (192.168.1.21)';
+        for (const [a, b, want] of [
+          // Any device can call itself like one that the owner named. The owner's name stays as it was given.
+          [{found: 'Dad’s phone'}, {name: 'Dad’s phone'}, ['Dad’s phone' + A, 'Dad’s phone']], [{found: 'dads-phone'}, {name: 'Dad’s phone'}, ['dads-phone' + A, 'Dad’s phone']],
+          [{found: 'Living-room-TV'}, {name: 'Living room TV'}, ['Living-room-TV' + A, 'Living room TV']], [{found: 'T\u200bV.'}, {name: 'TV'}, ['T\u200bV.' + A, 'TV']],
+          // Two of the same make, also if one of them has a name by now.
+          [{found: 'Tab-9'}, {found: 'tab 9'}, ['Tab-9' + A, 'tab 9' + B1]], [{found: 'Tab-9'}, {name: 'Kids', found: 'Tab-9'}, ['Tab-9' + A, 'Kids']],
+          [{found: 'Tab-9'}, {found: 'Tab-8'}, ['Tab-9', 'Tab-8']], [{found: '192.168.1.21'}, {}, ['192.168.1.21' + A, '192.168.1.21']], [{found: 'ip-192-168-1-21'}, {}, ['ip-192-168-1-21' + A, '192.168.1.21']],
+          [{found: 'aa-bb-cc-dd-ee-01'}, {}, ['aa-bb-cc-dd-ee-01' + A, '192.168.1.21']],
+          // Between names of the owner nothing changes.
+          [{name: 'TV'}, {name: 'T-V'}, ['TV', 'T-V']], [{name: 'TV'}, {name: 'tv'}, ['TV' + A, 'tv' + B1]],
+        ]) { put2(FD(20, a), FD(21, b)); assert.deepEqual(['192.168.1.20', '192.168.1.21'].map(label), want) }
+        // The log goes by addresses: what has it now only says what it is called.
+        const by = o => { put2(FD(20, o)); st.v = 'activity'; return text(why({id: 'x', r: {n: 'x.example', ip: '192.168.1.20', o: 'b', t: NOW, x: 1, ms: 1}, data: null})) };
+        assert.match(by({found: 'Mum'}), /Asked by192\.168\.1\.20, a device that calls itself Mum has this address now/); assert.match(by({name: 'Mum', found: 'x'}), /Asked by192\.168\.1\.20, Mum has this address now/);
+        """)
+
+    def test_keeping_or_changing_a_found_name(self):
+        self.run_page(self.FOUND + r"""
+        const open2 = (o, ...rest) => { put2(FD(20, o), ...rest); st.dopen = '192.168.1.20'; return card2(20) };
+        const save2 = async name => { const d = dialog(); if (name != null) d.querySelector('#dn').value = name; const F = d.querySelector('form'); await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: d.querySelector('.main')}); await flush() };
+        const at1 = () => [dialog().querySelector('#dn').value, dialog().querySelector('option[selected]').value], mac = FD(20).mac, KEEP1 = 'Keep or change the name Tab-9';
+        // One press on Save keeps both.
+        let c = open2({found: 'Tab-9', foundType: 'tablet'}); assert.match(text(c), /NameTab-9The device chose this name itself, so it may be wrong\.Keep or change/); assert.match(text(c), /Address192\.168\.1\.20/);
+        press(c, KEEP1); assert.match(text(dialog()), /Name this device.*chose this name itself\. Save to keep it, or write your own\./); assert.doesNotMatch(text(dialog()), /Look twice/); assert.deepEqual(at1(), ['Tab-9', 'tablet']); assert.match(text(dialog()), /Found by itself: tablet/);
+        await save2(); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: 'Tab-9', type: 'tablet'}]]); assert.ok(!dialog());
+        // One that may be meant to deceive says where it comes from.
+        press(open2({found: 'Tab-9'}, FD(21, {name: 'tab 9'})), 'Keep or change the name Tab-9 (192.168.1.20)'); assert.match(text(dialog()), /Look twice: it could mean another device\. This one has the address 192\.168\.1\.20\./);
+        // Only a kind was found.
+        press(open2({foundType: 'smart'}), 'Name 192.168.1.20'); assert.deepEqual(at1(), ['', 'smart']); assert.match(text(dialog()), /Found by itself: smart device/); assert.doesNotMatch(text(dialog()), /chose this name/);
+        // An owner's name without a kind: a new name doesn't make the found kind the owner's.
+        press(open2({name: 'Mine', found: 'Tab-9', foundType: 'tv'}), 'Rename Mine'); assert.deepEqual(at1(), ['Mine', '']); assert.match(text(dialog()), /Leave it empty to use the name that was found: Tab-9/); assert.match(text(dialog()), /As found/);
+        // Emptied: the found one is back, and that is said.
+        reply = () => { GET['/api/stats'] = () => aStats({clients: [FD(20, {found: 'Tab-9'})]}); return [200, 'ok'] };
+        await save2(''); assert.deepEqual(SENT, [['/api/devices/set', {mac, name: '', type: ''}]]); assert.match(said(), /It has no name from you, so the found one is shown: Tab-9/);
+        // Nothing found: as before.
+        press(open2({name: 'Mine'}), 'Rename Mine'); assert.match(text(dialog()), /Leave it empty to remove the name\./); reply = () => { GET['/api/stats'] = () => aStats({clients: [FD(20)]}); return [200, 'ok'] }; await save2(''); assert.equal(said(), '');
+        press(open2({}), 'Name 192.168.1.20'); assert.match(text(dialog()), /Not set/); assert.doesNotMatch(text(dialog()), /found/i);
+        // The owner's names can't be read: a found one is still no more than that.
+        put2(FD(20, {found: 'Tab-9'})); S.devicesIncomplete = true; st.dopen = '192.168.1.20'; c = card2(20); assert.match(text(c), /NameTab-9The device chose/); assert.ok(!button(c, KEEP1));
+        press(devicesPage(), 'Start again'); assert.match(text(dialog()), /Names you gave that are still shown here stay\. The others are lost/);
+        """)
+
+    def test_a_request_from_a_device_with_a_found_name(self):
+        self.run_page(self.HELP + r"""
+        const ask1 = async (o, s) => { await helps([aRequest({ip: '192.168.1.20', mac: 'a8:bb:cc:dd:ee:20'})], {clients: [{ip: '192.168.1.20', mac: 'a8:bb:cc:dd:ee:20', key: 'mac', blocked: 0, allowed: 1, seen: true, ...o}], ...s}); return text(items()[0]) };
+        // Who asks can call itself anything, so it isn't said like a name of the owner's.
+        for (const [o, s] of [[{found: 'Mum'}], [{found: 'Mum', profile: 1}], [{found: 'Mum'}, {devicesIncomplete: true}]]) assert.match(await ask1(o, s), /Asked by Mum, a name the device chose itself, 2 minutes ago/);
+        assert.match(await ask1({name: 'Mum', found: 'x'}), /Asked by Mum, 2 minutes ago/); assert.match(await ask1({foundType: 'tv'}), /Asked by 192\.168\.1\.20, a device without a name, 2 minutes ago/);
+        // A name of its own doesn't make it one of those that the owner knows.
+        await helps([aRequest(), aRequest({id: 2})]); press(document.querySelector('#app'), 'Clear the requests'); assert.match(text(dialog()), /Devices that you named or gave a profile are the ones you know/); assert.ok(button(dialog(), 'Only devices you don’t know'));
+        """)
+
+    def test_a_profile_form_marks_found_names(self):
+        self.run_page(self.FAMILY + r"""
+        const C2 = [...C, {ip: '192.168.1.40', mac: 'a8:bb:cc:dd:ee:40', key: 'mac', found: 'Dads-phone', blocked: 0, allowed: 1, seen: true}];
+        home1({}, {clients: C2}, aProfile()); press(document.querySelector('#app'), 'Edit the profile Kids');
+        const rows1 = inside(dialog(), 'label').map(text); assert.ok(rows1.includes('Dads-phoneName found by itself'), rows1.join('|')); assert.ok(rows1.includes('Laptop this device'));
+        """)
+
+    def test_the_switch_for_finding_names(self):
+        self.run_page(self.BOX + r"""
+        const N = 'Find names of devices', row2 = () => inside(cardOf('Privacy'), 'li').find(x => text(x).startsWith(N));
+        // Older firmware doesn't know it.
+        show1(); assert.ok(!row2());
+        for (const qlog of ['full', 'off']) { show1({find_names: true, qlog}); assert.match(text(row2()), /name and kind they use at home.*Nothing of this goes to the internet.*Switching this off forgets them/) }
+        GET['/api/config'] = () => aConfig({find_names: false}); tap(N); await flush(); assert.ok(!dialog()); assert.deepEqual(SENT, [['/api/config', {find_names: 0}]]); assert.match(said(), /Switched off.*Undo/); assert.equal(CF.find_names, false);
+        show1({find_names: false}); GET['/api/config'] = () => aConfig({find_names: true}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {find_names: 1}]]); assert.match(said(), /Names appear little by little/);
+        """)
+
     def test_a_device_without_an_address_goes_by_its_hardware_address(self):
         self.run_page(r"""
         // Shared behind a repeater ("key": "ip"), but its address is not known: "" would name no device.
@@ -1155,7 +1266,7 @@ class DashboardLogicTest(unittest.TestCase):
         const names = e => inside(e, 'button').filter(b => !b.disabled && !b.closest('fieldset[disabled]')).map(b => b.at['aria-label'] || text(b));
         const put1 = (v, role, x, s = {}) => { for (const d of document.querySelectorAll('dialog')) d.remove(); quiet(); ED = {}; const st1 = () => aStats({rules: R, rewrites: RW, clients: C, family: {profiles: 1}, help: {on: true, waiting: 0}, follow: role, ...s});
           at(v); GET['/api/stats'] = GET['/api/stats?view=live'] = st1; GET['/api/profiles'] = () => someProfiles({}, aProfile()); GET['/api/follow'] = () => ({role, ...x});
-          S = {...st1(), _at: NOW}; st.ph = 'in'; PR = someProfiles({}, aProfile()); CF = aConfig({cname: true, rebind: false, help: true, led: 'off', led_pin: 48, btn_pause: false}); FO = {role, ...x}; LAST.follow = NOW; draw(); return text(page()) };
+          S = {...st1(), _at: NOW}; st.ph = 'in'; PR = someProfiles({}, aProfile()); CF = aConfig({cname: true, rebind: false, find_names: true, help: true, led: 'off', led_pin: 48, btn_pause: false}); FO = {role, ...x}; LAST.follow = NOW; draw(); return text(page()) };
         const fol = (v, o, s) => put1(v, 'follower', {follow: F(o)}, s), COPY = /Copied from the main blocker\. Change it there\./;
         const tap = l => { const b = inside(dialog() || page(), 'button').find(x => x.at['aria-label'] === l || text(x) === l); assert.ok(b, l); return press(b) };
         const submit1 = async (w, v) => { const f1 = inside(dialog(), 'form')[0]; for (const k in v) f1.elements[k].value = v[k]; await f1.onsubmit({preventDefault() {}, currentTarget: f1, submitter: button(f1, w)}); await flush() };
@@ -1204,10 +1315,10 @@ class DashboardLogicTest(unittest.TestCase):
         fol('settings'); for (const c of ['Privacy', 'Protection', 'DNS provider', 'Technical details']) assert.match(text(c === 'Technical details' ? inside(page(), 'details').at(-1) : cardOf(c)), COPY, c);
         const open = inside(page(), 'select,button,input').filter(x => !x.disabled && !x.closest('fieldset[disabled]')).map(x => x.dataset.k).filter(Boolean);
         // Every setting of the first list comes from there; the others are this blocker's own.
-        for (const k of ['lvoff', 'lvfull', 'pvquad9', 'sup_sec', 'gup_plain', 'gcname', 'grebind', 'ghelp', 'tz', 'srb_mode', 'gff_canary', 'gicloud', 'gpriv_rev', 'sblk_ttl', 'gup_doh', 'gup_cdoh', 'gpad', 'gad', 're']) assert.ok(!open.includes(k), k + ' is open');
+        for (const k of ['lvoff', 'lvfull', 'pvquad9', 'sup_sec', 'gup_plain', 'gcname', 'grebind', 'gfind_names', 'ghelp', 'tz', 'srb_mode', 'gff_canary', 'gicloud', 'gpriv_rev', 'sblk_ttl', 'gup_doh', 'gup_cdoh', 'gpad', 'gad', 're']) assert.ok(!open.includes(k), k + ' is open');
         for (const k of ['cl2', 'cn', 'gbtn_pause', 'sled', 'sled_pin', 'slog', 'fl', 'wf', 'ad', 'hn', 'bk', 'rs', 'pw', 'lo', 'ui', 'uf', 'uc', 'fn1', 'fs1'].filter(k => !['ui', 'uc'].includes(k))) assert.ok(open.includes(k), k + ' is locked');
         assert.match(text(cardOf('Care')), /Restore.*main blocker/);
-        put1('settings', 'none', {}); assert.doesNotMatch(text(page()), COPY); assert.equal(inside(page(), 'fieldset').length, 0);
+        put1('settings', 'none', {}); assert.ok(button(page(), 'Find names of devices')); assert.doesNotMatch(text(page()), COPY); assert.equal(inside(page(), 'fieldset').length, 0);
         // The clock comes from there: no button that would be refused.
         assert.ok(!issBtn('clock_zone', true)); assert.ok(issBtn('clock_zone', false));
         function issBtn(c, on) { S.follow = on ? 'follower' : 'none'; return fixBtn(c, 'Use my time zone') }

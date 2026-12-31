@@ -355,7 +355,10 @@ function why(w) {
         [
           "Asked by",
           g.ip
-            ? g.ip + (label(g.ip) === g.ip ? "" : `, ${client(g.ip).name} has this address now`)
+            ? g.ip +
+              (label(g.ip) === g.ip
+                ? ""
+                : `, ${foundName(client(g.ip)) ? "a device that calls itself " : ""}${nameOf(client(g.ip))} has this address now`)
             : "not stored",
         ],
         g.leads && ["Led to", g.leads],
