@@ -4,9 +4,9 @@ usage: python3 tools/follow_board.py <host> <netrc-file> <new-folder> main|follo
 
 main:      the simulated board follows the real one. Changes on the real board: one test rule and the
            key, both removed at the end.
-follower:  the real board follows a simulated one that has its own settings and one rule more. It may
-           restart if a scheduled reboot has to be shifted. At the end it stops following, and its
-           settings file is imported again.
+follower:  the real board follows a simulated one that has its own settings and one rule more. The
+           settings that need a restart are the same, so it doesn't restart. At the end it stops
+           following, and its settings file is imported again.
 
 The login of the board is in a netrc file ("machine <host> login admin password ..."). <new-folder> gets
 the board's settings file and must not exist yet: keep it until the board is as it was. The real board
