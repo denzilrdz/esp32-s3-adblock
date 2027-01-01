@@ -1777,7 +1777,8 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   DoT server, DoH and plain fallbacks, padding, AD pass-through, blocked TTL, local
   answer toggles, the answer checks (`cname`, `rebind`, §5.13), finding names of devices (`find_names`, §5.9), time zone (POSIX TZ, default `UTC0`), log level, and the reboot
   schedule (`rb_mode`, `rb_day`, `rb_time`), and the query log's privacy level (`qlog`,
-  §4.4), the pause with BOOT and the status light (`btn_pause`, `led`, `led_pin`, §8.6). The blocklist URL, update time and source (`bl_src`, §6.3) belong to
+  §4.4), the pause with BOOT and the status light (`btn_pause`, `led`, `led_pin`, §8.6),
+  and the fixed CPU speed (`cpu_mhz`: 240 MHz by default, or 160 MHz, applied at restart). The blocklist URL, update time and source (`bl_src`, §6.3) belong to
   `BlocklistManager` (own NVS keys); rules and bans live in LittleFS files.
 - **Storage:** NVS through `IKeyValueStore`, one key per field plus `cfg_ver`
   (schema version; firmware never loads settings written by a newer schema). A
@@ -1786,7 +1787,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   are additive: older settings load with defaults for them.
 - **Dashboard updates:** `POST /api/config` takes form fields named like the NVS keys.
   The batch is validated, saved, and applied live (time zone, log level, reboot
-  schedule, query log level, answer checks); upstream and hostname changes restart the device (`requiresRestart()`).
+  schedule, query log level, answer checks); upstream, hostname and CPU speed changes restart the device (`requiresRestart()`).
   A refused value is answered with a sentence for the owner (`config::fieldError()`), not with the key.
 - **`secrets.h`** (gitignored; `secrets.example.h` is committed) only provides
   first-boot defaults: optional Wi-Fi credentials, the initial dashboard password and
@@ -2088,7 +2089,7 @@ circles. Several boards may follow one main board with the same key.
 
 **What is copied** (`follow/copy.cpp`): custom rules, bans, device names, permanent rewrites, profiles,
 the blocklist's address and the settings in `kCopied`: DNS provider, privacy, time zone, scheduled
-reboot, help page, finding names (`find_names`: off is meant for the home, not for one board). **Never:** names that were found, Wi-Fi, passwords, keys, hostname, static IP, log detail, pauses, rules and
+reboot, help page, finding names (`find_names`: off is meant for the home, not for one board). **Never:** names that were found, Wi-Fi, passwords, keys, hostname, static IP, log detail, CPU speed (`cpu_mhz`), pauses, rules and
 rewrites with an end, help requests, the query log, counts, the follow settings themselves, and an
 uploaded list file (the reply says that there is one, `mainUploaded`). A new settings key must go into
 `kCopied` or `kOwn`: until then `test_follow` fails, and a main board doesn't send it.

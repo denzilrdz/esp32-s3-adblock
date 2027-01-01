@@ -148,7 +148,6 @@ function healthCard() {
         ["Wi-Fi signal", signal()],
       ].map(([a, b]) => h("div", {}, h("span", {}, a), h("b", {}, b))),
     ),
-    S.cpuMhz == null ? null : dl(["CPU speed", S.cpuMhz + " MHz"]),
   );
 }
 function updateCard() {
@@ -1203,22 +1202,6 @@ const boxCard = () =>
             ],
       );
 
-const powerCard = () =>
-  CF.cpu_mhz == null
-    ? null
-    : card(
-        "x6",
-        head("Power saving"),
-        h(
-          "ul",
-          { class: "set top0" },
-          pick("cpu_mhz", "CPU speed", "Changing the speed restarts the blocker.", [
-            ["240", "240 MHz (performance)"],
-            ["160", "160 MHz (power saving)"],
-          ]),
-        ),
-      );
-
 // ---- technical details, closed by default
 const WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 function crashText(c) {
@@ -1250,6 +1233,7 @@ const facts = () => [
     `${f(S.heap)} B free, lowest ${f(S.heapMin)} B, largest block ${f(S.heapBlock)} B, PSRAM ${mb(S.psram)} free`,
   ],
   ["Temperature", S.temp + " °C"],
+  S.cpuMhz == null ? null : ["CPU speed", S.cpuMhz + " MHz"],
   ["Wi-Fi signal", S.rssi + " dBm"],
   HL && [
     "Restarts",
@@ -1416,6 +1400,12 @@ function detailsCard() {
                 [48, "48"],
                 [38, "38"],
               ]),
+          CF.cpu_mhz == null
+            ? null
+            : pick("cpu_mhz", "CPU speed", "Changing the speed restarts the blocker.", [
+                ["240", "240 MHz"],
+                ["160", "160 MHz"],
+              ]),
           row(
             "Remembered answers",
             many(S.dns.cacheEntries, "name", "names"),
@@ -1455,7 +1445,6 @@ function settings() {
     protectCard(),
     providerCard(),
     networkCard(),
-    powerCard(),
     careCard(),
     accessCard(),
     boxCard(),

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Choose 240 or 160 MHz under _Settings → Technical details_ and see the current CPU speed under _State_.
+
 ## [1.0.0] - 2027-01-01
 
 The first stable release. Setup is easier, a forgotten password can be reset without a computer,

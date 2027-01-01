@@ -948,11 +948,17 @@ class DashboardLogicTest(unittest.TestCase):
 
     def test_cpu_speed_setting_and_actual_speed(self):
         self.run_page(r"""
-        at('settings'); S.cpuMhz = 240; CF.cpu_mhz = 160; draw();
-        const c = powerCard(), s = inside(c, 'select')[0];
-        assert.deepEqual(inside(s, 'option').map(o => o.at.value), ['240', '160']);
-        assert.equal(s.at['aria-label'], 'CPU speed');
-        assert.match(text(healthCard()), /CPU speed240 MHz/);
+        at('settings'); S.cpuMhz = 240; CF.cpu_mhz = 160; CF.led_pin = 48; draw();
+        const c = detailsCard(), selects = inside(c, 'select'), s = selects.find(x => x.at['aria-label'] === 'CPU speed');
+        assert.equal(selects[selects.indexOf(s) - 1].at['aria-label'], 'Pin of the status light');
+        assert.deepEqual(inside(s, 'option').map(o => [o.at.value, text(o)]), [['240', '240 MHz'], ['160', '160 MHz']]);
+        assert.match(text(c), /Temperature.*CPU speed240 MHz/);
+        assert.doesNotMatch(text(healthCard()), /CPU speed/);
+        assert.doesNotMatch(text(settings()), /Power saving/);
+        assert.deepEqual(facts().find(x => x && x[0] === 'CPU speed'), ['CPU speed', '240 MHz']);
+        delete S.cpuMhz; delete CF.cpu_mhz;
+        assert.doesNotMatch(text(detailsCard()), /CPU speed/);
+        S.cpuMhz = 240; CF.cpu_mhz = 160;
         s.onchange({target: {value: '240'}});
         assert.equal(ED.cpu_mhz, '240');
         reply = () => [200, 'saved; restarting to apply CPU speed'];
