@@ -934,7 +934,7 @@ class DashboardLogicTest(unittest.TestCase):
 
     def test_which_settings_restart_the_blocker(self):
         self.run_page(r"""
-        for (const [k, v, restarts] of [['tz', 'GMT0BST', 0], ['log', 3, 0], ['rb_mode', 'daily', 0], ['blk_ttl', 60, 1], ['up_pri', 'quad9', 1],
+        for (const [k, v, restarts] of [['tz', 'GMT0BST', 0], ['log', 3, 0], ['cpu_mhz', 160, 1], ['rb_mode', 'daily', 0], ['blk_ttl', 60, 1], ['up_pri', 'quad9', 1],
           ['up_plain', false, 1], ['up_doh', false, 1], ['pad', true, 1], ['ad', true, 1], ['ff_canary', false, 1], ['icloud', false, 1], ['priv_rev', false, 1]]) {
           at('settings'); ED = {}; edit(k, v); const b = h('button', {}, 'Save');
           reply = () => [200, 'saved']; const p = saveEdits(b); await flush();
@@ -944,6 +944,22 @@ class DashboardLogicTest(unittest.TestCase):
           assert.deepEqual(SENT, [['/api/config', {[k]: typeof v === 'boolean' ? (v ? '1' : '0') : v}]], k);
           if (dialog()) dialog().close();
         }
+        """)
+
+    def test_cpu_speed_setting_and_actual_speed(self):
+        self.run_page(r"""
+        at('settings'); S.cpuMhz = 240; CF.cpu_mhz = 160; draw();
+        const c = powerCard(), s = inside(c, 'select')[0];
+        assert.deepEqual(inside(s, 'option').map(o => o.at.value), ['240', '160']);
+        assert.equal(s.at['aria-label'], 'CPU speed');
+        assert.match(text(healthCard()), /CPU speed240 MHz/);
+        s.onchange({target: {value: '240'}});
+        assert.equal(ED.cpu_mhz, '240');
+        reply = () => [200, 'saved; restarting to apply CPU speed'];
+        saveEdits(h('button', {}, 'Save')); await flush();
+        assert.deepEqual(SENT, []);
+        await press(dialog(), 'Save and restart'); await flush();
+        assert.deepEqual(SENT, [['/api/config', {cpu_mhz: '240'}]]);
         """)
 
     def test_errors_stay_until_they_are_closed(self):
@@ -1365,7 +1381,7 @@ class DashboardLogicTest(unittest.TestCase):
         const open = inside(page(), 'select,button,input').filter(x => !x.disabled && !x.closest('fieldset[disabled]')).map(x => x.dataset.k).filter(Boolean);
         // Every setting of the first list comes from there; the others are this blocker's own.
         for (const k of ['lvoff', 'lvfull', 'pvquad9', 'sup_sec', 'gup_plain', 'gcname', 'grebind', 'gfind_names', 'ghelp', 'tz', 'srb_mode', 'gff_canary', 'gicloud', 'gpriv_rev', 'sblk_ttl', 'gup_doh', 'gup_cdoh', 'gpad', 'gad', 're']) assert.ok(!open.includes(k), k + ' is open');
-        for (const k of ['cl2', 'cn', 'gbtn_pause', 'sled', 'sled_pin', 'slog', 'fl', 'wf', 'ad', 'hn', 'bk', 'rs', 'pw', 'lo', 'ui', 'uf', 'uc', 'fn1', 'fs1'].filter(k => !['ui', 'uc'].includes(k))) assert.ok(open.includes(k), k + ' is locked');
+        for (const k of ['cl2', 'cn', 'gbtn_pause', 'sled', 'sled_pin', 'slog', 'scpu_mhz', 'fl', 'wf', 'ad', 'hn', 'bk', 'rs', 'pw', 'lo', 'ui', 'uf', 'uc', 'fn1', 'fs1'].filter(k => !['ui', 'uc'].includes(k))) assert.ok(open.includes(k), k + ' is locked');
         assert.match(text(cardOf('Care')), /Restore.*main blocker/);
         put1('settings', 'none', {}); assert.ok(button(page(), 'Find names of devices')); assert.doesNotMatch(text(page()), COPY); assert.equal(inside(page(), 'fieldset').length, 0);
         // The clock comes from there: no button that would be refused.

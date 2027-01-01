@@ -863,6 +863,10 @@ void setup() {
   web::finishReset(gKv);  // before anything reads the settings or the password
   recordBootForHealth();
   config::load(gKv, gConfig);
+  // Set the fixed clock before starting Wi-Fi or DNS. Keep booting if the SDK refuses it.
+  if (getCpuFrequencyMhz() != gConfig.cpuMhz && !setCpuFrequencyMhz(gConfig.cpuMhz))
+    Serial.println("[boot] could not set CPU speed");
+  Serial.printf("[boot] CPU speed: %u MHz\n", static_cast<unsigned>(getCpuFrequencyMhz()));
   if (gIpTrial.onBoot(gConfig)) Serial.println("[boot] static IP not confirmed by a login: using DHCP");
   snprintf(gHostname, sizeof(gHostname), "%s", gConfig.hostname);
   Serial.printf("[boot] hostname: %s\n", gHostname);

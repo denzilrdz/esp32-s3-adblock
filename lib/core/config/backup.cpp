@@ -23,7 +23,7 @@ Kind kindOf(const char* key) {
   static const char* const bools[] = {"up_doh",    "up_plain", "up_cdoh",   "pad",  "ad",
                                       "ff_canary", "icloud",   "priv_rev",  "help", "btn_pause",
                                       "cname",     "rebind",   "find_names"};
-  static const char* const numbers[] = {"blk_ttl", "log", "rb_day", "led_pin"};
+  static const char* const numbers[] = {"blk_ttl", "log", "rb_day", "led_pin", "cpu_mhz"};
   for (const char* k : bools)
     if (!strcmp(k, key)) return Kind::kBool;
   for (const char* k : numbers)
@@ -485,6 +485,7 @@ bool fieldText(const AppConfig& c, const char* key, char* out, size_t cap) {
   if (!strcmp(key, "find_names")) return num(c.findNames);
   if (!strcmp(key, "tz")) return put(c.timezone);
   if (!strcmp(key, "log")) return num(c.logLevel);
+  if (!strcmp(key, "cpu_mhz")) return num(c.cpuMhz);
   if (!strcmp(key, "rb_mode")) return put(sched::rebootModeName(c.reboot.mode));
   if (!strcmp(key, "rb_day")) return num(c.reboot.weekday);
   if (!strcmp(key, "qlog")) return put(diag::queryLogLevelName(c.queryLog));

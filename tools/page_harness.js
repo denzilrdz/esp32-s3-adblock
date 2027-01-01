@@ -269,6 +269,7 @@ const aStats = (o = {}) => ({
   heapMin: 9e4,
   heapBlock: 6e4,
   temp: 40,
+  cpuMhz: 240,
   setupRequired: false,
   updateUrl: "https://u.example/",
   dns: {
@@ -307,6 +308,7 @@ const aConfig = (o = {}) => ({
   hostname: "s3adblock",
   tz: "UTC0",
   log: 2,
+  cpu_mhz: 240,
   qlog: "full",
   ip_mode: "dhcp",
   ip_addr: "",
