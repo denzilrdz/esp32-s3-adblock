@@ -107,7 +107,7 @@ jobs:
           printf '%s\n' "$key" | openssl dgst -sha256 -passin pass: -sign /dev/stdin -out "$work/sig" "$work/message" ||
             stop "FIRMWARE_SIGNING_KEY is not a private key without a passphrase."
           size=$(wc -c < "$work/sig")
-          [ "$size" -ge 8 ] && [ "$size" -le 72 ] || stop "FIRMWARE_SIGNING_KEY is not a P-256 key."
+          if [ "$size" -lt 8 ] || [ "$size" -gt 72 ]; then stop "FIRMWARE_SIGNING_KEY is not a P-256 key."; fi
           mkdir signed
           {
             cat "$image" "$work/names" "$work/sig"
