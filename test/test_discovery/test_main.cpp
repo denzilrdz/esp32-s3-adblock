@@ -70,10 +70,11 @@ static Bytes dhcp(uint16_t mac, const std::string& name, const std::string& kind
   return p;
 }
 
-// A copy of its exact size, so that ASan sees one byte too many.
+// A copy of its exact size, so that ASan sees one byte too many. Not memcpy: an empty packet has no data(),
+// which UBSan refuses on Linux.
 static bool readDhcp(const Bytes& p, Hint& h) {
   std::unique_ptr<uint8_t[]> exact(new uint8_t[p.size() + 1]);
-  memcpy(exact.get() + 1, p.data(), p.size());
+  std::copy(p.begin(), p.end(), exact.get() + 1);
   return clients::parseDhcpRequest(exact.get() + 1, p.size(), h);
 }
 
@@ -153,7 +154,7 @@ static Bytes mdns(const std::string& service, const std::vector<Instance>& insta
 static bool readMdns(const Bytes& p, const std::string& service, Hint& h, uint32_t from = ip(9),
                      uint16_t id = 7) {
   std::unique_ptr<uint8_t[]> exact(new uint8_t[p.size() + 1]);
-  memcpy(exact.get() + 1, p.data(), p.size());
+  std::copy(p.begin(), p.end(), exact.get() + 1);
   return clients::parseMdnsReply(exact.get() + 1, p.size(), serviceIndex(service), id, from, h);
 }
 
@@ -986,7 +987,7 @@ struct Home {
   void receive(const Bytes& p) {  // as LanListener
     if (!inbox->open || !clients::mayBeDhcpRequest(p.data(), p.size())) return;
     if (uint8_t* room = inbox->dhcp.claim(p.size(), static_cast<uint32_t>(clock.monotonicMs()))) {
-      memcpy(room, p.data(), p.size());
+      std::copy(p.begin(), p.end(), room);
       inbox->dhcp.publish(p.size());
     }
   }
@@ -995,7 +996,7 @@ struct Home {
     if (!inbox->open) return;
     uint8_t* room = inbox->mdns.claim(p.size(), static_cast<uint32_t>(clock.monotonicMs()));
     TEST_ASSERT_NOT_NULL(room);
-    memcpy(room, p.data(), p.size());
+    std::copy(p.begin(), p.end(), room);
     inbox->mdns.publish(p.size(), ip(address), hint(mac ? mac : arp.table[ip(address)], "", 0).mac);
   }
   void wait(uint64_t ms) {
