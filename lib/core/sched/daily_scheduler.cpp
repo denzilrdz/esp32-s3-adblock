@@ -37,9 +37,16 @@ bool DailyScheduler::due() {
   if (!timeValid()) return false;
   const util::CivilTime t = clock_.localTime();
   rollDay(t.dateKey());
-  if (lastSuccess_ == stateDate_ || gaveUp_) return false;
+  if ((lastSuccess_ == stateDate_ && !owed_) || gaveUp_) return false;
   if (retryPending_) return clock_.monotonicMs() >= retryAtMs_;
   return static_cast<uint32_t>(t.hour * 60 + t.minute) >= targetMinuteOfDay();
+}
+
+void DailyScheduler::requestNow() {
+  manual_ = owed_ = true;
+  retries_ = 0;
+  retryPending_ = false;
+  gaveUp_ = false;
 }
 
 int32_t DailyScheduler::minutesUntilNext() const {
@@ -50,7 +57,7 @@ int32_t DailyScheduler::minutesUntilNext() const {
   const bool newDay = t.dateKey() != stateDate_;  // due() hasn't rolled the day yet
   const int32_t baseTarget = static_cast<int32_t>(cfg_.hour * 60u + cfg_.minute);
   const int32_t tomorrow = 1440 - nowMin + baseTarget;
-  if (lastSuccess_ == t.dateKey()) return tomorrow;
+  if (lastSuccess_ == t.dateKey() && !owed_) return tomorrow;
   if (newDay) return nowMin >= baseTarget ? 0 : baseTarget - nowMin;
   if (gaveUp_) return tomorrow;
   if (retryPending_) {
@@ -62,7 +69,7 @@ int32_t DailyScheduler::minutesUntilNext() const {
 }
 
 void DailyScheduler::markSuccess() {
-  manual_ = false;
+  manual_ = owed_ = false;
   retries_ = 0;
   retryPending_ = false;
   if (!timeValid()) return;  // manual run before sync: don't record a bogus date

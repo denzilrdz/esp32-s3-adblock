@@ -16,10 +16,10 @@ class EspClock final : public hal::IClock {
   bool wallClockSynced() const override { return synced_.load(std::memory_order_acquire); }
   int64_t unixTime() const override { return static_cast<int64_t>(time(nullptr)); }
 
-  util::CivilTime localTime() const override {
-    const time_t now = time(nullptr);
+  util::CivilTime localTimeAt(int64_t unixSeconds) const override {
+    const time_t at = static_cast<time_t>(unixSeconds);
     struct tm tmv;
-    localtime_r(&now, &tmv);  // uses the TZ set by configTzTime()
+    localtime_r(&at, &tmv);  // uses the TZ set by configTzTime()
     util::CivilTime t;
     t.year = tmv.tm_year + 1900;
     t.month = tmv.tm_mon + 1;

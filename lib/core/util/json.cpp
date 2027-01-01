@@ -7,9 +7,13 @@ namespace util {
 
 // ---- writer -----------------------------------------------------------------------
 
+void JsonWriter::put(const char* s) {
+  out_.append(s, strlen(s));
+}
+
 void JsonWriter::newline() {
-  out_ += '\n';
-  out_.append(static_cast<size_t>(depth_) * 2, ' ');
+  put('\n');
+  for (int i = 0; i < depth_ * 2; i++) put(' ');
 }
 
 void JsonWriter::separator() {
@@ -18,7 +22,7 @@ void JsonWriter::separator() {
     return;
   }
   if (depth_ > 0) {
-    if (!first_) out_ += ',';
+    if (!first_) put(',');
     newline();
   }
   first_ = false;
@@ -26,7 +30,7 @@ void JsonWriter::separator() {
 
 void JsonWriter::beginObject() {
   separator();
-  out_ += '{';
+  put('{');
   depth_++;
   first_ = true;
 }
@@ -34,13 +38,13 @@ void JsonWriter::beginObject() {
 void JsonWriter::endObject() {
   depth_--;
   if (!first_) newline();
-  out_ += '}';
+  put('}');
   first_ = false;
 }
 
 void JsonWriter::beginArray() {
   separator();
-  out_ += '[';
+  put('[');
   depth_++;
   first_ = true;
 }
@@ -48,38 +52,38 @@ void JsonWriter::beginArray() {
 void JsonWriter::endArray() {
   depth_--;
   if (!first_) newline();
-  out_ += ']';
+  put(']');
   first_ = false;
 }
 
 void JsonWriter::key(const char* k) {
   separator();
   quoted(k, strlen(k));
-  out_ += ": ";
+  put(": ");
   afterKey_ = true;
 }
 
 void JsonWriter::quoted(const char* s, size_t len) {
-  out_ += '"';
+  put('"');
   for (size_t i = 0; i < len; i++) {
     const char c = s[i];
     switch (c) {
-      case '"': out_ += "\\\""; break;
-      case '\\': out_ += "\\\\"; break;
-      case '\n': out_ += "\\n"; break;
-      case '\r': out_ += "\\r"; break;
-      case '\t': out_ += "\\t"; break;
+      case '"': put("\\\""); break;
+      case '\\': put("\\\\"); break;
+      case '\n': put("\\n"); break;
+      case '\r': put("\\r"); break;
+      case '\t': put("\\t"); break;
       default:
         if (static_cast<unsigned char>(c) < 0x20) {
           char buf[8];
           snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
-          out_ += buf;
+          put(buf);
         } else {
-          out_ += c;
+          put(c);
         }
     }
   }
-  out_ += '"';
+  put('"');
 }
 
 void JsonWriter::value(const char* s) {
@@ -93,14 +97,14 @@ void JsonWriter::value(const char* s, size_t len) {
 
 void JsonWriter::value(bool b) {
   separator();
-  out_ += b ? "true" : "false";
+  put(b ? "true" : "false");
 }
 
 void JsonWriter::value(uint32_t n) {
   separator();
   char buf[12];
   snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(n));
-  out_ += buf;
+  put(buf);
 }
 
 // ---- reader -----------------------------------------------------------------------
@@ -193,7 +197,16 @@ bool JsonReader::continueContainer(bool object) {
 bool JsonReader::nextKey(char* key, size_t cap) {
   if (!continueContainer(true)) return false;
   if (p_ >= end_ || *p_ != '"') return fail("expected a key");
-  return parseString(key, cap, nullptr) && expect(':');
+  const char* const start = p_;
+  size_t n = 0;
+  if (!parseString(nullptr, 0, &n)) return false;
+  if (key && n >= cap) {
+    key[0] = 0;
+  } else if (key) {
+    p_ = start;
+    if (!parseString(key, cap, nullptr)) return false;
+  }
+  return expect(':');
 }
 
 bool JsonReader::nextElement() {
@@ -209,6 +222,14 @@ bool JsonReader::readString(char* out, size_t cap, size_t* len) {
 bool JsonReader::parseString(char* out, size_t cap, size_t* len) {
   p_++;  // opening quote
   size_t n = 0;
+  auto append = [&](const char* s, size_t k) {
+    if (out) {
+      if (n + k >= cap) return fail("string too long");
+      memcpy(out + n, s, k);
+    }
+    n += k;
+    return true;
+  };
   auto put = [&](uint32_t cp) {
     char enc[4];
     size_t k;
@@ -231,12 +252,7 @@ bool JsonReader::parseString(char* out, size_t cap, size_t* len) {
       enc[3] = static_cast<char>(0x80 | (cp & 0x3F));
       k = 4;
     }
-    if (out) {
-      if (n + k >= cap) return fail("string too long");
-      memcpy(out + n, enc, k);
-    }
-    n += k;
-    return true;
+    return append(enc, k);
   };
   auto hex4 = [&](uint32_t& v) {
     if (end_ - p_ < 4) return fail("bad \\u escape");
@@ -261,7 +277,7 @@ bool JsonReader::parseString(char* out, size_t cap, size_t* len) {
     if (c == '"') break;
     if (c < 0x20) return fail("control character in string");
     if (c != '\\') {
-      if (!put(c)) return false;
+      if (!append(p_ - 1, 1)) return false;  // UTF-8 as it is
       continue;
     }
     if (p_ >= end_) return fail("unterminated string");

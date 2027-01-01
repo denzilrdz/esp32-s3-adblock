@@ -992,6 +992,254 @@ static void test_successful_connect_after_deadline_does_not_send_expired_query()
   TEST_ASSERT_TRUE(sink.results.back().ok);
 }
 
+static void test_a_down_upstream_says_when_it_will_be_tried_again() {
+  // After an outage the first upstream answers, and the others stay down until somebody needs them.
+  TEST_ASSERT_FALSE(fwd->upstreamStatus(0).retryDue);  // unknown, nothing to try again
+  downAll(*dot1);
+  for (uint32_t i = 0; i < 3; i++) {
+    fwd->submit(i, query("f" + std::to_string(i) + ".example"));
+    fwd->poll(0);
+  }
+  upstream::UpstreamStatus st = fwd->upstreamStatus(0);
+  TEST_ASSERT_TRUE(st.state == HealthState::kDown);
+  TEST_ASSERT_FALSE(st.retryDue);
+  fakeClock.advanceMs(st.backoffMs / 2);
+  TEST_ASSERT_FALSE(fwd->upstreamStatus(0).retryDue);
+  fakeClock.advanceMs(st.backoffMs);  // with the jitter
+  st = fwd->upstreamStatus(0);
+  TEST_ASSERT_TRUE(st.state == HealthState::kDown);  // only shown: the health logic is the same
+  TEST_ASSERT_TRUE(st.retryDue);
+  TEST_ASSERT_FALSE(fwd->upstreamStatus(1).retryDue);
+  dot1->mode = FakeTransport::Mode::kAnswer;
+  fwd->submit(9, query("back.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(fwd->upstreamStatus(0).state == HealthState::kUp);
+  TEST_ASSERT_FALSE(fwd->upstreamStatus(0).retryDue);
+}
+
+static void test_a_query_that_waited_too_long_is_not_tried() {
+  // Also not over an open connection: at 5 s its client has given up.
+  fwd->submit(0, query("open.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.at(0).ok);
+  for (const uint32_t age : {5000u, 15000u}) {
+    sink.results.clear();
+    TEST_ASSERT_TRUE(fwd->submit(1, query("old.example"), age));
+    TEST_ASSERT_EQUAL(1, sink.results.size());
+    TEST_ASSERT_FALSE(sink.results[0].ok);
+  }
+  TEST_ASSERT_EQUAL(0, fwd->inFlight());
+  TEST_ASSERT_EQUAL(1, dot1->sent.size());
+  sink.results.clear();
+  fwd->submit(1, query("just.example"), 4999);
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.at(0).ok);
+}
+
+static void test_no_connect_for_a_query_older_than_4_s() {
+  fwd->submit(1, query("old.example"), 4000);
+  TEST_ASSERT_EQUAL(1, sink.results.size());  // at once, not only at 5 s
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+  TEST_ASSERT_EQUAL(0, fwd->inFlight());
+  fakeClock.advanceMs(2000);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  for (const FakeTransport* t : {dot1.get(), dot2.get(), doh.get(), plain.get()})
+    TEST_ASSERT_EQUAL(0, t->connects);
+  for (size_t i = 0; i < 4; i++) {
+    TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(i).stats.failed);
+    TEST_ASSERT_TRUE(fwd->upstreamStatus(i).state == HealthState::kUnknown);
+  }
+  TEST_ASSERT_FALSE(fwd->plainFallbackActive());
+  fwd->submit(2, query("just.example"), 3999);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(1, dot1->connects);
+  TEST_ASSERT_TRUE(sink.results.at(1).ok);
+}
+
+static void test_a_query_that_gets_too_old_while_it_waits_for_a_connect_fails_at_once() {
+  // Its first connect takes it over the limit: no second one, and only the first upstream is blamed.
+  downAll(*dot1);
+  dot1->onConnect = [] { fakeClock.advanceMs(1003); };
+  fwd->submit(1, query("waiting.example"), 3500);
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[0].ok);
+  TEST_ASSERT_EQUAL(0, fwd->inFlight());
+  TEST_ASSERT_EQUAL(0, dot2->connects);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+  TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(1).stats.failed);
+}
+
+static void test_an_old_query_takes_the_connection_that_is_open() {
+  downAll(*dot1);
+  fwd->submit(1, query("open.example"));  // over the second one
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.at(0).ok);
+  TEST_ASSERT_TRUE(fwd->upstreamStatus(0).state == HealthState::kDegraded);  // still the first choice
+  fwd->submit(2, query("old.example"), 4500);
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.at(1).ok);
+  TEST_ASSERT_EQUAL(1, dot1->connects);
+  TEST_ASSERT_EQUAL_UINT32(1, fwd->upstreamStatus(0).stats.failed);
+}
+
+static void test_an_old_query_does_not_leave_its_connection_for_a_new_one() {
+  // It is asked over the open connection, and hedging would need a connect.
+  fwd->submit(1, query("open.example"));
+  fwd->poll(0);
+  dot1->holdReplies = true;
+  fwd->submit(2, query("slow.example"), 3000);
+  fakeClock.advanceMs(1300);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_EQUAL(0, dot2->connects);
+  dot1->release();
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results[1].ok);
+}
+
+static void test_skipping_a_connect_leaves_a_down_upstream_down() {
+  downAll(*dot1);
+  for (uint32_t i = 0; i < 3; i++) {
+    fwd->submit(i, query("f" + std::to_string(i) + ".example"));
+    fwd->poll(0);
+  }
+  TEST_ASSERT_TRUE(fwd->upstreamStatus(0).state == HealthState::kDown);
+  fakeClock.advanceMs(2000);  // its retry is due
+  fwd->submit(9, query("old.example"), 4500);
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.back().ok);
+  TEST_ASSERT_TRUE(fwd->upstreamStatus(0).state == HealthState::kDown);
+}
+
+static void test_an_old_query_still_goes_to_plain_dns() {
+  // Plain UDP has no connect that could block, so the limit isn't for it.
+  downAll(*dot1);
+  downAll(*dot2);
+  downAll(*doh);
+  for (uint32_t i = 0; i < 3; i++) fwd->submit(i, query("f" + std::to_string(i) + ".example"));
+  for (int i = 0; i < 3; i++) fwd->poll(0);
+  for (size_t i = 0; i < 3; i++) TEST_ASSERT_TRUE(fwd->upstreamStatus(i).state == HealthState::kDown);
+  TEST_ASSERT_FALSE(plain->connected());  // closed once idle: the next one needs a new socket
+  sink.results.clear();
+  const int connects = plain->connects;
+  fwd->submit(9, query("old.example"), 4500);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(1, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results[0].ok);
+  TEST_ASSERT_FALSE(sink.results[0].authenticated);
+  TEST_ASSERT_EQUAL(connects + 1, plain->connects);
+}
+
+static void test_a_query_that_waited_has_the_rest_of_its_time() {
+  fwd->submit(1, query("open.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.at(0).ok);
+  fwd->submit(2, query("waited.example"), 4000);
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.at(1).ok);  // over the open connection
+  dot1->mode = FakeTransport::Mode::kSilent;
+  fwd->submit(3, query("silent.example"), 4000);
+  fakeClock.advanceMs(999);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(2, sink.results.size());
+  fakeClock.advanceMs(1);
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(3, sink.results.size());
+  TEST_ASSERT_FALSE(sink.results[2].ok);
+  TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.failed);  // too little time to blame it
+}
+
+static void test_a_query_that_did_not_wait_has_the_whole_deadline() {
+  const upstream::ForwarderConfig cfg;
+  for (FakeTransport* t : {dot1.get(), dot2.get(), doh.get()}) t->mode = FakeTransport::Mode::kSilent;
+  // A short wait costs nothing either.
+  for (const uint32_t age : {0u, 1500u}) {
+    sink.results.clear();
+    fwd->submit(1, query("silent.example"), age);
+    fakeClock.advanceMs(cfg.totalDeadlineMs - 1);
+    fwd->poll(0);
+    TEST_ASSERT_EQUAL(0, sink.results.size());
+    fakeClock.advanceMs(1);
+    fwd->poll(0);
+    TEST_ASSERT_EQUAL(1, sink.results.size());
+  }
+}
+
+// Queries that arrived together, taken from the queue as dns_up does it: one submit(), then a
+// poll(). Returns how long each took.
+static std::vector<uint32_t> drainQueue(uint32_t queries) {
+  const uint64_t arrival = fakeClock.monotonicMs();
+  std::vector<uint32_t> took(queries);
+  size_t seen = 0;
+  const auto note = [&] {
+    for (; seen < sink.results.size(); seen++)
+      took[sink.results[seen].token] = static_cast<uint32_t>(fakeClock.monotonicMs() - arrival);
+  };
+  for (uint32_t i = 0; i < queries; i++) {
+    fwd->submit(i, query("q" + std::to_string(i) + ".example"),
+                static_cast<uint32_t>(fakeClock.monotonicMs() - arrival));
+    note();
+    fwd->poll(0);
+    note();
+  }
+  for (int i = 0; i < 1000 && seen < queries; i++) {
+    fakeClock.advanceMs(10);
+    fwd->poll(0);
+    note();
+  }
+  TEST_ASSERT_EQUAL(queries, seen);
+  return took;
+}
+
+static void test_queued_queries_fail_in_time_while_no_upstream_can_be_reached() {
+  // Seen on the board during an outage: SERVFAIL after up to 14 s, because each query in the queue
+  // got the whole deadline only when its turn came.
+  const upstream::ForwarderConfig cfg;
+  constexpr uint32_t kConnectMs = 1003;             // no answer to the SYN (kTcpConnectMs in TlsStream)
+  std::vector<std::unique_ptr<FakeTransport>> six;  // as many as the default chain has encrypted ones
+  std::vector<upstream::ITransport*> chain;
+  for (int i = 0; i < 6; i++) {
+    six.push_back(std::make_unique<FakeTransport>("dot", TransportKind::kDoT, true, true));
+    downAll(*six.back());
+    six.back()->onConnect = [] { fakeClock.advanceMs(kConnectMs); };
+    chain.push_back(six.back().get());
+  }
+  fwd = std::make_unique<Forwarder>(cfg, chain.data(), chain.size(), fakeClock, fakeRandom, logger, sink);
+  for (const uint32_t ms : drainQueue(10))  // one connect in submit() and one in poll() may be running
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(4000 + 2 * kConnectMs, ms);
+  for (const Result& r : sink.results) TEST_ASSERT_FALSE(r.ok);
+  fwd.reset();  // before its transports
+}
+
+static void test_a_burst_is_answered_although_the_first_upstream_is_dead() {
+  // After a quiet time no connection is open. The first upstream doesn't answer the SYN, and the
+  // second one needs a full handshake: its connection is open after the first connects, when the rest
+  // of the queue is over 4 s old.
+  for (const uint32_t burst : {5u, 10u, 20u}) {
+    setUp();
+    downAll(*dot1);
+    dot1->onConnect = [] { fakeClock.advanceMs(1003); };
+    dot2->onConnect = [] { fakeClock.advanceMs(1500); };
+    const std::vector<uint32_t> took = drainQueue(burst);
+    size_t ok = 0;
+    for (const Result& r : sink.results) ok += r.ok;
+    TEST_ASSERT_EQUAL(burst - 1, ok);  // the first one paid for both connects
+    TEST_ASSERT_GREATER_THAN_UINT32(4000, took.back());
+    TEST_ASSERT_LESS_THAN_UINT32(5000, took.back());
+    TEST_ASSERT_EQUAL(1, dot2->connects);
+  }
+}
+
+static void test_queries_behind_a_slow_handshake_are_still_answered() {
+  // A slow line: the first one runs out of time, the others need the connection it made.
+  dot1->onConnect = [] { fakeClock.advanceMs(2800); };
+  drainQueue(6);
+  for (const Result& r : sink.results) TEST_ASSERT_EQUAL(r.token != 0, r.ok);
+  TEST_ASSERT_EQUAL(1, dot1->connects);
+}
+
 static void test_deadline_does_not_blame_an_upstream_that_had_no_time_to_answer() {
   // Found on hardware: a blackholed primary used up most of each query's 2.5 s budget
   // in its connect timeout, the query then reached the healthy secondary with ~0.1 s
@@ -1730,6 +1978,19 @@ int main(int, char**) {
   RUN_TEST(test_reply_flood_cannot_trap_poll);
   RUN_TEST(test_slow_failing_connects_respect_the_blocking_budget);
   RUN_TEST(test_successful_connect_after_deadline_does_not_send_expired_query);
+  RUN_TEST(test_a_down_upstream_says_when_it_will_be_tried_again);
+  RUN_TEST(test_a_query_that_waited_too_long_is_not_tried);
+  RUN_TEST(test_no_connect_for_a_query_older_than_4_s);
+  RUN_TEST(test_a_query_that_gets_too_old_while_it_waits_for_a_connect_fails_at_once);
+  RUN_TEST(test_an_old_query_takes_the_connection_that_is_open);
+  RUN_TEST(test_an_old_query_does_not_leave_its_connection_for_a_new_one);
+  RUN_TEST(test_skipping_a_connect_leaves_a_down_upstream_down);
+  RUN_TEST(test_a_burst_is_answered_although_the_first_upstream_is_dead);
+  RUN_TEST(test_an_old_query_still_goes_to_plain_dns);
+  RUN_TEST(test_a_query_that_waited_has_the_rest_of_its_time);
+  RUN_TEST(test_a_query_that_did_not_wait_has_the_whole_deadline);
+  RUN_TEST(test_queued_queries_fail_in_time_while_no_upstream_can_be_reached);
+  RUN_TEST(test_queries_behind_a_slow_handshake_are_still_answered);
   RUN_TEST(test_deadline_does_not_blame_an_upstream_that_had_no_time_to_answer);
   RUN_TEST(test_deadline_blames_an_upstream_that_had_time_to_answer);
   RUN_TEST(test_failed_doh_does_not_reconnect_for_each_queued_query);

@@ -13,7 +13,7 @@ constexpr unsigned kPrefixBits = 16;
 constexpr uint32_t kBucketCount = 1u << kPrefixBits;
 constexpr uint64_t kHashMask = (1ull << kHashBits) - 1;
 
-inline uint64_t hashDomain(const char* name, size_t len) {
+constexpr uint64_t hashDomain(const char* name, size_t len) {
   uint64_t h = 0xcbf29ce484222325ull;
   for (size_t i = 0; i < len; i++) {
     h ^= static_cast<uint8_t>(name[i]);

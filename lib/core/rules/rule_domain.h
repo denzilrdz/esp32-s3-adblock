@@ -12,5 +12,7 @@ constexpr size_t kMaxRuleDomain = 253;
 
 // Writes the normal form to out (NUL-terminated, cap >= kMaxRuleDomain + 1).
 bool normaliseRuleDomain(const char* in, size_t len, char* out, size_t cap);
+// The same for a name that is asked for: also "localhost", without a dot.
+bool normaliseName(const char* in, size_t len, char* out, size_t cap);
 
 }  // namespace rules

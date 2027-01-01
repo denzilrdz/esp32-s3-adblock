@@ -40,8 +40,8 @@ created at boot in `startDnsService()`).
 
 - **TLS:** `platform::TlsStream` drives mbedTLS directly on an lwIP socket:
   `mbedtls_ssl_set_hostname(<verify name>)` while connecting to the IP literal
-  (we verify the name, never the IP), CA bundle via `esp_crt_bundle_attach` from
-  `<esp_crt_bundle.h>`, `mbedtls_ssl_conf_min_tls_version(TLS1_2)`, hardware RNG.
+  (we verify the name, never the IP), CA bundle via `platform::attachTrustedBundle`
+  (never `esp_crt_bundle_attach`, CLAUDE.md), `mbedtls_ssl_conf_min_tls_version(TLS1_2)`, hardware RNG.
   TLS 1.3 is off in the prebuilt libs, so resumption uses TLS 1.2 tickets.
 - **Session resumption:** `esp_tls` has no client-session API in this SDK, which is
   why `TlsStream` exists; it keeps the ticket with `mbedtls_ssl_get_session` /
@@ -55,14 +55,14 @@ created at boot in `startDnsService()`).
   `ticketRefreshMarginMs` (60 s) is left, only while nothing is in flight, a TLS slot
   is free and the LAN sent a query upstream in the last 30 min. `TlsStream` tells
   resumed from full handshakes by the session's `start` time (kept on resumption).
-- **Memory:** mbedTLS buffers are internal RAM only, about 45 KB per session. At
-  most 2 sessions (one DNS + one transient for failover or the blocklist download).
+- **Memory:** each session takes a large piece of internal RAM (ARCHITECTURE.md §11), so the
+  forwarder has at most 2 (`maxTlsConnections`); the daily blocklist download adds a third.
 - **Trusted roots:** ESP-IDF's full bundle (150 roots), minus
   `util::kDistrustedRoots` removed at boot (`platform::installTrustedCaBundle`, log
   `[tls] CA bundle: 149 roots, 1 distrusted removed`).
 - **Certificate dates:** mbedTLS doesn't check them (`MBEDTLS_HAVE_TIME_DATE` off),
   so DoT works before NTP sync. After sync, `TlsStream::peerDatesValid()` checks the
-  peer chain (`util::certValidity`, ±1 h); a bad date fails the connect with
+  server's own certificate, not the rest of the chain (`util::certValidity`, ±1 h); a bad date fails the connect with
   `-0x2700`. Never make a date check apply before the clock is synced.
 - **Idle close:** Cloudflare and Quad9 close idle DoT connections after about 10 s.
   Reconnect lazily with resumption; don't send keep-warm queries (the ticket renewal
@@ -76,12 +76,13 @@ created at boot in `startDnsService()`).
 - 3 consecutive failures → Down.
 - Probe backoff: 1 s, 2 s, 4 s … max 300 s, ±20 % jitter.
 - The forwarder uses the first encrypted upstream that is not Down (or Down with its
-  backoff elapsed: that query is the probe).
+  backoff elapsed: that query is the probe). `UpstreamStatus::retryDue` (also in `/api/stats`)
+  tells such a leftover Down from one that is still waiting; it changes no decision.
 - Plain UDP is chosen only when every encrypted upstream is Down. A query whose
   encrypted upstreams merely failed gets SERVFAIL, never a plain-text retry.
 - Tests: `test/test_upstream/`, using `FakeTransport` + `FakeClock`. Assert every
   transition.
-- **Upstream test** (`Forwarder::startProbe`, dashboard _Test all upstreams_, `POST
+- **Upstream test** (`Forwarder::startProbe`, dashboard _Settings → DNS provider → Connections → Test all_, `POST
 /api/upstreams/test`): one `example.com` A query per upstream in chain order, one at
   a time, in a reserved 33rd slot (never a client's). Ignores health and the
   plain-fallback rule, no hedge/reroute, `probeTimeoutMs` (5 s) each, stays within
@@ -93,12 +94,15 @@ created at boot in `startDnsService()`).
 
 ## Timing
 
-- Total deadline 2.5 s per query.
+- Total deadline 2.5 s per query from `submit()`; from its arrival no new connect after 4 s
+  (`maxConnectAgeMs`) and nothing at all after 5 s (`maxAgeMs`). `dns_up` passes the time in its queue as
+  `ageMs`. Between the two a query only goes over an open connection: one limit for both let a burst
+  behind a dead first upstream fail although the second one was connected by then.
 - Hedge to the next healthy upstream after 1.2 s. The hedge blames the first upstream
   only if there is no trustworthy sign of life since the query went out (slow is not down).
 - At most `maxTlsConnections` (2) DoT/DoH connections at once: a new one closes the
-  longest-idle one, or waits if all are busy (no hedge then). ~45 KB internal RAM
-  each; an uncapped cascade after an internet drop exhausted it until a reboot.
+  longest-idle one, or waits if all are busy (no hedge then).
+  An uncapped cascade after an internet drop exhausted the internal RAM until a reboot.
 - SERVFAIL at the deadline.
 - Blocking budget: one `submit()`/`poll()` call starts a connect only if it fits in
   `maxBlockingMs` (4 s); `dns_up` feeds the watchdog after **each** call (a queue of
@@ -137,18 +141,18 @@ created at boot in `startDnsService()`).
 ## Plain fallback
 
 Used only when every encrypted upstream is Down. Log once per transition at WARN:
-`upstream: ALL encrypted upstreams down — using PLAIN DNS (visible to ISP)`. The
-dashboard shows a red banner. Clear AD on these answers. Strict mode
-(`allow_plain_fallback=false`) → SERVFAIL instead.
+`ALL encrypted upstreams down - using PLAIN DNS via <name> (visible to ISP)`. The
+dashboard warns on _Home_ and _Settings_. Clear AD on these answers. With the setting off
+(`up_plain`, `ForwarderConfig::allowPlainFallback`) → SERVFAIL instead.
 
 ## Cache
 
 - Key: lowercase wire qname + qtype + qclass + DO bit.
 - Store with OPT stripped. Rewrite TTLs to `ttl - age` on serve.
 - Negative TTL = min(SOA TTL, SOA MINIMUM), ≤ 3 h, or 30 s if there's no SOA.
-- Never cache SERVFAIL/REFUSED/TC.
+- Never cache SERVFAIL/REFUSED/TC, TTL 0, answers to CD=1 queries or from plain DNS.
 - Fixed pool and slab arena in PSRAM: **no malloc after boot**.
-- Flush on upstream config change.
+- An upstream change restarts the board (`config::requiresRestart()`), so the cache starts empty.
 
 ## Adding a provider
 
@@ -164,7 +168,8 @@ dashboard shows a red banner. Clear AD on these answers. Strict mode
 3. Users can already use any DoT provider via the **custom** upstream setting
    (IP, second IP, TLS name, optional DoH). To make it a built-in choice: add a
    `Provider` value + `ProviderInfo` in `lib/core/config/config.{h,cpp}`
-   (`providerName`, `parseProvider`, `info`), and an `<option>` in the dashboard
-   settings form (`src/web/page.h`).
+   (`providerName`, `parseProvider`, `info`), and an entry in the dashboard's
+   provider choice (`src/web/page/settings.js`). Add its hosts to `PROTECTED` in
+   `tools/build_blocklist.py`, so that no published list can block them.
 4. Native tests in `test/test_config`: chain order and names for the new provider.
 5. Document it in the README configuration table.

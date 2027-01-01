@@ -25,6 +25,13 @@ min_from="$4"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ver="${tag#v}"
 
+# Boards refuse an update without a valid signature, so none may get onto the site. Releases before
+# 1.0.0 have none.
+case "$tag" in
+v0.*) echo "$tag is from before signed updates: no signature to check" ;;
+*) python3 "$root/tools/firmware_signature.py" check "$dist/firmware-esp32s3-${tag}.bin" "$tag" ;;
+esac
+
 # esp-web-tools: pinned version + SHA-512 from installer/esp-web-tools.lock, vendored so a
 # CDN compromise cannot change what the page flashes.
 ewt_ver=$(sed -n 's/^version=//p' "$root/installer/esp-web-tools.lock")
@@ -43,7 +50,10 @@ cp "$tmp"/package/dist/web/*.js "$site/vendor/esp-web-tools/"
 
 sed "s/__VERSION__/${ver}/g" "$root/installer/index.html" >"$site/index.html"
 cp "$root/installer/404.html" "$site/"
+cp "$root/installer/lists-license.txt" "$site/" # of the blocklists next to it
+cp "$root/installer/gpl-3.0.txt" "$site/"
 cp "$root/installer/social-preview.png" "$site/"
+cp "$root/docs/img/hero.webp" "$site/"
 # Dashboard demo: the real page with a simulated device (tools/build_demo.py).
 python3 "$root/tools/build_demo.py" "$site/demo" "$ver"
 cp "$dist/factory-esp32s3-${tag}.bin" "$site/factory-esp32s3.bin"

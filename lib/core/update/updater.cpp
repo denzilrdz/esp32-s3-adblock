@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "util/bytes.h"
+#include "util/write_pacer.h"
 
 namespace update {
 
@@ -18,8 +19,10 @@ constexpr const char* kTag = "bl";
 // Writes the body to the temp file while validating it on the fly.
 class DownloadSink final : public hal::IHttpBodySink {
  public:
-  DownloadSink(hal::IFileSystem& fs, const char* path, const blocklist::Limits& limits)
-      : fs_(fs), path_(path), validator_(limits) {}
+  // clock and sleep (both or neither): rest between writes, see setWritePacing().
+  DownloadSink(hal::IFileSystem& fs, const char* path, const blocklist::Limits& limits,
+               const hal::IClock* clock, BlocklistUpdater::SleepFn sleep, blocklist::ProgressFn tick)
+      : fs_(fs), path_(path), validator_(limits), clock_(clock), sleep_(sleep), tick_(tick) {}
 
   bool onBodyChunk(const uint8_t* data, size_t len) override {
     if (!file_) {
@@ -40,7 +43,7 @@ class DownloadSink final : public hal::IHttpBodySink {
         return false;
       }
     }
-    if (file_->write(data, len) != len) {
+    if (write(data, len) != len) {
       noSpace = true;
       return false;
     }
@@ -60,9 +63,23 @@ class DownloadSink final : public hal::IHttpBodySink {
   bool fsError = false;
 
  private:
+  size_t write(const uint8_t* data, size_t len) {
+    if (!clock_ || !sleep_) return file_->write(data, len);
+    return pacer_.run(
+        *clock_, [&] { return file_->write(data, len); },
+        [this](uint32_t ms) {
+          sleep_(ms);
+          if (tick_) tick_();
+        });
+  }
+
   hal::IFileSystem& fs_;
   const char* path_;
   blocklist::StreamValidator validator_;
+  const hal::IClock* clock_;
+  BlocklistUpdater::SleepFn sleep_;
+  blocklist::ProgressFn tick_;
+  util::WritePacer pacer_;
   std::unique_ptr<hal::IFile> file_;
   size_t received_ = 0;
   bool sizeChecked_ = false;
@@ -155,23 +172,19 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   if (!url || !*url) return fail(UpdateStatus::kNoUrl, "no list URL configured");
   if (strncmp(url, "https://", 8) != 0) return fail(UpdateStatus::kNoUrl, "URL must be https://");
 
+  // First: it may remove a damaged live file, and its ETag with it.
+  reclaimSpace();
   char etag[96] = {0};
   size_t etagLen = 0;
   const bool haveLive = fs_.exists(paths_.live);
   uint32_t current = 0;
-  const bool active = haveLive && liveCrc(current) && installer_.matchesActiveList(current);
+  const bool active = haveLive && !liveDamaged_ && liveCrc(current) && installer_.matchesActiveList(current);
   char etagUrl[200] = {0};
   if (haveLive && active && kv_.getString(kEtagUrlKey, etagUrl, sizeof(etagUrl)) && !strcmp(etagUrl, url))
     kv_.getString(kEtagKey, etag, sizeof(etag));
   etagLen = strlen(etag);
 
-  fs_.remove(paths_.tmp);
-  // A failed install can leave both copies on disk. Reclaim space for the
-  // next download only after verifying that live is a complete stored list.
-  if (haveLive && fs_.exists(paths_.old) &&
-      blocklist::validateFile(fs_, paths_.live, limits_.stored(), nullptr, tick_) == FormatError::kNone)
-    fs_.remove(paths_.old);
-  DownloadSink sink(fs_, paths_.tmp, limits_);
+  DownloadSink sink(fs_, paths_.tmp, limits_, pacingClock_, sleep_, tick_);
   hal::HttpGetRequest req;
   req.url = url;
   req.ifNoneMatch = etagLen ? etag : nullptr;
@@ -207,13 +220,25 @@ UpdateReport BlocklistUpdater::update(const char* url) {
   if (fe != FormatError::kNone) return fail(UpdateStatus::kInvalid, blocklist::formatErrorName(fe), 200);
   if (res.error != hal::HttpError::kNone) return fail(UpdateStatus::kInvalid, "download aborted", 200);
 
+  return timed([&] { return installDownload(url, res.etag, active ? &current : nullptr); });
+}
+
+template <typename Work>
+UpdateReport BlocklistUpdater::timed(Work work) {
+  const uint64_t start = pacingClock_ ? pacingClock_->monotonicMs() : 0;
+  UpdateReport r = work();
+  if (pacingClock_) r.checkMs = static_cast<uint32_t>(pacingClock_->monotonicMs() - start);
+  return r;
+}
+
+UpdateReport BlocklistUpdater::installDownload(const char* url, const char* etag, const uint32_t* activeCrc) {
   blocklist::Header h;
   const FormatError full = blocklist::validateFile(fs_, paths_.tmp, limits_, &h, tick_);
   if (full != FormatError::kNone) return fail(UpdateStatus::kInvalid, blocklist::formatErrorName(full), 200);
 
-  if (active && current == h.crc) {
+  if (activeCrc && *activeCrc == h.crc) {
     fs_.remove(paths_.tmp);
-    saveEtag(url, res.etag);
+    saveEtag(url, etag);
     UpdateReport r;
     r.status = UpdateStatus::kUnchanged;
     r.httpStatus = 200;
@@ -223,12 +248,49 @@ UpdateReport BlocklistUpdater::update(const char* url) {
     log_.log(LogLevel::kInfo, kTag, "list unchanged (same CRC)");
     return r;
   }
-  const UpdateReport r = swapAndInstall(paths_.tmp, h, res.etag);
-  if (r.success()) saveEtag(url, res.etag);
+  const UpdateReport r = swapAndInstall(paths_.tmp, h, etag);
+  if (r.success()) saveEtag(url, etag);
   return r;
 }
 
+void BlocklistUpdater::reclaimSpace() {
+  fs_.remove(paths_.tmp);
+  fs_.remove(paths_.upload);
+  if (!fs_.exists(paths_.live) || !fs_.exists(paths_.old)) return;
+  blocklist::Header h;
+  const FormatError live = blocklist::validateFile(fs_, paths_.live, limits_.stored(), &h, tick_);
+  if (live == FormatError::kNone) {
+    liveDamaged_ = false;
+    if (fs_.remove(paths_.old)) return;
+    // Open, because lookups are answered from it? Go back to the live file first.
+    installer_.prepareSwap();
+    if (!installer_.hasActiveList() && !installer_.install(paths_.live, h)) reinstallLive();
+    fs_.remove(paths_.old);
+    return;
+  }
+  if (live == FormatError::kIoError) return;
+  liveDamaged_ = true;
+  const FormatError old = blocklist::validateFile(fs_, paths_.old, limits_.stored(), &h, tick_);
+  if (old != FormatError::kNone) {
+    // Two damaged files are of no use to anybody, and there may be no room for a third.
+    if (old != FormatError::kIoError) fs_.remove(paths_.old);
+    return;
+  }
+  log_.log(LogLevel::kWarn, kTag, "list on flash is damaged (%s): keeping only the backup",
+           blocklist::formatErrorName(live));
+  // The ETag described the live file; with it a 304 could keep an older backup.
+  kv_.erase(kEtagKey);
+  installer_.prepareSwap();
+  fs_.remove(paths_.live);
+  // Only a file-backed index went away with the live file. A list in memory goes on.
+  if (!installer_.hasActiveList()) installer_.install(paths_.old, h);
+}
+
 UpdateReport BlocklistUpdater::installFile(const char* path) {
+  return timed([&] { return checkAndInstall(path); });
+}
+
+UpdateReport BlocklistUpdater::checkAndInstall(const char* path) {
   blocklist::Header h;
   const FormatError e = blocklist::validateFile(fs_, path, limits_, &h, tick_);
   if (e != FormatError::kNone) {
@@ -288,6 +350,7 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
     reinstallLive();
     return fail(UpdateStatus::kFsError, "rename new->live");
   }
+  liveDamaged_ = false;
   // Keep the previous file until the new index has actually been installed.
 
   UpdateReport r;
@@ -311,6 +374,8 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
       reinstallLive();
       snprintf(r.detail, sizeof(r.detail), "could not load new list; restored previous file");
     } else {
+      // Whichever file is left answers until the next update.
+      reinstallLive();
       snprintf(r.detail, sizeof(r.detail), "could not load new list; check filesystem");
     }
     log_.log(LogLevel::kError, kTag, "%s", r.detail);
@@ -324,9 +389,14 @@ UpdateReport BlocklistUpdater::swapAndInstall(const char* from, const blocklist:
 }
 
 void BlocklistUpdater::reinstallLive() {
+  // Only if nothing answers: a list in memory goes on, and can be newer than the files.
+  if (installer_.hasActiveList()) return;
   blocklist::Header h;
   if (blocklist::validateFile(fs_, paths_.live, limits_.stored(), &h, tick_) == FormatError::kNone &&
       installer_.install(paths_.live, h))
+    return;
+  if (blocklist::validateFile(fs_, paths_.old, limits_.stored(), &h, tick_) == FormatError::kNone &&
+      installer_.install(paths_.old, h))
     return;
   log_.log(LogLevel::kError, kTag, "could not reload the previous list after a failed swap");
 }
@@ -335,7 +405,9 @@ RecoveryResult BlocklistUpdater::recover(hal::IFileSystem& fs, const blocklist::
                                          blocklist::ProgressFn tick) {
   RecoveryResult r;
   fs.remove(paths.tmp);
-  if (fs.exists(paths.live)) {
+  fs.remove(paths.upload);
+  const bool liveExists = fs.exists(paths.live);
+  if (liveExists) {
     r.liveError = blocklist::validateFile(fs, paths.live, limits.stored(), &r.header, tick);
     if (r.liveError == FormatError::kNone) {
       fs.remove(paths.old);
@@ -345,9 +417,10 @@ RecoveryResult BlocklistUpdater::recover(hal::IFileSystem& fs, const blocklist::
   } else {
     r.liveError = FormatError::kIoError;
   }
+  if (!fs.exists(paths.old)) return r;
   blocklist::Header oldHeader;
-  if (fs.exists(paths.old) &&
-      blocklist::validateFile(fs, paths.old, limits.stored(), &oldHeader, tick) == FormatError::kNone) {
+  const FormatError old = blocklist::validateFile(fs, paths.old, limits.stored(), &oldHeader, tick);
+  if (old == FormatError::kNone) {
     fs.remove(paths.live);
     if (fs.rename(paths.old, paths.live)) {
       r.haveList = true;
@@ -356,7 +429,13 @@ RecoveryResult BlocklistUpdater::recover(hal::IFileSystem& fs, const blocklist::
     }
     return r;
   }
-  fs.remove(paths.old);
+  // After a read error .old may still be the only good list: keep it for the next boot
+  // or update, and drop a live file known to be broken (with both left, a swap would
+  // refuse to choose). Only if neither can be read does .old go, so updates can go on.
+  if (old == FormatError::kIoError && (!liveExists || r.liveError != FormatError::kIoError))
+    fs.remove(paths.live);
+  else
+    fs.remove(paths.old);
   return r;
 }
 

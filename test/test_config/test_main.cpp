@@ -4,6 +4,7 @@
 #include <unity.h>
 
 #include <cstring>
+#include <string>
 
 #include "config/config.h"
 #include "config/static_ip.h"
@@ -79,19 +80,61 @@ static void test_values_are_trimmed() {
   assertSet(SetResult::kInvalid, c, "tz", longValue);
 }
 
+// What the owner reads instead of "invalid value for up_cip".
+static void test_every_setting_has_a_plain_error_text() {
+  TEST_ASSERT_EQUAL_STRING("Custom DNS address: enter numbers like 9.9.9.9.", config::fieldError("up_cip"));
+  TEST_ASSERT_EQUAL_STRING("Time zone: that isn't a valid setting. Pick a city from the list.",
+                           config::fieldError("tz"));
+  const char* keys[] = {"hostname", "ip_mode",  "ip_addr",   "ip_mask",   "ip_gw",    "up_pri",    "up_sec",
+                        "up_doh",   "up_plain", "up_cip",    "up_cip2",   "up_cname", "up_cdoh",   "pad",
+                        "ad",       "blk_ttl",  "ff_canary", "icloud",    "priv_rev", "tz",        "log",
+                        "rb_mode",  "rb_day",   "rb_time",   "qlog",      "help",     "btn_pause", "led",
+                        "led_pin",  "cname",    "rebind",    "find_names"};
+  const std::string tooLong(200, 'x');  // no setting takes this
+  for (const char* k : keys) {
+    AppConfig c;
+    assertSet(SetResult::kInvalid, c, k, tooLong.c_str());  // still a setting
+    const char* text = config::fieldError(k);
+    TEST_ASSERT_NOT_NULL_MESSAGE(text, k);
+    TEST_ASSERT_NULL_MESSAGE(strchr(text, '_'), k);  // no internal names
+    TEST_ASSERT_EQUAL_MESSAGE('.', text[strlen(text) - 1], k);
+  }
+  TEST_ASSERT_EQUAL_STRING("Unknown setting.", config::fieldError("wifi_pass"));
+  TEST_ASSERT_EQUAL_STRING("Unknown setting.", config::fieldError(nullptr));
+}
+
+static void test_the_light_takes_two_pins_only() {
+  AppConfig c;
+  for (const char* bad : {"35", "36", "37", "0", "19", "43", "304", "294", "-38", "", "38.0", "x"}) {
+    assertSet(SetResult::kInvalid, c, "led_pin", bad);
+    TEST_ASSERT_EQUAL(48, c.lightPin);
+  }
+  assertSet(SetResult::kOk, c, "led_pin", "38");
+  assertSet(SetResult::kInvalid, c, "led", "on");
+  MemKvStore kv;  // a value this version doesn't know
+  TEST_ASSERT_TRUE(config::save(kv, c));
+  kv.setU32("led_pin", 37);
+  kv.setString("led", "party");
+  AppConfig back;
+  TEST_ASSERT_TRUE(config::load(kv, back));
+  TEST_ASSERT_EQUAL(48, back.lightPin);
+  TEST_ASSERT_TRUE(back.light == diag::LightMode::kOff);
+}
+
 static void test_cross_field_validation() {
   AppConfig c;
   const char* why = nullptr;
   c.secondary = Provider::kCloudflare;
   TEST_ASSERT_FALSE(config::validate(c, &why));
-  TEST_ASSERT_EQUAL_STRING("primary and secondary upstream must differ", why);
+  TEST_ASSERT_EQUAL_STRING("The main and the backup DNS provider must be different.", why);
   c = AppConfig{};
   c.primary = Provider::kNone;
   TEST_ASSERT_FALSE(config::validate(c, &why));
+  TEST_ASSERT_EQUAL_STRING("Choose a main DNS provider.", why);
   c = AppConfig{};
   c.secondary = Provider::kCustom;
   TEST_ASSERT_FALSE(config::validate(c, &why));
-  TEST_ASSERT_EQUAL_STRING("custom upstream needs an IP and a TLS name", why);
+  TEST_ASSERT_EQUAL_STRING("Your own DNS provider needs an address and a server name.", why);
   strcpy(c.customIp, "94.140.14.14");
   strcpy(c.customName, "dns.adguard-dns.com");
   TEST_ASSERT_TRUE(config::validate(c, &why));
@@ -104,13 +147,52 @@ static void test_round_trip_through_nvs() {
   config::setField(c, "up_sec", "cloudflare");
   config::setField(c, "blk_ttl", "42");
   config::setField(c, "icloud", "1");
+  TEST_ASSERT_FALSE(c.helpPage);  // reachable without a login: only if the owner wants it
+  config::setField(c, "help", "true");
+  // An update turns none of these on.
+  TEST_ASSERT_FALSE(c.buttonPause);
+  TEST_ASSERT_TRUE(c.light == diag::LightMode::kOff);
+  TEST_ASSERT_EQUAL(48, c.lightPin);
+  config::setField(c, "btn_pause", "1");
+  config::setField(c, "led", "problems");
+  config::setField(c, "led_pin", "38");
   config::setField(c, "tz", "UTC0");
+  TEST_ASSERT_TRUE(c.findNames);
+  config::setField(c, "find_names", "0");
+  TEST_ASSERT_FALSE(config::requiresRestart(AppConfig{}, [] {
+    AppConfig off;
+    off.findNames = false;
+    return off;
+  }()));
+  TEST_ASSERT_TRUE(c.checks.cname);    // disguised trackers: on, also after an update from 0.10.0
+  TEST_ASSERT_FALSE(c.checks.rebind);  // would stop Plex and home servers with a public name
+  config::setField(c, "cname", "0");
+  config::setField(c, "rebind", "1");
+  TEST_ASSERT_FALSE(config::requiresRestart(AppConfig{}, [] {
+    AppConfig other;
+    other.checks = {false, true};
+    return other;
+  }()));
   TEST_ASSERT_TRUE(config::save(kv, c));
   AppConfig back;
   TEST_ASSERT_TRUE(config::load(kv, back));
   TEST_ASSERT_EQUAL(static_cast<int>(Provider::kQuad9), static_cast<int>(back.primary));
   TEST_ASSERT_EQUAL_UINT32(42, back.blockedTtl);
   TEST_ASSERT_TRUE(back.icloudRelay);
+  TEST_ASSERT_TRUE(back.helpPage);
+  TEST_ASSERT_TRUE(back.buttonPause);
+  TEST_ASSERT_TRUE(back.light == diag::LightMode::kProblems);
+  TEST_ASSERT_EQUAL(38, back.lightPin);
+  TEST_ASSERT_FALSE(config::requiresRestart(AppConfig{}, [] {
+    AppConfig on;
+    on.buttonPause = true;
+    on.light = diag::LightMode::kAlways;
+    on.lightPin = 38;
+    return on;
+  }()));
+  TEST_ASSERT_FALSE(back.findNames);
+  TEST_ASSERT_FALSE(back.checks.cname);
+  TEST_ASSERT_TRUE(back.checks.rebind);
   TEST_ASSERT_EQUAL_STRING("UTC0", back.timezone);
   TEST_ASSERT_FALSE(config::requiresRestart(c, back));
 }
@@ -124,13 +206,14 @@ static void test_load_handles_empty_future_and_corrupt_stores() {
   TEST_ASSERT_FALSE(config::load(kv, c));
   kv.setU32("cfg_ver", 1);
   kv.setString("up_pri", "quad9");
-  kv.setString("up_sec", "quad9");  // invalid combination -> defaults
+  kv.setString("up_sec", "quad9");  // impossible: only that is repaired
   AppConfig d;
   TEST_ASSERT_TRUE(config::load(kv, d));
-  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(d.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kQuad9), static_cast<int>(d.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(d.secondary));
 }
 
-static void test_bad_upstreams_do_not_reset_the_hostname() {
+static void test_bad_upstreams_reset_nothing_else() {
   // save() writes key by key: power lost while swapping the upstreams leaves both the same.
   MemKvStore kv;
   kv.setU32("cfg_ver", 1);
@@ -139,12 +222,11 @@ static void test_bad_upstreams_do_not_reset_the_hostname() {
   kv.setString("tz", "CET-1CEST,M3.5.0,M10.5.0/3");
   kv.setString("hostname", "adblock-02");
   AppConfig c;
-  const AppConfig defaults;
   TEST_ASSERT_TRUE(config::load(kv, c));
   TEST_ASSERT_EQUAL_STRING("adblock-02", c.hostname);
-  TEST_ASSERT_EQUAL(static_cast<int>(defaults.primary), static_cast<int>(c.primary));
-  TEST_ASSERT_EQUAL(static_cast<int>(defaults.secondary), static_cast<int>(c.secondary));
-  TEST_ASSERT_EQUAL_STRING(defaults.timezone, c.timezone);
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kQuad9), static_cast<int>(c.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(c.secondary));
+  TEST_ASSERT_EQUAL_STRING("CET-1CEST,M3.5.0,M10.5.0/3", c.timezone);
 }
 
 static void test_restart_needed_only_for_dns_settings() {
@@ -440,20 +522,153 @@ static void test_use_dhcp_drops_static_ip_and_trial() {
   TEST_ASSERT_TRUE(config::useDhcp(kv));
   config::StaticIpTrial t(kv);
   TEST_ASSERT_FALSE(bootWith(kv, t).ip.enabled);
-  MemKvStore fresh;  // nothing saved: still fine, and writes nothing
-  TEST_ASSERT_TRUE(config::useDhcp(fresh));
-  TEST_ASSERT_EQUAL_UINT32(0, fresh.writes);
+  const size_t before = kv.writes;
+  TEST_ASSERT_TRUE(config::useDhcp(kv));  // already DHCP: no write
+  TEST_ASSERT_EQUAL_UINT32(before, kv.writes);
+  // A mode that can't be read may still say "static" at the next start.
+  MemKvStore unreadable;
+  unreadable.setString("ip_mode", "static, but too long");
+  TEST_ASSERT_TRUE(config::useDhcp(unreadable));
+  char mode[8] = "";
+  TEST_ASSERT_TRUE(unreadable.getString("ip_mode", mode, sizeof(mode)));
+  TEST_ASSERT_EQUAL_STRING("dhcp", mode);
+  unreadable.setString("ip_mode", "static, but too long");
+  unreadable.failWrites = true;
+  TEST_ASSERT_FALSE(config::useDhcp(unreadable));  // and the caller hears if that fails
+}
+
+static void test_query_log_level() {
+  AppConfig c;
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kFull), static_cast<int>(c.queryLog));
+  assertSet(SetResult::kInvalid, c, "qlog", "");
+  assertSet(SetResult::kInvalid, c, "qlog", "FULL");
+  assertSet(SetResult::kInvalid, c, "qlog", "2");
+  assertSet(SetResult::kOk, c, "qlog", " anon ");
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kAnon), static_cast<int>(c.queryLog));
+  assertSet(SetResult::kOk, c, "qlog", "off");
+  TEST_ASSERT_FALSE(config::requiresRestart(AppConfig{}, c));  // applied live
+  MemKvStore kv;
+  TEST_ASSERT_TRUE(config::save(kv, c));
+  AppConfig back;
+  TEST_ASSERT_TRUE(config::load(kv, back));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kOff), static_cast<int>(back.queryLog));
+  // Settings from before the log existed.
+  MemKvStore old;
+  old.setU32("cfg_ver", 1);
+  AppConfig fromOld;
+  TEST_ASSERT_TRUE(config::load(old, fromOld));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kFull), static_cast<int>(fromOld.queryLog));
+  // An impossible pair of providers must not switch the log back on.
+  kv.setString("up_pri", "quad9");
+  kv.setString("up_sec", "quad9");
+  AppConfig reset;
+  TEST_ASSERT_TRUE(config::load(kv, reset));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kQuad9), static_cast<int>(reset.primary));
+  TEST_ASSERT_EQUAL(static_cast<int>(Provider::kCloudflare), static_cast<int>(reset.secondary));
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kOff), static_cast<int>(reset.queryLog));
+}
+
+// Settings that differ from every default, as far as a wrong reset would show.
+static AppConfig ownSettings(Provider primary, Provider secondary) {
+  AppConfig c;
+  c.primary = primary;
+  c.secondary = secondary;
+  c.plainFallback = false;
+  c.dohFallback = false;
+  c.blockedTtl = 42;
+  c.icloudRelay = true;
+  c.queryLog = diag::QueryLogLevel::kOff;
+  strcpy(c.timezone, "GMT0BST");
+  strcpy(c.hostname, "box");
+  return c;
+}
+
+static void assertOwnSettings(const AppConfig& c) {
+  const char* why = nullptr;
+  TEST_ASSERT_TRUE_MESSAGE(config::validate(c, &why), why);
+  AppConfig want = ownSettings(c.primary, c.secondary);
+  strcpy(want.customIp, c.customIp);
+  strcpy(want.customName, c.customName);
+  TEST_ASSERT_FALSE(config::requiresRestart(want, c));  // plain DNS stays off
+  TEST_ASSERT_EQUAL_STRING("GMT0BST", c.timezone);
+  TEST_ASSERT_EQUAL(static_cast<int>(diag::QueryLogLevel::kOff), static_cast<int>(c.queryLog));
+}
+
+static void test_a_power_cut_while_the_providers_are_saved() {
+  const Provider kCf = Provider::kCloudflare, kQ9 = Provider::kQuad9, kOwn = Provider::kCustom;
+  const struct {
+    Provider from[2], to[2];
+  } changes[] = {{{kCf, kQ9}, {kQ9, kCf}},  {{kQ9, kCf}, {kCf, kQ9}},   {{kCf, kQ9}, {kOwn, kCf}},
+                 {{kQ9, kCf}, {kCf, kOwn}}, {{kOwn, kQ9}, {kQ9, kOwn}}, {{kCf, Provider::kNone}, {kQ9, kCf}}};
+  for (const auto& ch : changes) {
+    const bool swap =
+        ch.from[0] == ch.to[1] && ch.from[1] == ch.to[0] && ch.from[0] != kOwn && ch.to[0] != kOwn;
+    AppConfig before = ownSettings(ch.from[0], ch.from[1]), after = ownSettings(ch.to[0], ch.to[1]);
+    if (ch.from[0] == kOwn) {
+      strcpy(before.customIp, "9.9.9.11");
+      strcpy(before.customName, "dns.example.net");
+    }
+    if (ch.to[0] == kOwn || ch.to[1] == kOwn) {
+      strcpy(after.customIp, "9.9.9.11");
+      strcpy(after.customName, "dns.example.net");
+    }
+    MemKvStore count;
+    TEST_ASSERT_TRUE(config::save(count, before));
+    const size_t writes = count.writes;  // of one save
+    for (size_t cut = 0; cut <= writes; cut++) {
+      MemKvStore kv;
+      TEST_ASSERT_TRUE(config::save(kv, before));
+      kv.failAfter = kv.writes + cut;
+      const bool saved = config::save(kv, after);
+      TEST_ASSERT_EQUAL(cut == writes, saved && cut == writes);
+      AppConfig c;
+      TEST_ASSERT_TRUE(config::load(kv, c));
+      assertOwnSettings(c);
+      if (cut == 0) TEST_ASSERT_EQUAL(static_cast<int>(ch.from[0]), static_cast<int>(c.primary));
+      if (cut > 0 && ch.to[0] != kOwn)
+        TEST_ASSERT_EQUAL(static_cast<int>(ch.to[0]), static_cast<int>(c.primary));
+      if (cut > 0 && swap) TEST_ASSERT_EQUAL(static_cast<int>(ch.to[1]), static_cast<int>(c.secondary));
+    }
+  }
+}
+
+static void test_impossible_providers_are_repaired() {
+  const struct {
+    const char *primary, *secondary;
+    Provider want[2];
+  } cases[] = {{"none", "none", {Provider::kCloudflare, Provider::kNone}},
+               {"none", "cloudflare", {Provider::kQuad9, Provider::kCloudflare}},
+               {"custom", "custom", {Provider::kCloudflare, Provider::kQuad9}},
+               {"custom", "cloudflare", {Provider::kQuad9, Provider::kCloudflare}},
+               {"cloudflare", "custom", {Provider::kCloudflare, Provider::kQuad9}},
+               {"cloudflare", "none", {Provider::kCloudflare, Provider::kNone}}};  // nothing to repair
+  for (const auto& t : cases) {
+    MemKvStore kv;
+    TEST_ASSERT_TRUE(config::save(kv, ownSettings(Provider::kCloudflare, Provider::kQuad9)));
+    kv.setString("up_pri", t.primary);
+    kv.setString("up_sec", t.secondary);
+    AppConfig c;
+    TEST_ASSERT_TRUE(config::load(kv, c));
+    assertOwnSettings(c);
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(t.want[0]), static_cast<int>(c.primary), t.primary);
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(t.want[1]), static_cast<int>(c.secondary), t.primary);
+  }
 }
 
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_query_log_level);
+  RUN_TEST(test_a_power_cut_while_the_providers_are_saved);
+  RUN_TEST(test_impossible_providers_are_repaired);
   RUN_TEST(test_defaults_match_the_design);
   RUN_TEST(test_field_validation);
   RUN_TEST(test_values_are_trimmed);
+  RUN_TEST(test_every_setting_has_a_plain_error_text);
+  RUN_TEST(test_the_light_takes_two_pins_only);
   RUN_TEST(test_cross_field_validation);
   RUN_TEST(test_round_trip_through_nvs);
   RUN_TEST(test_load_handles_empty_future_and_corrupt_stores);
-  RUN_TEST(test_bad_upstreams_do_not_reset_the_hostname);
+  RUN_TEST(test_bad_upstreams_reset_nothing_else);
   RUN_TEST(test_restart_needed_only_for_dns_settings);
   RUN_TEST(test_device_hostname);
   RUN_TEST(test_default_chain_order);

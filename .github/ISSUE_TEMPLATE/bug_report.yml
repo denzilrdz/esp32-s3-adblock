@@ -4,19 +4,22 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: "For security problems, please don't open an issue: see SECURITY.md."
+      value: |
+        For security problems, please don't open an issue: see [SECURITY.md](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/SECURITY.md).
+
+        Issues are public. Leave out passwords and anything private.
   - type: input
     id: version
     attributes:
       label: Firmware version
-      description: Shown under Device → Health on the dashboard and in the boot log (e.g. v0.1.0 or a commit).
+      description: Shown on the dashboard under Settings → Technical details → Version (e.g. 0.10.0). Can't open the dashboard? Write the version you installed.
     validations:
       required: true
   - type: dropdown
     id: board
     attributes:
       label: Board
-      options: [ESP32-S3-DevKitC-1 N16R8, Other ESP32-S3 with octal PSRAM]
+      options: [ESP32-S3-DevKitC-1 N16R8, Another ESP32-S3 board marked N16R8]
     validations:
       required: true
   - type: textarea
@@ -29,15 +32,20 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      placeholder: "1. ...\n2. dig @192.168.1.50 example.com\n3. ..."
+      placeholder: "1. Open ...\n2. Click ...\n3. ..."
   - type: textarea
     id: logs
     attributes:
-      label: Serial log / dashboard status
-      description: "pio device monitor output around the problem. Remove passwords, Wi-Fi names and the setup code."
+      label: What the dashboard shows (optional)
+      description: "Select Copy support info under Settings → Technical details and paste it here. If the dashboard shows a warning, add its text."
+  - type: textarea
+    id: serial
+    attributes:
+      label: Serial log (optional)
+      description: "No idea what this is? Leave it empty. Otherwise: the lines around the problem, from Logs & Console in the web installer or from pio device monitor. Remove passwords, Wi-Fi names and the setup code."
       render: text
   - type: input
     id: network
     attributes:
-      label: Router / ISP (optional)
+      label: Router and internet provider (optional)
       placeholder: "e.g. ISP-supplied fibre router, IPv6 on"

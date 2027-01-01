@@ -4,6 +4,7 @@
 #include <freertos/task.h>
 
 #include <memory>
+#include <utility>
 
 #include "config/backup.h"
 #include "platform/psram.h"
@@ -17,8 +18,6 @@ namespace {
 
 constexpr const char* kTag = "bl";
 constexpr const char* kLivePath = "/blocklist.bin";
-constexpr const char* kBlockRules = "/custom.txt";
-constexpr const char* kAllowRules = "/allow.txt";
 constexpr const char* kKeyUrl = "bl_url";
 constexpr const char* kKeyHour = "bl_hour";
 constexpr const char* kKeyMinute = "bl_min";
@@ -33,8 +32,15 @@ constexpr config::BlocklistUrlKeys kUrlKeys{kKeyUrl, update::BlocklistUpdater::k
 #define DEFAULT_BLOCKLIST_URL "https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin"
 #endif
 
+// loop() holds the update lock for a moment on every pass, for minutes during an update.
+constexpr uint32_t kUploadLockWaitMs = 1000;
+
 void yieldBriefly() {
   vTaskDelay(1);
+}
+
+void sleepMs(uint32_t ms) {
+  vTaskDelay(pdMS_TO_TICKS(ms));
 }
 
 }  // namespace
@@ -55,11 +61,23 @@ BlocklistManager::BlocklistManager(hal::IFileSystem& fs, hal::IHttpClient& http,
       holder_(yieldBriefly),
       matcher_(holder_),
       scheduler_(sched::ScheduleConfig{}, clock, kv, random),
-      updater_(limits_, fs, http, kv, *this, log) {
+      updater_(limits_, fs, http, kv, *this, log),
+      source_(kv, clock),
+      origin_(kv),
+      rules_(fs, platform::flashPacing(clock), platform::kLargeMemory, matcher_, listsLock_, log, clock) {
+  setProgress(tick);
+  updater_.setWritePacing(clock, sleepMs);
+}
+
+void BlocklistManager::setProgress(blocklist::ProgressFn tick) {
+  tick_ = tick;
   updater_.setProgress(tick);
 }
 
-void BlocklistManager::begin() {
+void BlocklistManager::begin(bool withRules, bool storage) {
+  storage_ = storage;
+  if (!updateLock_.valid())
+    log_.log(LogLevel::kError, kTag, "no memory for the update lock: no updates or uploads until a restart");
   char buf[200];
   if (config::loadBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, buf, sizeof(buf)))
     log_.log(LogLevel::kInfo, kTag, "blocklist URL moved to the new default");
@@ -76,18 +94,24 @@ void BlocklistManager::begin() {
   kv_.getI64(kKeyAttempt, lastAttempt_);
   uint32_t ok = 0;
   if (kv_.getU32(kKeyOk, ok)) lastOk_ = ok != 0;
+  platform::LongLockGuard r(rulesLock_);
+  if (!storage_) {
+    // source_ and origin_ stay unread: without a list they would forget an uploaded one.
+    log_.log(LogLevel::kError, kTag, "no storage: no blocklist, no updates");
+    rules_.begin(withRules);  // marks the rules as not loaded, so that no edit replaces them
+    return;
+  }
   fs_.remove("/update.cfg");  // upstream's settings file: superseded by NVS
 
   const update::RecoveryResult rec = update::BlocklistUpdater::recover(fs_, limits_, update::Paths{}, tick_);
   if (rec.restoredOld) log_.log(LogLevel::kWarn, kTag, "restored previous list after an interrupted update");
-  if (rec.haveList) {
-    if (!install(kLivePath, rec.header)) scheduler_.requestNow();
-  } else {
+  if (!rec.haveList)
     log_.log(LogLevel::kWarn, kTag, "no valid blocklist (%s): blocking only custom rules until the download",
              blocklist::formatErrorName(rec.liveError));
-    scheduler_.requestNow();  // fetch as soon as the network is up
-  }
-  loadRules();
+  origin_.begin();
+  // Without a list: from the URL (also after an upload), as soon as the network is up.
+  warnUnlessSaved(source_.begin(rec.haveList && install(kLivePath, rec.header)));
+  rules_.begin(withRules);
 }
 
 void BlocklistManager::prepareSwap() {
@@ -100,6 +124,13 @@ void BlocklistManager::prepareSwap() {
 }
 
 bool BlocklistManager::install(const char* path, const blocklist::Header& h) {
+  loading_.store(true);
+  const bool ok = load(path, h);
+  loading_.store(false);
+  return ok;
+}
+
+bool BlocklistManager::load(const char* path, const blocklist::Header& h) {
   const size_t size = blocklist::fileSizeFor(h.count);
   void* mem = platform::allocLarge(size);
   if (!mem) {
@@ -119,11 +150,7 @@ bool BlocklistManager::install(const char* path, const blocklist::Header& h) {
   std::shared_ptr<void> owner(mem, platform::LargeFree());
   auto f = fs_.open(path, hal::FileMode::kRead);
   uint8_t* p = static_cast<uint8_t*>(mem);
-  size_t got = 0, n;
-  while (f && got < size && (n = f->read(p + got, size - got > 4096 ? 4096 : size - got)) > 0) {
-    got += n;
-    if (tick_ && (got & 0xFFFF) < 4096) tick_();  // ~every 64 KB
-  }
+  const size_t got = f ? blocklist::readInto(*f, p, size, tick_) : 0;
   if (got != size) {
     log_.log(LogLevel::kError, kTag, "short read loading the list (%u of %u bytes)",
              static_cast<unsigned>(got), static_cast<unsigned>(size));
@@ -147,6 +174,13 @@ void BlocklistManager::publish(std::unique_ptr<blocklist::IIndex> index, bool in
   inMemory_ = inMemory;
   buildTime_ = buildTime;
   activeCrc_ = crc;
+  source_.setLiveCrc(crc);
+  origin_.setLiveCrc(crc);
+}
+
+bool BlocklistManager::hasActiveList() {
+  platform::LockGuard g(stateMutex_);
+  return holder_.count() != 0;
 }
 
 bool BlocklistManager::matchesActiveList(uint32_t crc) {
@@ -166,71 +200,156 @@ void BlocklistManager::record(const update::UpdateReport& r) {
 }
 
 void BlocklistManager::loop() {
+  logCheckTime(runDueUpdate());  // after the update lock is released
+}
+
+void BlocklistManager::logCheckTime(uint32_t ms) {
+  if (ms) log_.log(LogLevel::kInfo, kTag, "checking and loading took %u ms", static_cast<unsigned>(ms));
+}
+
+uint32_t BlocklistManager::runDueUpdate() {
+  if (!storage_) return 0;
   // Never wait behind a potentially slow dashboard upload on the watched task.
-  platform::TryLockGuard updateLock(updateMutex_);
-  if (!updateLock) return;
+  platform::TryLockGuard updating(updateLock_);
+  if (!updating) return 0;
   String url;
-  uint32_t revision;
+  uint32_t revision, ticket;
   {
     platform::LockGuard g(stateMutex_);
-    if (updateRequested_.exchange(false)) scheduler_.requestNow();
+    if (source_.uploaded()) return 0;
+    if (source_.requested()) scheduler_.requestNow();
     const bool due = scheduler_.due();
     nextRunInMin_.store(scheduler_.minutesUntilNext());
-    if (!due) return;
+    if (!due) return 0;
     url = url_;
     revision = urlRevision_;
+    ticket = source_.downloadStarted();
   }
   log_.log(LogLevel::kInfo, kTag, "updating blocklist from %s", url.c_str());
   const update::UpdateReport r = updater_.update(url.c_str());
+  bool saved;
   {
     platform::LockGuard g(stateMutex_);
     record(r);
+    // `url`, not url_: that one may have changed meanwhile.
+    const bool originSaved = !r.success() || origin_.downloaded(url.c_str());
     // setUrl() can run during the download. Never retain the previous URL's
-    // ETag or mark the new URL as already updated today.
+    // ETag or mark the new URL as already updated today (it has requested its own run).
     if (revision != urlRevision_) {
       kv_.erase(update::BlocklistUpdater::kEtagKey);
-      scheduler_.requestNow();
     } else if (r.success()) {
       scheduler_.markSuccess();
     } else {
       scheduler_.markFailure();
     }
+    // Last: a restart before this downloads again.
+    saved = source_.downloadFinished(ticket, r.success()) && originSaved;
     nextRunInMin_.store(scheduler_.minutesUntilNext());
   }
+  warnUnlessSaved(saved);
+  return r.checkMs;
 }
 
-update::UpdateReport BlocklistManager::installUpload(const char* path) {
-  platform::LockGuard updateLock(updateMutex_);
+bool BlocklistManager::beginUpload() {
+  if (!storage_ || !uploadLock_.acquire(kUploadLockWaitMs)) return false;
+  updater_.reclaimSpace();
+  // That can replace a damaged uploaded list with its backup, or leave none, and this
+  // upload may never arrive.
+  bool saved;
+  {
+    platform::LockGuard g(stateMutex_);
+    saved = source_.liveListChecked();
+  }
+  warnUnlessSaved(saved);
+  return true;
+}
+
+void BlocklistManager::endUpload() {
+  if (!uploadLock_.held()) return;
+  if (holder_.count() == 0) {
+    requestUpdate();  // blocking must not stay off
+  } else {
+    // A failed install may have gone back to the backup, which can be another list.
+    bool saved;
+    {
+      platform::LockGuard g(stateMutex_);
+      saved = source_.liveListChecked();
+    }
+    warnUnlessSaved(saved);
+  }
+  uploadLock_.release();
+  logCheckTime(uploadCheckMs_);
+  uploadCheckMs_ = 0;
+}
+
+update::UpdateReport BlocklistManager::installUpload(const char* path, bool& sourceSaved) {
+  sourceSaved = true;
+  uint32_t ticket;
+  {
+    platform::LockGuard g(stateMutex_);
+    ticket = source_.ticket();  // the file has arrived; updates are locked out since beginUpload()
+  }
   const update::UpdateReport r = updater_.installFile(path);
-  platform::LockGuard g(stateMutex_);
-  record(r);
+  uploadCheckMs_ = r.checkMs;
+  if (!r.success()) return r;  // only the uploader is told: schedule and last result stay
+  {
+    platform::LockGuard g(stateMutex_);
+    sourceSaved = source_.uploadInstalled(ticket);
+    origin_.uploaded();  // if that can't be saved, status() still says ""
+    record(r);
+  }
+  warnUnlessSaved(sourceSaved);
   return r;
+}
+
+void BlocklistManager::requestUpdate() {
+  bool saved;
+  {
+    platform::LockGuard g(stateMutex_);
+    saved = source_.requestUpdate();
+  }
+  warnUnlessSaved(saved);
+}
+
+void BlocklistManager::warnUnlessSaved(bool saved) {
+  if (!saved)
+    log_.log(LogLevel::kWarn, kTag, "could not save where the list comes from: a restart may forget it");
 }
 
 const char* BlocklistManager::defaultUrl() {
   return DEFAULT_BLOCKLIST_URL;
 }
 
-bool BlocklistManager::setUrl(const String& url) {
+BlocklistManager::SetUrl BlocklistManager::setUrl(const String& url) {
   // Same rules as a settings import: an unchecked long URL worked until the next boot
   // (begin() reads it into 200 bytes) and made exports that imports refuse.
-  if (!config::validBlocklistUrl(url.c_str(), url.length(), nullptr)) return false;
-  platform::LockGuard g(stateMutex_);
-  const String previous = url_;
-  url_ =
-      config::saveBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, url.c_str(), url.length(), url_.c_str());
-  if (previous != url_) ++urlRevision_;
-  return true;
+  if (!config::validBlocklistUrl(url.c_str(), url.length(), nullptr)) return SetUrl::kInvalid;
+  bool saved = true;
+  {
+    platform::LockGuard g(stateMutex_);
+    if (!storage_ && url_ != config::blocklistUrlInEffect(url.c_str(), url.length(), DEFAULT_BLOCKLIST_URL))
+      return SetUrl::kNoStorage;
+    const char* next = config::saveBlocklistUrl(kv_, kUrlKeys, DEFAULT_BLOCKLIST_URL, url.c_str(),
+                                                url.length(), url_.c_str());
+    if (!next) return SetUrl::kNotSaved;
+    if (url_ != next) {
+      url_ = next;
+      ++urlRevision_;
+      saved = source_.requestUpdate();  // after the URL: a restart in between keeps an uploaded list
+    }
+  }
+  warnUnlessSaved(saved);
+  return SetUrl::kSaved;
 }
 
-void BlocklistManager::setTime(uint8_t hour, uint8_t minute) {
-  if (hour > 23 || minute > 59) return;
+bool BlocklistManager::setTime(uint8_t hour, uint8_t minute) {
+  if (hour > 23 || minute > 59) return false;
   platform::LockGuard g(stateMutex_);
+  if (!config::saveBlocklistTime(kv_, kKeyHour, kKeyMinute, hour, minute, hour_)) return false;
   hour_ = hour;
   minute_ = minute;
-  kv_.setU32(kKeyHour, hour);
-  kv_.setU32(kKeyMinute, minute);
   scheduler_.setTime(hour, minute);
+  return true;
 }
 
 bool BlocklistManager::normalise(const String& in, String& out) {
@@ -240,104 +359,65 @@ bool BlocklistManager::normalise(const String& in, String& out) {
   return true;
 }
 
-void BlocklistManager::loadRules() {
-  platform::LockGuard g(stateMutex_);
-  for (int pass = 0; pass < 2; pass++) {
-    std::vector<String>& list = pass ? allow_ : block_;
-    list.clear();
-    auto f = fs_.open(pass ? kAllowRules : kBlockRules, hal::FileMode::kRead);
-    if (!f) continue;
-    String line, norm;
-    uint8_t c;
-    while (f->read(&c, 1) == 1) {
-      if (c != '\n') {
-        line += static_cast<char>(c);
-        continue;
-      }
-      if (normalise(line, norm) && list.size() < kMaxRules) list.push_back(norm);
-      line = "";
-    }
-    if (normalise(line, norm) && list.size() < kMaxRules) list.push_back(norm);
-  }
-  rebuildSets();
-}
-
-bool BlocklistManager::saveRules(bool allow) {
-  const std::vector<String>& list = allow ? allow_ : block_;
-  auto f = fs_.open(allow ? kAllowRules : kBlockRules, hal::FileMode::kWrite);
-  if (!f) return false;
-  for (const String& d : list) {
-    f->write(reinterpret_cast<const uint8_t*>(d.c_str()), d.length());
-    f->write(reinterpret_cast<const uint8_t*>("\n"), 1);
-  }
-  return true;
-}
-
-void BlocklistManager::rebuildSets() {
-  blocklist::DomainSet block, allow;
-  for (const String& d : block_) block.add(d.c_str(), d.length());
-  for (const String& d : allow_) allow.add(d.c_str(), d.length());
-  block.finalize();
-  allow.finalize();
-  matcher_.setCustom(std::move(block), std::move(allow));
-}
-
-bool BlocklistManager::addRule(bool allow, const String& domain) {
+rules::RuleStatus BlocklistManager::addRule(bool allow, const String& domain) {
   String d;
-  if (!normalise(domain, d)) return false;
-  platform::LockGuard g(stateMutex_);
-  std::vector<String>& list = allow ? allow_ : block_;
-  for (const String& x : list)
-    if (x == d) return true;
-  if (list.size() >= kMaxRules) return false;
-  list.push_back(d);
-  saveRules(allow);
-  rebuildSets();
-  return true;
+  if (!normalise(domain, d)) return rules::RuleStatus::kInvalidDomain;
+  platform::LongLockGuard r(rulesLock_);
+  return rules_.add(allow, {d.c_str(), d.length()});
 }
 
-bool BlocklistManager::removeRule(bool allow, const String& domain) {
+rules::RuleStatus BlocklistManager::removeRule(bool allow, const String& domain) {
   String d;
-  if (!normalise(domain, d)) return false;
-  platform::LockGuard g(stateMutex_);
-  std::vector<String>& list = allow ? allow_ : block_;
-  for (size_t i = 0; i < list.size(); i++) {
-    if (list[i] == d) {
-      list.erase(list.begin() + static_cast<long>(i));
-      saveRules(allow);
-      rebuildSets();
-      return true;
-    }
-  }
-  return false;
+  if (!normalise(domain, d)) return rules::RuleStatus::kNotFound;
+  platform::LongLockGuard r(rulesLock_);
+  return rules_.remove(allow, {d.c_str(), d.length()});
 }
 
-bool BlocklistManager::replaceRules(bool allow, const std::string& lines) {
-  std::vector<String> next;
+bool BlocklistManager::lastingRule(bool allow, const String& domain) const {
   String d;
-  size_t start = 0;
-  while (start < lines.size()) {
-    size_t nl = lines.find('\n', start);
-    if (nl == std::string::npos) nl = lines.size();
-    if (normalise(String(lines.substr(start, nl - start).c_str()), d) && next.size() < kMaxRules)
-      next.push_back(d);
-    start = nl + 1;
-  }
-  platform::LockGuard g(stateMutex_);
-  (allow ? allow_ : block_).swap(next);
-  const bool saved = saveRules(allow);
-  rebuildSets();
-  return saved;
+  return normalise(domain, d) && rules(allow)->contains({d.c_str(), d.length()});
 }
 
-std::vector<String> BlocklistManager::rules(bool allow) {
-  platform::LockGuard g(stateMutex_);
-  return allow ? allow_ : block_;
+rules::RuleStatus BlocklistManager::addTimedAllow(const String& domain, uint32_t seconds, bool& thisRunOnly) {
+  thisRunOnly = false;
+  String d;
+  if (!normalise(domain, d)) return rules::RuleStatus::kInvalidDomain;
+  platform::LongLockGuard r(rulesLock_);
+  return rules_.addTimed({d.c_str(), d.length()}, seconds, thisRunOnly);
+}
+
+void BlocklistManager::saveTimedAllows() {
+  // The web task may be saving rules, at idle priority: never wait for it here.
+  platform::TryLockGuard r(rulesLock_);
+  if (r) rules_.saveTimedChanges();
+}
+
+rules::RuleStatus BlocklistManager::replaceRules(bool allow, const rules::RuleListPtr& next) {
+  platform::LongLockGuard r(rulesLock_);
+  return rules_.replace(allow, next);
+}
+
+void BlocklistManager::replaceRules(const rules::RuleListPtr& block, const rules::RuleListPtr& allow,
+                                    rules::RuleStatus& blockStatus, rules::RuleStatus& allowStatus) {
+  platform::LongLockGuard r(rulesLock_);
+  rules_.replaceBoth(block, allow, blockStatus, allowStatus);
+}
+
+rules::RuleStatus BlocklistManager::reloadRules(bool giveUp, bool& gaveUp) {
+  platform::LongLockGuard r(rulesLock_);
+  gaveUp = false;
+  return rules_.reload(giveUp ? &gaveUp : nullptr);
+}
+
+rules::RuleListPtr BlocklistManager::completeRules(bool allow, rules::RuleStatus& why) {
+  platform::LongLockGuard r(rulesLock_);
+  return rules_.complete(allow, &why);
 }
 
 BlocklistHealth BlocklistManager::health() {
   BlocklistHealth h;
   platform::LockGuard g(stateMutex_);
+  h.loading = loading_.load();  // under the lock, so that it fits inMemory_
   h.entries = holder_.count();
   h.inMemory = inMemory_;
   h.timeSynced = scheduler_.timeValid();
@@ -346,7 +426,9 @@ BlocklistHealth BlocklistManager::health() {
   h.lastAttempt = lastAttempt_;
   h.lastOk = lastOk_;
   h.lastResult = lastCode_;
-  h.nextRunInMin = nextRunInMin_.load();
+  h.uploaded = source_.uploaded();
+  h.leftUploadAt = source_.leftUploadAt();
+  h.nextRunInMin = h.uploaded ? -1 : nextRunInMin_.load();
   return h;
 }
 
@@ -363,9 +445,10 @@ BlocklistStatus BlocklistManager::status(bool includeSettings) {
   s.lastResult = lastResult_;
   s.hour = hour_;
   s.minute = minute_;
+  s.source = source_.source();
+  s.downloading = storage_ && updateLock_.valid() && source_.downloading();  // else none ever runs
+  if (!source_.uploaded()) s.from = origin_.url();
   if (includeSettings) s.url = url_;
-  s.customBlock = block_.size();
-  s.customAllow = allow_.size();
   return s;
 }
 

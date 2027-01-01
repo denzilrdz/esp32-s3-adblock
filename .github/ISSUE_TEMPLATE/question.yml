@@ -1,0 +1,26 @@
+name: Question
+description: Ask for help with buying, installing or using the blocker
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [troubleshooting list](https://github.com/denzilrdz/esp32-s3-adblock#troubleshooting) and the [router guide](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/ROUTER_SETUP.md) answer many questions.
+
+        Issues are public. Leave out passwords and anything private.
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to know?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried so far? (optional)
+  - type: input
+    id: setup
+    attributes:
+      label: Your board, router and version (optional)
+      description: The version is shown on the dashboard under Settings → Technical details → Version.
+      placeholder: "e.g. ESP32-S3-DevKitC-1 N16R8, router from my internet provider, v0.10.0"

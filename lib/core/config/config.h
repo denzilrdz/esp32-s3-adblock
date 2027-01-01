@@ -7,6 +7,9 @@
 #include <cstdint>
 
 #include "config/static_ip.h"
+#include "diag/query_log.h"
+#include "diag/status_light.h"
+#include "dns/answer_check.h"
 #include "hal/kv_store.h"
 #include "sched/reboot_schedule.h"
 #include "upstream/transport.h"
@@ -38,9 +41,16 @@ struct AppConfig {
   bool firefoxCanary = true;
   bool icloudRelay = false;
   bool privateReverse = true;
+  dns::AnswerChecks checks;  // "cname" (on) and "rebind" (off), applied live
+  bool findNames = true;     // "find_names": names of devices from the network (§5.9), applied live
+  bool helpPage = false;     // "help": /help, without a login (lib/core/help), applied live
   char timezone[48] = "UTC0";
-  uint8_t logLevel = 2;      // 0 error .. 3 debug
-  sched::RebootPlan reboot;  // scheduled reboot, off by default
+  uint8_t logLevel = 2;                                       // 0 error .. 3 debug
+  sched::RebootPlan reboot;                                   // scheduled reboot, off by default
+  diag::QueryLogLevel queryLog = diag::QueryLogLevel::kFull;  // qlog (full|anon|off), applied live
+  bool buttonPause = false;                       // "btn_pause": a short press of BOOT pauses, applied live
+  diag::LightMode light = diag::LightMode::kOff;  // "led" (off|problems|always), applied live
+  uint8_t lightPin = diag::kLightPin;             // "led_pin" (48|38), applied live
 };
 
 enum class SetResult { kOk, kUnknownKey, kInvalid };
@@ -48,6 +58,8 @@ enum class SetResult { kOk, kUnknownKey, kInvalid };
 // Sets one field from text (dashboard form). Keys are the NVS keys below; the reboot
 // schedule is rb_mode (off|daily|weekly), rb_day (0 = Sunday .. 6) and rb_time (HH:MM).
 SetResult setField(AppConfig& cfg, const char* key, const char* value);
+// What to tell the owner when setField() refuses a value of `key`. Never nullptr.
+const char* fieldError(const char* key);
 // Cross-field checks after a batch of setField() calls. `why` gets a reason.
 bool validate(const AppConfig& cfg, const char** why);
 

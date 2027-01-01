@@ -3,8 +3,10 @@
 #include <unity.h>
 
 #include <cstring>
+#include <initializer_list>
 
 #include "dns/local_zones.h"
+#include "fakes/dns_builder.h"
 
 using dns::LocalAnswer;
 
@@ -57,6 +59,41 @@ static void test_private_reverse_zones_and_mdns() {
   assertAnswer(LocalAnswer::kNone, "1.1.168.192.in-addr.arpa", off);
 }
 
+static void test_resolver_arpa_is_always_nodata() {
+  // RFC 9462 §6.1: never forwarded, whatever the settings.
+  dns::LocalZoneOptions off;
+  off.firefoxCanary = off.privateReverse = false;
+  for (const char* n : {"resolver.arpa", "_dns.resolver.arpa", "a.b.resolver.arpa"}) {
+    assertAnswer(LocalAnswer::kNoData, n);
+    assertAnswer(LocalAnswer::kNoData, n, off);
+  }
+  assertAnswer(LocalAnswer::kNone, "myresolver.arpa");
+  assertAnswer(LocalAnswer::kNone, "resolver.arpa.example.com");
+}
+
+static LocalAnswer classifyPrivate(const char* name, const dns::LocalZoneOptions& o = {}) {
+  const testdns::Bytes pkt = testdns::makeQuery(name, dns::kTypeA);
+  dns::Query q;
+  dns::parseQuery(pkt.data(), pkt.size(), q);
+  return dns::classifyPrivateName(q, o);
+}
+
+static void test_private_names_follow_the_private_option() {
+  dns::LocalZoneOptions off;
+  off.privateReverse = false;
+  for (const char* n :
+       {"lan", "nas.lan", "a.b.lan", "internal", "db.internal", "home.arpa", "nas.home.arpa"}) {
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(LocalAnswer::kNxDomain), static_cast<int>(classifyPrivate(n)),
+                              n);
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(LocalAnswer::kNone), static_cast<int>(classifyPrivate(n, off)),
+                              n);
+    assertAnswer(LocalAnswer::kNone, n);  // not in the zones checked before the rewrites
+  }
+  for (const char* n : {"notlan", "x.notlan", "xinternal", "myhome.arpa", "arpa", "lan.example.com",
+                        "internal.example.com", "home.arpa.example.com", "example.com", ""})
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(LocalAnswer::kNone), static_cast<int>(classifyPrivate(n)), n);
+}
+
 static void test_ordinary_names_are_not_local() {
   assertAnswer(LocalAnswer::kNone, "example.com");
   assertAnswer(LocalAnswer::kNone, "");
@@ -69,6 +106,8 @@ int main(int, char**) {
   RUN_TEST(test_firefox_canary_on_by_default);
   RUN_TEST(test_icloud_private_relay_off_by_default);
   RUN_TEST(test_private_reverse_zones_and_mdns);
+  RUN_TEST(test_resolver_arpa_is_always_nodata);
+  RUN_TEST(test_private_names_follow_the_private_option);
   RUN_TEST(test_ordinary_names_are_not_local);
   return UNITY_END();
 }

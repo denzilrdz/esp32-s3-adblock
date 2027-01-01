@@ -8,7 +8,8 @@
 //  - The date of the last successful run is persisted, so a reboot never causes a
 //    second run on the same day.
 //  - After a failure: retry every retryIntervalMs, up to maxRetries, then wait for
-//    the next day.
+//    the next day. A requested run (requestNow) that fails is retried the same way, even
+//    if today's run had already succeeded.
 
 #include <cstdint>
 
@@ -38,7 +39,7 @@ class DailyScheduler {
   bool due();
   void markSuccess();
   void markFailure();
-  void requestNow() { manual_ = true; }  // dashboard "Update now"
+  void requestNow();  // dashboard "Update now", new list URL: with a fresh set of retries
   void setTime(uint8_t hour, uint8_t minute);
 
   uint32_t lastSuccessDate() const { return lastSuccess_; }  // yyyymmdd, 0 = never
@@ -64,7 +65,8 @@ class DailyScheduler {
   bool retryPending_ = false;
   uint64_t retryAtMs_ = 0;
   bool gaveUp_ = false;
-  bool manual_ = false;
+  bool manual_ = false;  // run now
+  bool owed_ = false;    // a requested run hasn't succeeded yet: today isn't done
 };
 
 }  // namespace sched

@@ -90,6 +90,18 @@ const ProviderInfo* info(Provider p) {
   }
 }
 
+// A power cut between two writes of save() can leave a pair that validate() refuses, such as the
+// same provider twice after a swap. Only that is replaced, by the other built-in provider: a reset
+// of everything would also allow plain DNS again. In a swap of the two that gives the new pair.
+void repairProviders(AppConfig& c) {
+  const auto usable = [&](Provider p) { return p != Provider::kCustom || (*c.customIp && *c.customName); };
+  const auto other = [](Provider p) {
+    return p == Provider::kCloudflare ? Provider::kQuad9 : Provider::kCloudflare;
+  };
+  if (c.primary == Provider::kNone || !usable(c.primary)) c.primary = other(c.secondary);
+  if (c.secondary == c.primary || !usable(c.secondary)) c.secondary = other(c.primary);
+}
+
 }  // namespace
 
 const char* providerName(Provider p) {
@@ -162,7 +174,22 @@ SetResult setField(AppConfig& c, const char* key, const char* raw) {
     ok = parseBool(v, c.icloudRelay);
   else if (!strcmp(key, "priv_rev"))
     ok = parseBool(v, c.privateReverse);
-  else if (!strcmp(key, "tz"))
+  else if (!strcmp(key, "cname"))
+    ok = parseBool(v, c.checks.cname);
+  else if (!strcmp(key, "rebind"))
+    ok = parseBool(v, c.checks.rebind);
+  else if (!strcmp(key, "find_names"))
+    ok = parseBool(v, c.findNames);
+  else if (!strcmp(key, "help"))
+    ok = parseBool(v, c.helpPage);
+  else if (!strcmp(key, "btn_pause"))
+    ok = parseBool(v, c.buttonPause);
+  else if (!strcmp(key, "led"))
+    ok = diag::parseLightMode(v, c.light);
+  else if (!strcmp(key, "led_pin")) {
+    ok = parseU32(v, 0, 48, n) && diag::validLightPin(n);
+    if (ok) c.lightPin = static_cast<uint8_t>(n);
+  } else if (!strcmp(key, "tz"))
     ok = copyIf(c.timezone, v, validTimezone(v));
   else if (!strcmp(key, "log")) {
     ok = parseU32(v, 0, 3, n);
@@ -174,23 +201,59 @@ SetResult setField(AppConfig& c, const char* key, const char* raw) {
     if (ok) c.reboot.weekday = static_cast<uint8_t>(n);
   } else if (!strcmp(key, "rb_time")) {
     ok = util::parseHhMm(v, c.reboot.hour, c.reboot.minute);
+  } else if (!strcmp(key, "qlog")) {
+    ok = diag::parseQueryLogLevel(v, c.queryLog);
   } else {
     return SetResult::kUnknownKey;
   }
   return ok ? SetResult::kOk : SetResult::kInvalid;
 }
 
+const char* fieldError(const char* key) {
+  static constexpr struct {
+    const char* key;
+    const char* text;
+  } kTexts[] = {
+      {"hostname", "Device name: use 1 to 31 letters, digits or hyphens, with no hyphen at either end."},
+      {"ip_mode", "Address: choose automatic or fixed."},
+      {"ip_addr", "Fixed address: enter numbers like 192.168.1.50."},
+      {"ip_mask", "Subnet mask: enter numbers like 255.255.255.0."},
+      {"ip_gw", "Router address: enter numbers like 192.168.1.1."},
+      {"up_pri", "Main DNS provider: pick one from the list."},
+      {"up_sec", "Backup DNS provider: pick one from the list."},
+      {"up_cip", "Custom DNS address: enter numbers like 9.9.9.9."},
+      {"up_cip2", "Second custom DNS address: enter numbers like 149.112.112.112."},
+      {"up_cname", "Server name: enter a name like dns.example.com."},
+      {"blk_ttl", "How long devices remember a blocked name: enter 0 to 3600 seconds."},
+      {"tz", "Time zone: that isn't a valid setting. Pick a city from the list."},
+      {"log", "Log detail: enter a number from 0 to 3."},
+      {"rb_mode", "Restart schedule: choose off, daily or weekly."},
+      {"rb_day", "Restart day: pick a day of the week."},
+      {"rb_time", "Restart time: enter a time like 04:30."},
+      {"qlog", "Query log: choose full, anon or off."},
+      {"led", "Status light: choose off, problems or always."},
+      {"led_pin", "Status light: its pin can only be 48 or 38."},
+  };
+  if (!key) return "Unknown setting.";
+  for (const auto& t : kTexts)
+    if (!strcmp(key, t.key)) return t.text;
+  for (const char* k : {"up_doh", "up_plain", "up_cdoh", "pad", "ad", "ff_canary", "icloud", "priv_rev",
+                        "help", "btn_pause", "cname", "rebind", "find_names"})
+    if (!strcmp(key, k)) return "This setting can only be on (1) or off (0).";
+  return "Unknown setting.";
+}
+
 bool validate(const AppConfig& c, const char** why) {
   const char* reason = nullptr;
   if (!validDeviceHostname(c.hostname))
-    reason = "invalid device hostname";
+    reason = fieldError("hostname");
   else if (c.primary == Provider::kNone)
-    reason = "a primary upstream is required";
+    reason = "Choose a main DNS provider.";
   else if (c.primary == c.secondary)
-    reason = "primary and secondary upstream must differ";
+    reason = "The main and the backup DNS provider must be different.";
   else if ((c.primary == Provider::kCustom || c.secondary == Provider::kCustom) &&
            (!*c.customIp || !*c.customName))
-    reason = "custom upstream needs an IP and a TLS name";
+    reason = "Your own DNS provider needs an address and a server name.";
   else if (c.ip.enabled)
     reason = checkStaticIp(c.ip);
   if (reason && why) *why = reason;
@@ -202,12 +265,14 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
   if (!kv.getU32("cfg_ver", ver)) return true;  // nothing saved yet: defaults
   if (ver > kSchemaVersion) return false;       // written by newer firmware: keep defaults
   char buf[64];
-  const char* textKeys[] = {"up_pri",  "up_sec",   "up_cip",  "up_cip2", "up_cname", "tz",   "rb_mode",
-                            "rb_time", "hostname", "ip_mode", "ip_addr", "ip_mask",  "ip_gw"};
+  const char* textKeys[] = {"up_pri",  "up_sec",  "up_cip",  "up_cip2",  "up_cname",
+                            "tz",      "rb_mode", "rb_time", "hostname", "ip_mode",
+                            "ip_addr", "ip_mask", "ip_gw",   "qlog",     "led"};
   for (const char* k : textKeys)
     if (kv.getString(k, buf, sizeof(buf))) setField(c, k, buf);
-  const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad", "ad",    "blk_ttl",
-                           "ff_canary", "icloud",   "priv_rev", "log", "rb_day"};
+  const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad",    "ad",        "blk_ttl",
+                           "ff_canary", "icloud",   "priv_rev", "log",    "rb_day",    "help",
+                           "btn_pause", "led_pin",  "cname",    "rebind", "find_names"};
   for (const char* k : u32Keys) {
     uint32_t v;
     if (kv.getU32(k, v)) {
@@ -216,14 +281,7 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
     }
   }
   if (c.ip.enabled && checkStaticIp(c.ip)) c.ip.enabled = false;  // corrupt: DHCP, keep the rest
-  const char* why = nullptr;
-  if (!validate(c, &why)) {  // corrupt combination: fall back to defaults
-    AppConfig d;
-    // Keep the name (setField() only lets a valid one in): the board stays reachable at it.
-    memcpy(d.hostname, c.hostname, sizeof(d.hostname));
-    d.ip = c.ip;  // checked above: clients point their DNS at it
-    c = d;
-  }
+  repairProviders(c);  // setField() has checked everything else, one by one
   return true;
 }
 
@@ -235,19 +293,26 @@ bool save(hal::IKeyValueStore& kv, const AppConfig& c) {
             kv.setU32("up_plain", c.plainFallback) && kv.setU32("up_cdoh", c.customDoh) &&
             kv.setU32("pad", c.padding) && kv.setU32("ad", c.passAd) && kv.setU32("blk_ttl", c.blockedTtl) &&
             kv.setU32("ff_canary", c.firefoxCanary) && kv.setU32("icloud", c.icloudRelay) &&
-            kv.setU32("priv_rev", c.privateReverse) && kv.setU32("log", c.logLevel);
+            kv.setU32("priv_rev", c.privateReverse) && kv.setU32("log", c.logLevel) &&
+            kv.setU32("help", c.helpPage) && kv.setU32("btn_pause", c.buttonPause) &&
+            kv.setString("led", diag::lightModeName(c.light)) && kv.setU32("led_pin", c.lightPin) &&
+            kv.setU32("cname", c.checks.cname) && kv.setU32("rebind", c.checks.rebind) &&
+            kv.setU32("find_names", c.findNames);
   char hhmm[6];
   snprintf(hhmm, sizeof(hhmm), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
   ok = ok && kv.setString("rb_mode", sched::rebootModeName(c.reboot.mode)) &&
-       kv.setU32("rb_day", c.reboot.weekday) && kv.setString("rb_time", hhmm);
+       kv.setU32("rb_day", c.reboot.weekday) && kv.setString("rb_time", hhmm) &&
+       kv.setString("qlog", diag::queryLogLevelName(c.queryLog));
   ok = ok && kv.setString("ip_addr", c.ip.address) && kv.setString("ip_mask", c.ip.mask) &&
        kv.setString("ip_gw", c.ip.gateway) && kv.setString("ip_mode", c.ip.enabled ? "static" : "dhcp");
   return ok && kv.setString("hostname", c.hostname) && kv.setU32("cfg_ver", kSchemaVersion);
 }
 
-const char* const kKeys[] = {"up_pri",  "up_sec", "up_doh",  "up_plain", "up_cip",    "up_cip2", "up_cname",
-                             "up_cdoh", "pad",    "ad",      "blk_ttl",  "ff_canary", "icloud",  "priv_rev",
-                             "tz",      "log",    "rb_mode", "rb_day",   "rb_time"};
+const char* const kKeys[] = {"up_pri",   "up_sec",   "up_doh",    "up_plain",  "up_cip",  "up_cip2",
+                             "up_cname", "up_cdoh",  "pad",       "ad",        "blk_ttl", "ff_canary",
+                             "icloud",   "priv_rev", "tz",        "log",       "rb_mode", "rb_day",
+                             "rb_time",  "qlog",     "help",      "btn_pause", "led",     "led_pin",
+                             "cname",    "rebind",   "find_names"};
 const size_t kKeyCount = sizeof(kKeys) / sizeof(kKeys[0]);
 
 bool requiresRestart(const AppConfig& a, const AppConfig& b) {

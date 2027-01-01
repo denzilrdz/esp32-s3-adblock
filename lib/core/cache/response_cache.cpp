@@ -302,4 +302,15 @@ size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyH
   return e.len;
 }
 
+size_t ResponseCache::peek(const dns::Query& q, uint8_t* out, size_t cap) const {
+  if (!q.hasQuestion || !bucketCount_) return 0;
+  const uint32_t idx = find(q, keyHash(q));
+  if (idx == kNone) return 0;
+  const Entry& e = entries_[idx];
+  const uint64_t now = clock_.monotonicMs();
+  if (now >= e.expiresMs || e.len > cap) return 0;
+  copyOut(e, out);
+  return dns::ageTtls(out, e.len, static_cast<uint32_t>((now - e.insertedMs) / 1000)) ? e.len : 0;
+}
+
 }  // namespace cache

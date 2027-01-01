@@ -111,12 +111,27 @@ static void test_blocking_off() {
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlockingOff, issuesOf(in));
 }
 
-static void test_blocklist_empty_when_no_entries_or_not_loaded() {
+static void test_blocklist_empty_only_without_entries() {
   HealthInput in = healthy();
   in.entries = 0;
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistEmpty, issuesOf(in));
-  in = healthy();
   in.inMemory = false;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistEmpty, issuesOf(in));
+}
+
+// A very large list that found no room in PSRAM blocks as before, only slower. Until 1.0 this was
+// reported as "no blocklist".
+static void test_a_list_read_from_flash_has_its_own_code() {
+  HealthInput in = healthy();
+  in.inMemory = false;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistOnFlash, issuesOf(in));
+  const std::string j = json(in);
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"ok\":false,\"issues\":[\"blocklist_on_flash\"]"));
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"entries\":812345"));
+  // Every update passes through this state for a moment: nothing to restart for.
+  in.listLoading = true;
+  TEST_ASSERT_EQUAL_UINT32(0, issuesOf(in));
+  in.entries = 0;
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistEmpty, issuesOf(in));
 }
 
@@ -164,6 +179,32 @@ static void test_update_failed_only_after_an_attempt() {
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistUpdateFailed, issuesOf(in));
   in.updateAttempted = false;  // never tried yet: nothing failed
   TEST_ASSERT_EQUAL_UINT32(0, issuesOf(in));
+}
+
+// An uploaded list has no scheduled updates: old age or an old failure is no issue.
+static void test_uploaded_list_is_never_stale_or_failed() {
+  HealthInput in = healthy();
+  in.listUploaded = true;
+  in.lastSuccessUnix = kNow - 90 * 86400;
+  in.lastUpdateOk = false;
+  TEST_ASSERT_EQUAL_UINT32(0, issuesOf(in));
+  TEST_ASSERT_NOT_NULL(strstr(json(in).c_str(), "\"nextUpdateInH\":-1"));  // whatever the scheduler says
+  in.entries = 0;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistEmpty, issuesOf(in));
+}
+
+// Back from an uploaded list: 48 h to get the URL's list, then stale like any other.
+static void test_stale_waits_48_hours_after_leaving_an_uploaded_list() {
+  HealthInput in = healthy();
+  in.lastSuccessUnix = kNow - 90 * 86400;
+  in.leftUploadUnix = kNow - diag::kBlocklistStaleAfterS;
+  const HealthReport r = diag::evaluateHealth(in);
+  TEST_ASSERT_EQUAL_UINT32(0, r.issues);
+  TEST_ASSERT_EQUAL_INT32(90 * 24, r.successAgeH);  // the age itself isn't hidden
+  in.lastUpdateOk = false;                          // a failed attempt is still reported
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistUpdateFailed, issuesOf(in));
+  in.leftUploadUnix -= 1;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBlocklistUpdateFailed | diag::kIssueBlocklistStale, issuesOf(in));
 }
 
 static void test_plain_fallback() {
@@ -214,11 +255,11 @@ static void test_clock_unsynced_after_ten_minutes() {
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueClockUnsynced, issuesOf(in));
 }
 
-static void test_wifi_weak_boundary() {
+static void test_wifi_weak_is_not_one_reading() {  // diag::WifiSignal decides (test_board)
   HealthInput in = healthy();
-  in.rssi = -80;
+  in.rssi = -90;
   TEST_ASSERT_EQUAL_UINT32(0, issuesOf(in));
-  in.rssi = -81;
+  in.wifiWeak = true;
   TEST_ASSERT_EQUAL_UINT32(diag::kIssueWifiWeak, issuesOf(in));
 }
 
@@ -228,7 +269,7 @@ static void test_several_issues_at_once() {
   in.lastUpdateOk = false;
   in.lastSuccessUnix = kNow - 72 * 3600;
   in.heapBlock = 1000;
-  in.rssi = -90;
+  in.wifiWeak = true;
   in.resetCause = ResetCause::kTaskWatchdog;
   const HealthReport r = diag::evaluateHealth(in);
   TEST_ASSERT_FALSE(r.ok());
@@ -434,9 +475,14 @@ static void test_json_has_exactly_the_allowed_fields() {
   worst.tempC = 125.5;
   worst.nextUpdateInMin = 0x7FFFFFFF;
   worst.lastResult = "install_failed";
+  worst.wifiWeak = true;
   worst.livenessOk = false;
   worst.otaPending = true;
   worst.otaRolledBack = true;
+  worst.rulesSkipped = worst.rulesIncomplete = worst.profilesIncomplete = true;
+  worst.bansIncomplete = worst.rewritesIncomplete = worst.followStale = true;
+  worst.storageOk = false;
+  worst.dnsRunning = false;
   HealthInput worstUnsynced = worst;
   worstUnsynced.timeSynced = false;
   for (const HealthInput& in : {healthy(), worst, worstUnsynced}) {
@@ -448,10 +494,11 @@ static void test_json_has_exactly_the_allowed_fields() {
     TEST_ASSERT_TRUE(r.atEnd());
     TEST_ASSERT_EQUAL_size_t(allowed.size(), seen.size());  // and every one of them
   }
-  // Every issue code can be listed: all of them but clock_unsynced in the worst case
-  // (stale needs a synced clock), clock_unsynced once the clock is lost too.
+  // Every issue code can be listed: all of them but clock_unsynced and blocklist_empty in the worst
+  // case (stale needs a synced clock, a list on flash has entries), these two once both are lost.
   HealthInput unsynced = worst;
   unsynced.timeSynced = false;
+  unsynced.entries = 0;
   const std::string both = json(worst) + json(unsynced);
   TEST_ASSERT_TRUE(json(worst).size() < diag::kHealthJsonCap);
   TEST_ASSERT_TRUE(json(unsynced).size() < diag::kHealthJsonCap);
@@ -562,12 +609,53 @@ static void test_task_stalled_and_ota_rolled_back() {
   TEST_ASSERT_EQUAL_UINT32(0, issuesOf(in));
 }
 
+static void test_custom_rules_that_do_not_apply() {
+  HealthInput in = healthy();
+  in.rulesSkipped = true;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueRulesOff, issuesOf(in));
+  in = healthy();
+  in.rulesIncomplete = true;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueRulesIncomplete, issuesOf(in));
+  in = healthy();
+  in.profilesIncomplete = true;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueProfilesIncomplete, issuesOf(in));
+  in = healthy();
+  in.bansIncomplete = true;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueBansIncomplete, issuesOf(in));
+  in = healthy();
+  in.rewritesIncomplete = true;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueRewritesIncomplete, issuesOf(in));
+}
+
+static void test_storage_that_cannot_be_read() {
+  HealthInput in = healthy();
+  in.storageOk = false;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueStorageUnreadable, issuesOf(in));
+}
+
+static void test_dns_that_is_not_running() {
+  HealthInput in = healthy();
+  in.dnsRunning = false;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueDnsDown, issuesOf(in));
+}
+
+static void test_a_follower_without_a_copy_for_a_day() {
+  HealthInput in = healthy();
+  in.followStale = true;
+  TEST_ASSERT_EQUAL_UINT32(diag::kIssueFollowStale, issuesOf(in));
+}
+
 static void test_new_issue_codes_are_appended_in_order() {
   // Monitors already parse the v0.7 codes: their bits and names must never move.
   TEST_ASSERT_EQUAL_STRING("wifi_weak", diag::healthIssueCode(1u << 9));
-  const char* added[] = {"dns_slow",  "socket_pressure", "queries_dropped", "fs_low",
-                         "temp_high", "task_stalled",    "ota_rolled_back"};
-  for (size_t i = 0; i < 7; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
+  const char* added[] = {
+      "dns_slow",         "socket_pressure",     "queries_dropped",    "fs_low",
+      "temp_high",        "task_stalled",        "ota_rolled_back",    "rules_off",
+      "rules_incomplete", "storage_unreadable",  "dns_down",           "profiles_incomplete",
+      "bans_incomplete",  "rewrites_incomplete", "blocklist_on_flash", "follow_stale"};
+  TEST_ASSERT_EQUAL(10 + 16, diag::kHealthIssueCount);
+  TEST_ASSERT_NULL(diag::healthIssueCode(1u << diag::kHealthIssueCount));
+  for (size_t i = 0; i < 16; i++) TEST_ASSERT_EQUAL_STRING(added[i], diag::healthIssueCode(1u << (10 + i)));
 }
 
 // --- inputs: rolling average, drop window, boot counters -----------------------------
@@ -685,7 +773,7 @@ static void test_json_never_carries_addresses_names_or_urls() {
   // Whatever the inputs, the body is numbers, booleans, null and a few sanitized codes.
   HealthInput in = healthy();
   in.lastResult = "http://evil.example/";  // not a code: replaced
-  const std::string j = json(in, "192.168.68.104", "aa:bb:cc:dd:ee:ff");
+  const std::string j = json(in, "192.168.1.104", "aa:bb:cc:dd:ee:ff");
   TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"lastResult\":\"unknown\""));
   TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"build\":\"aa?bb?cc?dd?ee?ff\""));
   for (const char* bad : {"http", "://", ".local", ".example", "aa:bb", "evil"})
@@ -728,8 +816,11 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_healthy_board_has_no_issues);
   RUN_TEST(test_blocking_off);
-  RUN_TEST(test_blocklist_empty_when_no_entries_or_not_loaded);
+  RUN_TEST(test_blocklist_empty_only_without_entries);
+  RUN_TEST(test_a_list_read_from_flash_has_its_own_code);
   RUN_TEST(test_blocklist_stale_boundary_is_48_hours);
+  RUN_TEST(test_uploaded_list_is_never_stale_or_failed);
+  RUN_TEST(test_stale_waits_48_hours_after_leaving_an_uploaded_list);
   RUN_TEST(test_blocklist_stale_skipped_while_clock_unsynced);
   RUN_TEST(test_unknown_success_time_is_not_stale);
   RUN_TEST(test_success_in_the_future_counts_as_now);
@@ -739,7 +830,7 @@ int main(int, char**) {
   RUN_TEST(test_heap_low_boundary);
   RUN_TEST(test_crashed_only_for_panics_and_watchdogs);
   RUN_TEST(test_clock_unsynced_after_ten_minutes);
-  RUN_TEST(test_wifi_weak_boundary);
+  RUN_TEST(test_wifi_weak_is_not_one_reading);
   RUN_TEST(test_several_issues_at_once);
   RUN_TEST(test_every_issue_has_a_distinct_code);
   RUN_TEST(test_any_encrypted_healthy);
@@ -758,6 +849,10 @@ int main(int, char**) {
   RUN_TEST(test_fs_low_uses_the_updaters_size_rule);
   RUN_TEST(test_temp_high_boundary);
   RUN_TEST(test_task_stalled_and_ota_rolled_back);
+  RUN_TEST(test_custom_rules_that_do_not_apply);
+  RUN_TEST(test_storage_that_cannot_be_read);
+  RUN_TEST(test_dns_that_is_not_running);
+  RUN_TEST(test_a_follower_without_a_copy_for_a_day);
   RUN_TEST(test_new_issue_codes_are_appended_in_order);
   RUN_TEST(test_latency_ring_average_and_window);
   RUN_TEST(test_latency_ring_keeps_the_last_256);

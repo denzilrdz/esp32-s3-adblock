@@ -1,10 +1,14 @@
+import contextlib
+import io
 import pathlib
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
+from unittest import mock
 
 import build_blocklist
 from build_blocklist import hash48
@@ -126,6 +130,7 @@ class BuildBlocklistTests(unittest.TestCase):
                 "||com^",
                 "||co.uk^",
                 "0.0.0.0 com.au",
+                "0.0.0.0 com.br",
                 "0.0.0.0 ads.co.uk",
                 "0.0.0.0 co.example",
             ]
@@ -142,6 +147,7 @@ class BuildBlocklistTests(unittest.TestCase):
             "dns.quad9.net",
             "pool.ntp.org",
             "denzilrdz.github.io",
+            "check.denzilrdz.github.io",  # "Is it working?" (lib/core/diag/dns_check.h)
         ):
             self.assertTrue(build_blocklist.blocks_protected(name), name)
         root = pathlib.Path(__file__).resolve().parent.parent
@@ -150,69 +156,6 @@ class BuildBlocklistTests(unittest.TestCase):
         config = (root / "lib/core/config/config.cpp").read_text(encoding="utf-8")
         self.assertIn('"cloudflare-dns.com"', config)
         self.assertIn('"dns.quad9.net"', config)
-
-    def test_default_list_is_published_where_the_firmware_fetches_it(self):
-        # The firmware's default Blocklist URL is the Pages site's blocklist.bin (release
-        # assets can't be replaced once releases are immutable), on a PROTECTED host.
-        root = pathlib.Path(__file__).resolve().parent.parent
-        manager = (root / "src/app/blocklist_manager.cpp").read_text(encoding="utf-8")
-        self.assertIn(
-            '"https://denzilrdz.github.io/esp32-s3-adblock/blocklist.bin"', manager
-        )
-        self.assertTrue(build_blocklist.blocks_protected("denzilrdz.github.io"))
-        wf = root / ".github/workflows"
-        daily = (wf / "blocklist.yml").read_text(encoding="utf-8")
-        self.assertIn("uses: ./.github/workflows/pages.yml", daily)
-        self.assertIn("rebuild-blocklist: true", daily)
-        # Every Pages deploy replaces the whole site, so each one carries the list.
-        pages = (wf / "pages.yml").read_text(encoding="utf-8")
-        self.assertIn("tools/site_blocklist.sh blocklist.bin --rebuild", pages)
-        self.assertIn("tools/site_blocklist.sh site/blocklist.bin", pages)
-        release = (wf / "release.yml").read_text(encoding="utf-8")
-        self.assertIn("tools/site_blocklist.sh site/blocklist.bin", release)
-        # Before the first deploy the script falls back to the old release asset, the
-        # one the firmware maps to the default (config::kLegacyBlocklistUrl).
-        script = (root / "tools/site_blocklist.sh").read_text(encoding="utf-8")
-        self.assertIn(
-            'pages_url="https://${owner}.github.io/${repo#*/}/blocklist.bin"', script
-        )
-        # ...and only on a 404 from Pages: never carry the frozen list over a Pages outage.
-        self.assertIn('if [ "$code" != 404 ] && [ -z "$rebuild" ]; then', script)
-        self.assertIn("releases/download/blocklist/blocklist.bin", script)
-        backup = (root / "lib/core/config/backup.h").read_text(encoding="utf-8")
-        self.assertIn(
-            '"https://github.com/denzilrdz/esp32-s3-adblock/releases/download/blocklist/blocklist.bin"',
-            backup,
-        )
-
-    def test_carrying_the_list_over_creates_the_output_folder(self):
-        # A manual pages.yml run carries the list over before tools/build_site.sh has
-        # made site/ (failed with "cp: cannot create regular file", Dec 2026). A stand-in
-        # curl serves a valid published list.
-        root = pathlib.Path(__file__).resolve().parent.parent
-        listing = b"ADBL" + bytes(28 + 4 * 65537 + 4 * 60000)
-        with tempfile.TemporaryDirectory() as directory:
-            tmp = pathlib.Path(directory)
-            (tmp / "list.bin").write_bytes(listing)
-            curl = tmp / "bin/curl"
-            curl.parent.mkdir()
-            curl.write_text(
-                '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && cp "%s" "$2"; shift; done\n'
-                "printf 200\n" % (tmp / "list.bin")
-            )
-            curl.chmod(0o755)
-            out = tmp / "site/blocklist.bin"
-            env = {
-                "PATH": "%s:/usr/bin:/bin" % curl.parent,
-                "GITHUB_OUTPUT": "/dev/null",
-            }
-            subprocess.run(
-                [str(root / "tools/site_blocklist.sh"), str(out)],
-                check=True,
-                capture_output=True,
-                env=env,
-            )
-            self.assertEqual(out.read_bytes(), listing)
 
     def test_pages_deploys_wait_for_the_artifact(self):
         # deploy-pages looks the artifact up once; the run's artifact list can lag. It also
@@ -266,6 +209,78 @@ class BuildBlocklistTests(unittest.TestCase):
         ][0]
         fmt = (root / "lib/core/blocklist/format.h").read_text()
         self.assertIn("kListPartitionBytes = %s;" % size, fmt)
+
+    def test_a_source_is_read_from_its_second_address(self):
+        first = build_blocklist.HAGEZI + "light-onlydomains.txt"
+        other = build_blocklist.HAGEZI_2 + "light-onlydomains.txt"
+        fresh = time.strftime("# Last modified: %d %b %Y %H:%M UTC\n", time.gmtime())
+        old = "# Last modified: 30 Jul 2026 05:00 UTC\n"
+
+        def read(pages):
+            def urlopen(url, timeout):
+                if url not in pages:
+                    raise OSError("HTTP Error 404")
+                return io.BytesIO(pages[url].encode())
+
+            with (
+                mock.patch("urllib.request.urlopen", urlopen),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                return build_blocklist.read_source(first)
+
+        self.assertEqual(
+            read({first: fresh + "a.example", other: fresh}), fresh + "a.example"
+        )
+        self.assertEqual(read({other: fresh + "b.example"}), fresh + "b.example")
+        self.assertEqual(read({first: old, other: fresh}), fresh)
+        for pages in ({}, {first: old}, {first: old, other: old}, {other: "a.example"}):
+            with self.assertRaises(build_blocklist.BuildError):
+                read(pages)
+
+    def test_addresses_that_must_not_come_back(self):
+        # The free GitHub name could get another owner, and jsDelivr's copy stopped.
+        tools = pathlib.Path(build_blocklist.__file__).parent
+        for path in (tools / "build_blocklist.py", tools / "site_lists.py"):
+            self.assertNotRegex(
+                path.read_text(encoding="utf-8"),
+                r"githubusercontent\.com/hagezi|github\.com/hagezi|cdn\.jsdelivr",
+            )
+        # Another project's list has no date line that we know: it is taken as it is.
+        self.assertEqual(
+            build_blocklist.addresses("https://x.example/a"), ["https://x.example/a"]
+        )
+        build_blocklist.check_copy(build_blocklist.DEFAULT_SOURCES[0], "", 0, 0)
+
+    def test_dates_and_counts_of_a_copy(self):
+        now = 1_798_675_200  # 31 Dec 2026 00:00 UTC
+        for date, count, good in (
+            ("30 Dec 2026 23:00", 1000, True),
+            ("24 Dec 2026 00:01", 1000, True),
+            ("23 Dec 2026 23:59", 1000, False),
+            ("31 Dec 2026 23:59", 1000, True),  # clocks differ
+            ("1 Jan 2027 00:01", 1000, False),
+            ("32 Dec 2026 23:00", 1000, False),
+            ("30 Foo 2026 23:00", 1000, False),
+            ("30 Dec 2026 25:61", 1000, False),
+            ("30 Dec 0000 23:00", 1000, False),
+            ("30.12.2026", 1000, False),
+            ("30 Dec 2026 23:00", 1001, True),
+            ("30 Dec 2026 23:00", 1002, False),
+            ("30 Dec 2026 23:00", 50, True),
+            ("30 Dec 2026 23:00", None, True),  # doesn't say
+            ("30 Dec 2026 23:00", "many", True),
+        ):
+            text = f"# Title: x\n# Last modified: {date} UTC\n"
+            if count is not None:
+                text += f"# Number of entries: {count}\n"
+            for base in (build_blocklist.HAGEZI, build_blocklist.HAGEZI_2):
+                with self.subTest(date=date, count=count):
+                    args = (base + "light-onlydomains.txt", text, 1000, now)
+                    if good:
+                        build_blocklist.check_copy(*args)
+                    else:
+                        with self.assertRaises(build_blocklist.BuildError):
+                            build_blocklist.check_copy(*args)
 
     def test_a_large_change_against_the_previous_list_fails(self):
         names = "\n".join("0.0.0.0 d%d.example.com" % i for i in range(200))

@@ -22,13 +22,10 @@ bool equalsCi(const char* a, size_t aLen, const char* b) {
   return true;
 }
 
-// Why a new password isn't acceptable, or nullptr.
-const char* rejectNew(const char* next) {
-  const size_t n = strlen(next);
-  if (n < kMinPasswordLength) return "new password must be at least 10 characters";
-  if (n > kMaxPasswordLength) return "new password is too long (max 64)";
-  if (strcmp(next, kPlaceholderPassword) == 0) return "that is the public example password";
-  return nullptr;
+bool readRecord(const hal::IKeyValueStore& kv, uint8_t (&rec)[kRecordSize]) {
+  size_t len = 0;
+  return kv.getBlob(PasswordStore::kKey, rec, sizeof(rec), len) && len == kRecordSize &&
+         util::readU32Be(rec + 16 + util::kSha256Size) == kIterations;
 }
 
 }  // namespace
@@ -40,9 +37,7 @@ PasswordStore::PasswordStore(hal::IKeyValueStore& kv, hal::IRandom& random, cons
       user_(defaultUser ? defaultUser : "admin"),
       defaultPassword_(defaultPassword) {
   uint8_t rec[kRecordSize];
-  size_t len = 0;
-  if (kv_.getBlob(kKey, rec, sizeof(rec), len) && len == kRecordSize &&
-      util::readU32Be(rec + 16 + util::kSha256Size) == kIterations) {
+  if (readRecord(kv_, rec)) {
     memcpy(salt_, rec, 16);
     memcpy(hash_, rec + 16, util::kSha256Size);
     stored_ = true;
@@ -55,6 +50,14 @@ PasswordStore::PasswordStore(hal::IKeyValueStore& kv, hal::IRandom& random, cons
     for (int i = 0; i < 12; i++) setupCode_[i] = kAlphabet[random_.next32() % (sizeof(kAlphabet) - 1)];
     setupCode_[12] = 0;
   }
+}
+
+const char* PasswordStore::rejectNew(const char* next) {
+  const size_t n = strlen(next);
+  if (n < kMinPasswordLength) return "new password must be at least 10 characters";
+  if (n > kMaxPasswordLength) return "new password is too long (max 64)";
+  if (strcmp(next, kPlaceholderPassword) == 0) return "that is the public example password";
+  return nullptr;
 }
 
 bool PasswordStore::mustChange() const {
@@ -149,6 +152,23 @@ bool PasswordStore::lockInitial() {
   uint32_t marker = 0;  // the stored one: it can be there without a password (power cut)
   if (kv_.getU32(kInitialKey, marker) && marker != 0 && !kv_.setU32(kInitialKey, 0)) return false;
   initial_ = false;
+  return true;
+}
+
+uint32_t PasswordStore::storedId(const hal::IKeyValueStore& kv) {
+  uint8_t rec[kRecordSize];
+  if (!readRecord(kv, rec)) return 0;
+  const uint32_t id = util::readU32Be(rec);
+  return id ? id : 1;
+}
+
+bool PasswordStore::eraseStored(hal::IKeyValueStore& kv) {
+  // Overwritten first: only a write proves that the flash follows. NVS forgets a key before it
+  // erases it, so after a failed erase it reads as missing until the next start.
+  const uint8_t none = 0;
+  if (!kv.setBlob(kKey, &none, sizeof(none))) return false;
+  kv.erase(kKey);         // what is left otherwise is no password either
+  kv.erase(kInitialKey);  // without a password it means nothing
   return true;
 }
 

@@ -44,6 +44,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
   dns::ClientReplyOptions reply;
   reply.authenticatedUpstream = (opts & 0x40) != 0;
+  reply.maxTtl = (opts & 1) ? 60 : UINT32_MAX;
   reply.sizeLimit = (opts & 0x80) ? 65535 : q.udpReplyLimit();
   dns::finalizeForClient(msg, len, q, reply, out, sizeof(out));
   // In place, as the forwarder does when the answer buffer is reused.

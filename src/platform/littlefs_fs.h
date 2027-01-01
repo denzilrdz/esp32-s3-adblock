@@ -2,7 +2,10 @@
 // IFileSystem over Arduino's LittleFS (the "spiffs" partition).
 
 #include <LittleFS.h>
+#include <sys/stat.h>
 
+#include <cerrno>
+#include <cstdio>
 #include <memory>
 
 #include "hal/file_system.h"
@@ -30,16 +33,25 @@ class LittleFsFileSystem final : public hal::IFileSystem {
  public:
   std::unique_ptr<hal::IFile> open(const char* path, hal::FileMode mode) override {
     // Opening a missing file for reading makes LittleFS log an error; check first.
-    if (mode == hal::FileMode::kRead && !LittleFS.exists(path)) return nullptr;
+    if (mode == hal::FileMode::kRead && !exists(path)) return nullptr;
     fs::File f = LittleFS.open(path, mode == hal::FileMode::kRead ? "r" : "w");
     if (!f) return nullptr;
     return std::unique_ptr<hal::IFile>(new LittleFsFile(f));
   }
-  bool exists(const char* path) const override { return LittleFS.exists(path); }
-  bool remove(const char* path) override { return LittleFS.exists(path) && LittleFS.remove(path); }
-  bool rename(const char* from, const char* to) override {
-    return !LittleFS.exists(to) && LittleFS.rename(from, to);
+  // Not LittleFS.exists(): that opens the file, so one that can't be opened (damaged, out
+  // of memory) looked missing and was overwritten. stat() reports LittleFS errors as they
+  // are. Not mounted has to be checked first: ESP-IDF reports it as ENOENT.
+  bool exists(const char* path) const override {
+    const char* root = LittleFS.mountpoint();
+    if (!root) return true;
+    char full[96];
+    const int n = snprintf(full, sizeof(full), "%s%s", root, path);
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(full)) return true;  // can't tell
+    struct stat st;
+    return ::stat(full, &st) == 0 || errno != ENOENT;
   }
+  bool remove(const char* path) override { return exists(path) && LittleFS.remove(path); }
+  bool rename(const char* from, const char* to) override { return !exists(to) && LittleFS.rename(from, to); }
   size_t freeBytes() const override {
     const size_t total = LittleFS.totalBytes(), used = LittleFS.usedBytes();
     // Keep a margin: LittleFS needs spare blocks for metadata and wear levelling.

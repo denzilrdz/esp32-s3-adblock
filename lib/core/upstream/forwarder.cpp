@@ -1,5 +1,7 @@
 #include "upstream/forwarder.h"
 
+#include <algorithm>
+
 namespace upstream {
 
 using hal::LogLevel;
@@ -52,6 +54,7 @@ UpstreamStatus Forwarder::upstreamStatus(size_t i) const {
   st.connected = transports_[i]->connected();
   st.state = health_[i].state();
   st.backoffMs = health_[i].backoffMs();
+  st.retryDue = st.state == HealthState::kDown && health_[i].available(clock_.monotonicMs());
   st.stats = health_[i].stats();
   st.probe = probe_[i];
   return st;
@@ -171,6 +174,11 @@ bool Forwarder::busy(int u) const {
   return false;
 }
 
+bool Forwarder::mayConnect(const Slot& s, int u, uint64_t now) const {
+  return s.probe || transports_[u]->connected() || transports_[u]->kind() == TransportKind::kUdp ||
+         now < s.connectByMs;
+}
+
 bool Forwarder::roomToConnect(int u, bool makeRoom) {
   if (transports_[u]->connected() || transports_[u]->kind() == TransportKind::kUdp) return true;
   uint32_t open = 0;
@@ -229,9 +237,10 @@ uint16_t Forwarder::freshId(int u) {
   return id;
 }
 
-bool Forwarder::submit(uint32_t token, const dns::Query& q) {
+bool Forwarder::submit(uint32_t token, const dns::Query& q, uint32_t ageMs) {
   if (!q.hasQuestion) return false;
   callStartMs_ = clock_.monotonicMs();
+  const auto left = [ageMs](uint32_t limit) { return ageMs < limit ? limit - ageMs : 0; };
   for (size_t i = 0; i < kMaxInFlight; i++) {  // the last slot is the probe's
     Slot& s = slots_[i];
     if (s.used) continue;
@@ -242,7 +251,8 @@ bool Forwarder::submit(uint32_t token, const dns::Query& q) {
     s.token = token;
     s.q = q;
     s.arrivalMs = now;
-    s.deadlineMs = now + cfg_.totalDeadlineMs;
+    s.deadlineMs = now + std::min(cfg_.totalDeadlineMs, left(cfg_.maxAgeMs));
+    s.connectByMs = now + left(cfg_.maxConnectAgeMs);
     lastSubmitMs_ = now;
     trySend(s);
     return true;
@@ -282,16 +292,21 @@ void Forwarder::trySend(Slot& s) {
         finishFailed(s);
       return;
     }
-    if (s.upstream < 0) {
+    const bool selected = s.upstream < 0;
+    if (selected) {
       s.upstream = selectUpstream(s, now);
       if (s.upstream < 0) {
         // Nothing left to try: fail now unless an earlier upstream may still answer.
         finishFailed(s);
         return;
       }
-      health_[s.upstream].beginProbe();
     }
     const int u = s.upstream;
+    if (!mayConnect(s, u, now)) {
+      reroute(s);  // to one that is connected; none: SERVFAIL now
+      continue;
+    }
+    if (selected) health_[u].beginProbe();
     if (!s.probe && !health_[u].available(now)) {
       reroute(s);  // a queued request may have become ineligible since selection
       continue;
@@ -609,7 +624,8 @@ void Forwarder::poll(uint32_t waitMs) {
       Slot probe = s;
       probe.tried |= 1u << s.upstream;
       const int next = selectUpstream(probe, now, false);
-      if (next < 0 || !roomToConnect(next, false)) continue;  // nowhere better: keep waiting
+      // Nowhere better: keep waiting.
+      if (next < 0 || !mayConnect(s, next, now) || !roomToConnect(next, false)) continue;
       // Only blame an upstream that has gone silent. One that answered anything since
       // this query was sent is alive, just slow (e.g. a congested link right after the
       // internet comes back); marking it down would push every query onto the next one.

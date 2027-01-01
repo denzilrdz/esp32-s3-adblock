@@ -6,31 +6,334 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-01
+
+The first stable release. Setup is easier, a forgotten password can be reset without a computer,
+you can find out why a site is blocked, and bans stay with a device. Version 1.0.0 follows 0.10.0 directly.
+
+**If you set up the Wi-Fi with version 0.2.2 to 0.10.0, read _Security_ first:** a short check shows
+whether you have to do something.
+
+Update from the dashboard (_Device → Firmware → Download & install_). Your password, Wi-Fi, settings, rules,
+bans and rewrites stay.
+
+What is different after the update, without you doing anything:
+
+- Names that only lead to a blocked name are blocked as well. If a site stops working, allow its name under
+  _Activity_.
+- The blocker remembers the last ~4,800 lookups with the device that asked. This stays in its
+  memory, needs the login and is gone after a restart. [How to keep
+  less](https://github.com/denzilrdz/esp32-s3-adblock#query-log): _Settings → Privacy_.
+- It also counts lookups per hour for 8 days and saves these numbers, without names or devices.
+- Devices without a name show the one they give themselves. For this the blocker listens when a device joins the
+  Wi-Fi, and asks your home network once a minute. [How to switch it
+  off](https://github.com/denzilrdz/esp32-s3-adblock#names-the-blocker-finds).
+- Bans follow the device instead of its IP address, with exceptions, mostly behind repeaters. The new
+  dashboard calls a banned device _paused_.
+- Names that end in `.lan`, `.internal` or `home.arpa` are no longer sent on. **If your own DNS
+  server knows such names,** turn off _Settings → Technical details → Names at home_. If you had
+  turned off _Answer private reverse lookups locally_ in 0.10.0, nothing changes.
+- With a repeater or a mesh, the blocker now joins the strongest access point. If a repeater has no internet,
+  switch it off and restart the blocker.
+- Holding **BOOT** for 10 seconds now also removes the dashboard password and the read-only key, not only the Wi-Fi
+  details and a static IP.
+- The dashboard looks different, and things have moved: _Home_, _Activity_, _Devices_, _Blocking_ and
+  _Settings_. It needs Safari 16.4, Chrome 111, Firefox 113 or newer.
+
+The blocklist address stays the one you chose, and the list is still updated daily, at 02:00 unless
+you changed that. **Did you upload your own list file with 0.10.0 or older? Upload it again after the
+update,** or a daily update replaces it.
+
+### Security
+
+- **The Wi-Fi setup of versions 0.2.2 to 0.10.0 could lose your Wi-Fi password.** This could happen
+  if a network without a password had the same name as yours and looked stronger to the blocker. If
+  you typed the name under _Other network_, your password was dropped without a word. If you tapped
+  the name in the list, you were not asked for a password. The blocker can then join any open
+  network of that name, also a stranger's, which then carries its traffic and can reach its login
+  page.
+  - **Check:** connect your phone to your own Wi-Fi, the one with a password, and open the dashboard.
+    If it opens, you are not affected and have nothing to repair. It doesn't open? Look for
+    `s3adblock` in your router's list of devices and open its address. If it is listed there, you are
+    not affected either. (Only if your router also has an open network of the same name, this check
+    says nothing: then repair.)
+  - **Signs that you are affected:** the setup seemed to work, but the dashboard doesn't open and your
+    router doesn't list the blocker as connected, or the setup network came back although the
+    password was right.
+  - **Don't join an open network with your Wi-Fi's name to look for the blocker,** and don't log in
+    there.
+  - **Repair: an update alone doesn't help. Set up the Wi-Fi again.** Until you finish, devices that
+    use the blocker have no internet. A static IP is removed.
+    - _Version 0.10.0, and your network's name is visible:_ hold **BOOT** for 10 seconds while the
+      blocker runs, then let go. If the network `S3-AdBlock-XXXX` is already there, skip this. Tap
+      your network in the list. **It must ask for the Wi-Fi password. If it doesn't, stop** and use the
+      web installer. Update once the dashboard opens in your own Wi-Fi.
+    - _An older version, a hidden network, or you don't know the version:_ use the [web
+      installer](https://denzilrdz.github.io/esp32-s3-adblock/) with a computer and a USB cable. It
+      installs the new version and removes the password, the Wi-Fi details and all settings. Rules,
+      bans and rewrites stay unless you tick _Erase device_.
+  - Afterwards, check that the blocker still has the address your router uses as DNS.
+  - **Did you log in to the dashboard while the blocker was in another network?** Choose a new
+    dashboard password after the repair.
+- The setup never joins an open network in place of yours when you entered a password, and says so
+  before it joins one without a password.
+- Restoring a backup asks first if the file brings another blocklist address or another DNS server of its
+  own, or new or changed redirects, and names them. Such a server would see every lookup and could change
+  the answers; one redirect is enough to send a site to a wrong address.
+- A settings file that has a section twice is refused: the dashboard and the blocker could read it
+  differently.
+- The setup pages refuse most forms sent by other websites and can't be shown inside them.
+- **Updates are signed.** From this version on the blocker itself checks that an update comes from this
+  project and is meant for this board, before it is used. Changed files are refused, also if the download page was
+  taken over. A version you built yourself, 0.10.0, or an older version can still be installed from a file, after
+  a question. This doesn't cover the web installer and USB, ArduinoOTA, or the update from 0.10.0 to this
+  version: 0.10.0 can't check signatures.
+- **For forks:** `signing/` holds this project's public keys. Remove them with `tools/make_signing_keys.sh --none`: such a
+  build accepts any firmware. The release workflow needs your own keys: run the script again without `--none`. If you took over
+  this project's `v*` tags, also write your first version with your own keys into `installer/min-update-from`, or the
+  workflow stops because the older releases don't know them.
+- The dashboard only runs the scripts it was built with, and checks new firmware from the internet
+  against its checksum before it is installed.
+
+### Added
+
+- **A second blocker that follows the first.** With two blockers at home, make a key on the first and
+  enter it on the second: it then copies rules, paused devices, device names, permanent DNS rewrites,
+  profiles and most settings every 5 minutes, encrypted and without a password. It keeps working when the first
+  one is gone, and downloads its list and restarts at other times. Not copied: pauses, Wi-Fi, passwords, name
+  and address of the blocker, and a list file that you uploaded yourself. While it follows, change these
+  things on the first one. Both need this version. Off unless you set it up.
+- **A new dashboard.** _Home_ shows how much was blocked today and this week, with charts. _Activity_
+  shows every lookup and why it was blocked, and allows a site for an hour or for good. Dark, light or
+  like your device, in six colours.
+- **Profiles for some devices**, on the _Devices_ page: bedtimes, blocked services, safe search, rules of their own and a pause
+  for the devices you choose. They go by the device, not its address, are part of the settings file, and
+  go on while ad blocking is paused. They don't work over mobile data or a VPN; the README says what
+  else they can't do.
+- **Help page** at `/help`, off by default: without the dashboard password, people at home can pause ad blocking for their own device
+  for 5 minutes, or ask you to unblock a site. You answer the requests under _Devices_. Profiles, bans and your own block rules
+  stay on. The README says what to know before you switch it on.
+- **"Is it working?"** checks whether the browser you use really asks the blocker, also while blocking is
+  paused. If its lookups go around the blocker, it asks GitHub Pages for six random names.
+- **New Wi-Fi setup pages**, dark or light like your phone. They can search again without a
+  restart, mark networks that may not work, and say why joining failed, as far as the blocker can
+  tell.
+- **Forgot the dashboard password?** Hold **BOOT** for 10 seconds and choose a new one in the
+  setup. No computer needed; rules, bans and other settings stay.
+- **Find out why a site is blocked,** and allow it for an hour or for good: select it under _Activity_.
+  Scripts can choose 1 minute to 24 hours. Blocking comes back by itself, also after a restart.
+- **Bans follow a device** to a new IP address, and no longer hit the device that gets its old
+  one. Your bans carry over. There are exceptions, mostly behind repeaters: see [Device names and
+  bans](https://github.com/denzilrdz/esp32-s3-adblock#device-names-and-bans).
+- **Devices can have a name and a type:** open one under _Devices_ and select _Name_. Both are
+  part of settings exports, and scripts can set them (`POST /api/devices/set`).
+- **DNS rewrites that stay:** give a device at home a name for good, such as `nas.home`. They work
+  right after a restart, also without internet, and are part of settings exports. The dashboard
+  calls them _Redirects_, under _Blocking_.
+- **Two stricter blocklists,** built daily next to the default one: Balanced (about 261,000 names)
+  and Strong (about 398,000, with malware and phishing sites; it may break a site now and then).
+  Choose one under _Blocking → List updates_, [what they
+  block](https://github.com/denzilrdz/esp32-s3-adblock#stricter-blocklists).
+- **Pause ad blocking with the button on the board:** a short press of **BOOT** pauses it for 5 minutes, another
+  one ends the pause. Off by default.
+- **A dim light on the board** can show whether the blocker works, is paused or has a problem. Off by
+  default; not every board has one.
+- **Trackers behind another name are blocked too.** Some sites give a tracker a name of their own that only
+  leads to the real one (a CNAME). The blocker now looks where a name leads. Your block rules and the limits of
+  a profile count there as well, and an allow rule for the site's name opens it, except for the limits of a profile: only the
+  profile's own allow rule does that. This is on after the
+  update; the switch is under _Settings → Protection_.
+- **Protection against websites that reach into your home** (DNS rebinding), off by default: the blocker can
+  refuse public names that point to an address in your network. Plex and Synology's direct QuickConnect work
+  with it. A home server with a public name needs an allow rule, and so do some programs that reach themselves
+  over a public name, such as Dropbox or MEGA. Sites you allow aren't checked.
+- **Devices are recognized by themselves:** one without a name from you shows the name it gives itself and what it
+  seems to be, such as a phone, a TV or a printer. Some devices say nothing, and the kind is often a guess. Your own names
+  always count more, and nothing but the display goes by a found one. There is also a new kind of device, smart home.
+- **Privacy:** _Settings → Privacy_ says what the blocker remembers: everything, no devices, or nothing.
+  Scripts can read the lookups (`GET /api/log`) and the counters (`GET /api/history`).
+- **Home Assistant and Prometheus:** with a read-only key they can show how much was blocked and
+  whether something is wrong (`GET /api/summary`, `GET /metrics`). The key opens nothing else, and there are no devices or names in
+  the numbers. Off until you make a key. [How to set it
+  up](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md).
+
+### Changed
+
+- **Holding BOOT for 10 seconds now also removes the dashboard password,** not only the Wi-Fi
+  details and a static IP. The setup then asks for a new one and ends with a short press of
+  **BOOT**, which keeps somebody nearby from taking over the blocker. You set up the Wi-Fi
+  again; a static IP is removed. Until you finish, devices that use the blocker have no internet.
+  The read-only key goes too: Home Assistant and similar programs get no more numbers until you make a new one.
+  Rules, bans, other settings and the pairing with a second blocker stay. To change only the Wi-Fi, use _Settings → Network → Wi-Fi →
+  Change_: it keeps the password, but not a static IP.
+- **With several access points of one name, such as a mesh or a repeater, the blocker joins the
+  strongest one,** not the first it finds. It chooses at the start and after a lost connection, and stays
+  with a connection that works. A repeater without internet can be the strongest one: switch it off, or the
+  blocker has no internet either.
+- The warning about a weak Wi-Fi signal comes after some minutes below -80 dBm and ends above -75 dBm. Before,
+  a single reading below -80 dBm raised it.
+- Your Wi-Fi password is refused as the dashboard password in the setup.
+- Names under `.lan`, `.internal` and `home.arpa` stay in your network: the blocker answers "no
+  such name" itself instead of asking the public DNS servers, unless a DNS rewrite covers them.
+  **If your own upstream DNS server knows such names, turn off** _Settings → Technical
+  details → Names at home_.
+- The dashboard loads faster: it is sent compressed, at about a third of the size.
+- A large blocklist upload takes longer over a fast network, about 100 s for 880,000 names,
+  because the blocker now keeps answering DNS meanwhile.
+- Uploads of lists, firmware and settings are cut off after 5 minutes.
+- Refused settings and failed updates say in plain words what is wrong.
+- **In the first few minutes after an update the blocker doesn't restart on request.** Such a restart undid
+  the update. Settings that need one, _Restart_, _Change Wi-Fi_, a second update and a settings
+  file that needs a restart are refused with a message, and nothing is changed; try again a few minutes
+  later. A reset with **BOOT** (for up to 10 minutes) and the scheduled restart wait by themselves.
+  Cutting the power still undoes the update.
+- The blocker's own address (127.x) can't be banned any more. That ban never did anything.
+- Going back to 0.10.0 is possible, but it ignores device names, can lose rewrites without an end,
+  applies bans to the last known IP address, and it erases the storage if it can't read it at a
+  start. Export your settings first. This is also true if an update is undone by itself:
+  - Profiles stop working: **children's devices have no limits until you update again.** The profiles
+    stay stored.
+  - "Allow for an hour", the help page and the choice what is remembered are gone.
+  - An uploaded blocklist is replaced at the next daily update.
+  - Following another blocker, the checks for disguised trackers and for names that point into your home, the read-only
+    key, the pause with **BOOT** and the light don't work. They come back with the next update.
+  - **With two blockers, press _Stop following_ on the second one before you take either of them back.** Otherwise the second
+    one can later copy what the first one has lost, or replace what you changed on it meanwhile.
+  - Holding **BOOT** for 10 seconds then removes neither the dashboard password nor the read-only key.
+
+  Its Wi-Fi setup has the fault described under _Security_, so don't set up the Wi-Fi with it.
+
+For scripts:
+
+- Some errors have other codes:
+  - A rule: 409 if the list is full (was 400), and 507 if it can't be saved, memory is short or the saved list
+    can't be read.
+  - A ban that can't be saved: 507. A rewrite: 507 if the saved ones can't be read; one that only couldn't be saved
+    still answers 200 and says so.
+  - A settings import: 507 if memory is short, or if nothing of it could be saved.
+  - `POST /api/firmware`: 400 for a wrong or damaged file and 507 if it can't be written (was 500).
+  - Blocklist: `POST /api/blocklist/settings` 500 if the address or time can't be saved; an upload 500 if the list is
+    in use but a restart may replace it. These two and `POST /api/blocklist/update`: 507 if the storage
+    can't be read, the settings only for a different address.
+  - `GET /api/settings/export`: 507 if a part can't be loaded or memory is short, 409 if a permanent rewrite would loop
+    without the others.
+  - An upload that takes over 5 minutes: 408, but usually the connection just closes without an answer.
+  - Whatever needs a restart: 409 while a new version is still being checked.
+- `GET /` always answers compressed: curl needs `--compressed`.
+- `/api/why` and `/api/log` say when a profile blocked a name.
+- Adding an allow rule answers with what now applies to the name, instead of `ok`.
+- `/api/stats` lists devices with a name or ban that haven't asked since the last start (`seen` is
+  `false`, `ip` can be empty). Counts per device stay with a device that gets another IP address.
+- `/api/stats` has new fields: where the blocklist came from (`blocklist.source`,
+  `blocklist.from`), whether one is being downloaded (`blocklist.downloading`), whether custom
+  rules are not in use (`rulesState`), whether the storage can be read (`storage`), whether the
+  DNS service runs (`dnsRunning`) and how many replies couldn't be sent (`dns.sendFailed`). Also new: a DNS provider that waits to be
+  tried again (`retryDue`), each device's name, type and profile (`type`, `profile`, and `key`: whether it goes by hardware or IP
+  address), what it says about itself (`found`, `foundType`), saved data that couldn't be read completely (`devicesIncomplete`, `bansIncomplete`, `rewrites.incomplete`), and
+  the number of profiles and of open requests from the help page (`family`, `help`), and allow rules with an end
+  (`rules.allowUntil`), and the access point (`wifi`: `bssid`, `channel`, `weak`). `/api/config` has `find_names`, `help`, `qlog`,
+  `btn_pause`, `led`, `led_pin`, `key` and `key_used`.
+- `/api/health` has the new issues `rules_off`, `rules_incomplete`, `profiles_incomplete`, `bans_incomplete`,
+  `rewrites_incomplete`, `storage_unreadable`, `dns_down` and `blocklist_on_flash`.
+- `POST /api/storage/reset` starts with empty storage if the board can't read it any more.
+
 ### Fixed
 
-- Synchronise blocklist publication and scheduling across tasks, preserve update requests
-  made during a download, and avoid blocking maintenance behind an upload.
-- Keep the previous blocklist file until installation succeeds, scope HTTP validators
-  to their URL, and never skip installing a list that is not active. If installation
-  fails without a valid backup, retain the new validated file for retry. Preserve
-  a valid backup across repeated swap failures.
-- Synchronise Wi-Fi event state, give DHCP address loss a recovery window, restore
-  the local resolver on reconnect, and avoid mistaking lease renewals for reconnects.
-- Keep Wi-Fi supervision and resolver repair running during blocklist downloads.
-- Clean up partial DNS startup failures, retry startup, and keep the dashboard safe
-  while DNS is unavailable; retry TCP before falling back to UDP only.
-- Reroute all outstanding DNS queries if their connection fails during a send, close
-  only abandoned DoH exchanges, keep healthy DoH connections after oversized or
-  malformed replies, and avoid reconnecting or sending after a query expires. Late authenticated
-  replies count as evidence of life; unmatched plain UDP replies do not. Abandoned
-  DoH exchanges initially mark an upstream Degraded. After three consecutive silences,
-  an independent encrypted `example.com` A check has its own 5 s reply window.
-  A failed check, silence while Probing, or repeated transport failures can mark DoH
-  Down and allow configured plain fallback. Keep unsent queries eligible for DoH after
-  an alternative fails, and avoid hedging to DoH while its check is running.
-- Bound DNS queue draining so upstream replies and timeouts cannot be starved, poll
-  without sleeping while submissions are queued, and avoid stale-descriptor and
-  full-buffer reads in the TCP listener.
+- The daily blocklists are built from Hagezi's mirrors at GitLab and Codeberg, as those lists can't be reached at GitHub
+  since 31 December 2026. If one address fails or has an old copy, the other is used. Boards don't need an update for this.
+- If the storage can't be read at a start, nothing on it is erased any more unless you ask for it.
+  The board answers DNS without lists and says so, on the dashboard too (`storage_unreadable` in
+  `/api/health`). See _Troubleshooting_ in the README. An uploaded blocklist is kept as well: a different
+  list address is refused until the storage can be read again.
+- A firmware upload that failed at the very end, or had two files, could still start after the next
+  restart.
+- A `factory-…` image uploaded as an update is refused before anything is written.
+- A power cut while other DNS servers were being saved could reset all other settings, and allow
+  unencrypted DNS again. Now only the choice of servers is repaired.
+- A settings file with only an update time for the blocklist no longer changes its address, and an
+  import that could save the settings only in part says so.
+- A settings file with letters such as é or ü written as they are (not as `\u00e9`) was read
+  wrongly.
+
+**Blocklist**
+
+- An uploaded blocklist stays. Before, the next daily update replaced it. Daily updates are off
+  while it is in use; _Update now_ or a different URL goes back to the URL's list.
+- A new list URL is downloaded right away instead of at the next daily update. A failed _Update
+  now_ is tried again hourly, up to 6 times, and one asked for just before a restart is not
+  lost.
+- Updates and uploads no longer fail with "not enough flash" after an earlier one went wrong
+  (#34). An upload during a running update is refused with a message.
+- The previous list is kept until the new one is installed and checked, and a read error on
+  flash is no longer taken for a damaged list. If an install fails while the list is read
+  straight from flash, whichever valid list is left goes on blocking (idea from #37).
+- A very large list (from about 550,000 names) that has to be read from flash after an update is no
+  longer reported as "No blocklist loaded". It blocks, only slower, and the dashboard offers the restart
+  that loads it into memory. In `/api/health` this is `blocklist_on_flash` instead of `blocklist_empty`.
+- A list URL or update time that can't be saved is reported, also by a settings import.
+- Going back to the default blocklist is only reported as saved once it is.
+- The daily default list no longer shrinks when one of its sources is suddenly almost empty: the last
+  good one stays online.
+
+**Custom rules, bans and rewrites**
+
+- "Saved" now means saved. If flash is full or failing, the dashboard says so and nothing
+  changes (a rewrite works until the next restart, and the board keeps trying to save it). A
+  power cut during a save can no longer empty a list.
+- A list that can't be read completely is never overwritten by an edit or left out of an export
+  without a word. The page _Blocking_ says so.
+- If the saved bans or rewrites can't be read completely, `/api/health` says so (`bans_incomplete`,
+  `rewrites_incomplete`), for bans also `/api/stats` (`bansIncomplete`). A banned device can be online
+  again then, and nothing said so. Those that could be read still apply, and `POST /api/bans/reset`
+  starts again with them. Lines that make no sense count too, and `/api/why` has the same
+  `bansIncomplete`.
+- While bans are missing, one whose device isn't known any more stays at its IP address and can't move
+  on with the wrong device. Look through your bans after such damage.
+- Starting again with the bans or names that could be read uses the better of two reads. After a start
+  with too little memory it could empty the list.
+- Many long rules no longer use up the memory that Wi-Fi needs, which could stop the board from
+  starting. If memory is short, a change, import or export is refused with that reason, and
+  nothing is lost.
+- If a start fails before Wi-Fi is up, the board starts once more without your custom rules. They
+  stay stored, and the dashboard has a button that loads them again.
+- If the stored rewrites can't be read, a settings file is still exported, without them, and says
+  so. To make them editable again, import a settings file that has rewrites, or start again with
+  those that could be read (`POST /api/rewrites/reset`). Both lose what could not be read, rewrites
+  with an end included.
+- A settings import names each part that could not be saved. "List full" and "invalid domain" are
+  separate messages.
+
+**DNS and Wi-Fi**
+
+- Uploading or downloading a large blocklist or new firmware, or importing many rules, no longer
+  delays DNS answers by seconds or restarts the board.
+- Lookups survive a dropped connection to the DNS provider: waiting queries go to another one at
+  once, and a provider that is only slow is no longer given up as down. One that has really
+  stopped answering is noticed, so the plain-DNS fallback can take over if you allowed it.
+- A burst of queries can no longer hold up answers that are already on their way.
+- Fewer lookups get lost when a device asks for many names at once, as a browser does for a web page. A lost
+  one held up the page for 1 to 5 s.
+- `http://s3adblock.local` opens at once on a Mac. Some programs waited 5 s each time, because the
+  board didn't say that it has no IPv6 address.
+- While the internet is down, a lookup fails after a few seconds. Lookups that had to wait their turn
+  took up to 14 s, longer than devices wait for an answer.
+- The board gets back on its feet by itself when the router loses its address, when Wi-Fi drops
+  during a blocklist download, or when the DNS service can't start at first. The dashboard stays
+  reachable in the last case.
+- The dashboard's uptime no longer starts again from zero after 49.7 days.
+- A scheduled restart also waits for a list upload or a settings import, not only for firmware.
+
+### Documentation
+
+- First steps for beginners, and new sections on privacy, what to do when the internet stops, a
+  forgotten password, and how to stop using the blocker.
+- Router guide: check the blocker's address before changing DNS, reconnect devices afterwards,
+  and use a static IP if the router has no reservations.
+- The README starts with what the blocker does for people and what it can't do. Its comparison with
+  other projects was read again. The web installer looks like the dashboard.
+- The web installer says that installing again always removes the password, Wi-Fi details and
+  settings. The supported list size is corrected to 900,000 domains.
+- Issue forms for questions and for sites blocked by mistake.
 
 ## [0.10.0] - 2026-12-26
 
@@ -760,7 +1063,8 @@ password setup.
   flash are required), upstream's 40-bit blocklist format, the Japanese README,
   the C3 web-installer binaries and the C3 SuperMini enclosure.
 
-[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.10.0...v1.0.0
 [0.10.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.1...v0.8.2

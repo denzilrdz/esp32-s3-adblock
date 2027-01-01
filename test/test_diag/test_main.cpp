@@ -6,8 +6,10 @@
 
 #include <atomic>
 #include <cstring>
+#include <initializer_list>
 #include <thread>
 
+#include "diag/hung_start.h"
 #include "diag/liveness.h"
 #include "diag/ota_health.h"
 #include "diag/restart.h"
@@ -204,6 +206,39 @@ static void test_liveness_checker_is_watched_too() {
   TEST_ASSERT_FALSE(m.checkerStalled(30000));
 }
 
+static void test_liveness_web_task_is_excused_while_an_update_is_on_trial() {
+  // As in main.cpp: the web task is registered first, and a LAN host can keep it busy.
+  FakeClock clock;
+  diag::LivenessMonitor m(clock);
+  const int web = m.add("web task", 600000, true);
+  const int up = m.add("upstream task", 30000, true);
+  for (int i = 0; i < 400; i++) {  // over 30 min, a check every 5 s
+    clock.advanceMs(5000);
+    m.beat(up);
+    TEST_ASSERT_NULL(m.check(web));
+  }
+  // The trial ends: a full limit from here on, then as without a trial.
+  clock.advanceMs(599000);
+  m.beat(up);
+  TEST_ASSERT_NULL(m.check());
+  clock.advanceMs(1001);
+  TEST_ASSERT_EQUAL_STRING("web task", m.check());
+  m.beat(web);
+  TEST_ASSERT_NULL(m.check());
+
+  // Everybody else still counts during a trial, also behind a stuck web task.
+  clock.advanceMs(600001);
+  TEST_ASSERT_EQUAL_STRING("upstream task", m.check(web));
+
+  // An excuse arms nothing: the task may not run yet.
+  m.disarm(web);
+  m.beat(up);
+  TEST_ASSERT_NULL(m.check(web));
+  clock.advanceMs(600001);
+  m.beat(up);
+  TEST_ASSERT_NULL(m.check());
+}
+
 static void test_liveness_table_limits_and_bad_ids() {
   FakeClock clock;
   diag::LivenessMonitor m(clock);
@@ -292,20 +327,169 @@ static void test_ota_verdict_needs_the_dashboard_too() {
   TEST_ASSERT_EQUAL(static_cast<int>(diag::OtaVerdict::kMarkValid), static_cast<int>(diag::otaVerdict(in)));
 }
 
+static void test_an_answered_owner_counts_only_after_the_request_and_the_minute() {
+  const uint32_t kAfter = diag::kOtaHealthyAfterMs;
+  diag::OwnerAnswered o;
+  o.requestEnded(kAfter + 1);  // nobody logged in: strangers don't count
+  TEST_ASSERT_FALSE(o.seen());
+  o.loggedIn();
+  TEST_ASSERT_FALSE(o.seen());  // a handler that hangs or crashes never gets further
+  o.requestEnded(kAfter);       // too early, and not kept for later
+  o.requestEnded(kAfter + 1);
+  TEST_ASSERT_FALSE(o.seen());
+  o.loggedIn();
+  o.dropped();  // the connection broke off: no answer
+  o.requestEnded(kAfter + 2);
+  TEST_ASSERT_FALSE(o.seen());
+  o.loggedIn();
+  o.requestEnded(kAfter + 3);
+  TEST_ASSERT_TRUE(o.seen());
+  o.requestEnded(kAfter + 4);  // stays
+  TEST_ASSERT_TRUE(o.seen());
+}
+
+static void test_a_reset_that_was_asked_for_waits_ten_minutes_at_most() {
+  using Due = diag::WaitingReset::Due;
+  const auto is = [](Due want, Due got) { TEST_ASSERT_EQUAL(static_cast<int>(want), static_cast<int>(got)); };
+  const uint32_t kTen = 10 * 60000;
+  for (const uint32_t t0 : {0u, 5000u, 0xFFFFFFFFu - 1000u}) {  // millis() starts again after 49.7 days
+    diag::WaitingReset r;
+    is(Due::kNo, r.tick(true, t0));
+    r.ask(t0);
+    is(Due::kNow, r.tick(true, t0));  // no trial: at once, and once
+    is(Due::kNo, r.tick(true, t0));
+    r.ask(t0);
+    is(Due::kNo, r.tick(false, t0 + kTen));
+    is(Due::kNow, r.tick(true, t0 + kTen));
+    r.ask(t0);
+    is(Due::kForgotten, r.tick(true, t0 + kTen + 1));  // even if it could run now
+    is(Due::kNo, r.tick(true, t0 + kTen + 2));
+    r.ask(t0);
+    r.ask(t0 + kTen);  // held again: counts from then
+    is(Due::kNow, r.tick(true, t0 + kTen + 5));
+  }
+}
+
 static void test_ota_verdict_rolls_back_without_wifi_or_dns() {
   diag::OtaHealthInput in;
   in.webAnswers = true;
-  in.uptimeMs = diag::kOtaGiveUpMs + 1;
+  in.uptimeMs = in.outageMs = diag::kOtaGiveUpMs + 1;
   TEST_ASSERT_EQUAL(static_cast<int>(diag::OtaVerdict::kRollback), static_cast<int>(diag::otaVerdict(in)));
   // The boot guard (setup() never finishing) fires later than the in-loop check.
   TEST_ASSERT_TRUE(diag::kOtaBootGuardMs > diag::kOtaGiveUpMs);
 }
 
+// A trial that doesn't end because a LAN host holds the web task. maintainOtaHealth() asks every 2 s.
+struct Trial {
+  explicit Trial(uint32_t startMs = 0) : now(startMs) {}
+  // Runs on for `ms`. The time of the rollback, 0 if there was none.
+  uint32_t run(bool wifi, bool dns, uint32_t ms) {
+    for (const uint32_t end = now + ms; now != end;) {
+      now += 2000;
+      diag::OtaHealthInput in;
+      in.uptimeMs = now;
+      in.wifi = wifi;
+      in.dnsRunning = dns;
+      in.outageMs = outage.tick(wifi && dns, now);
+      if (diag::otaVerdict(in) == diag::OtaVerdict::kRollback) return now;
+    }
+    return 0;
+  }
+  uint32_t now;
+  diag::OtaOutage outage;
+};
+constexpr uint32_t kMinute = 60000;
+
+static void test_a_short_outage_never_rolls_back() {
+  Trial t;
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(true, true, 6 * kMinute));
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(false, true, 2000));
+  for (int i = 0; i < 100; i++) {  // again and again, Wi-Fi or DNS
+    TEST_ASSERT_EQUAL_UINT32(0, t.run(true, true, 2000));
+    TEST_ASSERT_EQUAL_UINT32(0, t.run(i % 2, !(i % 2), 4 * kMinute));
+  }
+}
+
+static void test_five_minutes_without_a_break_roll_back() {
+  // Never there: counted from the start, also if setup() took a while.
+  for (const uint32_t firstTick : {0u, 100000u}) {
+    Trial never(firstTick);
+    TEST_ASSERT_EQUAL_UINT32(diag::kOtaGiveUpMs + 2000, never.run(false, true, 10 * kMinute));
+  }
+  Trial noDns;
+  TEST_ASSERT_EQUAL_UINT32(diag::kOtaGiveUpMs + 2000, noDns.run(true, false, 10 * kMinute));
+  // There, then gone. Counted from when it was first seen missing; Wi-Fi and DNS count as one.
+  Trial t;
+  t.run(true, true, 6 * kMinute);
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(false, true, 3 * kMinute));
+  TEST_ASSERT_EQUAL_UINT32(11 * kMinute + 4000, t.run(true, false, 3 * kMinute));
+}
+
+static void test_outages_survive_the_millisecond_wrap() {
+  Trial t(0u - 6 * kMinute);
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(true, true, 6 * kMinute + 2000));  // up to just after the wrap
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(false, true, 4 * kMinute));
+  TEST_ASSERT_EQUAL_UINT32(0, t.run(true, true, 2000));
+  Trial across(0u - 6 * kMinute);
+  across.run(true, true, 4 * kMinute);  // gone 2 min before the wrap
+  TEST_ASSERT_EQUAL_UINT32(3 * kMinute + 4000, across.run(false, true, 10 * kMinute));
+}
+
+static void test_an_outage_is_not_assumed_while_nobody_looked() {
+  // The maintenance task was in a download for longer than kOtaGiveUpMs.
+  diag::OtaOutage o;
+  TEST_ASSERT_EQUAL_UINT32(0, o.tick(true, 60000));
+  TEST_ASSERT_EQUAL_UINT32(0, o.tick(false, 460000));
+  TEST_ASSERT_EQUAL_UINT32(2000, o.tick(false, 462000));
+  TEST_ASSERT_EQUAL_UINT32(0, o.tick(false, 862000));  // it may have been back meanwhile
+  TEST_ASSERT_EQUAL_UINT32(30000, o.tick(false, 892000));
+}
+
+// ---- a start that hangs before Wi-Fi is up ----
+
+static void test_lean_start_only_after_a_start_that_ended_before_wifi() {
+  using diag::ResetCause;
+  // The mark is still set: the last start never got as far as Wi-Fi.
+  for (const ResetCause c : {ResetCause::kSoftware, ResetCause::kPanic, ResetCause::kTaskWatchdog,
+                             ResetCause::kInterruptWatchdog, ResetCause::kOtherWatchdog})
+    TEST_ASSERT_TRUE(diag::leanStart(c, true));
+  // Power or the reset button: a new try with everything. RTC memory holds garbage then.
+  for (const ResetCause c : {ResetCause::kPowerOn, ResetCause::kExternal, ResetCause::kBrownout,
+                             ResetCause::kUnknown, ResetCause::kUsb})
+    TEST_ASSERT_FALSE(diag::leanStart(c, true));
+  TEST_ASSERT_FALSE(diag::leanStart(ResetCause::kSoftware, false));
+  TEST_ASSERT_FALSE(diag::leanStart(ResetCause::kPanic, false));
+}
+
+static void test_a_hung_start_restarts_once_at_most() {
+  int restarts = 0;
+  bool mark = false;
+  diag::ResetCause cause = diag::ResetCause::kPowerOn;
+  for (int boot = 0; boot < 10; boot++) {  // every start hangs, whatever is left out
+    const bool lean = diag::leanStart(cause, mark);
+    mark = true;
+    if (!diag::restartHungStart(lean, false)) break;
+    restarts++;
+    cause = diag::ResetCause::kSoftware;
+  }
+  TEST_ASSERT_EQUAL(1, restarts);
+  // An unconfirmed update: a restart would be the rollback, which has its own guard.
+  TEST_ASSERT_FALSE(diag::restartHungStart(false, true));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_lean_start_only_after_a_start_that_ended_before_wifi);
+  RUN_TEST(test_a_hung_start_restarts_once_at_most);
   RUN_TEST(test_ota_verdict_keeps_a_healthy_image_after_a_minute);
   RUN_TEST(test_ota_verdict_needs_the_dashboard_too);
+  RUN_TEST(test_an_answered_owner_counts_only_after_the_request_and_the_minute);
+  RUN_TEST(test_a_reset_that_was_asked_for_waits_ten_minutes_at_most);
   RUN_TEST(test_ota_verdict_rolls_back_without_wifi_or_dns);
+  RUN_TEST(test_a_short_outage_never_rolls_back);
+  RUN_TEST(test_five_minutes_without_a_break_roll_back);
+  RUN_TEST(test_outages_survive_the_millisecond_wrap);
+  RUN_TEST(test_an_outage_is_not_assumed_while_nobody_looked);
   RUN_TEST(test_reset_cause_follows_idf_order);
   RUN_TEST(test_only_panics_and_watchdogs_count_as_crashes);
   RUN_TEST(test_backtrace_is_ready_for_addr2line);
@@ -315,6 +499,7 @@ int main(int, char**) {
   RUN_TEST(test_liveness_survives_the_32_bit_millisecond_wrap);
   RUN_TEST(test_liveness_checker_is_watched_too);
   RUN_TEST(test_liveness_stuck_now_reads_without_checking);
+  RUN_TEST(test_liveness_web_task_is_excused_while_an_update_is_on_trial);
   RUN_TEST(test_liveness_table_limits_and_bad_ids);
   RUN_TEST(test_liveness_concurrent_beats_never_false_alarm);
   return UNITY_END();

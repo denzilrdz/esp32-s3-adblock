@@ -12,6 +12,7 @@
 // Credentials that never worked (a new network, a typo) open the portal after the
 // first failed attempt, as before.
 
+#include <atomic>
 #include <cstdint>
 
 namespace util {
@@ -38,6 +39,38 @@ class JoinRetryPolicy {
   bool joinedBefore_;
   int failures_ = 0;
   uint32_t delayMs_ = kFirstDelayMs;
+};
+
+// Why a join attempt failed, as far as the Wi-Fi events prove it. For the setup page.
+enum class JoinProblem : uint8_t {
+  kNone,
+  kPassword,   // found it, but the key handshake failed again and again: probably the password
+  kNotFound,   // every search came back without that name
+  kNoAddress,  // joined, but no address came
+  kUnclear,    // anything else, or a mix
+  kSecurity,   // it is there, but its security doesn't fit: WPA only, or another kind than saved
+};
+
+// Collects one attempt's events. They come from the Wi-Fi event task; start() and
+// problem() are called by the task that waits for the join.
+class JoinWatch {
+ public:
+  // Joined for less than this when time ran out: the router may still have been about to answer.
+  static constexpr uint32_t kAddressWaitMs = 10000;
+
+  void start();
+  void onAssociated(uint32_t nowMs);
+  void onDisconnected(uint16_t reason);  // wifi_err_reason_t
+  JoinProblem problem(bool hasPassword, uint32_t nowMs) const;
+
+ private:
+  std::atomic<uint16_t> handshakes_{0};  // failed key handshakes
+  std::atomic<uint16_t> missing_{0};     // searches that didn't find the network
+  std::atomic<uint16_t> unfit_{0};       // found, but not with security we accept
+  std::atomic<uint16_t> others_{0};
+  std::atomic<bool> associated_{false};
+  std::atomic<bool> everAssociated_{false};
+  std::atomic<uint32_t> associatedAt_{0};
 };
 
 }  // namespace util

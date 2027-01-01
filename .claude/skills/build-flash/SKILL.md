@@ -1,6 +1,6 @@
 ---
 name: build-flash
-description: Build, flash and monitor the firmware. Use when compiling the esp32s3 env, uploading firmware over USB or OTA, building a factory image, finding the board's serial port on macOS, first-boot setup (setup code), or fixing upload/boot errors.
+description: Build, flash and monitor the firmware. Use when compiling the esp32s3 env, uploading over USB or OTA, building a factory image, finding the board's serial port on macOS, looking up the first-boot setup, or fixing upload and boot errors.
 ---
 
 # Build and flash
@@ -17,7 +17,8 @@ cp src/secrets.example.h src/secrets.h      # gitignored; first-boot defaults on
 ```
 
 `secrets.h`: optional Wi-Fi; `WEB_PASS` only works if it is a real 10+ char password
-(otherwise it is chosen on the setup page, or set with the serial setup code); `OTA_PASS` enables ArduinoOTA.
+(otherwise it is chosen on the setup page, or set with the serial setup code); `OTA_PASS`
+(also 10+ characters) enables ArduinoOTA.
 
 ## Build
 
@@ -34,17 +35,24 @@ The size report's `Flash:` is the percentage of one 4 MB OTA slot. The version i
 
 ```bash
 pio device list                              # find the port
-pio run -e esp32s3 -t upload                 # firmware
-pio run -e esp32s3 -t erase                  # full erase: wipes NVS (settings, password) + list
+pio run -e esp32s3 -t upload                 # firmware; settings and list stay
+pio run -e esp32s3 -t erase                  # wipes everything, see below
 pio device monitor -e esp32s3                # 115200 baud, esp32_exception_decoder
 ```
+
+**A board in use:** is its Wi-Fi or password only in the running image (`src/secrets.h`)? Then a build
+with other or placeholder values takes it offline or locks its owner out, and after a USB upload
+nothing rolls back. Check first: skill `board-test`, step 1.
+
+**Ask the owner before `-t erase`.** It removes the firmware, Wi-Fi, passwords, settings, blocklist,
+rules, bans, device names, rewrites and charts; the board does nothing until the next upload. Only
+part of that is in a settings export (skill `board-test`).
 
 The DevKitC-1 has **two USB-C ports**:
 
 - `UART` (CP210x/CH343 bridge): **the firmware log (setup code, PSRAM, Wi-Fi, DNS)
   only appears here.** With macOS's built-in driver a CH343 shows up as
-  `/dev/cu.usbmodem<serial>` (e.g. `usbmodem5CE60447761`, or `usbmodem1234561` when
-  the chip reports its default serial); with the WCH driver as
+  `/dev/cu.usbmodem<serial>`; with the WCH driver as
   `/dev/cu.wchusbserial-*`; a CP210x as `/dev/cu.usbserial-*`.
 - `USB` (native USB-Serial-JTAG): `/dev/cu.usbmodem101`-style names, chip reports
   `USB mode: USB-Serial/JTAG`. Flashing works; it only carries ROM boot messages and
@@ -54,20 +62,17 @@ The DevKitC-1 has **two USB-C ports**:
 with the plug one way round (missing CC resistor): flip the plug. A charge-only
 cable also shows nothing in `system_profiler SPUSBDataType`.
 
-**Capture the log for a fixed time** (no `timeout` on macOS): `pio device monitor`
-runs until stopped; for scripted checks use pyserial from
-`~/.platformio/penv/bin/python`, pulse RTS to reset, read for N seconds. **Opening the
-port resets the board** unless DTR and RTS are set low _before_ `open()`
-(`s = serial.Serial(); s.port = ...; s.dtr = s.rts = False; s.open()`); a logger
-started the naive way logs a spurious `POWERON` boot. Stop any logger before
-`-t upload` (the port is busy otherwise).
+`-t upload` also writes `boot_app0.bin` over otadata: slot `app0` runs next, without a trial or
+rollback. Stop any logger first, or the port is busy. Logging without restarting the board: skill
+`debugging`.
 
 Fix the port with `upload_port = /dev/cu.usbserial-XXXX` in a gitignored
 `platformio_override.ini` (`[env:esp32s3]` section), or pass `--upload-port`.
 
-Optional: preload a blocklist without network by putting a v2 list at
-`data/blocklist.bin` and running `pio run -e esp32s3 -t uploadfs` (normally the device
-downloads it itself).
+**Only on a new board:** `pio run -e esp32s3 -t uploadfs` preloads a v2 list from
+`data/blocklist.bin` without network. It replaces the whole file system, so rules, bans, device
+names, rewrites and charts are gone. On a board in use: only with the owner's consent and after an
+export. Normally the device downloads the list itself.
 
 ## First boot
 
@@ -79,14 +84,22 @@ downloads it itself).
 
 ## OTA
 
-- Dashboard: _Device → Install a firmware file manually → Flash firmware_ with `.pio/build/esp32s3/firmware.bin`.
-- API (session cookie from the browser, or `-u admin:<password>`):
-  `curl -b 'ab_session=<token>' -H 'X-Requested-With: adblock' -H 'Origin: http://s3adblock.local' -F 'f=@.pio/build/esp32s3/firmware.bin' http://s3adblock.local/api/firmware`.
+The same check as for USB comes first.
+
+- Dashboard: _Settings → Update → Use a file_ with `.pio/build/esp32s3/firmware.bin`.
+  Your own build has no signature, so a board whose firmware has signing keys asks first.
+- Script: `tools/board_update.py <host> <netrc> .pio/build/esp32s3/firmware.bin --unsigned` uploads and waits
+  until the image is kept (skill `board-test`). `--unsigned` is only for your own builds and for 0.10.0 or
+  older: a later release without a signature was cut or changed.
+- API:
+  `curl --netrc-file <netrc> -H 'X-Requested-With: adblock' -F 'f=@.pio/build/esp32s3/firmware.bin' 'http://s3adblock.local/api/firmware?allow=unsigned'`.
   Sessions live in RAM: the reboot after the upload logs every browser out.
 - Network: `pio run -e esp32s3 -t upload --upload-port s3adblock.local --upload-protocol espota --upload-flags="--auth=<OTA_PASS>"`.
+  The one place where a password goes on a command line (espota takes it no other way), where
+  other users of the computer and the shell history can see it.
 
-A new image must be healthy (Wi-Fi + DNS running 60 s) within 5 minutes or the
-bootloader rolls back (`maintainOtaHealth()` in `src/main.cpp`).
+A new image is on trial first and is rolled back if it isn't healthy: times and conditions in
+ARCHITECTURE.md §9 (_Rollback_), code in `maintainOtaHealth()` (`src/main.cpp`).
 
 ## Common errors
 

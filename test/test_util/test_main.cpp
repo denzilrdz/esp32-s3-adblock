@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 
 #include <utility>
@@ -16,14 +17,60 @@
 #include "util/cert_time.h"
 #include "util/civil_time.h"
 #include "util/crc32.h"
+#include "util/held_lock.h"
 #include "util/net.h"
 #include "util/send_deadline.h"
 #include "util/sha256.h"
+#include "util/upload_limit.h"
 #include "util/wifi_join.h"
 #include "util/wifi_scan.h"
+#include "util/write_pacer.h"
 
 void setUp() {}
 void tearDown() {}
+
+struct FakeLockable {
+  bool tryLock(uint32_t) {
+    if (locked) return false;
+    return locked = true;
+  }
+  void unlock() {
+    TEST_ASSERT_TRUE(locked);  // FreeRTOS asserts when a mutex is given twice
+    locked = false;
+  }
+  bool locked = false;
+};
+
+static void test_held_lock_is_released_on_every_way_out() {
+  FakeLockable m;
+  {
+    util::HeldLock<FakeLockable> upload(m);
+    upload.release();  // aborted before it started
+    TEST_ASSERT_FALSE(upload.held());
+    TEST_ASSERT_TRUE(upload.acquire(0));
+    TEST_ASSERT_TRUE(upload.held());
+    TEST_ASSERT_TRUE(m.locked);
+    upload.release();  // end...
+    upload.release();  // ...then aborted: the client left before the reply
+    TEST_ASSERT_FALSE(upload.held());
+    TEST_ASSERT_FALSE(m.locked);
+    TEST_ASSERT_TRUE(upload.acquire(0));  // neither end nor aborted came: no self-deadlock
+    TEST_ASSERT_TRUE(upload.acquire(0));
+  }
+  TEST_ASSERT_FALSE(m.locked);
+}
+
+static void test_held_lock_never_releases_somebody_elses_lock() {
+  FakeLockable m;
+  m.locked = true;  // the maintenance task is updating
+  {
+    util::HeldLock<FakeLockable> upload(m);
+    TEST_ASSERT_FALSE(upload.acquire(0));
+    TEST_ASSERT_FALSE(upload.held());
+    upload.release();
+  }
+  TEST_ASSERT_TRUE(m.locked);
+}
 
 static void test_crc32_matches_zlib_check_value() {
   const char* s = "123456789";  // standard CRC-32 check input
@@ -163,7 +210,7 @@ static util::ScanEntry scan(const char* ssid, int rssi, bool secured = true) {
 
 static void test_pick_networks_dedupes_sorts_and_drops_hidden() {
   const util::ScanEntry in[] = {scan("home", -70), scan("", -40),     scan("cafe", -50, false),
-                                scan("home", -45), scan("work", -80), scan("cafe", -60)};
+                                scan("home", -45), scan("work", -80), scan("cafe", -60, false)};
   util::ScanEntry out[8];
   const size_t n = util::pickNetworks(in, 6, out, 8);
   TEST_ASSERT_EQUAL(3, n);
@@ -185,6 +232,81 @@ static void test_pick_networks_keeps_strongest_within_cap() {
   TEST_ASSERT_EQUAL_STRING("e", out[2].ssid);
   TEST_ASSERT_EQUAL(0, util::pickNetworks(in, 0, out, 3));
   TEST_ASSERT_EQUAL(0, util::pickNetworks(in, 5, out, 0));
+}
+
+static void test_an_open_twin_does_not_hide_the_password() {
+  using util::WifiSecurity;
+  // A stronger open network with a protected one's name, in both orders.
+  const util::ScanEntry strongLast[] = {scan("home", -70), scan("home", -40, false)};
+  const util::ScanEntry strongFirst[] = {scan("home", -40, false), scan("home", -70)};
+  for (const util::ScanEntry* in : {strongLast, strongFirst}) {
+    util::ScanEntry out[3];
+    TEST_ASSERT_EQUAL(1, util::pickNetworks(in, 2, out, 3));
+    TEST_ASSERT_EQUAL(-40, out[0].rssi);
+    TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kPsk), static_cast<int>(out[0].security));
+  }
+}
+
+static void test_the_strictest_twin_counts() {
+  using util::WifiSecurity;
+  util::ScanEntry wep = scan("home", -40), out[2];
+  wep.security = WifiSecurity::kOther;
+  const util::ScanEntry wepFirst[] = {wep, scan("home", -70)}, wepLast[] = {scan("home", -70), wep};
+  // Too weak for the list when it comes, but it still marks the name.
+  const util::ScanEntry full[] = {scan("home", -80), scan("a", -50), scan("b", -50),
+                                  scan("home", -30, false)};
+  const struct {
+    const util::ScanEntry* in;
+    size_t n;
+  } cases[] = {{wepFirst, 2}, {wepLast, 2}, {full, 4}};
+  for (const auto& c : cases) {
+    util::pickNetworks(c.in, c.n, out, 2);
+    TEST_ASSERT_EQUAL_STRING("home", out[0].ssid);
+    TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kPsk), static_cast<int>(out[0].security));
+  }
+  util::ScanEntry old = scan("home", -30);
+  old.security = WifiSecurity::kOldPsk;
+  const util::ScanEntry both[] = {old, scan("home", -70)}, oldAndWep[] = {wep, old};
+  util::pickNetworks(both, 2, out, 2);
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kPsk), static_cast<int>(out[0].security));
+  util::pickNetworks(oldAndWep, 2, out, 2);
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kOldPsk), static_cast<int>(out[0].security));
+  const util::ScanEntry open = scan("home", -30, false);
+  const util::ScanEntry openFirst[] = {open, wep}, openLast[] = {wep, open};
+  for (const util::ScanEntry* in : {openFirst, openLast}) {
+    util::pickNetworks(in, 2, out, 2);
+    TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kOther), static_cast<int>(out[0].security));
+  }
+}
+
+static void test_security_of_the_scanned_mode() {
+  using util::WifiSecurity;
+  // By wifi_auth_mode_t; portal.cpp checks at compile time that the numbers still fit.
+  const WifiSecurity expected[] = {
+      WifiSecurity::kOpen,                                                 // open
+      WifiSecurity::kOther,                                                // WEP
+      WifiSecurity::kOldPsk,                                               // WPA only
+      WifiSecurity::kPsk,    WifiSecurity::kPsk,                           // WPA2, WPA/WPA2
+      WifiSecurity::kOther,                                                // enterprise
+      WifiSecurity::kPsk,    WifiSecurity::kPsk,   WifiSecurity::kPsk,     // WPA3, WPA2/WPA3, WAPI
+      WifiSecurity::kOpen,                                                 // OWE
+      WifiSecurity::kOther,                                                // WPA3 enterprise 192
+      WifiSecurity::kPsk,    WifiSecurity::kPsk,                           // WPA3 ext
+      WifiSecurity::kOther,  WifiSecurity::kOther, WifiSecurity::kOther,   // DPP, enterprise
+      WifiSecurity::kOther,  WifiSecurity::kOther, WifiSecurity::kOther};  // and unknown ones
+  for (int mode = 0; mode < 19; mode++)
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(expected[mode]), static_cast<int>(util::securityOf(mode)),
+                              std::to_string(mode).c_str());
+  TEST_ASSERT_EQUAL(static_cast<int>(WifiSecurity::kOther), static_cast<int>(util::securityOf(-1)));
+}
+
+static void test_names_on_the_console_have_no_control_bytes() {
+  char out[util::kMaxSsidLength + 1];
+  TEST_ASSERT_EQUAL_STRING("Caf\xC3\xA9 ?[2J??", util::printableName("Caf\xC3\xA9 \x1B[2J\r\x7F", out));
+  TEST_ASSERT_EQUAL_STRING("a??b", util::printableName("a\xC2\x9B"
+                                                       "b",
+                                                       out));  // CSI as one character
+  TEST_ASSERT_EQUAL(util::kMaxSsidLength, strlen(util::printableName(std::string(40, 'x').c_str(), out)));
 }
 
 static void test_signal_bars_thresholds() {
@@ -217,7 +339,8 @@ static void test_check_credentials() {
   TEST_ASSERT_EQUAL(bad, check(4, notHex.c_str(), WifiSecurity::kPsk));
   TEST_ASSERT_EQUAL(bad, check(4, tooLong.c_str(), WifiSecurity::kPsk));
   TEST_ASSERT_EQUAL(ok, check(4, "", WifiSecurity::kOpen));
-  TEST_ASSERT_EQUAL(ok, check(4, "ignored", WifiSecurity::kOpen));
+  TEST_ASSERT_EQUAL(ok, check(4, "longenough", WifiSecurity::kOpen));  // never thrown away
+  TEST_ASSERT_EQUAL(bad, check(4, "short", WifiSecurity::kOpen));
   TEST_ASSERT_EQUAL(need, check(4, "", WifiSecurity::kOther));
   TEST_ASSERT_EQUAL(ok, check(4, "wep13", WifiSecurity::kOther));
   TEST_ASSERT_EQUAL(ok, check(4, "", WifiSecurity::kUnknown));
@@ -225,6 +348,57 @@ static void test_check_credentials() {
   TEST_ASSERT_EQUAL(ok, check(4, "longenough", WifiSecurity::kUnknown));
   TEST_ASSERT_EQUAL(name, check(0, "12345678", WifiSecurity::kPsk));
   TEST_ASSERT_EQUAL(name, check(33, "12345678", WifiSecurity::kPsk));
+}
+
+static int problemAfter(std::initializer_list<uint16_t> reasons, bool hasPassword = true) {
+  util::JoinWatch w;
+  w.start();
+  for (uint16_t r : reasons) w.onDisconnected(r);
+  return static_cast<int>(w.problem(hasPassword, 30000));
+}
+
+static void test_join_problem_claims_only_what_the_events_prove() {
+  using util::JoinProblem;
+  const int password = static_cast<int>(JoinProblem::kPassword),
+            missing = static_cast<int>(JoinProblem::kNotFound),
+            unclear = static_cast<int>(JoinProblem::kUnclear);
+  TEST_ASSERT_EQUAL(password, problemAfter({15, 15}));
+  TEST_ASSERT_EQUAL(password, problemAfter({204, 8, 15, 36, 2}));  // our own disconnects don't count
+  TEST_ASSERT_EQUAL(unclear, problemAfter({15}));                  // may be a lost frame
+  TEST_ASSERT_EQUAL(unclear, problemAfter({15, 15}, false));       // an open network
+  TEST_ASSERT_EQUAL(unclear, problemAfter({15, 15, 201}));
+  TEST_ASSERT_EQUAL(unclear, problemAfter({15, 15, 205, 205}));
+  TEST_ASSERT_EQUAL(unclear, problemAfter({202, 202, 202}));  // also a router that refuses new devices
+  TEST_ASSERT_EQUAL(missing, problemAfter({201}));
+  TEST_ASSERT_EQUAL(missing, problemAfter({201, 8, 201}, false));
+  TEST_ASSERT_EQUAL(unclear, problemAfter({201, 203}));
+  // Found, but it doesn't fit. Mixed with anything else (a mesh router that starts) nothing is claimed.
+  const int security = static_cast<int>(JoinProblem::kSecurity);
+  TEST_ASSERT_EQUAL(security, problemAfter({210}));
+  TEST_ASSERT_EQUAL(security, problemAfter({211, 8, 210}, false));
+  for (uint16_t r : {15, 201, 202, 212}) TEST_ASSERT_EQUAL(unclear, problemAfter({211, r}));
+  TEST_ASSERT_EQUAL(unclear, problemAfter({212, 212}));  // too weak
+  TEST_ASSERT_EQUAL(unclear, problemAfter({}));
+}
+
+static void test_join_problem_no_address() {
+  using util::JoinProblem;
+  util::JoinWatch w;
+  w.start();
+  w.onDisconnected(201);
+  w.onAssociated(5000);
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kNoAddress), static_cast<int>(w.problem(true, 30000)));
+  // Joined just before the time ran out: the router may have been about to answer.
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kUnclear), static_cast<int>(w.problem(true, 14999)));
+  // Joined once, so later handshake failures don't mean a wrong password.
+  w.start();
+  w.onAssociated(5000);
+  for (int i = 0; i < 3; i++) w.onDisconnected(15);
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kUnclear), static_cast<int>(w.problem(true, 30000)));
+  w.start();
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kUnclear), static_cast<int>(w.problem(true, 30000)));
+  w.onDisconnected(201);
+  TEST_ASSERT_EQUAL(static_cast<int>(JoinProblem::kNotFound), static_cast<int>(w.problem(true, 30000)));
 }
 
 static void test_join_never_joined_opens_portal_at_once() {
@@ -305,6 +479,16 @@ static void test_wifi_supervisor_reboots_after_10_min_across_millis_wrap() {
   }
   st = sup.tick(false, false, t0 + util::WifiSupervisor::kRebootAfterMs);
   TEST_ASSERT_EQUAL(static_cast<int>(util::WifiAction::kReboot), static_cast<int>(st.action));
+}
+
+static void test_wifi_supervisor_counts_only_an_outage_without_a_break() {
+  util::WifiSupervisor s;
+  uint32_t now = 0;
+  for (int i = 0; i < 20; i++) {  // 9 minutes down, one look with Wi-Fi, and again
+    for (int k = 0; k < 270; k++)
+      TEST_ASSERT_TRUE(s.tick(false, false, now += 2000).action != util::WifiAction::kReboot);
+    s.tick(true, true, now += 2000);
+  }
 }
 
 static void test_wifi_supervisor_waits_for_dhcp_before_retrying() {
@@ -402,6 +586,120 @@ static void test_send_with_deadline_stops_when_the_connection_goes() {
   TEST_ASSERT_EQUAL(2000, r.sent);
   TEST_ASSERT_FALSE(util::sendWithDeadline(10, 0, 1000, clock, [](size_t, size_t) { return true; }).complete);
   TEST_ASSERT_TRUE(util::sendWithDeadline(0, 100, 1000, clock, [](size_t, size_t) { return true; }).complete);
+}
+
+// Writes a file of `blocks` flash blocks, each arriving after gapMs of network time and
+// taking writeMs to write. Checks what WritePacer promises on the way.
+struct PacedRun {
+  uint64_t elapsedMs = 0;
+  uint64_t sleptMs = 0;
+  uint32_t longestSleepMs = 0;
+  uint32_t sleeps = 0;
+};
+static PacedRun pacedRun(int blocks, uint32_t gapMs, uint32_t writeMs, FakeClock& clock) {
+  util::WritePacer pacer;
+  PacedRun r;
+  const uint64_t start = clock.monotonicMs();
+  for (int i = 0; i < blocks; i++) {
+    clock.advanceMs(gapMs);
+    const bool ok = pacer.run(
+        clock,
+        [&] {
+          clock.advanceMs(writeMs);
+          return true;
+        },
+        [&](uint32_t ms) {
+          clock.advanceMs(ms);
+          r.sleptMs += ms;
+          r.longestSleepMs = std::max(r.longestSleepMs, ms);
+          r.sleeps++;
+        });
+    TEST_ASSERT_TRUE(ok);  // passes on what write() returned
+  }
+  r.elapsedMs = clock.monotonicMs() - start;
+  return r;
+}
+
+static void test_write_pacer_gives_the_cpus_half_the_time() {
+  FakeClock clock;
+  // The largest list (900k names, 943 blocks of 4 KB) over a fast link, measured at
+  // about 40 ms per block on the board (2026-12).
+  PacedRun r = pacedRun(943, 0, 40, clock);
+  TEST_ASSERT_EQUAL(942 * 40, r.sleptMs);
+  TEST_ASSERT_EQUAL(942, r.sleeps);  // between all blocks: never two erases in a row
+  TEST_ASSERT_TRUE(r.elapsedMs < 80000);
+  // Flash three times slower still fits the 5-minute limits.
+  r = pacedRun(943, 0, 120, clock);
+  TEST_ASSERT_TRUE(r.elapsedMs < 240000);
+  TEST_ASSERT_EQUAL(util::WritePacer::kMaxSleepMs, r.longestSleepMs);  // in small steps
+}
+
+static void test_write_pacer_ignores_fast_writes_but_adds_them_up() {
+  FakeClock clock;
+  TEST_ASSERT_EQUAL(0, pacedRun(1000, 0, 0, clock).sleeps);  // only filled a buffer
+  TEST_ASSERT_EQUAL(0, pacedRun(2, 0, util::WritePacer::kMinSleepMs - 1, clock).sleeps);
+  TEST_ASSERT_EQUAL(1000, pacedRun(1001, 0, 1, clock).sleptMs);
+}
+
+static void test_write_pacer_counts_time_waiting_for_the_network() {
+  FakeClock clock;
+  TEST_ASSERT_EQUAL(0, pacedRun(500, 40, 40, clock).sleeps);          // slow link: no slower
+  TEST_ASSERT_EQUAL(499 * 10, pacedRun(500, 30, 40, clock).sleptMs);  // only the rest
+}
+
+static void test_write_pacer_does_not_save_up_waiting_time() {
+  FakeClock clock;
+  util::WritePacer pacer;
+  uint32_t slept = 0;
+  const auto write = [&] {
+    clock.advanceMs(40);
+    return true;
+  };
+  const auto sleep = [&](uint32_t ms) {
+    clock.advanceMs(ms);
+    slept += ms;
+  };
+  pacer.run(clock, write, sleep);
+  clock.advanceMs(60000);
+  pacer.run(clock, write, sleep);
+  TEST_ASSERT_EQUAL(0, slept);
+  pacer.run(clock, write, sleep);
+  TEST_ASSERT_EQUAL(40, slept);
+}
+
+static void test_write_pacer_caps_the_rest_after_one_very_slow_write() {
+  FakeClock clock;
+  const PacedRun r = pacedRun(2, 0, 30000, clock);
+  TEST_ASSERT_EQUAL(util::WritePacer::kMaxOwedMs, r.sleptMs);
+  TEST_ASSERT_EQUAL(util::WritePacer::kMaxSleepMs, r.longestSleepMs);
+}
+
+static void test_write_pacer_counts_oversleeping_and_always_returns() {
+  FakeClock clock;
+  util::WritePacer pacer;
+  int sleeps = 0;
+  const auto write = [&] {
+    clock.advanceMs(200);
+    return 7;
+  };
+  const auto oversleep = [&](uint32_t) {
+    clock.advanceMs(200);  // a busier task ran meanwhile
+    sleeps++;
+  };
+  TEST_ASSERT_EQUAL(7, pacer.run(clock, write, oversleep));
+  pacer.run(clock, write, oversleep);
+  TEST_ASSERT_EQUAL(1, sleeps);
+  sleeps = 0;
+  pacer.run(clock, write, [&](uint32_t) { sleeps++; });  // a sleep that takes no time
+  TEST_ASSERT_EQUAL(200 / util::WritePacer::kMaxSleepMs, sleeps);
+}
+
+static void test_write_pacer_survives_a_clock_wrap() {
+  FakeClock clock;
+  clock.advanceMs(UINT64_MAX - clock.monotonicMs() - 1000);  // wraps in one second
+  const PacedRun r = pacedRun(100, 0, 40, clock);
+  TEST_ASSERT_TRUE(clock.monotonicMs() < 100000);  // it did wrap
+  TEST_ASSERT_EQUAL(99 * 40, r.sleptMs);
 }
 
 static void test_send_all_handles_partial_sends() {
@@ -640,6 +938,19 @@ static void test_button_hold_fires_on_release_after_ten_seconds() {
   TEST_ASSERT_FALSE(b.tick(false, t));
 }
 
+static void test_button_hold_in_progress() {
+  // Nothing may restart the board while someone holds BOOT (it would start in flashing mode),
+  // but a serial tool that holds the line must not stop it for good.
+  util::ButtonHold b;
+  TEST_ASSERT_FALSE(b.inProgress(0));
+  b.tick(true, 1000);
+  TEST_ASSERT_TRUE(b.inProgress(1000));
+  TEST_ASSERT_TRUE(b.inProgress(1000 + util::ButtonHold::kMaxMs));
+  TEST_ASSERT_FALSE(b.inProgress(1001 + util::ButtonHold::kMaxMs));
+  b.tick(false, 5000);
+  TEST_ASSERT_FALSE(b.inProgress(5000));
+}
+
 static void test_button_hold_ignores_samples_far_apart() {
   // The task was busy (a download) between two short presses.
   util::ButtonHold b;
@@ -648,6 +959,154 @@ static void test_button_hold_ignores_samples_far_apart() {
   TEST_ASSERT_FALSE(b.tick(false, 13250));
   TEST_ASSERT_FALSE(b.tick(true, 20000));
   TEST_ASSERT_FALSE(b.tick(false, 32000));
+  // A line that was low all along: how long is unknown, so it has to be let go first.
+  b.tick(true, 40000);
+  for (uint32_t t = 42000; t <= 55000; t += 250) TEST_ASSERT_FALSE(b.tick(true, t));
+  TEST_ASSERT_FALSE(b.tick(false, 55250));
+  for (uint32_t t = 56000; t <= 67000; t += 250) TEST_ASSERT_FALSE(b.tick(true, t));
+  TEST_ASSERT_TRUE(b.tick(false, 67250));
+}
+
+static void test_button_short_press() {
+  const auto press = [](util::ButtonHold& b, uint32_t t, uint32_t ms, uint32_t step) {
+    for (uint32_t k = 0; k < ms; k += step) TEST_ASSERT_FALSE(b.tick(true, t + k));
+    const bool reset = b.tick(false, t + ms);
+    const bool shortPress = b.takeShortPress();
+    TEST_ASSERT_FALSE(b.takeShortPress());  // once
+    return reset ? 'R' : shortPress ? 'S' : '-';
+  };
+  util::ButtonHold b;
+  TEST_ASSERT_EQUAL('-', press(b, 1000, 200, 10));  // low since before the first look
+  TEST_ASSERT_EQUAL('S', press(b, 2000, 200, 10));
+  TEST_ASSERT_EQUAL('S', press(b, 3000, 200, 100));  // while a page is sent
+  TEST_ASSERT_EQUAL('S', press(b, 5000, 3000, 50));
+  TEST_ASSERT_EQUAL('-', press(b, 10000, 3100, 50));
+  TEST_ASSERT_EQUAL('-', press(b, 15000, 40, 2));     // a bounce
+  TEST_ASSERT_EQUAL('-', press(b, 16000, 100, 100));  // one low sample: how long is unknown
+  TEST_ASSERT_EQUAL('R', press(b, 20000, 10000, 50));
+  TEST_ASSERT_EQUAL('-', press(b, 40000, 60000, 50));  // a serial tool
+  // A press that nobody asked for doesn't wait to be used.
+  b.tick(true, 110000);
+  b.tick(true, 110100);
+  b.tick(false, 110110);
+  TEST_ASSERT_TRUE(b.takeShortPress());  // taken and thrown away
+  TEST_ASSERT_FALSE(b.takeShortPress());
+}
+
+// ---- upload_limit.h
+
+struct CountingLock final : hal::ILock {
+  void lock() override { TEST_ASSERT_EQUAL(1, ++depth); }  // not recursive on the device
+  void unlock() override { depth--; }
+  int depth = 0;
+};
+
+struct Upload {
+  FakeClock clock;
+  CountingLock lock;
+  util::UploadLimit limit{clock, lock, 300000};
+  std::vector<int> cuts;
+  void watch() {
+    limit.watch([this](int fd) {
+      TEST_ASSERT_EQUAL(1, lock.depth);  // the socket can't be closed meanwhile
+      cuts.push_back(fd);
+    });
+  }
+};
+
+static void test_upload_limit_ends_a_trickle() {
+  Upload u;
+  u.watch();
+  u.limit.start(7);
+  u.clock.advanceMs(300000);
+  u.watch();
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.limit.start(7);  // a second file doesn't start it again
+  u.clock.advanceMs(1);
+  u.watch();  // while the owner still waits for the next byte
+  u.watch();
+  TEST_ASSERT_EQUAL(1, u.cuts.size());
+  TEST_ASSERT_EQUAL(7, u.cuts[0]);
+  TEST_ASSERT_TRUE(u.limit.over());
+  u.limit.stop();
+  TEST_ASSERT_FALSE(u.limit.over());
+}
+
+static void test_upload_limit_leaves_later_connections_alone() {
+  Upload u;
+  u.limit.start(7);
+  u.clock.advanceMs(299999);
+  u.limit.stop();  // arrived; the descriptor may soon belong to something else
+  u.clock.advanceMs(1000000);
+  u.watch();
+  TEST_ASSERT_EQUAL(0, u.cuts.size());
+  u.limit.start(8);  // with its own time
+  u.clock.advanceMs(299999);
+  u.watch();
+  TEST_ASSERT_EQUAL(0, u.cuts.size());
+}
+
+static void test_upload_limit_does_not_count_our_own_work() {
+  Upload u;
+  u.limit.start(7);
+  u.clock.advanceMs(299000);
+  u.limit.pause();
+  u.clock.advanceMs(60000);  // checking a large list
+  u.watch();
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.limit.resume();
+  u.clock.advanceMs(1000);
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.clock.advanceMs(1);
+  TEST_ASSERT_TRUE(u.limit.over());
+  // Without an upload nothing happens.
+  u.limit.stop();
+  u.limit.pause();
+  u.limit.resume();
+  u.clock.advanceMs(1000000);
+  u.watch();
+  TEST_ASSERT_EQUAL(0, u.cuts.size());
+}
+
+static void test_upload_limit_starts_every_upload_from_zero() {
+  Upload u;
+  u.limit.start(7);
+  u.clock.advanceMs(299000);
+  u.limit.pause();
+  u.limit.stop();  // ended while paused, with nearly all of its time used
+  u.limit.start(8);
+  u.clock.advanceMs(300000);
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.clock.advanceMs(1);
+  TEST_ASSERT_TRUE(u.limit.over());
+}
+
+static void test_upload_limit_counts_every_stretch_once() {
+  Upload u;
+  u.limit.start(7);
+  for (int i = 0; i < 3; i++) {
+    u.clock.advanceMs(100000);
+    u.limit.pause();
+    u.clock.advanceMs(50000);
+    u.limit.pause();  // again: changes nothing
+    u.clock.advanceMs(50000);
+    u.limit.resume();
+    u.limit.resume();
+  }
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.clock.advanceMs(1);
+  TEST_ASSERT_TRUE(u.limit.over());
+}
+
+static void test_upload_limit_survives_a_clock_wrap() {
+  Upload u;
+  u.clock.advanceMs(UINT64_MAX - u.clock.monotonicMs() - 1000);  // wraps in one second
+  u.limit.start(7);
+  u.clock.advanceMs(300000);
+  TEST_ASSERT_TRUE(u.clock.monotonicMs() < 300000);  // it did wrap
+  TEST_ASSERT_FALSE(u.limit.over());
+  u.clock.advanceMs(1);
+  TEST_ASSERT_TRUE(u.limit.over());
 }
 
 int main(int, char**) {
@@ -661,10 +1120,22 @@ int main(int, char**) {
   RUN_TEST(test_send_with_deadline_sends_everything_in_pieces);
   RUN_TEST(test_send_with_deadline_gives_up_on_a_trickling_reader);
   RUN_TEST(test_send_with_deadline_stops_when_the_connection_goes);
+  RUN_TEST(test_upload_limit_starts_every_upload_from_zero);
+  RUN_TEST(test_upload_limit_counts_every_stretch_once);
+  RUN_TEST(test_upload_limit_survives_a_clock_wrap);
+  RUN_TEST(test_write_pacer_gives_the_cpus_half_the_time);
+  RUN_TEST(test_write_pacer_ignores_fast_writes_but_adds_them_up);
+  RUN_TEST(test_write_pacer_counts_time_waiting_for_the_network);
+  RUN_TEST(test_write_pacer_does_not_save_up_waiting_time);
+  RUN_TEST(test_write_pacer_caps_the_rest_after_one_very_slow_write);
+  RUN_TEST(test_write_pacer_counts_oversleeping_and_always_returns);
+  RUN_TEST(test_write_pacer_survives_a_clock_wrap);
   RUN_TEST(test_send_all_handles_partial_sends);
   RUN_TEST(test_send_all_gives_up_on_a_trickling_reader);
   RUN_TEST(test_send_all_stops_on_error_and_accepts_empty);
   RUN_TEST(test_private_ipv4_ranges);
+  RUN_TEST(test_held_lock_is_released_on_every_way_out);
+  RUN_TEST(test_held_lock_never_releases_somebody_elses_lock);
   RUN_TEST(test_crc32_matches_zlib_check_value);
   RUN_TEST(test_crc32_incremental_equals_one_shot);
   RUN_TEST(test_crc32_empty_is_zero);
@@ -677,19 +1148,31 @@ int main(int, char**) {
   RUN_TEST(test_constant_time_equal);
   RUN_TEST(test_pick_networks_dedupes_sorts_and_drops_hidden);
   RUN_TEST(test_pick_networks_keeps_strongest_within_cap);
+  RUN_TEST(test_an_open_twin_does_not_hide_the_password);
+  RUN_TEST(test_the_strictest_twin_counts);
+  RUN_TEST(test_security_of_the_scanned_mode);
+  RUN_TEST(test_names_on_the_console_have_no_control_bytes);
   RUN_TEST(test_signal_bars_thresholds);
   RUN_TEST(test_check_credentials);
+  RUN_TEST(test_join_problem_claims_only_what_the_events_prove);
+  RUN_TEST(test_join_problem_no_address);
   RUN_TEST(test_join_never_joined_opens_portal_at_once);
   RUN_TEST(test_join_known_network_never_opens_portal);
   RUN_TEST(test_join_retry_delay_backs_off_to_30s);
   RUN_TEST(test_wifi_supervisor_retries_with_backoff);
   RUN_TEST(test_wifi_supervisor_reports_recovery_and_resets);
   RUN_TEST(test_wifi_supervisor_reboots_after_10_min_across_millis_wrap);
+  RUN_TEST(test_wifi_supervisor_counts_only_an_outage_without_a_break);
   RUN_TEST(test_wifi_supervisor_waits_for_dhcp_before_retrying);
   RUN_TEST(test_wifi_supervisor_dhcp_grace_restarts_with_each_association);
   RUN_TEST(test_wifi_supervisor_ip_loss_without_disassociation_gets_dhcp_grace);
   RUN_TEST(test_wifi_supervisor_dhcp_hold_never_blocks_the_reboot);
   RUN_TEST(test_button_hold_fires_on_release_after_ten_seconds);
+  RUN_TEST(test_button_hold_in_progress);
   RUN_TEST(test_button_hold_ignores_samples_far_apart);
+  RUN_TEST(test_button_short_press);
+  RUN_TEST(test_upload_limit_ends_a_trickle);
+  RUN_TEST(test_upload_limit_leaves_later_connections_alone);
+  RUN_TEST(test_upload_limit_does_not_count_our_own_work);
   return UNITY_END();
 }

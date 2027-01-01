@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 
+#include "fakes/heap_memory.h"
 #include "util/civil_time.h"
 #include "util/compact_json.h"
 #include "util/json.h"
@@ -64,7 +65,7 @@ static void test_compact_json_allocation_failure_is_sticky() {
 }
 
 static void test_writer_pretty_prints_and_escapes() {
-  std::string out;
+  util::TextBlock out(HeapMemory::get());
   JsonWriter w(out);
   w.beginObject();
   w.key("s");
@@ -85,11 +86,11 @@ static void test_writer_pretty_prints_and_escapes() {
   TEST_ASSERT_EQUAL_STRING(
       "{\n  \"s\": \"a\\\"b\\\\c\\n\\t\\u0001/é\",\n  \"n\": 4294967295,\n  \"b\": false,\n"
       "  \"empty\": [],\n  \"list\": [\n    \"x\",\n    true\n  ]\n}",
-      out.c_str());
+      str(out).c_str());
 }
 
 static void test_writer_output_reads_back() {
-  std::string out;
+  util::TextBlock out(HeapMemory::get());
   JsonWriter w(out);
   w.beginObject();
   w.key("k");
@@ -103,6 +104,18 @@ static void test_writer_output_reads_back() {
   TEST_ASSERT_EQUAL_STRING("quote \" and \\ and \x1f\r", val);
   TEST_ASSERT_FALSE(r.nextKey(key, sizeof(key)));
   TEST_ASSERT_TRUE(r.atEnd());
+}
+
+static void test_writer_without_memory_says_so() {
+  HeapMemory::reset();
+  HeapMemory::limit = 64;
+  util::TextBlock out(HeapMemory::get());
+  JsonWriter w(out);
+  w.beginArray();
+  for (int i = 0; i < 20; i++) w.value("0123456789");
+  w.endArray();
+  TEST_ASSERT_FALSE(out.ok());
+  HeapMemory::reset();
 }
 
 // ---- reader ---------------------------------------------------------------------
@@ -157,6 +170,18 @@ static void test_reader_decodes_escapes_to_utf8() {
   TEST_ASSERT_TRUE(r.readString(s, sizeof(s), &n));
   TEST_ASSERT_EQUAL_STRING("\"\\/\b\f\n\r\tA\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80", s);
   TEST_ASSERT_EQUAL(18u, n);
+}
+
+static void test_reader_keeps_utf8_that_is_not_escaped() {
+  // Each byte used to be encoded once more, which no value showed while all were ASCII.
+  const char* text = "K\xC3\xBC\xE2\x82\xAC\xF0\x9F\x98\x80";
+  const std::string json = std::string("\"") + text + "\"";
+  JsonReader r = reader(json.c_str());
+  char s[32];
+  size_t n = 0;
+  TEST_ASSERT_TRUE(r.readString(s, sizeof(s), &n));
+  TEST_ASSERT_EQUAL_STRING(text, s);
+  TEST_ASSERT_EQUAL(10u, n);
 }
 
 static void test_reader_skips_any_value() {
@@ -254,10 +279,20 @@ static void test_reader_string_longer_than_buffer_is_an_error() {
   TEST_ASSERT_TRUE(fits.readString(s, sizeof(s)));
   TEST_ASSERT_EQUAL_STRING("abcde", s);
   char key[3];
-  JsonReader k = reader("{\"long\":1}");
+  // A key is not: newer files may have longer ones.
+  JsonReader k = reader("{\"long\":[1],\"ab\":2,\"\\u0061bc\":3}");
   TEST_ASSERT_TRUE(k.beginObject());
+  TEST_ASSERT_TRUE(k.nextKey(key, sizeof(key)));
+  TEST_ASSERT_EQUAL_STRING("", key);
+  TEST_ASSERT_TRUE(k.skipValue());
+  TEST_ASSERT_TRUE(k.nextKey(key, sizeof(key)));
+  TEST_ASSERT_EQUAL_STRING("ab", key);
+  TEST_ASSERT_TRUE(k.skipValue());
+  TEST_ASSERT_TRUE(k.nextKey(key, sizeof(key)));
+  TEST_ASSERT_EQUAL_STRING("", key);
+  TEST_ASSERT_TRUE(k.skipValue());
   TEST_ASSERT_FALSE(k.nextKey(key, sizeof(key)));
-  TEST_ASSERT_FALSE(k.ok());
+  TEST_ASSERT_TRUE(k.ok());
 }
 
 static void test_reader_limits_nesting_depth() {
@@ -349,9 +384,11 @@ int main(int, char**) {
   RUN_TEST(test_compact_json_allocation_failure_is_sticky);
   RUN_TEST(test_writer_pretty_prints_and_escapes);
   RUN_TEST(test_writer_output_reads_back);
+  RUN_TEST(test_writer_without_memory_says_so);
   RUN_TEST(test_reader_walks_objects_and_arrays);
   RUN_TEST(test_reader_empty_containers);
   RUN_TEST(test_reader_decodes_escapes_to_utf8);
+  RUN_TEST(test_reader_keeps_utf8_that_is_not_escaped);
   RUN_TEST(test_reader_skips_any_value);
   RUN_TEST(test_reader_rejects_malformed_documents);
   RUN_TEST(test_reader_errors_are_sticky);

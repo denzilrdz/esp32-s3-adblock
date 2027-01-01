@@ -3,7 +3,7 @@
 //
 // Arduino's NetworkClient::write() retries a blocked send for ~10 s, but every byte
 // that goes out resets that retry count: a client that reads a trickle at a time (one
-// byte a second) would hold the single web task inside one 46 KB page send for hours.
+// byte a second) would hold the single web task inside one page send for hours.
 // The dashboard sends its page through this instead (src/web/dashboard.cpp).
 
 #include <cstddef>

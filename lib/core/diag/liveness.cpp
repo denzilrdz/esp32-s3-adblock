@@ -28,7 +28,8 @@ void LivenessMonitor::disarm(int id) {
   if (valid(id)) activities_[id].armed.store(false);
 }
 
-const char* LivenessMonitor::check() {
+const char* LivenessMonitor::check(int excused) {
+  beat(excused);
   const uint32_t t = now();
   lastCheck_.store(t ? t : 1);  // 0 means "never ran"
   return firstStuck(t);

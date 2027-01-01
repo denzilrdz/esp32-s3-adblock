@@ -7,10 +7,11 @@
 //  - Each query gets a fresh random upstream ID and lives in a fixed in-flight table;
 //    replies must match ID and question (late or forged replies are ignored).
 //  - A query unanswered after hedgeAfterMs is re-sent to the next healthy upstream;
-//    at totalDeadlineMs the client gets SERVFAIL via the sink. Silence counts against
-//    an upstream at most once per hedgeAfterMs, and never if it answered anything since
-//    the query was sent: a burst of queries stuck on a slow authoritative server must
-//    not take encrypted DNS down (and push the LAN onto plain DNS).
+//    at totalDeadlineMs, or maxAgeMs after it arrived, the client gets SERVFAIL via the
+//    sink. From maxConnectAgeMs on, a query only goes over a connection that is open.
+//    Silence counts against an upstream at most once per hedgeAfterMs, and never if it
+//    answered anything since the query was sent: a burst of queries stuck on a slow
+//    authoritative server must not take encrypted DNS down (and push the LAN onto plain DNS).
 //  - While every encrypted upstream is down, they are retried at least every
 //    outageProbeMs, so plain fallback ends soon after one comes back.
 //  - At most maxTlsConnections DoT/DoH connections are open at once: a new one first
@@ -36,6 +37,13 @@ namespace upstream {
 
 struct ForwarderConfig {
   uint32_t totalDeadlineMs = 2500;
+  // From the arrival of the query, with its time in the queue of dns_up: clients give up after
+  // about 5 s, and during an outage queries waited up to 14 s behind the connects of others.
+  uint32_t maxAgeMs = 5000;
+  // The same for starting a connect, which can hold up all the others. A query older than this only
+  // goes over a connection that is open: a burst can wait this long for a dead first upstream and
+  // the handshake with the next one, whose connection then answers all of it.
+  uint32_t maxConnectAgeMs = 4000;
   uint32_t hedgeAfterMs = 1200;
   // TCP connect + TLS handshake. A full handshake measured ~1.5 s on the ESP32-S3
   // (2026-10-15), so this stays at 3 s; the TCP stage alone is capped much lower in
@@ -112,6 +120,7 @@ struct UpstreamStatus {
   bool connected = false;
   HealthState state = HealthState::kUnknown;
   uint32_t backoffMs = 0;  // current retry delay while Down
+  bool retryDue = false;   // Down, but the delay is over: the next query that needs it tries it
   HealthStats stats;
   ProbeStatus probe;
 };
@@ -128,9 +137,9 @@ class Forwarder {
   Forwarder(const Forwarder&) = delete;
   Forwarder& operator=(const Forwarder&) = delete;
 
-  // Queues a validated cache-miss query. False if the in-flight table is full
-  // (caller should answer SERVFAIL). May call the sink synchronously.
-  bool submit(uint32_t token, const dns::Query& q);
+  // Queues a validated cache-miss query that arrived `ageMs` ago. False if the in-flight
+  // table is full (caller should answer SERVFAIL). May call the sink synchronously.
+  bool submit(uint32_t token, const dns::Query& q, uint32_t ageMs = 0);
 
   // Sends pending queries, receives replies (blocking at most waitMs once), and
   // enforces hedging/deadlines.
@@ -164,6 +173,7 @@ class Forwarder {
     uint64_t arrivalMs = 0;
     uint64_t sentMs = 0;
     uint64_t deadlineMs = 0;
+    uint64_t connectByMs = 0;  // no connect for it from then on (maxConnectAgeMs)
     uint64_t hedgeAtMs = 0;
     uint8_t attempts = 0;
     uint32_t tried = 0;        // bitmask of upstreams already used
@@ -176,6 +186,8 @@ class Forwarder {
   bool allEncryptedDown(uint64_t now) const;
   bool allDown() const;  // every upstream Down or Probing
   bool busy(int u) const;
+  // False: `s` is too old for the connect that `u` needs. Plain UDP has none.
+  bool mayConnect(const Slot& s, int u, uint64_t now) const;
   // True if `u` is connected, isn't TLS, or a TLS connection may be opened for it
   // (under the limit, or an idle one can be closed; closed now if `makeRoom`).
   bool roomToConnect(int u, bool makeRoom);

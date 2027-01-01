@@ -19,6 +19,9 @@ src/secrets.h
 # Backups / scratch
 *.bak
 
+# Private signing keys belong outside the repository (tools/make_signing_keys.sh)
+*.key.pem
+
 # Claude Code: personal/local files (CLAUDE.md and .claude/skills/ ARE committed)
 CLAUDE.local.md
 .claude/settings.local.json

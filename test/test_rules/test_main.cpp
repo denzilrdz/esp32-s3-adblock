@@ -8,10 +8,12 @@
 #include <string>
 #include <vector>
 
+#include "dns/local_zones.h"
 #include "dns/message.h"
 #include "dns/name.h"
 #include "dns/rewrite_reply.h"
 #include "fakes/dns_builder.h"
+#include "fakes/heap_memory.h"
 #include "rules/rewrites.h"
 
 using dns::RewriteAnswer;
@@ -191,6 +193,13 @@ static void test_domain_validation() {
       {"use-application-dns.net", RewriteStatus::kLocalName, "", false},
       {"mask.icloud.com", RewriteStatus::kLocalName, "", false},
       {"*.in-addr.arpa", RewriteStatus::kAdded, "in-addr.arpa", true},
+      // Private-use names are answered locally only when they have no rewrite.
+      {"nas.lan", RewriteStatus::kAdded, "nas.lan", false},
+      {"*.home.arpa", RewriteStatus::kAdded, "home.arpa", true},
+      {"db.internal", RewriteStatus::kAdded, "db.internal", false},
+      {"resolver.arpa", RewriteStatus::kLocalName, "", false},
+      {"_dns.resolver.arpa", RewriteStatus::kLocalName, "", false},
+      {"*.resolver.arpa", RewriteStatus::kLocalName, "", false},
   };
   for (const Case& c : cases) {
     const RewriteStatus st = rules::parseRewriteDomain(c.in, d, len, wc);
@@ -284,6 +293,8 @@ static void test_target_validation() {
     expectStatus(RewriteStatus::kBadTarget, rules::parseRewriteTarget(bad, k, a, t, tl), bad);
   expectStatus(RewriteStatus::kLocalName, rules::parseRewriteTarget("localhost", k, a, t, tl), "localhost");
   expectStatus(RewriteStatus::kLocalName, rules::parseRewriteTarget("nas.local", k, a, t, tl), ".local");
+  expectStatus(RewriteStatus::kLocalName, rules::parseRewriteTarget("resolver.arpa", k, a, t, tl), "ddr");
+  expectStatus(RewriteStatus::kAdded, rules::parseRewriteTarget("nas.lan", k, a, t, tl), ".lan");
 }
 
 // ---------------------------------------------------------------------------
@@ -325,7 +336,6 @@ static void test_add_update_conflict_remove() {
 
 static void test_duration_limits() {
   auto t = table();
-  expectStatus(RewriteStatus::kBadDuration, t->add("a.home", "1.2.3.4", 0, kNow), "0");
   expectStatus(RewriteStatus::kBadDuration, t->add("a.home", "1.2.3.4", 1441, kNow), "1441");
   expectStatus(RewriteStatus::kBadDuration, t->add("a.home", "1.2.3.4", 0xFFFFFFFFu, kNow), "huge");
   expectStatus(RewriteStatus::kAdded, t->add("a.home", "1.2.3.4", 1, kNow), "1");
@@ -548,7 +558,8 @@ static void test_parse_skips_bad_lines() {
       "missing.expiry 10.0.0.1\n"
       "bad.expiry 10.0.0.1 12x\n"
       "neg.expiry 10.0.0.1 -5\n"
-      "zero.expiry 10.0.0.1 0\n"
+      "zeros.expiry 10.0.0.1 00\n"
+      "nothing.expiry 10.0.0.1 -0\n"
       "extra.field 10.0.0.1 1800000100 more\n"
       "bad..domain 10.0.0.1 1800000100\n"
       "localhost 10.0.0.1 1800000100\n"
@@ -561,7 +572,9 @@ static void test_parse_skips_bad_lines() {
       " 10.0.0.1 1800000100\n"
       "last.home 10.0.0.2 1800000100";  // no newline at the end
   auto t = table();
-  TEST_ASSERT_EQUAL(3, t->parse(text.data(), text.size()));
+  bool all = true;
+  TEST_ASSERT_EQUAL(3, t->parse(text.data(), text.size(), &all));
+  TEST_ASSERT_FALSE(all);
   TEST_ASSERT_EQUAL(0, t->activate(kNow, 1800000000));
   rules::RewriteView v[8];
   TEST_ASSERT_EQUAL(3, t->list(v, 8, kNow));
@@ -574,12 +587,39 @@ static void test_parse_skips_bad_lines() {
   TEST_ASSERT_EQUAL(0, t->size());
 }
 
+static void test_parse_says_if_a_line_is_lost() {
+  const std::string good = "good.home 10.0.0.1 1800000100\n";
+  auto t = table();
+  bool all = false;
+  // An end that is over, a second line for the same name and empty lines are no damage.
+  for (const std::string& fine : {std::string(), good, good + good, good + "\r\n  \n\n",
+                                  good + "good.home 10.0.0.9 0\n", good + "over.home 10.0.0.2 1000\n"}) {
+    t->parse(fine.data(), fine.size(), &all);
+    TEST_ASSERT_TRUE_MESSAGE(all, fine.c_str());
+  }
+  for (const char* bad :
+       {"missing.expiry 10.0.0.1\n", "bad.expiry 10.0.0.1 12x\n", "neg.expiry 10.0.0.1 -5\n",
+        "extra.field 10.0.0.1 1800000100 more\n", "bad..domain 10.0.0.1 1800000100\n",
+        "badtarget.home 300.0.0.1 1800000100\n", "self.home self.home 0\n", "good.home alias.home 0\n"}) {
+    const std::string text = good + bad;
+    TEST_ASSERT_EQUAL(1, t->parse(text.data(), text.size(), &all));
+    TEST_ASSERT_FALSE_MESSAGE(all, bad);
+  }
+}
+
 static void test_parse_stops_at_capacity() {
   std::string text;
   for (size_t i = 0; i < RewriteTable::kMax + 10; i++)
     text += "h" + std::to_string(i) + ".home 10.0.0.1 1800000100\n";
   auto t = table();
-  TEST_ASSERT_EQUAL(RewriteTable::kMax, t->parse(text.data(), text.size()));
+  bool all = true;
+  TEST_ASSERT_EQUAL(RewriteTable::kMax, t->parse(text.data(), text.size(), &all));
+  TEST_ASSERT_FALSE(all);
+  // Full, with nothing but duplicates after it.
+  const size_t line = text.find('\n') + 1;
+  text = text.substr(0, text.find("h64.home")) + text.substr(0, line) + "\n";
+  TEST_ASSERT_EQUAL(RewriteTable::kMax, t->parse(text.data(), text.size(), &all));
+  TEST_ASSERT_TRUE(all);
 }
 
 static void test_serialize_needs_clock_for_active_entries() {
@@ -605,6 +645,249 @@ static void test_serialize_needs_clock_for_active_entries() {
   TEST_ASSERT_TRUE(ok);
   auto back = table();
   TEST_ASSERT_EQUAL(RewriteTable::kMax, back->parse(text.data(), text.size()));
+}
+
+// ---------------------------------------------------------------------------
+// Permanent rewrites
+
+constexpr uint32_t kForGood = RewriteTable::kForGood;
+
+// "a.home b.home~": the entries in order, ~ for one with an end.
+static std::string names(const RewriteTable& t, uint64_t now = kNow) {
+  std::string out;
+  rules::RewriteView v;
+  for (size_t i = 0; i < t.size(); i++)
+    if (t.view(i, now, v))
+      out += (out.empty() ? "" : " ") + std::string(v.domain) + (v.permanent() ? "" : "~");
+  return out;
+}
+
+static void test_permanent_rewrite_never_ends() {
+  auto t = table();
+  expectStatus(RewriteStatus::kAdded, t->add("nas.home", "192.168.1.20", 0, kNow), "0 = for good");
+  expectStatus(RewriteStatus::kAdded, t->add("tmp.home", "192.168.1.21", 1440, kNow), "timed");
+  const uint64_t inTenYears = kNow + 10ull * 366 * 1440 * kMin;
+  TEST_ASSERT_EQUAL(1, t->purgeExpired(inTenYears));
+  RewriteAnswer rw;
+  TEST_ASSERT_TRUE(resolve(*t, "nas.home", rw, inTenYears));
+  TEST_ASSERT_EQUAL_UINT32(dns::kRewriteMaxTtl, rw.ttl);  // clients still let go of it soon
+  rules::RewriteView v[2];
+  TEST_ASSERT_EQUAL(1, t->list(v, 2, inTenYears));
+  TEST_ASSERT_TRUE(v[0].permanent());
+  TEST_ASSERT_FALSE(v[0].pending);
+  TEST_ASSERT_EQUAL(0, v[0].secondsLeft);  // "s":0,"wait":false in /api/stats
+}
+
+static void test_permanent_and_timed_replace_each_other() {
+  auto t = table();
+  t->add("nas.home", "192.168.1.20", 60, kNow);
+  expectStatus(RewriteStatus::kUpdated, t->add("nas.home", "192.168.1.20", kForGood, kNow), "for good");
+  TEST_ASSERT_EQUAL_STRING("nas.home", names(*t, kNow + 61 * kMin).c_str());
+  expectStatus(RewriteStatus::kConflict, t->add("nas.home", "other.home", 5, kNow), "alias next to it");
+  expectStatus(RewriteStatus::kReplacedPermanent, t->add("nas.home", "192.168.1.30", 5, kNow), "timed again");
+  TEST_ASSERT_EQUAL_STRING("", names(*t, kNow + 6 * kMin).c_str());
+  expectStatus(RewriteStatus::kAdded, t->add("a.home", "b.home", kForGood, kNow), "a->b");
+  expectStatus(RewriteStatus::kLoop, t->add("b.home", "a.home", kForGood, kNow), "b->a");
+  expectStatus(RewriteStatus::kRemoved, t->remove("a.home", "b.home"), "removed like any other");
+}
+
+static void test_permanent_rewrite_works_before_the_clock_is_known() {
+  auto t = table();
+  t->add("nas.home", "192.168.1.20", kForGood, kNow);
+  t->add("tmp.home", "192.168.1.21", 60, kNow);
+  // Without a clock the end of tmp.home is unknown; nas.home is saved all the same.
+  bool complete = true;
+  const std::string text = save(*t, kNow, false, 0, &complete);
+  TEST_ASSERT_EQUAL_STRING("nas.home 192.168.1.20 0\n", text.c_str());
+  TEST_ASSERT_FALSE(complete);
+  t->remove("tmp.home", "192.168.1.21");
+  save(*t, kNow, false, 0, &complete);
+  TEST_ASSERT_TRUE(complete);
+
+  auto back = table();
+  TEST_ASSERT_EQUAL(1, back->parse(text.data(), text.size()));
+  TEST_ASSERT_FALSE(back->hasPending());
+  RewriteAnswer rw;
+  TEST_ASSERT_TRUE(resolve(*back, "nas.home", rw, 1));
+  TEST_ASSERT_EQUAL(0, back->activate(1, 1800000000));  // the clock changes nothing
+  TEST_ASSERT_EQUAL_STRING(text.c_str(), save(*back, 1, true, 1800000000).c_str());
+}
+
+// v0.10.0 takes a line only if its expiry is above 0. After a rollback it skips the
+// permanent ones and answers nothing wrong; the timed lines still load.
+static bool v0100Loads(const std::string& line) {
+  char* stop = nullptr;
+  const char* last = strrchr(line.c_str(), ' ') + 1;
+  return strtoll(last, &stop, 10) > 0 && *stop == 0;
+}
+
+static void test_files_of_older_and_newer_firmware() {
+  auto t = table();
+  t->add("nas.home", "192.168.1.20", kForGood, kNow);
+  t->add("tmp.home", "192.168.1.21", 60, kNow);
+  const std::string text = save(*t, kNow, true, 1800000000);
+  const size_t nl = text.find('\n');
+  TEST_ASSERT_FALSE(v0100Loads(text.substr(0, nl)));
+  TEST_ASSERT_TRUE(v0100Loads(text.substr(nl + 1, text.size() - nl - 2)));
+  // A file of v0.10.0: every entry keeps its end.
+  const std::string old = "a.home 10.0.0.1 1800000100\n*.b.home a.home 1800000200\n";
+  auto back = table();
+  TEST_ASSERT_EQUAL(2, back->parse(old.data(), old.size()));
+  back->activate(kNow, 1800000000);
+  TEST_ASSERT_EQUAL_STRING("a.home~ *.b.home~", names(*back).c_str());
+}
+
+template <typename Table>
+static size_t import(Table& t, const RewriteTable& next) {
+  auto merged = table();
+  const size_t leftOut = merged->merge(*t, next, kNow);
+  t = std::move(merged);
+  return leftOut;
+}
+
+static void test_import_replaces_only_the_permanent_rewrites() {
+  auto next = table(), t = table();
+  next->addFromFile("nas.home", "192.168.1.20");
+  next->addFromFile("new.home", "nas.home");
+  t->add("old.home", "10.0.0.1", kForGood, kNow);
+  t->add("run.home", "10.0.0.2", 60, kNow);
+  t->add("nas.home", "10.0.0.3", 60, kNow);  // same name: the file wins
+  t->add("nas.home", "fd00::3", 60, kNow);   // the other kind of address stays
+  t->add("new.home", "10.0.0.4", 60, kNow);  // an address where the file has an alias
+  TEST_ASSERT_EQUAL(2, import(t, *next));
+  TEST_ASSERT_EQUAL_STRING("nas.home new.home run.home~ nas.home~", names(*t).c_str());
+  RewriteAnswer rw;
+  TEST_ASSERT_TRUE(resolve(*t, "new.home", rw));
+  TEST_ASSERT_EQUAL_UINT8(20, rw.v4[3]);
+  // An empty section removes the permanent ones only, and waiting entries stay waiting.
+  const std::string old = "wait.home 10.0.0.9 1800000100\nkeep.home 10.0.0.8 0\n";
+  TEST_ASSERT_EQUAL(2, t->parse(old.data(), old.size()));
+  TEST_ASSERT_EQUAL(0, import(t, *table()));
+  TEST_ASSERT_EQUAL(1, t->size());
+  TEST_ASSERT_TRUE(t->hasPending());
+}
+
+static void test_import_drops_timed_rewrites_without_room_or_in_a_loop() {
+  auto next = table(), t = table();
+  for (size_t i = 0; i < RewriteTable::kMax - 1; i++)
+    next->addFromFile(("h" + std::to_string(i) + ".home").c_str(), "10.0.0.1");
+  for (const char* d : {"a.test", "b.test", "c.test"}) t->add(d, "10.0.0.2", 60, kNow);
+  TEST_ASSERT_EQUAL(2, import(t, *next));
+  TEST_ASSERT_EQUAL(RewriteTable::kMax, t->size());
+  RewriteAnswer rw;
+  TEST_ASSERT_TRUE(resolve(*t, "a.test", rw));
+  TEST_ASSERT_TRUE(resolve(*t, "h62.home", rw));
+
+  auto alias = table(), u = table();
+  alias->addFromFile("a.home", "b.home");
+  u->add("b.home", "a.home", 60, kNow);
+  u->add("x.home", "10.0.0.5", 60, kNow);
+  TEST_ASSERT_EQUAL(1, import(u, *alias));
+  TEST_ASSERT_EQUAL_STRING("a.home x.home~", names(*u).c_str());
+}
+
+static void test_import_ends_only_the_timed_aliases_of_the_loop() {
+  auto next = table(), t = table();
+  next->addFromFile("a.home", "b.home");
+  t->add("c.test", "d.example", 60, kNow);
+  t->add("b.home", "a.home", 60, kNow);
+  t->add("e.test", "f.example", 60, kNow);
+  TEST_ASSERT_EQUAL(1, import(t, *next));
+  TEST_ASSERT_EQUAL_STRING("a.home c.test~ e.test~", names(*t).c_str());
+  // An address that ends a chain counts, wherever it stands in the table.
+  auto wild = table();
+  wild->addFromFile("a.home", "b.home");
+  t->parse("", 0);
+  t->add("b.home", "c.lan.home", 60, kNow);
+  t->add("c.lan.home", "10.0.0.1", 60, kNow);
+  wild->addFromFile("*.lan.home", "a.home");
+  TEST_ASSERT_EQUAL(0, import(t, *wild));
+}
+
+static void test_a_rewrite_that_waits_for_the_clock_counts_in_a_loop() {
+  const std::string saved = "b.home a.home 1800000100\n";
+  auto t = table(), next = table();
+  t->parse(saved.data(), saved.size());
+  expectStatus(RewriteStatus::kLoop, t->add("a.home", "b.home", kForGood, kNow), "added");
+  TEST_ASSERT_EQUAL_STRING("b.home~", names(*t).c_str());
+  next->addFromFile("a.home", "b.home");
+  TEST_ASSERT_EQUAL(1, import(t, *next));
+  TEST_ASSERT_EQUAL_STRING("a.home", names(*t).c_str());
+  // The end of a chain that waits doesn't end it now.
+  const std::string ends = "x.lan.home 10.0.0.1 1800000100\n";
+  t->parse(ends.data(), ends.size());
+  expectStatus(RewriteStatus::kLoop, t->add("*.lan.home", "x.lan.home", kForGood, kNow), "not yet ended");
+}
+
+static void test_a_loop_behind_a_wildcard_is_found() {
+  // x.lan.home has an entry of its own: it says nothing about the other names below lan.home.
+  auto t = table();
+  t->add("x.lan.home", "10.0.0.1", kForGood, kNow);
+  expectStatus(RewriteStatus::kLoop, t->add("*.lan.home", "y.lan.home", kForGood, kNow), "wildcard");
+  TEST_ASSERT_EQUAL_STRING("x.lan.home", names(*t).c_str());
+  expectStatus(RewriteStatus::kAdded, t->add("*.lan.home", "x.lan.home", kForGood, kNow), "ends");
+}
+
+static void test_the_loop_check_agrees_with_lookups_on_long_names() {
+  // Three long names don't fit into one answer: refused, as lookups would fail.
+  const std::string l(60, 'a');
+  const auto name = [&](char c) { return l + "." + l + "." + l + "." + c + ".home"; };
+  auto t = table();
+  expectStatus(RewriteStatus::kAdded, t->add("s.home", name('1').c_str(), kForGood, kNow), "1");
+  expectStatus(RewriteStatus::kAdded, t->add(name('1').c_str(), name('2').c_str(), kForGood, kNow), "2");
+  expectStatus(RewriteStatus::kLoop, t->add(name('2').c_str(), name('3').c_str(), kForGood, kNow), "3");
+  RewriteAnswer rw;
+  TEST_ASSERT_TRUE(resolve(*t, "s.home", rw));
+  TEST_ASSERT_TRUE(rw.end == RewriteAnswer::End::kForward);
+}
+
+static void test_a_timed_rewrite_over_a_permanent_one_says_so() {
+  auto t = table();
+  t->add("nas.home", "10.0.0.1", kForGood, kNow);
+  expectStatus(RewriteStatus::kUpdated, t->add("nas.home", "10.0.0.2", kForGood, kNow), "for good");
+  const RewriteStatus st = t->add("nas.home", "10.0.0.3", 5, kNow);
+  expectStatus(RewriteStatus::kReplacedPermanent, st, "timed");
+  TEST_ASSERT_TRUE(rules::rewriteOk(st));
+  TEST_ASSERT_NOT_NULL(strstr(rules::rewriteStatusMessage(st), "no rewrite when this ends"));
+  expectStatus(RewriteStatus::kUpdated, t->add("nas.home", "10.0.0.4", 5, kNow), "timed over timed");
+}
+
+static void test_entries_of_a_file_are_checked_like_the_form() {
+  auto t = table();
+  expectStatus(RewriteStatus::kBadDomain, t->addFromFile("bad..name", "10.0.0.1"), "domain");
+  expectStatus(RewriteStatus::kBadDomain, t->addFromFile("", "10.0.0.1"), "no name");
+  expectStatus(RewriteStatus::kLocalName, t->addFromFile("printer.local", "10.0.0.1"), "local");
+  expectStatus(RewriteStatus::kBadTarget, t->addFromFile("a.home", "300.0.0.1"), "target");
+  expectStatus(RewriteStatus::kSelfTarget, t->addFromFile("a.home", "a.home"), "self");
+  expectStatus(RewriteStatus::kAdded, t->addFromFile("a.home", "10.0.0.1"), "ok");
+  expectStatus(RewriteStatus::kConflict, t->addFromFile("a.home", "b.home"), "conflict");
+  // A loop is found at the end: the entry that ends a chain may come later in the file.
+  char name[64] = "";
+  expectStatus(RewriteStatus::kAdded, t->addFromFile("*.lan.home", "nas.lan.home"), "wildcard");
+  TEST_ASSERT_TRUE(t->loopingAlias(kNow, name, sizeof(name)));
+  TEST_ASSERT_EQUAL_STRING("*.lan.home", name);
+  expectStatus(RewriteStatus::kAdded, t->addFromFile("nas.lan.home", "10.0.0.2"), "ends it");
+  TEST_ASSERT_FALSE(t->loopingAlias(kNow, name, sizeof(name)));
+}
+
+static void test_copy_for_a_settings_file_and_memory() {
+  HeapMemory::reset();
+  const size_t before = HeapMemory::used;
+  {
+    auto t = table();
+    t->add("tmp.home", "10.0.0.1", 60, kNow);
+    t->add("nas.home", "10.0.0.2", kForGood, kNow);
+    const rules::RewriteTablePtr copy = rules::makeRewriteTable(HeapMemory::get());
+    *copy = *t;
+    copy->keepPermanent();
+    TEST_ASSERT_EQUAL_STRING("nas.home", names(*copy).c_str());
+    TEST_ASSERT_EQUAL(2, t->size());
+    TEST_ASSERT_EQUAL(1, HeapMemory::allocs);
+    HeapMemory::limit = HeapMemory::used + 1000;
+    TEST_ASSERT_NULL(rules::makeRewriteTable(HeapMemory::get()).get());
+  }
+  HeapMemory::reset();
+  TEST_ASSERT_EQUAL(before, HeapMemory::used);
 }
 
 // ---------------------------------------------------------------------------
@@ -938,6 +1221,40 @@ static void test_target_query_edge_cases() {
   TEST_ASSERT_FALSE(rw.addHop(w, 0));
 }
 
+// An alias to a private-use name without a rewrite of its own: the service builds the
+// target's NXDOMAIN itself (never forwarded) and wraps it like an upstream answer.
+static void test_alias_to_private_name_gets_cname_and_nxdomain() {
+  auto t = table();
+  t->add("files.example.com", "1.9.lan", 60, kNow);
+  const RewriteAnswer rw = resolved(*t, "files.example.com");
+  TEST_ASSERT_TRUE(rw.forwards());
+  testdns::QueryOpts o;
+  o.edns = true;
+  const dns::Query q = query("FILES.Example.COM", dns::kTypeA, o);
+  dns::Query tq;
+  TEST_ASSERT_TRUE(dns::rewriteTargetQuery(q, rw, tq));
+  TEST_ASSERT_EQUAL_STRING("1.9.lan", tq.qname);
+  TEST_ASSERT_EQUAL(static_cast<int>(dns::LocalAnswer::kNxDomain),
+                    static_cast<int>(dns::classifyPrivateName(tq, {})));
+  uint8_t neg[512];
+  const size_t n = dns::buildNegativeReply(tq, dns::Rcode::kNxDomain, 60, neg, sizeof(neg));
+  const Bytes target(neg, neg + n);
+  const Reply r = reply(q, rw, &target);
+  TEST_ASSERT_EQUAL(3, r.rcode());
+  TEST_ASSERT_EQUAL_STRING("FILES.Example.COM", r.qname.c_str());
+  TEST_ASSERT_EQUAL(1, r.an);
+  TEST_ASSERT_EQUAL(dns::kTypeCname, r.answers[0].type);
+  TEST_ASSERT_EQUAL_STRING("1.9.lan", r.answers[0].data.c_str());
+  TEST_ASSERT_EQUAL(1, r.ns);
+  TEST_ASSERT_EQUAL(dns::kTypeSoa, r.authority[0].type);
+  TEST_ASSERT_EQUAL_STRING("1.9.lan", r.authority[0].name.c_str());
+  TEST_ASSERT_EQUAL_UINT32(30, r.authority[0].ttl);
+  TEST_ASSERT_EQUAL(1, r.ar);  // our own OPT, once
+  // With a rewrite for the target, that one answers.
+  t->add("1.9.lan", "192.168.1.9", 60, kNow);
+  TEST_ASSERT_FALSE(resolved(*t, "files.example.com").forwards());
+}
+
 static void test_encode_and_read_name() {
   uint8_t w[dns::kMaxNameWire];
   TEST_ASSERT_EQUAL(1, dns::encodeName("", 0, w, sizeof(w)));
@@ -1008,8 +1325,22 @@ int main(int, char**) {
   RUN_TEST(test_serialize_parse_round_trip_and_activation);
   RUN_TEST(test_activation_drops_expired_and_future_entries);
   RUN_TEST(test_parse_skips_bad_lines);
+  RUN_TEST(test_parse_says_if_a_line_is_lost);
   RUN_TEST(test_parse_stops_at_capacity);
   RUN_TEST(test_serialize_needs_clock_for_active_entries);
+  RUN_TEST(test_permanent_rewrite_never_ends);
+  RUN_TEST(test_permanent_and_timed_replace_each_other);
+  RUN_TEST(test_permanent_rewrite_works_before_the_clock_is_known);
+  RUN_TEST(test_files_of_older_and_newer_firmware);
+  RUN_TEST(test_import_replaces_only_the_permanent_rewrites);
+  RUN_TEST(test_import_drops_timed_rewrites_without_room_or_in_a_loop);
+  RUN_TEST(test_import_ends_only_the_timed_aliases_of_the_loop);
+  RUN_TEST(test_a_rewrite_that_waits_for_the_clock_counts_in_a_loop);
+  RUN_TEST(test_a_loop_behind_a_wildcard_is_found);
+  RUN_TEST(test_the_loop_check_agrees_with_lookups_on_long_names);
+  RUN_TEST(test_a_timed_rewrite_over_a_permanent_one_says_so);
+  RUN_TEST(test_entries_of_a_file_are_checked_like_the_form);
+  RUN_TEST(test_copy_for_a_settings_file_and_memory);
   RUN_TEST(test_address_replies_by_type);
   RUN_TEST(test_edns_and_ad_and_truncation);
   RUN_TEST(test_local_chain_replies);
@@ -1018,6 +1349,7 @@ int main(int, char**) {
   RUN_TEST(test_forwarded_reply_rejects_bad_upstream_answers);
   RUN_TEST(test_other_rdata_types_copied_and_decompressed);
   RUN_TEST(test_target_query_edge_cases);
+  RUN_TEST(test_alias_to_private_name_gets_cname_and_nxdomain);
   RUN_TEST(test_encode_and_read_name);
   return UNITY_END();
 }

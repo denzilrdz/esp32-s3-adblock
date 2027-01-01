@@ -8,7 +8,8 @@ printed). The script flashes .pio/build/esp32s3_selftest/firmware.bin, waits unt
 the new image is marked valid (60 s healthy, else it would roll back), then for each
 hang triggers POST /api/selftest?hang=<what>, waits for the restart and checks the
 "Last restart" line from /api/stats. At the end it flashes the release build
-(.pio/build/esp32s3/firmware.bin) back. Household DNS is down for ~10 s per hang.
+(.pio/build/esp32s3/firmware.bin) back. Both are your own builds, so it asks the board not to check
+their signature. Household DNS is down for ~10 s per hang.
 """
 
 import json
@@ -33,6 +34,8 @@ EXPECT = {
     "upstream-hw": "crash",
     "idle0": "crash",
 }
+# Both files are fresh local builds from .pio/, never downloads: they have no signature.
+UPLOAD = "http://%s/api/firmware?allow=unsigned"
 HANGS = sys.argv[3:] or list(EXPECT)
 
 
@@ -102,9 +105,7 @@ def flash(path):
     print("flashing %s ..." % path.relative_to(ROOT), flush=True)
     print(
         "  ",
-        curl(
-            "-F", "f=@%s" % path, "http://%s/api/firmware" % HOST, timeout=180
-        ).strip(),
+        curl("-F", "f=@%s" % path, UPLOAD % HOST, timeout=180).strip(),
         flush=True,
     )
     wait_restart(60)

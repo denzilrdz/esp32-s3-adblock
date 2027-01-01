@@ -7,7 +7,7 @@
 // The server certificate is verified against the ESP-IDF CA bundle, and the name is
 // always checked (we connect to an IP but verify the provider's hostname). The prebuilt
 // mbedTLS 3.6 doesn't check certificate dates (no MBEDTLS_HAVE_TIME_DATE): once the
-// wall clock is synced, connect() checks the peer chain's validity itself.
+// wall clock is synced, connect() checks those of the server's own certificate itself.
 
 #include <mbedtls/ssl.h>
 
@@ -60,7 +60,7 @@ class TlsStream {
   bool openSocket(uint32_t timeoutMs);
   bool setupConfig();
   void closeSocket();
-  bool peerDatesValid();  // false: a certificate in the chain is expired / not yet valid
+  bool peerDatesValid();  // false: the server's own certificate is expired / not yet valid
 
   static const hal::IClock* wallClock_;
 

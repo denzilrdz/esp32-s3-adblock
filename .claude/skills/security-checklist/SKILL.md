@@ -21,6 +21,8 @@ network as hostile.
 - [ ] Downloaded blocklists pass the full validation in the `blocklist` skill
       **before** they replace anything.
 - [ ] Native tests cover malformed and truncated input for any parser you touched.
+- [ ] The **work** per packet is bounded too: multiply the nested loops (places × table rows × records), and assume
+      text that is no UTF-8. Count the steps in a test (`discoverySteps`); a slow parser in `loop()` ends in a watchdog restart.
 - [ ] A new parser of untrusted input gets a libFuzzer target in `fuzz/` (and its name
       in the `fuzz.yml` matrix); after changing one, run `tools/fuzz.sh <target> 300`
       (Linux clang or Homebrew `llvm`). CI fuzzes PRs that touch `lib/core`.
@@ -40,24 +42,58 @@ network as hostile.
 - [ ] Anything that checks a password (login, password change, future re-auth)
       goes through `verifyPassword()`: lockout + 1 s delay. Never call
       `PasswordStore::verify()`/`change()` on user input without it.
-- [ ] Data GET routes call `guard(Access::kRead)` (login + Host check); only the
-      page shell and 404 use `guard(Access::kPublic)`. Never send
-      `WWW-Authenticate` (it pops up the browser's login box over the page's own).
+- [ ] Data GET routes call `guard(Access::kRead)` (login + Host check). Public
+      (`Access::kPublic`, Host check only) are the page `/`, its script and font, `/api/health`, 404,
+      `POST /api/follow/pull` (sealed with the pairing key, §8.7),
+      and login and logout, which also run `postChecks()`. A new route goes into the table of
+      `RouteAccessTest` (`tools/test_web_pages.py`), which fails for an unlisted one or another
+      level. Never send `WWW-Authenticate` (it pops up the browser's login box over the page's own).
+- [ ] `Access::kReadKey` stays with `GET /metrics` and `GET /api/summary`: totals only, no device, name,
+      address or setting (ARCHITECTURE.md §4.6, §9). Wrong keys go through `verifyReadKey()`, never through the
+      password's `LoginGuard`; the key is never logged, exported or taken from the address.
+- [ ] The help page (`Access::kHelp`, `kHelpPost`; ARCHITECTURE.md §5.12) is the one place where
+      something changes without a login. A new step there: only for the address that asks, bounded per
+      device and in total, nothing that waits pushed out, no flash write, no name in a log line, the
+      order of the checks in `check()` kept (`test_help_page_checks`).
+- [ ] What such a route decides is in `lib/core/help`, not in `src/web/`, so that a native test fails when a check
+      is gone. Whatever looks at the own block rules on behalf of somebody else calls `completeRules()` first: after a
+      failed start `rules(false)` is empty, not true.
+- [ ] A new route that changes something: does a second blocker copy it (ARCHITECTURE.md §8.7)? Then it calls
+      `mayEdit()` right after the login check and goes into `LOCKED`, else into `FREE`
+      (`test_a_follower_changes_nothing_that_is_copied`). A new settings key goes into `kCopied` or `kOwn` in
+      `lib/core/follow/copy.cpp`; a key or password is never copied.
+- [ ] The page still names the SHA-256 of its script (`integrity` in `load.js`), and the
+      script and font routes use `sendVersionedHeaders()`.
 - [ ] The page's CSP (`pageCsp()` in `dashboard.cpp`) keeps `connect-src` to
-      `'self'` plus the update origin only; a new external fetch needs its origin
-      added there deliberately, never `*`.
-- [ ] All values rendered into HTML are escaped (`htmlEscape`); JSON strings are
-      escaped (`jsonEscape`); no `innerHTML` with server data in `page.h`, use
-      `textContent`. `tools/test_web_pages.py` checks the pages (skill `web-ui`).
+      `'self'`, the update origin and `http://*.<zone of the check>` (ARCHITECTURE.md §5.10) only; a new external fetch needs its origin
+      added there deliberately, never a bare `*`; `test_page_csp` has the whole function.
+- [ ] All values rendered into HTML are escaped (setup pages: `portal::Html::text()`); JSON strings are
+      escaped (`q()` in `dashboard.cpp`, `util::JsonWriter` for the settings file); no markup from strings in
+      `src/web/page/`, build elements with `h()`/`s()` (text only). `tools/test_web_pages.py` checks the pages
+      (skill `web-ui`).
 - [ ] Inputs are validated (domain syntax, IPs, numeric ranges), with the **same**
       function on every path that sets the value (dashboard and settings import:
       e.g. `config::validBlocklistUrl()`), including length limits of the storage it
       ends up in.
+- [ ] The query log (browsing history) leaves the board only through `GET /api/log`
+      behind `guard(Access::kRead)`: never in stats, health, exports, flash or a log
+      line. Its privacy level is applied when writing, and a stricter one erases
+      (`diag::QueryLog::setLevel()`); a new copy of names or clients needs the same
+      (`diag::History::setLevel()` for today's lists in `GET /api/history`).
+- [ ] Only a hold of the BOOT button removes the password (`web::resetAccess()`): no route,
+      serial command or timer. A new step in that reset keeps the order of ARCHITECTURE.md
+      §8.4 and gets the power-cut tests of `test_reset`. The setup after it saves nothing before
+      the press of the button; a second form while one waits switches the button off.
+- [ ] The station never joins below WPA2 when a password is saved: `WiFi.setMinSecurity()` before the only
+      `WiFi.begin()`, no own choice of an access point (`bssid`) and no `esp_wifi_set_config()`. The BSSID stays
+      behind the login (`/api/stats`), never in `/api/health` or a public page.
 - [ ] Failed-login backoff still applies (per client + fixed 1 s delay); no endpoint
       leaks passwords, the password hash, the setup code, `OTA_PASS` or Wi-Fi
       credentials. The setup code is only ever printed to the serial console.
-- [ ] Responses to unauthenticated users reveal nothing beyond the static page
-      shell (no stats, config, clients or version). The one exception is
+- [ ] Responses to unauthenticated users reveal nothing beyond the static page, its script and
+      its font (no stats, config or clients). Two things tell the version: the names of script and
+      font, which change with their content, so other sites must not be able to test for them
+      (`Cross-Origin-Resource-Policy`, also on 404), and
       `GET /api/health`: exactly the fields of `diag::writeHealthJson()` (version
       and coarse status, no clients, names, settings or URLs; `test_health` fails on
       any other key). Never widen it without updating that test and ARCHITECTURE.md §9.
@@ -68,12 +104,15 @@ network as hostile.
       failed, and the done handler re-checks its own request.
 - [ ] Rollback decisions (`diag::otaVerdict()`) never depend on something an
       unauthenticated LAN host can block (e.g. the single web task): that would
-      let anyone force a downgrade. Only missing Wi-Fi/DNS rolls back.
-- [ ] Firmware images are not signed yet (ARCHITECTURE.md §15 W11): anything that
-      widens who can upload (new route, new auth path) needs that weighed.
+      let anyone force a downgrade. Only Wi-Fi/DNS missing for 5 min in a row roll back.
+- [ ] Updates from the dashboard are signed (ARCHITECTURE.md §9), but a login can still install an
+      unsigned file after a question: weigh anything that widens who can upload (new route, new auth path).
 - [ ] With a signing key configured, the image hash is verified **before**
       `Update.end(true)`; on failure, `Update.abort()`.
-- [ ] The rollback health check still gates `esp_ota_mark_app_valid_cancel_rollback()`.
+- [ ] The rollback health check still gates `esp_ota_mark_app_valid_cancel_rollback()`: no request
+      marks an image valid, and a restart on request waits (`restartAllowed()`). A request of the owner
+      only replaces the board's own one: after the login, after 60 s, and once `handleClient()` has
+      returned (`diag::OwnerAnswered`); never one without a login.
 - [ ] ArduinoOTA stays disabled unless `OTA_PASS` is a real 10+ char password.
 
 ## 4. TLS / upstream
@@ -144,6 +183,10 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
   would block the update site, DNS or NTP (`PROTECTED` in `build_blocklist.py`) and
   refuses size jumps; cache entries never mix checking-disabled answers with
   validated ones.
+- **Shared cache, decisions per device:** what is allowed depends on the device and on rules that change. Decide
+  when serving, never when storing (`dns::refuseAnswer()`).
+- **A sinkhole address is an address:** `0.0.0.0` reaches the device itself on Linux and macOS, so don't use it to
+  answer a name that an attacker controls.
 - **Early randomness:** before Wi-Fi, `esp_random()` is pseudo-random; secrets made
   then use `bootloader_random_enable()`.
 
@@ -153,8 +196,22 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
       clean (also run by pre-commit and CI).
 - [ ] New actions are pinned to a full commit SHA from the action's own repo, with a
       `# vX.Y.Z` comment (Dependabot updates both, after a 7-day cooldown).
-- [ ] Job `permissions` are minimal and commented; workflow default is `{}`.
-- [ ] No `pull_request_target`/`workflow_run` triggers; no untrusted `${{ }}` in `run:`.
+- [ ] Job `permissions` are minimal, with a comment per scope; workflow default is `{}`. Every job
+      with steps has `timeout-minutes`, every checkout `persist-credentials: false`.
+- [ ] No `pull_request_target`/`workflow_run` triggers; no `${{ }}` in `run:` (pass it via `env:`).
+      No caches in `release.yml`.
+- [ ] The job `sign` stays alone with the private key: environment `release-signing`, `permissions: {}`, no
+      checkout, no script or program from the repository or the build, no action but download- and
+      upload-artifact. The secret is named in its one step only (`tools/test_firmware_signature.py`).
+- [ ] No tool, page or workflow concludes from a missing signature that none is needed: whoever changes a
+      release can cut it off. Only an explicit choice of a person skips the check.
+- [ ] Nothing is published before `tools/firmware_signature.py check` has passed in the job `release`.
+- [ ] `deploy-pages` looks its artifact up only once, and a run's artifact list can lag the upload
+      (a failure in Dec 2026): keep the step "Wait until the Pages artifact is listed" before it in `pages.yml` and
+      `release.yml`, and `actions: read` on those jobs and in `blocklist.yml` (a called workflow gets
+      no more than its caller grants). The artifact name carries `github.run_attempt`, as
+      `deploy-pages` refuses two artifacts of one name and a re-run would always fail.
+- [ ] A new workflow that deploys Pages carries the published lists over (skill `blocklist`).
 - [ ] A deploy job `needs:` every job whose failure should stop it (Pages after the
       release exists); attestation checks pin `--signer-workflow` and `--source-ref`.
 - [ ] Keep the OpenSSF Scorecard (`scorecard.yml`) checks green: pinned actions, minimal
@@ -189,7 +246,7 @@ N roots, M distrusted removed` at boot. Remove the entry once the framework
 ## Quick scans
 
 ```bash
-git grep -nE 'setInsecure|strcpy|sprintf\(|VERIFY_NONE|skip_common_name'
+git grep -nE 'setInsecure|strcpy|\bsprintf\(|VERIFY_NONE|skip_common_name' -- src lib  # nothing
 git grep -nE 'innerHTML *=' src/web  # must print nothing
 git grep -nE '\bs\.on\(|onNotFound\(' src/web/dashboard.cpp  # must print nothing (BoundedRoute)
 tools/lint.sh

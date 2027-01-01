@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
+#include <new>
 
 #include "dns/local_zones.h"
 #include "dns/name.h"
@@ -87,21 +89,26 @@ const char* rewriteStatusMessage(RewriteStatus s) {
   switch (s) {
     case RewriteStatus::kAdded: return "rewrite added";
     case RewriteStatus::kUpdated: return "rewrite updated";
+    case RewriteStatus::kReplacedPermanent:
+      return "rewrite updated; it replaces the permanent one, so the name has no rewrite when this ends";
     case RewriteStatus::kRemoved: return "rewrite removed";
     case RewriteStatus::kBadDomain:
       return "invalid domain (use a name like nas.home or *.example.com for its subdomains)";
     case RewriteStatus::kLocalName:
       return "that name is always answered by the device itself (localhost, .local, private reverse "
-             "lookups, Firefox/iCloud canaries)";
+             "lookups, resolver.arpa, Firefox/iCloud canaries)";
     case RewriteStatus::kBadTarget: return "answer must be an IPv4 address, an IPv6 address or a domain name";
     case RewriteStatus::kSelfTarget: return "a domain can't be an alias of itself";
     case RewriteStatus::kLoop: return "that alias would loop or chain more than 8 names";
-    case RewriteStatus::kBadDuration: return "duration must be 1 to 1440 minutes (24 h)";
+    case RewriteStatus::kBadDuration: return "duration must be 1 to 1440 minutes (24 h), or 0 for good";
     case RewriteStatus::kConflict:
       return "this name already has a rewrite of the other kind (a name gets addresses or an alias, not "
              "both): remove it first";
     case RewriteStatus::kFull: return "rewrite list full (64): remove one first";
     case RewriteStatus::kNotFound: return "no such rewrite";
+    case RewriteStatus::kNotLoaded:
+      return "not saved: the saved rewrites can't be read completely; start again with those that "
+             "could be read, or import a settings file that has rewrites";
   }
   return "?";
 }
@@ -312,66 +319,134 @@ void RewriteTable::erase(size_t i) {
   count_--;
 }
 
+bool RewriteTable::conflicts(const Entry& e) const {
+  const bool isAlias = e.kind == TargetKind::kName;
+  const TargetKind others[2] = {isAlias ? TargetKind::kIpv4 : TargetKind::kName, TargetKind::kIpv6};
+  for (int k = 0; k < (isAlias ? 2 : 1); k++)
+    if (find(e.domain, e.domainLen, e.wildcard, others[k]) >= 0) return true;
+  return false;
+}
+
 RewriteStatus RewriteTable::insert(const Entry& e) {
   const int same = find(e.domain, e.domainLen, e.wildcard, e.kind);
   if (same >= 0) {
     entries_[same] = e;
     return RewriteStatus::kUpdated;
   }
-  // Addresses and an alias never share a name.
-  const bool isAlias = e.kind == TargetKind::kName;
-  const TargetKind others[2] = {isAlias ? TargetKind::kIpv4 : TargetKind::kName, TargetKind::kIpv6};
-  for (int k = 0; k < (isAlias ? 2 : 1); k++)
-    if (find(e.domain, e.domainLen, e.wildcard, others[k]) >= 0) return RewriteStatus::kConflict;
+  if (conflicts(e)) return RewriteStatus::kConflict;
   if (count_ >= kMax) return RewriteStatus::kFull;
   entries_[count_++] = e;
   return RewriteStatus::kAdded;
 }
 
-RewriteStatus RewriteTable::add(const char* domain, const char* target, uint32_t minutes, uint64_t nowMs) {
-  Entry e;
+RewriteTable& RewriteTable::operator=(const RewriteTable& other) {
+  if (this == &other) return *this;
+  for (size_t i = 0; i < other.count_; i++) entries_[i] = other.entries_[i];
+  count_ = other.count_;
+  return *this;
+}
+
+RewriteStatus RewriteTable::parseEntry(const char* domain, const char* target, Entry& e) {
   memset(&e, 0, sizeof(e));
   RewriteStatus st = parseRewriteDomain(domain, e.domain, e.domainLen, e.wildcard);
   if (st != RewriteStatus::kAdded) return st;
   st = parseRewriteTarget(target, e.kind, e.addr, e.target, e.targetLen);
   if (st != RewriteStatus::kAdded) return st;
-  if (minutes < 1 || minutes > kMaxMinutes) return RewriteStatus::kBadDuration;
   if (e.kind == TargetKind::kName && !e.wildcard && e.targetLen == e.domainLen &&
       memcmp(e.target, e.domain, e.domainLen) == 0)
     return RewriteStatus::kSelfTarget;
-  e.pending = false;
-  e.expiresMs = nowMs + static_cast<uint64_t>(minutes) * 60000;
-  purgeExpired(nowMs);
+  return RewriteStatus::kAdded;
+}
 
-  // Keep a copy so a rejected alias (loop) leaves the table exactly as it was.
+RewriteStatus RewriteTable::addFromFile(const char* domain, const char* target) {
+  Entry& e = entries_[count_];
+  const RewriteStatus st = parseEntry(domain, target, e);
+  if (st != RewriteStatus::kAdded) return st;
+  e.expiresMs = kNever;
+  return insert(e);
+}
+
+RewriteStatus RewriteTable::add(const char* domain, const char* target, uint32_t minutes, uint64_t nowMs) {
+  if (minutes > kMaxMinutes) return RewriteStatus::kBadDuration;
+  purgeExpired(nowMs);  // before the new entry is made after the last one
+  Entry& e = entries_[count_];
+  RewriteStatus st = parseEntry(domain, target, e);
+  if (st != RewriteStatus::kAdded) return st;
+  e.expiresMs = minutes == kForGood ? kNever : nowMs + static_cast<uint64_t>(minutes) * 60000;
+
+  // Kept, so that a refused alias (loop) leaves the table exactly as it was.
   const int prevIdx = find(e.domain, e.domainLen, e.wildcard, e.kind);
   Entry prev;
   if (prevIdx >= 0) prev = entries_[prevIdx];
+  const size_t at = prevIdx >= 0 ? static_cast<size_t>(prevIdx) : count_;
   st = insert(e);
-  if (!rewriteOk(st) || e.kind != TargetKind::kName) return st;
-
-  // Every alias chain (not just the new one: it may extend another chain) must end
-  // within dns::kMaxRewriteHops. Wildcards are followed from a name under them.
-  bool loops = false;
-  dns::RewriteAnswer probe;
-  for (size_t i = 0; i < count_ && !loops; i++) {
-    const Entry& a = entries_[i];
-    if (a.kind != TargetKind::kName || !active(a, nowMs)) continue;
-    char name[kRewriteTextMax + 4];
-    const int n = snprintf(name, sizeof(name), "%s%s", a.wildcard ? "x." : "", a.domain);
-    if (n > 0 && static_cast<size_t>(n) <= kRewriteTextMax &&
-        resolve(name, static_cast<size_t>(n), nowMs, probe) && probe.end == dns::RewriteAnswer::End::kLoop)
-      loops = true;
-  }
-  if (loops) {
-    const int idx = find(e.domain, e.domainLen, e.wildcard, e.kind);
+  if (!rewriteOk(st)) return st;
+  // Every alias chain, not just the new one: it may extend another chain.
+  char looping[kRewriteTextMax + 3];
+  if (entries_[at].kind == TargetKind::kName && loopingAlias(nowMs, looping, sizeof(looping))) {
     if (prevIdx >= 0)
-      entries_[idx] = prev;
+      entries_[at] = prev;
     else
-      erase(static_cast<size_t>(idx));
+      erase(at);
     return RewriteStatus::kLoop;
   }
-  return st;
+  return prevIdx >= 0 && prev.permanent() && minutes != kForGood ? RewriteStatus::kReplacedPermanent : st;
+}
+
+// Starts at the alias's own answer: a name made up for a wildcard could have an entry of its own.
+bool RewriteTable::chainEnds(size_t i, uint64_t nowMs, bool waiting) const {
+  size_t bytes = 0;  // of the CNAMEs, as in dns::RewriteAnswer::addHop()
+  for (size_t hops = 1; hops <= dns::kMaxRewriteHops; hops++) {
+    bytes += entries_[i].targetLen + 2u;
+    if (bytes > dns::kRewriteChainBytes) return false;
+    int v4, v6, alias;
+    if (!findGroup(entries_[i].target, entries_[i].targetLen, nowMs, waiting, v4, v6, alias) || alias < 0)
+      return true;
+    i = static_cast<size_t>(alias);
+  }
+  return false;
+}
+
+bool RewriteTable::loopingAlias(uint64_t nowMs, char* out, size_t cap) const {
+  for (const bool waiting : {false, true}) {
+    if (waiting && !hasPending()) break;
+    for (size_t i = 0; i < count_; i++) {
+      const Entry& a = entries_[i];
+      if (a.kind != TargetKind::kName || !active(a, nowMs, waiting) || chainEnds(i, nowMs, waiting)) continue;
+      snprintf(out, cap, "%s%s", a.wildcard ? "*." : "", a.domain);
+      return true;
+    }
+  }
+  return false;
+}
+
+void RewriteTable::keepPermanent() {
+  size_t kept = 0;
+  for (size_t i = 0; i < count_; i++)
+    if (entries_[i].permanent()) {
+      if (kept != i) entries_[kept] = entries_[i];
+      kept++;
+    }
+  count_ = kept;
+}
+
+size_t RewriteTable::merge(const RewriteTable& current, const RewriteTable& next, uint64_t nowMs) {
+  *this = next;
+  size_t leftOut = 0;
+  char looping[kRewriteTextMax + 3];
+  // Addresses first: they can only end a chain.
+  for (const bool aliases : {false, true})
+    for (size_t i = 0; i < current.count_; i++) {
+      const Entry& e = current.entries_[i];
+      if (e.permanent() || !active(e, nowMs, true) || (e.kind == TargetKind::kName) != aliases) continue;
+      if (find(e.domain, e.domainLen, e.wildcard, e.kind) >= 0 || insert(e) != RewriteStatus::kAdded) {
+        leftOut++;
+      } else if (aliases && loopingAlias(nowMs, looping, sizeof(looping))) {
+        count_--;
+        leftOut++;
+      }
+    }
+  return leftOut;
 }
 
 RewriteStatus RewriteTable::remove(const char* domain, const char* target) {
@@ -390,13 +465,27 @@ RewriteStatus RewriteTable::remove(const char* domain, const char* target) {
   return RewriteStatus::kRemoved;
 }
 
-bool RewriteTable::findGroup(const char* name, size_t len, uint64_t nowMs, int& v4, int& v6,
+bool RewriteTable::permanentAt(const char* domain, const char* target) const {
+  char d[kRewriteTextMax + 1], t[kRewriteTextMax + 1];
+  uint8_t dLen, tLen;
+  bool wildcard;
+  TargetKind kind;
+  uint8_t addr[16];
+  if (parseRewriteDomain(domain, d, dLen, wildcard) != RewriteStatus::kAdded ||
+      parseRewriteTarget(target, kind, addr, t, tLen) != RewriteStatus::kAdded)
+    return false;
+  const int i = find(d, dLen, wildcard, kind);
+  return i >= 0 && entries_[i].permanent();
+}
+
+bool RewriteTable::findGroup(const char* name, size_t len, uint64_t nowMs, bool waiting, int& v4, int& v6,
                              int& alias) const {
   v4 = v6 = alias = -1;
   // Exact names first.
   for (size_t i = 0; i < count_; i++) {
     const Entry& e = entries_[i];
-    if (e.wildcard || e.domainLen != len || !active(e, nowMs) || memcmp(e.domain, name, len) != 0) continue;
+    if (e.wildcard || e.domainLen != len || !active(e, nowMs, waiting) || memcmp(e.domain, name, len) != 0)
+      continue;
     (e.kind == TargetKind::kIpv4 ? v4 : e.kind == TargetKind::kIpv6 ? v6 : alias) = static_cast<int>(i);
   }
   if (v4 >= 0 || v6 >= 0 || alias >= 0) return true;
@@ -404,7 +493,8 @@ bool RewriteTable::findGroup(const char* name, size_t len, uint64_t nowMs, int& 
   size_t bestLen = 0;
   for (size_t i = 0; i < count_; i++) {
     const Entry& e = entries_[i];
-    if (!e.wildcard || !active(e, nowMs) || len < e.domainLen + 2u || e.domainLen < bestLen) continue;
+    if (!e.wildcard || !active(e, nowMs, waiting) || len < e.domainLen + 2u || e.domainLen < bestLen)
+      continue;
     if (name[len - e.domainLen - 1] != '.' || memcmp(name + len - e.domainLen, e.domain, e.domainLen) != 0)
       continue;
     if (e.domainLen > bestLen) {
@@ -417,13 +507,16 @@ bool RewriteTable::findGroup(const char* name, size_t len, uint64_t nowMs, int& 
 }
 
 bool RewriteTable::resolve(const char* qname, size_t len, uint64_t nowMs, dns::RewriteAnswer& out) const {
-  out.clear();
   const char* name = qname;
   size_t nameLen = len;
-  while (true) {
+  for (bool first = true;; first = false) {
     int v4, v6, alias;
-    if (!findGroup(name, nameLen, nowMs, v4, v6, alias)) {
-      if (out.hops == 0) return false;
+    const bool found = findGroup(name, nameLen, nowMs, false, v4, v6, alias);
+    if (first) {
+      if (!found) return false;
+      out.clear();
+    }
+    if (!found) {
       out.end = dns::RewriteAnswer::End::kForward;  // the last alias target goes upstream
       return true;
     }
@@ -456,6 +549,14 @@ bool RewriteTable::resolve(const char* qname, size_t len, uint64_t nowMs, dns::R
     out.end = dns::RewriteAnswer::End::kAddress;
     return true;
   }
+}
+
+bool RewriteTable::matchedBy(const char* qname, size_t len, uint64_t nowMs, char* out, size_t cap) const {
+  int v4, v6, alias;
+  if (!findGroup(qname, len, nowMs, false, v4, v6, alias)) return false;
+  const Entry& e = entries_[alias >= 0 ? alias : v4 >= 0 ? v4 : v6];
+  snprintf(out, cap, "%s%s", e.wildcard ? "*." : "", e.domain);
+  return true;
 }
 
 size_t RewriteTable::purgeExpired(uint64_t nowMs) {
@@ -494,14 +595,19 @@ bool RewriteTable::hasPending() const {
 bool RewriteTable::serialize(char* out, size_t cap, size_t& written, uint64_t nowMs, bool synced,
                              int64_t unixNow) const {
   written = 0;
-  for (size_t i = 0; i < count_; i++)
-    if (!synced && !entries_[i].pending && nowMs < entries_[i].expiresMs) return false;
+  bool complete = true;
   for (size_t i = 0; i < count_; i++) {
     const Entry& e = entries_[i];
     int64_t expiry;
     if (e.pending) {
       expiry = e.expiresUnix;
+    } else if (e.permanent()) {
+      expiry = 0;
     } else if (nowMs < e.expiresMs) {
+      if (!synced) {
+        complete = false;
+        continue;
+      }
       expiry = unixNow + static_cast<int64_t>(secondsLeft(e.expiresMs, nowMs));
     } else {
       continue;  // expired
@@ -513,18 +619,20 @@ bool RewriteTable::serialize(char* out, size_t cap, size_t& written, uint64_t no
     memcpy(out + written, line, static_cast<size_t>(n));
     written += static_cast<size_t>(n);
   }
-  return true;
+  return complete;
 }
 
-size_t RewriteTable::parse(const char* text, size_t len) {
+size_t RewriteTable::parse(const char* text, size_t len, bool* all) {
   count_ = 0;
-  size_t loaded = 0;
+  size_t loaded = 0, lost = 0;
   size_t start = 0;
   while (start < len) {
     size_t end = start;
     while (end < len && text[end] != '\n') end++;
     // Split into three space-separated fields.
-    char fields[3][kRewriteTextMax + 24];
+    char domain[kRewriteTextMax + 8], target[kRewriteTextMax + 8], until[24];
+    char* const fields[3] = {domain, target, until};
+    const size_t room[3] = {sizeof(domain), sizeof(target), sizeof(until)};
     int nf = 0;
     size_t i = start;
     bool bad = false;
@@ -533,7 +641,7 @@ size_t RewriteTable::parse(const char* text, size_t len) {
       if (i >= end) break;
       size_t j = i;
       while (j < end && !isSpace(text[j])) j++;
-      if (nf == 3 || j - i >= sizeof(fields[0])) {
+      if (nf == 3 || j - i >= room[nf]) {
         bad = true;
         break;
       }
@@ -543,40 +651,56 @@ size_t RewriteTable::parse(const char* text, size_t len) {
       i = j;
     }
     start = end + 1;
+    if (!bad && nf == 0) continue;
+    lost++;  // until it is known to be fine
     if (bad || nf != 3) continue;
     char* stop = nullptr;
     const long long expiry = strtoll(fields[2], &stop, 10);
-    if (!stop || *stop || expiry <= 0) continue;
-    Entry e;
-    memset(&e, 0, sizeof(e));
-    if (parseRewriteDomain(fields[0], e.domain, e.domainLen, e.wildcard) != RewriteStatus::kAdded ||
-        parseRewriteTarget(fields[1], e.kind, e.addr, e.target, e.targetLen) != RewriteStatus::kAdded)
-      continue;
-    if (e.kind == TargetKind::kName && !e.wildcard && e.targetLen == e.domainLen &&
-        memcmp(e.target, e.domain, e.domainLen) == 0)
-      continue;
-    e.pending = true;
+    const bool permanent = strcmp(fields[2], "0") == 0;
+    if (!stop || *stop || (expiry <= 0 && !permanent)) continue;
+    Entry& e = entries_[count_];
+    const RewriteStatus st = parseEntry(fields[0], fields[1], e);
+    if (st == RewriteStatus::kLocalName) lost--;  // the device answers it itself; older firmware took it
+    if (st != RewriteStatus::kAdded) continue;
+    e.pending = !permanent;
     e.expiresUnix = expiry;
-    if (find(e.domain, e.domainLen, e.wildcard, e.kind) >= 0) continue;  // first line wins
-    if (insert(e) == RewriteStatus::kAdded) loaded++;
+    if (permanent) e.expiresMs = kNever;
+    const bool again = find(e.domain, e.domainLen, e.wildcard, e.kind) >= 0;  // first line wins
+    const bool added = !again && insert(e) == RewriteStatus::kAdded;
+    loaded += added;
+    lost -= again || added;
   }
+  if (all) *all = lost == 0;
   return loaded;
+}
+
+bool RewriteTable::view(size_t i, uint64_t nowMs, RewriteView& v) const {
+  const Entry& e = entries_[i];
+  if (!e.pending && nowMs >= e.expiresMs) return false;
+  snprintf(v.domain, sizeof(v.domain), "%s%s", e.wildcard ? "*." : "", e.domain);
+  memcpy(v.target, e.target, e.targetLen);
+  v.target[e.targetLen] = 0;
+  v.kind = e.kind;
+  v.pending = e.pending;
+  v.secondsLeft = e.pending || e.permanent() ? 0 : secondsLeft(e.expiresMs, nowMs);
+  return true;
 }
 
 size_t RewriteTable::list(RewriteView* out, size_t max, uint64_t nowMs) const {
   size_t n = 0;
-  for (size_t i = 0; i < count_ && n < max; i++) {
-    const Entry& e = entries_[i];
-    if (!e.pending && nowMs >= e.expiresMs) continue;
-    RewriteView& v = out[n++];
-    snprintf(v.domain, sizeof(v.domain), "%s%s", e.wildcard ? "*." : "", e.domain);
-    memcpy(v.target, e.target, e.targetLen);
-    v.target[e.targetLen] = 0;
-    v.kind = e.kind;
-    v.pending = e.pending;
-    v.secondsLeft = e.pending ? 0 : secondsLeft(e.expiresMs, nowMs);
-  }
+  for (size_t i = 0; i < count_ && n < max; i++)
+    if (view(i, nowMs, out[n])) n++;
   return n;
+}
+
+RewriteTablePtr makeRewriteTable(util::Memory memory) {
+  void* p = memory.alloc ? memory.alloc(sizeof(RewriteTable)) : nullptr;
+  if (!p) return nullptr;
+  const auto release = memory.release;
+  return RewriteTablePtr(new (p) RewriteTable(), [release](RewriteTable* t) {
+    t->~RewriteTable();
+    release(t);
+  });
 }
 
 }  // namespace rules

@@ -4,8 +4,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <new>
+#include <utility>
 
-#include "rules/rewrites.h"
+#include "family/profile_json.h"
 #include "rules/rule_domain.h"
 #include "util/civil_time.h"
 #include "util/json.h"
@@ -17,9 +20,10 @@ namespace {
 enum class Kind { kText, kBool, kNumber };
 
 Kind kindOf(const char* key) {
-  static const char* const bools[] = {"up_doh", "up_plain",  "up_cdoh", "pad",
-                                      "ad",     "ff_canary", "icloud",  "priv_rev"};
-  static const char* const numbers[] = {"blk_ttl", "log", "rb_day"};
+  static const char* const bools[] = {"up_doh",    "up_plain", "up_cdoh",   "pad",  "ad",
+                                      "ff_canary", "icloud",   "priv_rev",  "help", "btn_pause",
+                                      "cname",     "rebind",   "find_names"};
+  static const char* const numbers[] = {"blk_ttl", "log", "rb_day", "led_pin"};
   for (const char* k : bools)
     if (!strcmp(k, key)) return Kind::kBool;
   for (const char* k : numbers)
@@ -33,54 +37,50 @@ bool isKey(const char* key) {
   return false;
 }
 
-// Current value of a settings key as text (the form setField() accepts).
-bool fieldText(const AppConfig& c, const char* key, char* out, size_t cap) {
-  auto put = [&](const char* s) { return static_cast<size_t>(snprintf(out, cap, "%s", s)) < cap; };
-  auto num = [&](unsigned v) { return static_cast<size_t>(snprintf(out, cap, "%u", v)) < cap; };
-  if (!strcmp(key, "up_pri")) return put(providerName(c.primary));
-  if (!strcmp(key, "up_sec")) return put(providerName(c.secondary));
-  if (!strcmp(key, "up_doh")) return num(c.dohFallback);
-  if (!strcmp(key, "up_plain")) return num(c.plainFallback);
-  if (!strcmp(key, "up_cip")) return put(c.customIp);
-  if (!strcmp(key, "up_cip2")) return put(c.customIp2);
-  if (!strcmp(key, "up_cname")) return put(c.customName);
-  if (!strcmp(key, "up_cdoh")) return num(c.customDoh);
-  if (!strcmp(key, "pad")) return num(c.padding);
-  if (!strcmp(key, "ad")) return num(c.passAd);
-  if (!strcmp(key, "blk_ttl")) return num(c.blockedTtl);
-  if (!strcmp(key, "ff_canary")) return num(c.firefoxCanary);
-  if (!strcmp(key, "icloud")) return num(c.icloudRelay);
-  if (!strcmp(key, "priv_rev")) return num(c.privateReverse);
-  if (!strcmp(key, "tz")) return put(c.timezone);
-  if (!strcmp(key, "log")) return num(c.logLevel);
-  if (!strcmp(key, "rb_mode")) return put(sched::rebootModeName(c.reboot.mode));
-  if (!strcmp(key, "rb_day")) return num(c.reboot.weekday);
-  if (!strcmp(key, "rb_time")) {
-    return static_cast<size_t>(snprintf(out, cap, "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u)) <
-           cap;
-  }
-  return false;
-}
-
 void hhmm(char (&out)[6], uint8_t h, uint8_t m) {
   snprintf(out, sizeof(out), "%02u:%02u", h % 24u, m % 60u);
 }
 
-void writeRules(util::JsonWriter& w, const std::string& list) {
+void writeRules(util::JsonWriter& w, const rules::RuleListPtr& list) {
   w.beginArray();
-  size_t start = 0;
-  while (start < list.size()) {
-    size_t nl = list.find('\n', start);
-    if (nl == std::string::npos) nl = list.size();
-    if (nl > start) w.value(list.data() + start, nl - start);
-    start = nl + 1;
-  }
+  if (list)
+    for (const rules::Rule r : *list) w.value(r.text, r.len);
   w.endArray();
+}
+
+void writeIp(util::JsonWriter& w, uint32_t address) {
+  char ip[clients::kIpText];
+  clients::formatIp(address, ip);
+  w.value(ip);
+}
+
+void writeTie(util::JsonWriter& w, const clients::DeviceTie& t) {
+  if (t.hasMac) {
+    char mac[clients::kMacText];
+    clients::formatMac(t.mac, mac);
+    w.key("mac");
+    w.value(mac);
+  }
+  if (t.lastIp) {
+    w.key("ip");
+    writeIp(w, t.lastIp);
+  }
+  if (t.madeFor && t.madeFor != t.lastIp) {
+    w.key("madeFor");
+    writeIp(w, t.madeFor);
+  }
+  if (t.shared) {
+    w.key("shared");
+    w.value(true);
+  }
 }
 
 class Parser {
  public:
-  Parser(const char* text, size_t len, char* why, size_t cap) : r_(text, len), why_(why), cap_(cap) {}
+  Parser(const char* text, size_t len, char* why, size_t cap, util::Memory memory)
+      : r_(text, len), why_(why), cap_(cap), memory_(memory) {}
+
+  bool noMemory() const { return noMemory_; }
 
   bool run(const AppConfig& current, Backup& b) {
     b = Backup{};
@@ -88,9 +88,14 @@ class Parser {
     if (!r_.beginObject()) return say("not a settings file (expected a JSON object)");
     bool sawFormat = false, sawVersion = false;
     char key[32];
+    static const char* const kSections[] = {"format",   "version",   "settings", "blocklist", "rules",
+                                            "bans",     "bansByMac", "devices",  "rewrites",  "profiles",
+                                            "firmware", "hostname",  "exported"};
+    uint32_t sections = 0;
     while (r_.nextKey(key, sizeof(key))) {
       bool ok;
       ctx_ = key;
+      if (isTwice(kSections, sections, key)) return say("\"%s\" is in the file twice", key);
       if (!strcmp(key, "format")) {
         char f[48];
         if (r_.peek() != util::JsonReader::Type::kString || !r_.readString(f, sizeof(f)) ||
@@ -111,6 +116,14 @@ class Parser {
         ok = rules(b);
       } else if (!strcmp(key, "bans")) {
         ok = bans(b);
+      } else if (!strcmp(key, "bansByMac")) {
+        ok = bansByMac(b);
+      } else if (!strcmp(key, "devices")) {
+        ok = devices(b);
+      } else if (!strcmp(key, "rewrites")) {
+        ok = rewrites(b);
+      } else if (!strcmp(key, "profiles")) {
+        ok = profiles(b);
       } else if (!strcmp(key, "firmware") || !strcmp(key, "hostname") || !strcmp(key, "exported")) {
         ok = r_.skipValue();  // informational only
       } else {
@@ -123,6 +136,7 @@ class Parser {
     if (!r_.ok() || !r_.atEnd()) return failed();
     if (!sawFormat) return say("not a settings file from this ad blocker (no \"format\")");
     if (!sawVersion) return say("settings file has no \"version\"");
+    if (b.bans && !added(b.bans->finishBans())) return false;
     if (b.hasSettings) {
       const char* why = nullptr;
       if (!validate(b.settings, &why)) return say("settings: %s", why);
@@ -138,6 +152,21 @@ class Parser {
       vsnprintf(why_, cap_, fmt, ap);
       va_end(ap);
       message_ = true;
+    }
+    return false;
+  }
+  // The dashboard names the list address before it sends the file. It reads that with JSON.parse, where
+  // the last of two keys wins: a second "blocklist" would make it name another address than the one set
+  // here. `seen` belongs to one object. Unknown keys don't matter.
+  template <size_t N>
+  static bool isTwice(const char* const (&known)[N], uint32_t& seen, const char* key) {
+    static_assert(N <= 32, "one bit each");
+    for (size_t i = 0; i < N; i++) {
+      if (strcmp(known[i], key) != 0) continue;
+      const uint32_t bit = 1u << i;
+      const bool twice = seen & bit;
+      seen |= bit;
+      return twice;
     }
     return false;
   }
@@ -186,9 +215,11 @@ class Parser {
 
   bool blocklist(Backup& b) {
     if (!r_.beginObject()) return false;
-    b.hasBlocklist = true;
     char key[16];
+    static const char* const kFields[] = {"url", "time"};
+    uint32_t seen = 0;
     while (r_.nextKey(key, sizeof(key))) {
+      if (isTwice(kFields, seen, key)) return say("\"blocklist.%s\" is in the file twice", key);
       if (!strcmp(key, "url")) {
         char url[kMaxBlocklistUrl + 1];
         size_t n = 0;
@@ -196,12 +227,14 @@ class Parser {
         const char* bad = nullptr;
         if (!validBlocklistUrl(url, n, &bad)) return say("%s", bad);
         b.blocklistUrl.assign(url, n);
+        b.hasBlocklistUrl = true;
       } else if (!strcmp(key, "time")) {
         char t[8];
         if (r_.peek() != util::JsonReader::Type::kString || !r_.readString(t, sizeof(t)))
           return say("blocklist.time must be HH:MM");
         if (!util::parseHhMm(t, b.blocklistHour, b.blocklistMinute))
           return say("blocklist.time must be HH:MM");
+        b.hasBlocklistTime = true;
       } else {
         b.ignoredKeys++;
         if (!r_.skipValue()) return false;
@@ -210,29 +243,28 @@ class Parser {
     return r_.ok();
   }
 
-  bool ruleList(const char* name, std::string& list, size_t& count) {
+  bool ruleList(const char* name, rules::RuleListPtr& out) {
     if (!r_.beginArray()) return false;
-    list.clear();
-    count = 0;
+    auto list = std::make_shared<rules::RuleList>(memory_);
+    rules::UniqueRules unique(*list, kMaxBackupRules);  // the dashboard never stores one twice
     char raw[300], norm[rules::kMaxRuleDomain + 1];
     while (r_.nextElement()) {
       size_t n = 0;
       if (!r_.readString(raw, sizeof(raw), &n)) return false;
       if (!rules::normaliseRuleDomain(raw, n, norm, sizeof(norm)))
         return say("rules.%s: invalid domain \"%.60s\"", name, raw);
-      // Duplicates collapse (the dashboard never stores one twice).
-      const size_t len = strlen(norm);
-      bool dup = false;
-      for (size_t pos = 0; pos < list.size() && !dup;) {
-        const size_t nl = list.find('\n', pos);
-        dup = nl - pos == len && list.compare(pos, len, norm) == 0;
-        pos = nl + 1;
+      switch (unique.add({norm, strlen(norm)})) {
+        case rules::UniqueRules::Added::kAdded:
+        case rules::UniqueRules::Added::kDuplicate: break;
+        case rules::UniqueRules::Added::kFull:
+          return say("rules.%s: more than %u domains", name, static_cast<unsigned>(kMaxBackupRules));
+        case rules::UniqueRules::Added::kNoMemory:
+          noMemory_ = true;
+          return say("not enough free memory for the rules");
       }
-      if (dup) continue;
-      if (count >= kMaxBackupRules)
-        return say("rules.%s: more than %u domains", name, static_cast<unsigned>(kMaxBackupRules));
-      addRule(list, count, norm);
     }
+    list->trim();
+    out = std::move(list);
     return r_.ok();
   }
 
@@ -243,11 +275,11 @@ class Parser {
       if (!strcmp(key, "block")) {
         ctx_ = "rules.block";
         b.hasBlockRules = true;
-        if (!ruleList("block", b.blockRules, b.blockCount)) return false;
+        if (!ruleList("block", b.blockRules)) return false;
       } else if (!strcmp(key, "allow")) {
         ctx_ = "rules.allow";
         b.hasAllowRules = true;
-        if (!ruleList("allow", b.allowRules, b.allowCount)) return false;
+        if (!ruleList("allow", b.allowRules)) return false;
       } else {
         b.ignoredKeys++;
         if (!r_.skipValue()) return false;
@@ -256,20 +288,162 @@ class Parser {
     return r_.ok();
   }
 
+  bool makeList(clients::DeviceListPtr& list) {
+    if (!list) list = clients::makeDeviceList(memory_);
+    if (list) return true;
+    noMemory_ = true;
+    return say("not enough free memory for the devices");
+  }
+  bool added(bool ok) {
+    return ok || say("bans: more than %u devices", static_cast<unsigned>(clients::DeviceList::kMaxBans));
+  }
+
+  // An address that no device has (0.x, 127.x) is left out: v0.10.0 took and exported it.
+  bool addBan(Backup& b, const clients::DeviceTie& t, bool plain) {
+    bool skipped;
+    if (!added(b.bans->readBan(t, plain, &skipped))) return false;
+    b.ignoredKeys += skipped;
+    return true;
+  }
+
+  // Addresses, as in every version. A MAC is fine too.
   bool bans(Backup& b) {
     if (!r_.beginArray()) return false;
     b.hasBans = true;
-    b.bans = clients::BanList{};
-    char ip[20];
+    if (!makeList(b.bans)) return false;
+    char text[24];
     while (r_.nextElement()) {
       size_t n = 0;
-      uint8_t a[4];
-      if (r_.peek() != util::JsonReader::Type::kString || !r_.readString(ip, sizeof(ip), &n))
+      clients::DeviceTie t;
+      if (r_.peek() != util::JsonReader::Type::kString || !r_.readString(text, sizeof(text), &n))
         return say("bans: invalid IPv4 address");
-      if (!rules::parseIpv4Strict(ip, n, a)) return say("bans: invalid IPv4 address \"%s\"", ip);
-      uint32_t v;
-      memcpy(&v, a, 4);  // network byte order, like lwIP
-      if (!b.bans.add(v)) return say("bans: more than %d addresses", clients::BanList::kMax);
+      t.hasMac = clients::parseMac(text, n, t.mac);
+      if (!t.hasMac && !(clients::parseIp(text, n, t.madeFor) && t.madeFor))
+        return say("bans: invalid IPv4 address \"%s\"", text);
+      if (!addBan(b, t, !t.hasMac)) return false;
+    }
+    return r_.ok();
+  }
+
+  // One device: {"mac", "ip" (the last known), "madeFor" (if another), "shared"} and, for `devices`,
+  // {"name", "type"}. Needed is one of the first three.
+  bool device(Backup& b, clients::NameEntry& d) {
+    char key[16], text[clients::kMaxNameBytes + 32];
+    if (!r_.beginObject()) return false;
+    while (r_.nextKey(key, sizeof(key))) {
+      size_t n = 0;
+      if (!strcmp(key, "shared")) {
+        if (!r_.readBool(d.shared)) return false;
+        continue;
+      }
+      const bool mac = !strcmp(key, "mac"), name = !strcmp(key, "name");
+      const bool ip = !strcmp(key, "ip"), madeFor = !strcmp(key, "madeFor");
+      if (!mac && !ip && !madeFor && !name && strcmp(key, "type") != 0) {
+        b.ignoredKeys++;
+        if (!r_.skipValue()) return false;
+        continue;
+      }
+      if (!r_.readString(text, sizeof(text), &n)) return false;
+      if (mac && !(d.hasMac = clients::parseMac(text, n, d.mac)))
+        return say("%s: invalid MAC address \"%.40s\"", ctx_, text);
+      uint32_t& address = ip ? d.lastIp : d.madeFor;
+      if ((ip || madeFor) && !(clients::parseIp(text, n, address) && address))
+        return say("%s: invalid IPv4 address \"%.40s\"", ctx_, text);
+      size_t nameLen = 0;
+      if (name && !clients::parseSavedDeviceName(text, n, d.name, nameLen))
+        return say("%s: a name has up to %u characters and no line breaks", ctx_,
+                   static_cast<unsigned>(clients::kMaxNameChars));
+      if (name) d.nameLen = static_cast<uint8_t>(nameLen);
+      if (!mac && !ip && !madeFor && !name && !clients::parseDeviceType(text, n, d.type))
+        return say("%s: unknown type \"%.40s\"", ctx_, text);
+    }
+    if (!r_.ok()) return false;
+    if (!d.hasMac && !d.lastIp && !d.madeFor) return say("%s: a device without \"mac\" and \"ip\"", ctx_);
+    if (d.shared && !(d.hasMac && (d.lastIp || d.madeFor)))
+      return say("%s: a shared MAC address needs an \"ip\"", ctx_);
+    return true;
+  }
+
+  // Next to `bans`, which has the last known addresses for firmware up to v0.10.0. In any order.
+  bool bansByMac(Backup& b) {
+    if (!r_.beginArray()) return false;
+    b.hasBans = true;
+    if (!makeList(b.bans)) return false;
+    while (r_.nextElement()) {
+      clients::NameEntry d;
+      if (!device(b, d) || !addBan(b, d, false)) return false;
+    }
+    return r_.ok();
+  }
+
+  bool devices(Backup& b) {
+    if (!r_.beginArray()) return false;
+    b.hasNames = true;
+    if (!makeList(b.names)) return false;
+    while (r_.nextElement()) {
+      clients::NameEntry d;
+      if (!device(b, d)) return false;
+      if (!b.names->readName(d))
+        return say("devices: more than %u names", static_cast<unsigned>(clients::DeviceList::kMaxNamed));
+    }
+    return r_.ok();
+  }
+
+  // Each entry passes the checks of the dashboard's form (rules::RewriteTable::add()).
+  bool rewrites(Backup& b) {
+    if (!r_.beginArray()) return false;
+    b.hasRewrites = true;
+    b.rewrites = rules::makeRewriteTable(memory_);
+    if (!b.rewrites) {
+      noMemory_ = true;
+      return say("not enough free memory for the rewrites");
+    }
+    while (r_.nextElement())
+      if (!rewrite(b)) return false;
+    char name[rules::kRewriteTextMax + 3];
+    if (r_.ok() && b.rewrites->loopingAlias(0, name, sizeof(name)))
+      return say("rewrites: \"%.60s\": %s", name, rules::rewriteStatusMessage(rules::RewriteStatus::kLoop));
+    return r_.ok();
+  }
+
+  bool rewrite(Backup& b) {
+    char name[rules::kRewriteTextMax + 8] = "", answer[rules::kRewriteTextMax + 8] = "", key[16];
+    if (!r_.beginObject()) return false;
+    while (r_.nextKey(key, sizeof(key))) {
+      if (!strcmp(key, "name")) {
+        if (!r_.readString(name, sizeof(name))) return false;
+      } else if (!strcmp(key, "answer")) {
+        if (!r_.readString(answer, sizeof(answer))) return false;
+      } else {
+        b.ignoredKeys++;
+        if (!r_.skipValue()) return false;
+      }
+    }
+    if (!r_.ok()) return false;
+    const rules::RewriteStatus st = b.rewrites->addFromFile(name, answer);
+    return rules::rewriteOk(st) || say("rewrites: \"%.60s\": %s", name, rules::rewriteStatusMessage(st));
+  }
+
+  bool profiles(Backup& b) {
+    if (!r_.beginArray()) return false;
+    b.hasProfiles = true;
+    b.profiles = family::makeProfileTable(memory_);
+    util::Block<char> room(memory_);
+    if (!b.profiles || !room.reserve(sizeof(family::ProfileInput))) {
+      noMemory_ = true;
+      return say("not enough free memory for the profiles");
+    }
+    while (r_.nextElement()) {
+      auto* const in = new (room.data()) family::ProfileInput();
+      char why[160] = "";
+      if (!family::readProfile(r_, family::Source::kFile, *in, why, sizeof(why)))
+        return *why && say("profiles: %s", why);
+      b.ignoredKeys += in->ignored;
+      uint8_t id = 0;
+      family::Status st = b.profiles->put(in->profile, id);
+      if (st == family::Status::kOk) st = b.profiles->setDevices(id, in->device, in->devices);
+      if (st != family::Status::kOk)
+        return say("profiles: \"%.60s\": %s", in->profile.name, family::statusMessage(st));
     }
     return r_.ok();
   }
@@ -277,19 +451,62 @@ class Parser {
   util::JsonReader r_;
   char* why_;
   size_t cap_;
+  util::Memory memory_;
+  bool noMemory_ = false;
   bool message_ = false;
   const char* ctx_ = nullptr;  // top-level key being read (points into run()'s buffer)
 };
 
 }  // namespace
 
-void addRule(std::string& list, size_t& count, const char* domain) {
-  list += domain;
-  list += '\n';
-  count++;
+bool fieldText(const AppConfig& c, const char* key, char* out, size_t cap) {
+  auto put = [&](const char* s) { return static_cast<size_t>(snprintf(out, cap, "%s", s)) < cap; };
+  auto num = [&](unsigned v) { return static_cast<size_t>(snprintf(out, cap, "%u", v)) < cap; };
+  if (!strcmp(key, "up_pri")) return put(providerName(c.primary));
+  if (!strcmp(key, "up_sec")) return put(providerName(c.secondary));
+  if (!strcmp(key, "up_doh")) return num(c.dohFallback);
+  if (!strcmp(key, "up_plain")) return num(c.plainFallback);
+  if (!strcmp(key, "up_cip")) return put(c.customIp);
+  if (!strcmp(key, "up_cip2")) return put(c.customIp2);
+  if (!strcmp(key, "up_cname")) return put(c.customName);
+  if (!strcmp(key, "up_cdoh")) return num(c.customDoh);
+  if (!strcmp(key, "pad")) return num(c.padding);
+  if (!strcmp(key, "ad")) return num(c.passAd);
+  if (!strcmp(key, "blk_ttl")) return num(c.blockedTtl);
+  if (!strcmp(key, "ff_canary")) return num(c.firefoxCanary);
+  if (!strcmp(key, "icloud")) return num(c.icloudRelay);
+  if (!strcmp(key, "priv_rev")) return num(c.privateReverse);
+  if (!strcmp(key, "help")) return num(c.helpPage);
+  if (!strcmp(key, "btn_pause")) return num(c.buttonPause);
+  if (!strcmp(key, "led")) return put(diag::lightModeName(c.light));
+  if (!strcmp(key, "led_pin")) return num(c.lightPin);
+  if (!strcmp(key, "cname")) return num(c.checks.cname);
+  if (!strcmp(key, "rebind")) return num(c.checks.rebind);
+  if (!strcmp(key, "find_names")) return num(c.findNames);
+  if (!strcmp(key, "tz")) return put(c.timezone);
+  if (!strcmp(key, "log")) return num(c.logLevel);
+  if (!strcmp(key, "rb_mode")) return put(sched::rebootModeName(c.reboot.mode));
+  if (!strcmp(key, "rb_day")) return num(c.reboot.weekday);
+  if (!strcmp(key, "qlog")) return put(diag::queryLogLevelName(c.queryLog));
+  if (!strcmp(key, "rb_time")) {
+    return static_cast<size_t>(snprintf(out, cap, "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u)) <
+           cap;
+  }
+  return false;
 }
 
-void writeBackup(const Backup& b, const BackupMeta& meta, std::string& out) {
+size_t backupTextSize(const Backup& b) {
+  size_t n = 4096;  // everything but the rules and rewrites
+  for (const rules::RuleListPtr* l : {&b.blockRules, &b.allowRules})
+    if (*l) n += (*l)->bytes() + (*l)->count() * 10;  // each rule on its own line, in quotes
+  if (b.bans) n += b.bans->bans() * 240;
+  if (b.names) n += b.names->named() * (2 * clients::kMaxNameBytes + 280);  // a quote takes two
+  if (b.rewrites) n += b.rewrites->size() * (sizeof(rules::RewriteView) + 80);
+  if (b.profiles && b.profiles->size()) n += family::kMaxJsonBytes;
+  return n;
+}
+
+void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) {
   util::JsonWriter w(out);
   w.beginObject();
   w.key("format");
@@ -308,6 +525,7 @@ void writeBackup(const Backup& b, const BackupMeta& meta, std::string& out) {
   char text[128];
   for (size_t i = 0; i < kKeyCount; i++) {
     const char* k = kKeys[i];
+    if (meta.keep && !meta.keep(k)) continue;
     if (!fieldText(b.settings, k, text, sizeof(text))) continue;
     w.key(k);
     switch (kindOf(k)) {
@@ -338,17 +556,59 @@ void writeBackup(const Backup& b, const BackupMeta& meta, std::string& out) {
 
   w.key("bans");
   w.beginArray();
-  for (int i = 0; i < b.bans.size(); i++) {
-    const uint32_t v = b.bans.at(i);
-    uint8_t a[4];
-    memcpy(a, &v, 4);
-    char ip[16];
-    snprintf(ip, sizeof(ip), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
-    w.value(ip);
+  for (size_t i = 0; b.bans && i < b.bans->bans(); i++)
+    if (b.bans->ban(i).address()) writeIp(w, b.bans->ban(i).address());
+  w.endArray();
+  w.key("bansByMac");
+  w.beginArray();
+  for (size_t i = 0; b.bans && i < b.bans->bans(); i++) {
+    if (!b.bans->needsOwnLine(b.bans->ban(i))) continue;
+    w.beginObject();
+    writeTie(w, b.bans->ban(i));
+    w.endObject();
   }
   w.endArray();
+
+  if (b.names) {
+    w.key("devices");
+    w.beginArray();
+  }
+  for (size_t i = 0; b.names && i < b.names->named(); i++) {
+    const clients::NameEntry& d = b.names->name(i);
+    w.beginObject();
+    writeTie(w, d);
+    w.key("name");
+    w.value(d.name);
+    w.key("type");
+    w.value(clients::deviceTypeName(d.type));
+    w.endObject();
+  }
+  if (b.names) w.endArray();
+
+  if (b.rewrites) {
+    w.key("rewrites");
+    w.beginArray();
+  }
+  for (size_t i = 0; b.rewrites && i < b.rewrites->size(); i++) {
+    rules::RewriteView v;
+    if (!b.rewrites->view(i, 0, v) || !v.permanent()) continue;
+    w.beginObject();
+    w.key("name");
+    w.value(v.domain);
+    w.key("answer");
+    w.value(v.target);
+    w.endObject();
+  }
+  if (b.rewrites) w.endArray();
+
+  if (b.profiles) {
+    w.key("profiles");
+    w.beginArray();
+    for (size_t i = 0; i < b.profiles->size(); i++) family::writeProfile(w, *b.profiles, b.profiles->at(i));
+    w.endArray();
+  }
   w.endObject();
-  out += '\n';
+  out.push('\n');
 }
 
 bool validBlocklistUrl(const char* url, size_t len, const char** why) {
@@ -382,20 +642,42 @@ bool loadBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, con
   return moved;
 }
 
+const char* blocklistUrlInEffect(const char* url, size_t len, const char* defaultUrl) {
+  return isDefaultBlocklistUrl(url, len, defaultUrl) ? defaultUrl : url;
+}
+
 const char* saveBlocklistUrl(hal::IKeyValueStore& kv, const BlocklistUrlKeys& keys, const char* defaultUrl,
                              const char* url, size_t len, const char* current) {
   const bool isDefault = isDefaultBlocklistUrl(url, len, defaultUrl);
-  const char* next = isDefault ? defaultUrl : url;
+  const char* next = blocklistUrlInEffect(url, len, defaultUrl);
+  if (isDefault) {
+    // Nothing stored = the default, wherever a later firmware moves it. Overwritten first: only a
+    // write proves that the flash follows (auth::PasswordStore::eraseStored()). If the erase then
+    // fails, loadBlocklistUrl() takes the old default's address as "the default" in every version.
+    char left[kMaxBlocklistUrl + 1];
+    if (kv.getString(keys.url, left, sizeof(left))) {
+      if (!kv.setString(keys.url, kLegacyBlocklistUrl)) return nullptr;
+      kv.erase(keys.url);
+    }
+  } else if (!kv.setString(keys.url, url)) {
+    return nullptr;
+  }
+  // After the URL: the updater sends an ETag only to the URL it came from, so a restart in
+  // between can't mix them up.
   if (!current || strcmp(next, current) != 0) kv.erase(keys.etag);  // that ETag is for the old list
-  if (isDefault)
-    kv.erase(keys.url);  // nothing stored = the default, wherever a later firmware moves it
-  else
-    kv.setString(keys.url, url);
   return next;
 }
 
+bool saveBlocklistTime(hal::IKeyValueStore& kv, const char* hourKey, const char* minuteKey, uint8_t hour,
+                       uint8_t minute, uint8_t oldHour) {
+  if (!kv.setU32(hourKey, hour)) return false;
+  if (kv.setU32(minuteKey, minute)) return true;
+  kv.setU32(hourKey, oldHour);
+  return false;
+}
+
 bool parseBackup(const char* text, size_t len, const AppConfig& current, Backup& out, char* why,
-                 size_t whyCap) {
+                 size_t whyCap, util::Memory memory) {
   char dummy[4];
   if (!why || !whyCap) why = dummy, whyCap = sizeof(dummy);
   why[0] = 0;
@@ -405,9 +687,10 @@ bool parseBackup(const char* text, size_t len, const AppConfig& current, Backup&
   }
   // A UTF-8 byte order mark (some editors add one) is not JSON.
   if (len >= 3 && memcmp(text, "\xEF\xBB\xBF", 3) == 0) text += 3, len -= 3;
-  Parser p(text, len, why, whyCap);
+  Parser p(text, len, why, whyCap, memory);
   if (p.run(current, out)) return true;
   out = Backup{};
+  out.noMemory = p.noMemory();
   return false;
 }
 

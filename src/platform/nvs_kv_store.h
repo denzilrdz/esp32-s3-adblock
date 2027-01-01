@@ -19,8 +19,8 @@ class NvsKvStore final : public hal::IKeyValueStore {
   bool getString(const char* key, char* out, size_t outSize) const override {
     LockGuard g(mutex_);
     if (!prefs_.isKey(key)) return false;
-    const size_t n = prefs_.getString(key, out, outSize);
-    return n > 0 || (outSize > 0 && out[0] == 0);
+    // The length with the terminator, so 1 for "" and 0 only for a failure.
+    return prefs_.getString(key, out, outSize) > 0;
   }
   bool setString(const char* key, const char* value) override {
     LockGuard g(mutex_);
@@ -35,6 +35,16 @@ class NvsKvStore final : public hal::IKeyValueStore {
   bool setU32(const char* key, uint32_t v) override {
     LockGuard g(mutex_);
     return prefs_.putUInt(key, v) == sizeof(v);
+  }
+  bool getBool(const char* key, bool& out) const override {
+    LockGuard g(mutex_);
+    if (!prefs_.isKey(key)) return false;
+    out = prefs_.getBool(key, false);
+    return true;
+  }
+  bool setBool(const char* key, bool v) override {
+    LockGuard g(mutex_);
+    return prefs_.putBool(key, v) == 1;
   }
   bool getI64(const char* key, int64_t& out) const override {
     LockGuard g(mutex_);

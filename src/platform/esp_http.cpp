@@ -63,7 +63,7 @@ bool isRedirect(int status) {
 hal::HttpGetResult EspHttpClient::get(const hal::HttpGetRequest& req, hal::IHttpBodySink& sink) {
   // Every step below has a timeout (req.timeoutMs, up to 20 s per read), but the DNS
   // lookup + TCP connect + TLS handshake inside esp_http_client_open(), per hop, give
-  // no chance to feed the 5 s task watchdog: one slow moment at the 03:00 update then
+  // no chance to feed the 5 s task watchdog: one slow moment at the 02:00 update then
   // restarted the board. So the watchdog is paused and kMaxDownloadUs bounds the whole.
   WatchdogPause noWatchdog;
   // ...and the software watchdog covers what the deadline below can't: a hang inside

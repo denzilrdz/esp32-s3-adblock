@@ -40,8 +40,9 @@ class LivenessMonitor {
   void disarm(int id);  // stop watching, e.g. the download finished
 
   // The first armed activity silent for longer than its limit, or nullptr. Records the
-  // time of the check for lastCheckMs().
-  const char* check();
+  // time of the check for lastCheckMs(). `excused` (an id) counts as alive, so its silence starts anew
+  // with the first check that doesn't excuse it.
+  const char* check(int excused = -1);
   // When check() last ran (32-bit ms), 0 before the first run.
   uint32_t lastCheckMs() const { return lastCheck_.load(); }
   // True if check() hasn't run for `limitMs` (the checker itself stopped).

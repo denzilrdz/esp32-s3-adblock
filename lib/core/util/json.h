@@ -1,7 +1,7 @@
 #pragma once
 // Minimal JSON for the settings file (config/backup.h): a writer that appends to a
-// std::string and a strict pull reader over a caller's buffer. Not for the DNS hot
-// path (the writer allocates).
+// TextBlock (check its ok() at the end: false = out of memory) and a strict pull reader over
+// a caller's buffer. Not for the DNS hot path (the writer allocates).
 //
 // Reader: RFC 8259 syntax, UTF-8 passed through, \uXXXX escapes (with surrogate pairs)
 // decoded to UTF-8. Errors are sticky: after the first one every call fails and
@@ -11,13 +11,14 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
+
+#include "util/block.h"
 
 namespace util {
 
 class JsonWriter {
  public:
-  explicit JsonWriter(std::string& out) : out_(out) {}
+  explicit JsonWriter(TextBlock& out) : out_(out) {}
 
   void beginObject();
   void endObject();
@@ -34,7 +35,10 @@ class JsonWriter {
   void newline();
   void quoted(const char* s, size_t len);
 
-  std::string& out_;
+  void put(char c) { out_.push(c); }
+  void put(const char* s);
+
+  TextBlock& out_;
   int depth_ = 0;
   bool first_ = true;      // no item yet in the current container
   bool afterKey_ = false;  // the next value follows "key": on the same line
@@ -51,7 +55,8 @@ class JsonReader {
 
   bool beginObject();
   // Next key of the current object into key (NUL-terminated). False at '}' (consumed)
-  // or on an error; check ok() to tell them apart.
+  // or on an error; check ok() to tell them apart. A key that doesn't fit is none that the
+  // caller knows: it becomes "", to be skipped like any other unknown one.
   bool nextKey(char* key, size_t cap);
   bool beginArray();
   // True if another element follows; false at ']' (consumed) or on an error.

@@ -6,10 +6,13 @@ description: Rules and checklist for DNS packet handling. Use before changing an
 # DNS protocol rules
 
 Code: `lib/core/dns/message.{h,cpp}` (parse/build), `name.{h,cpp}`,
-`local_zones.{h,cpp}`, `rewrite_reply.{h,cpp}`, `query_policy.h`; the pipeline that applies them is
+`local_zones.{h,cpp}`, `rewrite_reply.{h,cpp}`, `answer_check.{h,cpp}`, `query_policy.h` (and `mdns_nsec.{h,cpp}`, only for the mDNS name); the pipeline that applies them is
 `DnsService::processQuery()` in `src/tasks/dns_service.cpp`; the policy order is
-`dns::decidePolicy()` in `query_policy.h` (adapter: `src/app/app_policy.h`). Tests:
-`test/test_dns`, `test/test_local_zones`, `test/test_rules` (rewrites), `test/test_policy`.
+`dns::decidePolicy()` and the whole decision order `dns::planQuery()`, both in
+`query_policy.h` (adapter: `src/app/app_policy.h`). `GET /api/why` (`diag/why.*`) runs the
+same `planQuery()`: a new layer needs a `WhyLayer` and a read-only source there. Only
+names in the zone of "Is it working?" (`diag/dns_check.*`) are answered before all that. Tests:
+`test/test_dns`, `test/test_local_zones`, `test/test_rules` (rewrites), `test/test_policy`, `test/test_answer`, `test/test_why`.
 Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
 
 ## Incoming query validation (in order)
@@ -41,7 +44,12 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
   info-code 15 "Blocked" (17 "Filtered" for a banned client).
 - **Local:** `localhost`/`*.localhost` → 127.0.0.1 / ::1; RFC 6303 private reverse
   zones → NXDOMAIN; `use-application-dns.net` → NXDOMAIN; iCloud Private Relay
-  canaries → NXDOMAIN only if enabled.
+  canaries → NXDOMAIN only if enabled; `resolver.arpa` and below → NODATA for every
+  type, no setting (RFC 9462 §6.1).
+- **Private-use names** (`lan`, `internal`, `home.arpa` and below, with `priv_rev`) →
+  NXDOMAIN, but only **after** the policy: a rewrite for `nas.lan` must win. New zones a
+  user may want to rewrite go in `classifyPrivateName()`, not `classifyLocal()`.
+  Exception: DS with DO for exactly `home.arpa` is forwarded (RFC 8375 §4).
 - **Upstream timeout / all upstreams down** → SERVFAIL (never silence).
 - **DNS rewrites** (`dns/rewrite_reply`, ARCHITECTURE.md §5.7): address rewrites
   answer A/AAAA, other types NODATA + SOA; aliases answer a CNAME chain plus the
@@ -60,6 +68,10 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
   the same length).
 - **Cache:** only answers from authenticated upstreams, never answers to CD=1 queries
   (unvalidated: RFC 6840 §5.9). The key is lowercase name, type, class, DO.
+- **Answer check** (`dns::refuseAnswer()`, ARCHITECTURE.md §5.13): runs for every reply with an answer to a
+  forwarded query, from the cache and in `onAnswer()`, for the client that gets it. Never cache
+  its result, and give the cache the upstream's answer. A new path that serves an answer must call
+  `policy_.refuses()`; rewrites and safe search don't. For `rebind` reply NODATA, never `0.0.0.0`.
 - An answer over `Forwarder::kMaxAnswer` (4 KB) never arrives: the transport reports
   `IoStatus::kTooBig` and the client gets SERVFAIL at once.
 
@@ -96,17 +108,27 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
    dig @<ip> doubleclick.net A        # 0.0.0.0, status NOERROR
    dig @<ip> doubleclick.net AAAA     # ::
    dig @<ip> doubleclick.net HTTPS    # NOERROR, ANSWER 0, AUTHORITY 1 (SOA), EDE 15
-   # with rewrites nas.home -> 192.168.1.20 and yt.home -> restrict.youtube.com:
+   # with rewrites nas.home -> 192.168.1.20 and yt.home -> restrict.youtube.com (from a LAN host:
+   # the device's own lookups, 127.0.0.1, skip rewrites):
    dig @<ip> nas.home A               # 192.168.1.20, TTL <= 30, no ad flag
    dig @<ip> nas.home AAAA            # NOERROR, ANSWER 0, AUTHORITY 1 (SOA)
    dig @<ip> yt.home A                # CNAME restrict.youtube.com + its A records
+   # with files.home -> nas.lan and no rewrite for nas.lan:
+   dig @<ip> files.home A             # NXDOMAIN + CNAME nas.lan + SOA; "forwarded" in /api/stats unchanged
+   dig @<ip> home.arpa DS +dnssec     # forwarded: NOERROR, ANSWER 0, signed NSEC/SOA in AUTHORITY
    dig @<ip> example.com +dnssec      # flags include ad
    dig @<ip> txt-big.example +bufsize=512   # tc set, then +tcp works
+   # with a block rule for `akamaiedge.net` (`dig @1.1.1.1 www.microsoft.com` shows that it leads there):
+   dig @<ip> www.microsoft.com A      # 0.0.0.0, EDE 15, no ad flag; the same from the cache
+   # with "rebind" on, a public name with a home address:
+   dig @<ip> 10.0.0.1.nip.io A        # NOERROR, ANSWER 0, SOA, EDE 15
    ```
-6. Run the `security-checklist` skill: this code handles untrusted network input.
+6. A new way for a query to end goes through `DnsService::logged()` exactly once
+   (ARCHITECTURE.md §4.4; `tools/test_web_pages.py` checks the shared pipeline).
+7. Run the `security-checklist` skill: this code handles untrusted network input.
 
 ## RFCs
 
 1035 (core), 2181 §9 (TC), 2308 (negative caching), 6303 (local zones),
 6840 §5.7–5.8 (AD), 6891 (EDNS0), 7766 (TCP), 7830/8467 (padding), 8020 (NXDOMAIN
-cut), 8482 (ANY), 8914 (EDE), 9460 (SVCB/HTTPS).
+cut), 8375 (home.arpa), 8482 (ANY), 8914 (EDE), 9460 (SVCB/HTTPS), 9462 (resolver.arpa).

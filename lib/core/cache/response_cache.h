@@ -69,6 +69,9 @@ class ResponseCache {
   // If supplied, key receives the hash for this lookup (even on a miss).
   size_t lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyHash* key = nullptr);
 
+  // The same without a trace: it counts nothing, drops nothing and leaves the order as it is.
+  size_t peek(const dns::Query& q, uint8_t* out, size_t cap) const;
+
   void clear();
   CacheStats stats() const;
 

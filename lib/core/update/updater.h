@@ -16,6 +16,7 @@
 #include <cstdint>
 
 #include "blocklist/format.h"
+#include "hal/clock.h"
 #include "hal/file_system.h"
 #include "hal/http_client.h"
 #include "hal/kv_store.h"
@@ -27,6 +28,7 @@ struct Paths {
   const char* live = "/blocklist.bin";
   const char* tmp = "/blocklist.tmp";
   const char* old = "/blocklist.old";
+  const char* upload = "/upload.tmp";  // written by the dashboard, then installFile()
 };
 
 enum class UpdateStatus {
@@ -55,6 +57,7 @@ struct UpdateReport {
   int httpStatus = 0;
   uint32_t entries = 0;
   int64_t buildTime = 0;
+  uint32_t checkMs = 0;  // checking and loading a complete file (needs setWritePacing()'s clock)
   char detail[128] = {0};
   bool success() const { return status == UpdateStatus::kUpdated || status == UpdateStatus::kUnchanged; }
 };
@@ -68,6 +71,9 @@ class IListInstaller {
   // LittleFS does not support renaming/removing a file that is still open.
   virtual void prepareSwap() {}
   virtual bool install(const char* path, const blocklist::Header& header) = 0;
+  // Whether any list is serving DNS (false e.g. after prepareSwap() released a
+  // file-backed one).
+  virtual bool hasActiveList() { return true; }
   // Whether the on-disk index identified by crc is the one currently serving DNS.
   virtual bool matchesActiveList(uint32_t crc) {
     (void)crc;
@@ -96,8 +102,27 @@ class BlocklistUpdater {
   // Validates and installs a file already on flash (dashboard upload).
   UpdateReport installFile(const char* path);
 
-  // Optional callback during long validations (feeds the task watchdog on device).
+  // Makes room for one more list: call it, with updates locked out, before writing one.
+  // Removes stale temp files, then whichever of the live file and .old isn't needed
+  // (a failed install can leave both, and flash holds only two large lists). A copy only
+  // goes after the other one was fully validated, or if both are damaged (then .old);
+  // after a read error both stay.
+  // If the live file was the broken one, .old is left as the only copy: recover() or
+  // the next successful install puts a list back at the live path.
+  void reclaimSpace();
+
+  // Optional callback during long validations (on the device: feeds the task watchdog and
+  // blocks briefly, so that other tasks run).
   void setProgress(blocklist::ProgressFn tick) { tick_ = tick; }
+
+  // Optional: rest between a download's flash writes (util::WritePacer), so that DNS and
+  // the watchdogs get their share of the CPUs. sleep(ms) must block the calling task; the
+  // progress callback runs after each sleep.
+  using SleepFn = void (*)(uint32_t ms);
+  void setWritePacing(const hal::IClock& clock, SleepFn sleep) {
+    pacingClock_ = &clock;
+    sleep_ = sleep;
+  }
 
   // Boot: make sure /blocklist.bin is valid, restoring /blocklist.old after an
   // interrupted swap. Deletes stale temp files.
@@ -106,10 +131,19 @@ class BlocklistUpdater {
 
  private:
   UpdateReport fail(UpdateStatus s, const char* detail, int http = 0);
+  template <typename Work>
+  UpdateReport timed(Work work);  // fills in UpdateReport::checkMs
+  // A complete download; `activeCrc`: of the list that is live now, null if unknown.
+  UpdateReport installDownload(const char* url, const char* etag, const uint32_t* activeCrc);
+  UpdateReport checkAndInstall(const char* path);
   UpdateReport swapAndInstall(const char* from, const blocklist::Header& h, const char* etag);
   bool liveCrc(uint32_t& crc);
   void saveEtag(const char* url, const char* etag);
-  void reinstallLive();  // after a failed swap: make the live file serve lookups again
+  // reclaimSpace() found the live file damaged. Its header can still match the list in
+  // memory: until it is replaced, neither an ETag nor "same content" may keep it.
+  bool liveDamaged_ = false;
+
+  void reinstallLive();  // if nothing serves lookups: load the live file, else the backup
 
   blocklist::Limits limits_;
   hal::IFileSystem& fs_;
@@ -119,6 +153,8 @@ class BlocklistUpdater {
   hal::ILogger& log_;
   Paths paths_;
   blocklist::ProgressFn tick_ = nullptr;
+  const hal::IClock* pacingClock_ = nullptr;
+  SleepFn sleep_ = nullptr;
 };
 
 }  // namespace update

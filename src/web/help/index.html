@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>S3 AdBlock: help</title>
+    <style>
+      /* help.css */
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="br">
+        <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+          <circle cx="15" cy="15" r="15" fill="var(--a)" />
+          <path d="M8 15h9M22 9.5v11" stroke="#fff" stroke-width="4" stroke-linecap="round" />
+        </svg>
+        S3 AdBlock
+      </div>
+      <h1>Is a site not working?</h1>
+      <noscript
+        ><style>
+          section {
+            display: none;
+          }
+        </style>
+        <p class="c">This page needs JavaScript. Please tell the owner which site it is.</p></noscript
+      >
+      <section class="c pn">
+        <h2 id="pt">Pause ad blocking</h2>
+        <p id="pb" class="big" hidden></p>
+        <p id="pd">One moment…</p>
+        <button id="pp" class="bt" hidden></button>
+        <p id="pm" class="m" role="status"></p>
+      </section>
+      <section id="ac" class="c">
+        <h2>Ask to unblock a site</h2>
+        <form id="f" novalidate>
+          <label for="d">Address of the site</label>
+          <input
+            id="d"
+            type="text"
+            inputmode="url"
+            maxlength="300"
+            placeholder="example.com"
+            autocomplete="off"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+            aria-describedby="am"
+          />
+          <button id="ab" class="bt">Ask</button>
+        </form>
+        <p id="am" class="m" role="status"></p>
+        <p class="s">The owner sees which device asks for which site.</p>
+        <ul id="al"></ul>
+      </section>
+      <p class="s ft" id="ip"></p>
+      <p class="s ft"><a href="/">For the owner: dashboard</a></p>
+    </main>
+    <script>
+      // help.js
+    </script>
+  </body>
+</html>

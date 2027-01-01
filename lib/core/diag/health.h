@@ -38,8 +38,17 @@ enum HealthIssue : uint32_t {
   kIssueTempHigh = 1u << 14,
   kIssueTaskStalled = 1u << 15,
   kIssueOtaRolledBack = 1u << 16,
+  kIssueRulesOff = 1u << 17,
+  kIssueRulesIncomplete = 1u << 18,
+  kIssueStorageUnreadable = 1u << 19,
+  kIssueDnsDown = 1u << 20,
+  kIssueProfilesIncomplete = 1u << 21,
+  kIssueBansIncomplete = 1u << 22,
+  kIssueRewritesIncomplete = 1u << 23,
+  kIssueBlocklistOnFlash = 1u << 24,
+  kIssueFollowStale = 1u << 25,
 };
-constexpr size_t kHealthIssueCount = 17;
+constexpr size_t kHealthIssueCount = 26;
 
 // The last successful blocklist update may be this old (the daily run plus a day of
 // failed retries); one second more is stale.
@@ -59,9 +68,6 @@ constexpr uint32_t kHeapLowBlockBytes = 2 * kTlsRecordBufferBytes;
 // NTP normally syncs within seconds; still unsynced this long after boot is a fault
 // (the scheduler, certificate dates and the blocklist age all wait for it).
 constexpr uint32_t kClockSyncGraceS = 10 * 60;
-
-// Below this the Wi-Fi link is marginal (dBm); exactly -80 is still fine.
-constexpr int32_t kWifiWeakBelowDbm = -80;
 
 // dns_slow: the board's own answer time (cache hits, blocked and forwarded answers
 // alike), averaged over the answers of the last kAnswerWindowMs (at most 256). Fewer
@@ -87,6 +93,7 @@ constexpr double kTempHighAboveC = 80.0;
 struct HealthInput {
   // --- 8 bytes ---
   int64_t lastSuccessUnix = 0;  // blocklist: see blocklistSuccessUnix(); 0 = unknown
+  int64_t leftUploadUnix = 0;   // update::ListSourceState::leftUploadAt(): stale only 48 h after it too
   int64_t nowUnix = 0;          // only meaningful when timeSynced
   double answerMsAvg = 0;       // rolling averages (diag::LatencyRing)
   double upstreamMsAvg = 0;
@@ -116,23 +123,34 @@ struct HealthInput {
   uint32_t socketsUsed = 0;
   uint32_t fsUsedPct = 0;
   uint32_t wifiReconnects = 0;
-  int32_t nextUpdateInMin = -1;  // -1 while the clock isn't synced
+  int32_t nextUpdateInMin = -1;  // -1 while the clock isn't synced (or listUploaded)
   uint32_t bootCount = 0;
   uint32_t crashCount = 0;
   // --- 1 byte ---
   bool blockingOn = true;
-  bool inMemory = false;
+  bool inMemory = false;         // false with entries: read from flash, which blocks too, but slower
+  bool listLoading = false;      // on its way into memory
   bool updateAttempted = false;  // at least one update attempt recorded
   bool lastUpdateOk = false;     // the latest attempt succeeded
+  bool listUploaded = false;     // no scheduled updates: never stale or failed, no next run
   bool timeSynced = false;
   bool plainFallback = false;     // plain DNS in use: names leave the LAN unencrypted
   bool encryptedHealthy = false;  // see anyEncryptedHealthy()
   ResetCause resetCause = ResetCause::kUnknown;
   bool fsKnown = false;    // measured at least once (the maintenance task, every minute)
   bool tempKnown = false;  // false if the sensor read failed (NaN)
+  bool wifiWeak = false;   // diag::WifiSignal::weak(): for minutes, not one reading
   bool livenessOk = true;
   bool otaPending = false;
   bool otaRolledBack = false;
+  bool rulesSkipped = false;        // rules::RuleProblems
+  bool rulesIncomplete = false;     // either list, or the timed ones
+  bool followStale = false;         // follow::Follower::stale(): nothing copied for a day
+  bool storageOk = true;            // diag::StorageState::kOk
+  bool dnsRunning = true;           // false: port 53 is closed, main.cpp tries again every 10 s
+  bool profilesIncomplete = false;  // limits of devices may be missing
+  bool bansIncomplete = false;      // a banned device may be online
+  bool rewritesIncomplete = false;
 };
 
 struct HealthReport {
@@ -189,6 +207,8 @@ int64_t blocklistSuccessUnix(bool lastOk, int64_t lastAttemptUnix, uint32_t last
 // (at most kMaxVersionChars), so they never need escaping; lastResult is taken only if
 // it is [a-z_], else "unknown". Averages are 0.0 when there are no samples.
 constexpr size_t kMaxVersionChars = 31;
+using VersionText = char[kMaxVersionChars + 1];
+void copyVersion(const char* in, VersionText& out);
 constexpr size_t kHealthJsonCap = 1536;  // comfortably above the longest body (every issue set)
 size_t writeHealthJson(const HealthInput& in, const HealthReport& report, const char* version,
                        const char* build, char* out, size_t cap);
