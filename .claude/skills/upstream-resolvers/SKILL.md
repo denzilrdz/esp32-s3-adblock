@@ -9,17 +9,17 @@ Design: [ARCHITECTURE.md §7](../../../docs/ARCHITECTURE.md).
 
 ## Code
 
-| Piece                                                             | File                                                                   |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Transport interface (strategy)                                    | `lib/core/upstream/transport.h`                                        |
-| DoT framing, DoH HTTP/1.1 codec (Content-Length only, no chunked) | `lib/core/upstream/framing.{h,cpp}`                                    |
-| Health state machine                                              | `lib/core/upstream/health.{h,cpp}`                                     |
-| Forwarder: chain, in-flight table, hedging, deadlines             | `lib/core/upstream/forwarder.{h,cpp}`                                  |
-| Response cache                                                    | `lib/core/cache/response_cache.{h,cpp}`                                |
-| Provider table + chain order from settings                        | `lib/core/config/config.cpp` (`buildChain`)                            |
-| ESP32 transports (DoT, DoH, UDP)                                  | `src/platform/transports.{h,cpp}` on `src/platform/tls_stream.{h,cpp}` |
-| Task (`dns_up`) and cache wiring                                  | `src/tasks/dns_service.{h,cpp}`                                        |
-| Tests                                                             | `test/test_upstream`, `test/test_cache`, `test/test_config`            |
+| Piece                                                             | File                                                                           |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Transport interface (strategy)                                    | `lib/core/upstream/transport.h`                                                |
+| DoT framing, DoH HTTP/1.1 codec (Content-Length only, no chunked) | `lib/core/upstream/framing.{h,cpp}`                                            |
+| Health state machine                                              | `lib/core/upstream/health.{h,cpp}`                                             |
+| Forwarder: chain, in-flight table, hedging, deadlines             | `lib/core/upstream/forwarder.{h,cpp}`                                          |
+| Response cache                                                    | `lib/core/cache/response_cache.{h,cpp}`                                        |
+| Provider table + chain order from settings                        | `lib/core/config/config.cpp` (`buildChain`)                                    |
+| ESP32 transports (DoT, DoH, UDP)                                  | `src/platform/transports.{h,cpp}` on `src/platform/tls_stream.{h,cpp}`         |
+| Task (`dns_up`) and cache wiring                                  | `src/tasks/dns_service.{h,cpp}`                                                |
+| Tests                                                             | `test/test_upstream`, `test/test_cache`, `test/test_stale`, `test/test_config` |
 
 ## Defaults
 
@@ -151,6 +151,9 @@ dashboard warns on _Home_ and _Settings_. Clear AD on these answers. With the se
 - Store with OPT stripped. Rewrite TTLs to `ttl - age` on serve.
 - Negative TTL = min(SOA TTL, SOA MINIMUM), ≤ 3 h, or 30 s if there's no SOA.
 - Never cache SERVFAIL/REFUSED/TC, TTL 0, answers to CD=1 queries or from plain DNS.
+- An expired entry is a miss but stays for 24 h: `lookupStale()` gives it out only when no upstream answers
+  (`Failure::kNoAnswer`, or `upstream::OutageGate` open), ARCHITECTURE.md §7.4. Expired entries are evicted first.
+  Such a reply must go through the answer check, never has AD, and a lookup must still go upstream.
 - Fixed pool and slab arena in PSRAM: **no malloc after boot**.
 - An upstream change restarts the board (`config::requiresRestart()`), so the cache starts empty.
 

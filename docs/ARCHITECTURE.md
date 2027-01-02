@@ -262,7 +262,7 @@ flowchart LR
 5. Allowed names are looked up in the **response cache**. Hits are served
    immediately with the client's id, decremented TTLs and fresh EDNS, unless the **answer check**
    (§5.13) refuses the answer to this client. It looks at an upstream's answer too, in step 7, after the
-   cache has got it.
+   cache has got it. During an outage a miss can get an old answer (§7.4).
 6. Misses are copied into a fixed slot of the **query pool** and the slot index is
    posted to the **upstream queue**. `dns_io` returns to `select()` at once.
 7. `dns_up` drains the queue, sends queries through the active transport
@@ -448,11 +448,11 @@ The oldest are dropped whole. Without the buffer DNS runs as usual and the API s
 | `banned`    | the client is banned                                                                                                                                                                                                                               |
 | `rewritten` | a DNS rewrite, under the client's name; an alias looked up upstream is recorded when that answer is ready, with the rcode the client got (SERVFAIL for an upstream error)                                                                          |
 | `local`     | a name the device answers itself, private-use names included (§5.5)                                                                                                                                                                                |
-| `cached`    | a cache hit                                                                                                                                                                                                                                        |
+| `cached`    | a cache hit, or an old answer (`by` `stale`, §7.4)                                                                                                                                                                                                 |
 | `forwarded` | an upstream answered, whatever its rcode; recorded by `dns_up` when the answer is ready, with the whole duration                                                                                                                                   |
 | `failed`    | nobody answered (upstream timeout) or the device itself refused or gave up: client over its share, pool full, answer over 4 KB, rewrite loop or bad target, type ANY (NOTIMP), a class other than IN (REFUSED), EDNS version above 0 (BADVERS, 16) |
 
-`"by"` says more about some: `profile` or `closed` (§5.11), `cname`, `rebind` or `no_address` (§5.13). If the answer
+`"by"` says more about some: `profile` or `closed` (§5.11), `cname`, `rebind` or `no_address` (§5.13), and `stale` for an old answer as no upstream answered (§7.4). If the answer
 decided, `"leadsTo"` has the name or address that it leads to. Only these records are longer for it, by
 that text and 3 bytes. The filter `q` looks for it too.
 
@@ -658,7 +658,7 @@ ECH or `ipv4hint` addresses that bypass the A-record block.
 
 When the query carried an OPT RR, the reply carries one too: payload size 1232, the
 client's DO bit echoed, and an **Extended DNS Error** option (RFC 8914) with code
-15 "Blocked" (17 "Filtered" for a banned client). Clients that do not understand
+15 "Blocked" (17 "Filtered" for a banned client). Old answers have 3 or 19 (§7.4). Clients that do not understand
 EDE ignore it.
 
 ### 5.3 EDNS0 (RFC 6891)
@@ -1751,12 +1751,14 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   - an intrusive doubly-linked LRU list over the same pool;
   - payloads in a PSRAM slab arena (default 2 MB, 128-byte blocks, chained).
   - 16-bit indices link entries and blocks (up to 65,535 each); default metadata
-    occupies 576 KiB instead of 768 KiB.
+    occupies 608 KiB.
+  - a binary heap of the entries by the time they expire (32 KiB), kept up to date only when an answer
+    is stored or removed, never by a lookup.
   - Everything is allocated once at boot, so the hot path does no `malloc`.
 - **TTL handling:**
   - We store the insertion time and per-record TTL offsets.
   - On a hit, every record's TTL is rewritten as `ttl - age`. An entry expires when
-    its minimum TTL reaches 0.
+    its minimum TTL reaches 0. From then on it is a miss, but stays for a day (below).
   - TTLs are clamped to between `min_ttl` (default 0) and `max_ttl` (default
     86 400 s).
 - **Negative caching** (RFC 2308): NXDOMAIN and NODATA are cached for
@@ -1764,9 +1766,36 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **Never cached:** SERVFAIL, REFUSED, truncated answers, answers from plain
   fallback, and answers to CD=1 (checking disabled) queries: the upstream didn't
   validate those, so they must not reach clients that rely on its validation.
-- Evicts the least-recently-used entry when the pool or arena is full.
+- **Evicts** expired entries first when the pool or arena is full, the one that expired the longest time ago before
+  the others, and only then the least-recently-used fresh one. So an old answer never costs a fresh one its place.
 - Holds what the upstreams said, never a decision about it (§5.13), so a changed rule needs no flush.
 - Flushed when upstreams change, and from the dashboard.
+
+**Old answers during an outage** (RFC 8767; setting `stale`, on by default, applied live). If no upstream answers,
+the client gets the last known answer instead of SERVFAIL, up to 24 h after it expired (`maxStaleSec`), with a TTL of
+30 s on every record. `test/test_stale` puts the real parts together and lets providers go away and come back.
+
+- **When:** where SERVFAIL would be sent, that is after all tries (`Failure::kNoAnswer` in `onFailure()`).
+  Or at once, if `upstream::OutageGate` is open: every upstream that a query may use is Down or Probing
+  (plain DNS counts only if the fallback is on), and one of them failed in the last 30 s. Without that second condition
+  an outage at night would still decide about the first lookup in the morning. A fresh answer always wins: the cache is
+  looked at first, and `lookupStale()` gives a fresh one if another lookup has brought it meanwhile.
+- **The outage doesn't last longer for it.** After a reply at once the same lookup still goes upstream without a client
+  (`refreshInBackground()`), one at a time. It probes as any query does (§7.2), and the first answer closes the gate and
+  is cached. It uses one pool slot, no client's share, and isn't in `dns.forwarded`. So the lookup that finds the
+  internet again is still answered from memory, and the next one fresh.
+- **An upstream that answers was reached**, whatever it says. SERVFAIL and REFUSED go to the client as they are:
+  SERVFAIL is also what a validating resolver says when DNSSEC fails for a name, and an old answer would hide that.
+  RFC 8767 §6 allows both. They don't remove the old answer, so that it is there if the next lookup gets no reply at all.
+  An answer over 4 KB stays SERVFAIL too. NOERROR and NXDOMAIN replace the old answer, also with TTL 0, which isn't stored.
+- **The rules of now decide:** the policy before the cache, and the answer check (§5.13) for every old answer, so a name that
+  was blocked since then, or leads to one, stays blocked. A profile's TTL limit holds.
+- **AD is never set**, as the signatures may have expired since. Answers with and without DO stay apart: a client that asks with
+  DO gets no answer that lacks the signatures. NXDOMAIN and NODATA are used like other answers.
+- **Extended DNS Error** for clients with EDNS: 3 (Stale Answer), or 19 (Stale NXDOMAIN Answer) for an NXDOMAIN (RFC 8914).
+- **Time** is monotonic, so setting the clock changes nothing. A restart empties the cache.
+- **Shown** as `cached` or `rewritten` with `"by":"stale"` in the query log, as `dns.stale` in `/api/stats` (also in
+  `dns.cacheHits`) and as `adblock_dns_stale_total`. `cacheEntries` counts expired answers too.
 
 ---
 
@@ -1775,7 +1804,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **`config::AppConfig`** (`lib/core/config`, validated field by field with
   `setField()` and as a whole with `validate()`): upstream providers and the custom
   DoT server, DoH and plain fallbacks, padding, AD pass-through, blocked TTL, local
-  answer toggles, the answer checks (`cname`, `rebind`, §5.13), finding names of devices (`find_names`, §5.9), time zone (POSIX TZ, default `UTC0`), log level, and the reboot
+  answer toggles, the answer checks (`cname`, `rebind`, §5.13), finding names of devices (`find_names`, §5.9), old answers during an outage (`stale`, §7.4), time zone (POSIX TZ, default `UTC0`), log level, and the reboot
   schedule (`rb_mode`, `rb_day`, `rb_time`), and the query log's privacy level (`qlog`,
   §4.4), the pause with BOOT and the status light (`btn_pause`, `led`, `led_pin`, §8.6),
   and the fixed CPU speed (`cpu_mhz`: 240 MHz by default, or 160 MHz, applied at restart). The blocklist URL, update time and source (`bl_src`, §6.3) belong to
@@ -2089,7 +2118,7 @@ circles. Several boards may follow one main board with the same key.
 
 **What is copied** (`follow/copy.cpp`): custom rules, bans, device names, permanent rewrites, profiles,
 the blocklist's address and the settings in `kCopied`: DNS provider, privacy, time zone, scheduled
-reboot, help page, finding names (`find_names`: off is meant for the home, not for one board). **Never:** names that were found, Wi-Fi, passwords, keys, hostname, static IP, log detail, CPU speed (`cpu_mhz`), pauses, rules and
+reboot, help page, old answers (`stale`), finding names (`find_names`: off is meant for the home, not for one board). **Never:** names that were found, Wi-Fi, passwords, keys, hostname, static IP, log detail, CPU speed (`cpu_mhz`), pauses, rules and
 rewrites with an end, help requests, the query log, counts, the follow settings themselves, and an
 uploaded list file (the reply says that there is one, `mainUploaded`). A new settings key must go into
 `kCopied` or `kOwn`: until then `test_follow` fails, and a main board doesn't send it.
@@ -2635,7 +2664,7 @@ BOOT button that is a press of it (§8.4).
 | **Wi-Fi drops**                                                  | The Arduino core retries on some disconnect reasons but gives up for good on others (e.g. 210 while a mesh router reboots), so the independent Wi-Fi supervisor retries (even during a blocklist download) (`util::WifiSupervisor`: 10 s, 20 s, then every 30 s, logging the router's reason; a retry waits up to 30 s while the board is associated and waiting for DHCP, which a booting Deco took 25 s to answer) and reboots after 10 min without Wi-Fi (a never-configured device opens the setup portal). At boot, credentials that have joined before (NVS `wifi/joined`) are retried indefinitely (30 s per attempt including DHCP, 5 s doubling to 30 s between attempts) whatever the disconnect reason, since a rebooting mesh router fails handshakes with reasons 15/204 that look like a wrong password; only new credentials open the portal (`util::JoinRetryPolicy`), which says why as far as that is known (§9.1). Each attempt searches all channels for the strongest access point (§9.1) instead of stopping at the first one found: up to about 2 s, by the 120 ms per channel (not measured yet). New details for a known network: hold BOOT for 10 s or the dashboard's Forget Wi-Fi. `dns_io` keeps running (nothing to receive). DoT sessions fail and are lazily reopened. |
 | **One upstream fails**                                           | Health FSM marks it Degraded → Down; the chain moves to the next one; backoff probes bring it back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | **All encrypted upstreams fail** (e.g. port 853 and 443 blocked) | Plain-UDP fallback with a loud log and a warning on the dashboard, or SERVFAIL in strict mode. The cache keeps serving hits either way.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **All upstreams fail** (internet down)                           | Cache hits still served; misses get SERVFAIL after 2.5 s so clients fail fast instead of hanging. Blocked names are still blocked.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| **All upstreams fail** (internet down)                           | Cache hits still served; names asked for before get their last answer for up to a day (§7.4), all others SERVFAIL after 2.5 s so clients fail fast instead of hanging. Blocked names are still blocked.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | **Blocklist download corrupt / truncated / wrong format**        | Validation fails, temp file deleted, old list stays live, result shown on the dashboard, retry hourly (max 6), then next day.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | **Power loss during swap**                                       | Boot-time recovery: valid live file → use it; else valid `.old` → restore it; else start with an empty list (fail open) and schedule an immediate download.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **Flash full or failing** (rules, bans)                          | The change is refused (507 "not saved: storage is full or failing"); the previous list stays in memory and on flash (§8). A rewrite still applies, says it is not saved yet, and is retried every minute. A timed allow rule ends on time whatever flash does (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -2694,7 +2723,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Item                                                                        | Default                                                                                                                                                                                                                              |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                                                        |
-| Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                                                      |
+| Response cache: 32-byte entries, links, and payload arena                   | 608 KiB + 2 MiB                                                                                                                                                                                                                      |
 | Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                                              |
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                                |
 | Profiles (§5.11): 8 profiles, 96 devices                                    | 36 KB; an edit briefly needs 75 KB more, an export up to 96 KB                                                                                                                                                                       |
@@ -2708,7 +2737,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | `GET /metrics`, `GET /api/summary` (§4.6), only during the answer           | 12 KB, 1.3 KB                                                                                                                                                                                                                        |
 | Following (§8.7), only while a copy is made or taken over                   | as an export or an import; nothing in between                                                                                                                                                                                        |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                                           |
-| **Free**                                                                    | about 0.8 MB at the largest list, 900k names (3.68 MiB list + 2.56 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two such lists never fit: the update swaps through the file-backed bridge (§6) |
+| **Free**                                                                    | about 0.8 MB at the largest list, 900k names (3.68 MiB list + 2.59 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two such lists never fit: the update swaps through the file-backed bridge (§6) |
 
 ### Sockets (lwIP: `CONFIG_LWIP_MAX_SOCKETS = 16`, fixed in the prebuilt libs)
 

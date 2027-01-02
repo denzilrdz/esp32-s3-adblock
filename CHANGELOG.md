@@ -9,6 +9,10 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Choose 240 or 160 MHz under _Settings → Technical details_ and see the current CPU speed under _State_.
+- **Old answers during an outage:** if no DNS provider can be reached, the blocker answers from memory with what it last
+  knew, for up to a day, and never instead of a fresh answer. _Activity_ shows them as _Old answer_. This is on;
+  switch it off under _Settings → DNS provider → If no provider answers_. For scripts: the setting `stale`, `dns.stale` in
+  `/api/stats`, `"by":"stale"` in `/api/log` and `adblock_dns_stale_total` in `/metrics`.
 
 ## [1.0.0] - 2027-01-01
 

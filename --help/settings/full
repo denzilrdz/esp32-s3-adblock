@@ -1,0 +1,71 @@
+{
+  "format": "esp32-s3-adblock-settings",
+  "version": 1,
+  "firmware": "0.8.0",
+  "hostname": "s3adblock",
+  "exported": "2026-12-07 10:00",
+  "settings": {},
+  "blocklist": {
+    "url": "https://example.com/list.bin",
+    "time": "02:00"
+  },
+  "rules": {
+    "block": [
+      "ads.example.com"
+    ],
+    "allow": [
+      "good.example.com"
+    ]
+  },
+  "bans": [
+    "192.168.1.50"
+  ],
+  "bansByMac": [
+    {
+      "mac": "02:00:00:00:00:01",
+      "ip": "192.168.1.50",
+      "madeFor": "192.168.1.20"
+    }
+  ],
+  "devices": [
+    {
+      "mac": "02:00:00:00:00:01",
+      "name": "K\u00fcche",
+      "type": "tv"
+    }
+  ],
+  "profiles": [
+    {
+      "name": "Kids",
+      "safeSearch": true,
+      "youtube": "strict",
+      "services": [
+        "tiktok",
+        "youtube"
+      ],
+      "bedtimes": [
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "from": "21:00",
+          "to": "07:00"
+        }
+      ],
+      "allow": [
+        "school.example.com"
+      ],
+      "block": [
+        "example.com"
+      ],
+      "devices": [
+        "aa:bb:cc:dd:ee:ff",
+        "192.168.1.20"
+      ]
+    }
+  ]
+}
