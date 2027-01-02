@@ -788,6 +788,10 @@ dialog h2 {
   color: inherit;
   font-weight: 400;
 }
+.big .btn {
+  font-weight: 400;
+  letter-spacing: 0;
+}
 .pill {
   display: inline-flex;
   align-items: center;
@@ -2019,6 +2023,36 @@ dialog h2 {
   font-size: 28px;
   font-weight: 300;
   letter-spacing: -0.015em;
+}
+.wn {
+  max-height: min(52vh, 100vh - 250px);
+  min-height: 60px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin-top: 12px;
+  line-height: 1.5;
+}
+.wn h3 {
+  font-size: 20px;
+  font-weight: 400;
+}
+.wn :is(h4, p, li) {
+  margin-top: 10px;
+}
+.wn .sub {
+  margin: 0;
+}
+.wn h4 {
+  color: var(--sub);
+  font-weight: 400;
+}
+.wn li {
+  margin-left: 18px;
+  list-style: disc;
+}
+.wn ul + h3,
+.wn p + h3 {
+  margin-top: 28px;
 }
 dialog div.g {
   display: grid;

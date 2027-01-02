@@ -27,9 +27,11 @@ What is different after the update, without you doing anything:
 - **Patterns:** `*` stands for anything in your allowed and blocked sites, as in `ads*.example.com` or `*.xyz`. Before it
   saves, the page shows which of the latest lookups fit. Up to 32 to block and 32 to allow; allow is stronger.
 - **Pause blocking from Home Assistant** and similar programs, for up to 24 hours, with a key of its own: _Settings →
-  Access and setup → Pause key_. [How to set it
-  up](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md#4-pause-blocking). It counts only for
-  the blocker that is asked.
+  Access and setup → Pause key_. The [Home
+  Assistant guide](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md#4-pause-blocking) says
+  how. It counts only for the blocker that is asked.
+- **What’s new in the dashboard:** _Settings → Update_ shows the notes of a new version before you install it, and those of
+  the version you have.
 - **CPU speed:** 240 MHz as before, or 160 MHz, under _Settings → Technical details_. Thanks to koralatov (#40).
 
 ### For scripts

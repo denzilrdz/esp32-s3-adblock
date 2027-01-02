@@ -160,6 +160,8 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {p=1; next} /^## \[/ {if (p) exit} p' CHANGELOG.md > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section for ${v}"; exit 1; }
+          # Written again for the site (tools/build_site.sh), when the release is already public.
+          python3 tools/make_changes_json.py CHANGELOG.md "$GITHUB_REF_NAME" /dev/null
       - name: Checksums
         run: cd dist && sha256sum ./*.bin > SHA256SUMS
       - name: Build-provenance attestations (verify with 'gh attestation verify <file> -R <owner/repo>')

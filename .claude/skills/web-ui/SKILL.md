@@ -50,51 +50,15 @@ popovers the colour menu is left out; _Settings → Appearance_ has the same.
 A fourth file needs a reason: 16 sockets in total, one web task. `/` and the script always
 go out gzipped: scripts that read them need `curl --compressed`.
 
-## Look
+## Look, colours, parts, words
 
-The owner approved this look and turned down earlier ones as machine-made. Keep to it:
-
-- Black page, near-black cards with a radius of 30 px, big thin numbers, **one or two filled
-  cards per page** in the accent colours. Pills for buttons and states. Only what can be
-  pressed or floats has a shadow and a soft gradient; cards lie flat, with a fine edge of light.
-  No emoji.
-- Every card starts with a quiet title, then its number or answer, then one sentence that
-  says what it means. No bare numbers.
-- Words of the house, not of DNS: "blocked", "lookups", "let through", "sent on". Technical
-  terms only under _Technical details_. `plain()` in `data.js` turns server texts into these
-  words; a new server text the user can see needs a line there.
-- Status = colour **and** icon **and** words.
-- The link to the author is at the foot of _Settings_, not on every page. Links to other sites:
-  `target="_blank"` with `rel="noopener noreferrer"`, or the blocker's address is passed on.
-- No dead ends: something that isn't there (charts without `/api/history`) leaves no hole and
-  no "coming soon".
-- Confirm only what destroys, restarts or cuts off the device you are using (`ask()`), otherwise act and offer _Undo_ (`toast()`). Where it can do harm or can't be
-  undone (`erases`), Cancel is the filled button and has the focus.
-
-## Colours
-
-Tokens in `page.css`, each a `light-dark()` pair, so theme and accent are independent:
-`--pg` page, `--card`, `--in` (sunken: fields, notes), `--ink`, `--sub` (quiet text),
-`--a1`/`--o1` first accent and the text on it, `--a2`/`--o2` second, `--g` good, `--err` bad.
-On a filled area use `--on` (text) and `--inv` (area), never fixed colours.
-
-Accents: Ocean (default), Citrus `p2`, Coral `p3`, Lavender `p4`, Ember `p5`, Mono `p6`, on
-`:root[data-pal]`; dark, light or same as the device on `:root[data-theme]`. Kept per browser
-(`localStorage` `pal`, `theme`). The header button opens the colour menu with one click, the
-Appearance card has the same choice. A new accent: the token block, the list in `ui.js`, and
-the check below in both themes. Text needs 4.5:1 (3:1 from 24 px).
-
-`blocked` is always the first accent, `let through`/`sent on` the second, `from memory`
-hatched. Hatching or a dotted line carries the difference where colour can't.
-
-## Building blocks
+In `docs/DESIGN.md`: read it before you add or restyle anything. What is only about the code:
 
 - `h(tag, props, ...children)` and `s()` (SVG) make elements; children are **text**, never
   markup. `morph()`/`kids()` change what is on the page into the new version, so focus,
   scrolling and open menus survive the next answer. Give items in changing lists a `data-id`, and
   what can have the focus a `k` (`data-k`), so that both are found again.
-- `card()`, `btn()`, `sm()`, `rnd()` (round icon button; label required), `seg()`, `fld()` (label,
-  help and error of a field), `sel()` (dropdown), `drop()` (choose or drop a file), `sheet()`/`ask()` (dialogs), `note()`, `toast()`, `table()`.
+- `plain()` in `data.js` turns server texts into the words of the house; a new server text the user can see needs a line there.
 - `label(ip)`, `dic(d)` (a row of `devices()`, not an address), `mineTag(ip)` are the only places that name a device or draw its circle.
   What a row changes goes to the device it shows: `target(d)` picks hardware or IP address, and
   `moved(d)` stops it if the address has another owner by now. Never look the device up by IP alone.
@@ -103,13 +67,10 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   profile say so in words; a found name like another one gets its address (`label()`), the owner's names never change
   because of it. Who the owner knows goes by `name` alone. A found kind is a guess and said as one
   (`guess()`), and never stored unless the owner chose it. A kind that isn't in `KINDS` gets no icon and no word.
-- Every chart has its main numbers in text and a table behind the button in its corner: that is
-  the way for keyboards and screen readers, the chart itself takes only pointers.
-- Dropdowns for anything with a known set of values; an unknown stored value is added as
-  an option instead of silently showing the first one. Time zones: the table in `settings.js`
-  (label | POSIX string | IANA names); check new ones against nayarsystems/posix_tz_db.
-- Targets are at least 44 px, 320 px wide is the smallest screen, `prefers-reduced-motion`
-  turns motion off.
+- Links to other sites: `target="_blank"` with `rel="noopener noreferrer"`, or the blocker's address is passed on.
+- Time zones: the table in `settings.js` (label | POSIX string | IANA names); check new ones against nayarsystems/posix_tz_db.
+- _What's new_ (`whatsNew()`) reads `changes.json` from the update site, made from `CHANGELOG.md` by
+  `tools/make_changes_json.py`: plain text with `**bold**`, never markup.
 
 ## Asking the blocker
 
@@ -187,7 +148,8 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
 Build the demo and open it (`?state=noclock` and `?state=damaged` show these states): `python3 tools/build_demo.py <dir> 0.10.0`, then serve `<dir>`
 over HTTP. Its login accepts any password. Never build a preview or picture from a real `/api/stats`: it has
 the names and addresses of the devices at home. To see a state (a problem, an empty list, a full
-memory), wrap `fetch` after `api.js` and change the answer.
+memory), wrap `fetch` after `api.js` and change the answer. The update card asks the folder above the demo: for
+_What's new_ put an `update.json` and a `changes.json` there.
 
 Check 390 and 1280 px, dark and light, and every accent on Home before committing. The
 real CSP isn't in the demo: `script_sources()` in `tools/web_page.py` gives the hashes to

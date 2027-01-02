@@ -1188,6 +1188,36 @@ class DashboardLogicTest(unittest.TestCase):
         at('settings'); address('ad'); await save1(dialog()); assert.deepEqual(SENT, []);  // nothing changed
         """)
 
+    def test_whats_new_shows_what_this_blocker_does_not_have_yet(self):
+        self.run_page(r"""
+        const v = (version, ...t) => ({version, date: '2027-02-01', text: t}), url = 'https://u.example/changes.json';
+        const all = [v('1.10.0', 'ten'), v('1.3.0', 'three **bold** <b>x</b>', ['one **b**', 'two'], {h: 'Fixed'}), v('1.2.0', 'mine'), v('1.1.0', 'ancient')];
+        const open = async (state, answer) => { at('settings'); UP = {state, version: '1.10.0', release: 'https://x.example/r'};
+          GET[url] = () => answer; await whatsNew(); return dialog() };
+        for (const state of ['new', 'cable']) { const t = text(await open(state, {versions: all}));
+          assert.match(t, /Version 1\.10\.0.*ten.*Version 1\.3\.0.*three bold <b>x<\/b>.*one b.*two.*Fixed/s); assert.doesNotMatch(t, /mine|ancient|\*\*|right now/) }
+        let t = text(await open('latest', {versions: all})); assert.match(t, /Version 1\.2\.0.*mine/s); assert.doesNotMatch(t, /ten|three|ancient/);
+        // No notes for this one, no file, or one that isn't what it should be: the way to GitHub stays.
+        for (const bad of [404, {versions: []}, {}, {versions: [{}]}, {versions: 7}, {versions: [v('1.3.0', 5)]}, {versions: [v('1.3.0', null)]},
+          {versions: [{version: '1.3.0', date: 'x', text: ['a']}]}, {versions: [{version: '1.3.0', date: '2027-02-01'}]}, {versions: [v('1.3.0', [{}])]}]) {
+          const d = await open('new', bad); assert.match(text(d), /can’t be shown here right now.*GitHub.*Close/s, JSON.stringify(bad));
+          assert.equal($('a', d).getAttribute('href'), 'https://x.example/r');
+        }
+        // The same button whether there is an update or not, readable on the filled card.
+        for (const state of ['new', 'latest', 'cable']) { at('settings'); UP = {state, version: '1.10.0', release: 'https://x.example/r'};
+          const b = $('[data-k=wn]', updateCard()); assert.equal(text(b), 'What’s new'); assert.match(b.getAttribute('class'), /gh1/) }
+        const d = await open('latest', {versions: all}); assert.equal($('a', d).getAttribute('rel'), 'noopener noreferrer');
+        assert.equal($('.wn', d).getAttribute('tabindex'), '0'); assert.equal(text($('b', await open('new', {versions: all}))), 'bold');
+        // The session ended or another page was opened while it was loading: no sheet over it.
+        for (const answer of [{versions: all}, 404]) for (const leave of [() => { S = null }, () => { st.v = 'home' }]) {
+          at('settings'); UP = {state: 'new', version: '1.3.0', release: 'https://x.example/r'}; const before = $$('dialog').length;
+          let go; GET[url] = () => new Promise(r => go = () => r(answer)); const w = whatsNew(); await flush(); leave(); go(); await w;
+          assert.equal($$('dialog').length, before);
+        }
+        // Without an answer about updates there is nothing to point to.
+        at('settings'); UP = {state: 'failed'}; assert.doesNotMatch(text(updateCard()), /What’s new/);
+        """)
+
     def test_which_updates_are_offered(self):
         self.run_page(r"""
         const good = {version: '1.3.0', firmware: 'f.bin', size: 1500000, sha256: 'a'.repeat(64), release: 'https://x.example/'};
@@ -1295,7 +1325,7 @@ class DashboardLogicTest(unittest.TestCase):
         const card1 = (u, s) => { at('settings'); UP = u; Object.assign(S, s); return text(updateCard()) };
         assert.match(card1({state: 'latest'}, {signedUpdates: false}), /built without signing keys, so it can’t check who made an update/);
         for (const s of [{signedUpdates: true}, {}]) assert.doesNotMatch(card1({state: 'latest'}, s), /signing keys/);
-        const t = card1({state: 'cable', version: '3.0.0', release: 'https://x.example/'}); assert.match(t, /Version 3\.0\.0 is out, but it can’t be installed directly from 1\.2\.0\. The release notes say what to do\./); assert.match(t, /Release notes/); assert.doesNotMatch(t, /cable|What’s new/);
+        const t = card1({state: 'cable', version: '3.0.0', release: 'https://x.example/'}); assert.match(t, /Version 3\.0\.0 is out, but it can’t be installed directly from 1\.2\.0\. What’s new says what to do\./); assert.doesNotMatch(t, /cable/);
         """)
 
     BOX = r"""
