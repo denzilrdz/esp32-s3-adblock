@@ -7,25 +7,32 @@ namespace diag {
 util::LoadResult HistoryFile::read(util::SafeFile& file, size_t& len) {
   len = 0;
   return file.load([&](const char* piece, size_t n) {
-    if (n > History::kFileBytes - len) return false;  // not a file of ours
-    memcpy(buf_ + len, piece, n);
-    len += n;
-    return true;
+    const bool fits = n <= History::kFileBytes - len;  // else not a file of ours
+    if (fits) memcpy(buf_ + len, piece, n);
+    len = fits ? len + n : kTooLong;
+    return fits;
   });
+}
+
+bool HistoryFile::loadDays() {
+  size_t len;
+  const util::LoadResult r = read(days_, len);
+  if (r == util::LoadResult::kFailed && len == kTooLong) daysMode_ = util::SaveMode::kReplace;
+  return r == util::LoadResult::kMissing ||
+         (r == util::LoadResult::kLoaded && history_.restoreDays(buf_, len));
 }
 
 HistoryFile::Load HistoryFile::load() {
   static_assert(History::kDayFileBytes <= History::kFileBytes, "one buffer for both");
   triedMs_ = clock_.monotonicMs();
+  const bool daysOk = loadDays();
+  savedDays_ = history_.dayChanges();
   size_t len;
-  const util::LoadResult days = read(days_, len);
-  const bool daysOk = days == util::LoadResult::kMissing ||
-                      (days == util::LoadResult::kLoaded && history_.restoreDays(buf_, len));
-  const util::LoadResult hours = read(file_, len);
-  const bool hoursOk = hours == util::LoadResult::kMissing ||
-                       (hours == util::LoadResult::kLoaded && history_.restore(buf_, len));
+  const util::LoadResult r = read(file_, len);
+  const bool hoursOk =
+      r == util::LoadResult::kMissing || (r == util::LoadResult::kLoaded && history_.restore(buf_, len));
   if (!daysOk || !hoursOk) return Load::kDropped;
-  return hours == util::LoadResult::kMissing ? Load::kMissing : Load::kLoaded;
+  return r == util::LoadResult::kMissing ? Load::kMissing : Load::kLoaded;
 }
 
 HistoryFile::Save HistoryFile::tick() {
@@ -33,8 +40,9 @@ HistoryFile::Save HistoryFile::tick() {
 }
 
 HistoryFile::Save HistoryFile::saveNow() {
-  const uint32_t recorded = history_.recorded(), days = history_.dayChanges();
-  if ((recorded == saved_ && days == savedDays_) || !history_.clocked()) return Save::kNothing;
+  const uint32_t recorded = history_.recorded();
+  if ((recorded == saved_ && history_.dayChanges() == savedDays_) || !history_.clocked())
+    return Save::kNothing;
   triedMs_ = clock_.monotonicMs();
   // kReplace: a file that could not be read is given up. The counts of the last days are not
   // worth more than those of the days to come.
@@ -43,8 +51,12 @@ HistoryFile::Save HistoryFile::saveNow() {
     if (!len || !file_.save(buf_, len, util::SaveMode::kReplace)) return Save::kFailed;
     saved_ = recorded;
   }
+  // Not so the days, which would take a month to come back: what could not be read at boot is
+  // read again first, and left alone while that fails.
+  if (days_.loadIncomplete() && daysMode_ == util::SaveMode::kEdit) loadDays();
+  const uint32_t days = history_.dayChanges();
   if (days != savedDays_) {
-    if (!days_.save(buf_, history_.saveDays(buf_), util::SaveMode::kReplace)) return Save::kFailed;
+    if (!days_.save(buf_, history_.saveDays(buf_), daysMode_)) return Save::kFailed;
     savedDays_ = days;
   }
   return Save::kSaved;

@@ -28,7 +28,8 @@ class HistoryFile {
         buf_(buf) {}
 
   enum class Load { kLoaded, kMissing, kDropped /* unreadable, damaged or of another version */ };
-  // Boot, before the first query. kDropped: one of the two was; the other is used.
+  // Boot, before the first query. kDropped: one of the two was, the other is used. Days that could
+  // not be read (not: damaged ones) are tried again before each save.
   Load load();
 
   enum class Save { kNothing, kSaved, kFailed };
@@ -36,12 +37,15 @@ class HistoryFile {
   Save saveNow();  // before a planned restart
 
  private:
+  static constexpr size_t kTooLong = SIZE_MAX;
   util::LoadResult read(util::SafeFile& file, size_t& len);
+  bool loadDays();
 
   History& history_;
   const hal::IClock& clock_;
   util::SafeFile file_;
   util::SafeFile days_;
+  util::SaveMode daysMode_ = util::SaveMode::kEdit;
   uint8_t* buf_;
   uint32_t saved_ = 0;      // History::recorded() at the last save
   uint32_t savedDays_ = 0;  // History::dayChanges() at the last save

@@ -359,8 +359,9 @@ void History::addUpDays(int64_t now, uint32_t midnight) {
   uint32_t end = midnight;
   for (size_t back = 0; back < kDays; back++) {
     const uint32_t start = dayStart(int64_t{end} - 1);
-    // The hours of the last 8 days never had to make room.
-    const bool allKept = start + int64_t{kHours} * kHourS > now;
+    // The hours of the last 8 days never had to make room. But the file of hours may have been lost: then
+    // nothing is known of the days before (a new zone moves an hour by about a day at most).
+    const bool allKept = start + int64_t{kHours} * kHourS > now && int64_t{end} + 86400 > oldest;
     if (end <= oldest && !allKept) return;
     uint64_t n = 0, b = 0;
     uint32_t hours = 0;
@@ -537,11 +538,8 @@ size_t History::saveDays(uint8_t* out) const {
 bool History::restoreDays(const uint8_t* data, size_t len) {
   uint32_t count;
   if (!t_ || !checkFile(data, len, kDayMagic, kDaySlots, sizeof(DayTotals), count)) return false;
-  Guard g(lock_);
-  for (uint32_t i = 0; i < kDaySlots; i++) {
-    DayTotals& d = t_->days[i];
-    d = DayTotals{};
-    if (i >= count) continue;
+  for (uint32_t i = 0; i < count; i++) {
+    DayTotals d;
     const uint8_t* p = data + kHeaderBytes + i * sizeof(DayTotals);
     const uint32_t head = util::readU32Le(p);
     d.date = static_cast<uint16_t>(head);
@@ -550,6 +548,7 @@ bool History::restoreDays(const uint8_t* data, size_t len) {
     d.start = util::readU32Le(p + 4);
     d.n = util::readU32Le(p + 8);
     d.b = util::readU32Le(p + 12);
+    keepDay(d, false, 0);
   }
   return true;
 }

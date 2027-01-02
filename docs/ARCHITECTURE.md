@@ -490,7 +490,9 @@ other than QUERY, and sources outside the LAN.
   known, and when today's midnight is another moment than before. So the DNS tasks have no extra work, a day that
   ended while the board was off is there too, and an update from 1.0.0 starts with the days its hours
   reach. Each day also says how many of its clock hours are known; fewer than it had (23 to 25) means only partly
-  known. An hour counts as known if the board was on at any time in it.
+  known. An hour counts as known if the board was on at any time in it, so a gap of up to almost 2 hours isn't noticed
+  (off from 08:07 to 09:57; or an hour of counts lost in a power cut, and then off for 55 min). `/history.bin`
+  has no room for more. Nothing is removed by age: a board that is rarely on keeps its last 40 days, however old.
 - **Today**, since local midnight: lookups and blocked ones per device, and the most blocked
   names. 96 devices are counted, the 32 busiest shown; if more addresses than that turn up in a
   day, a new one replaces the quietest.
@@ -558,12 +560,13 @@ from the time zone rules, so half-hour zones and days of 23 or 25 hours need no 
 
 The finished days, each time they are added up again:
 
-| Case                               | What happens                                                                                                                                                                                          |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Same midnight as before            | Replaced only by a sum of more known hours, or of as many with more lookups. So hours that made room, were erased by a wrong clock or got lost in a crash never make a day smaller                    |
-| Another midnight (a new time zone) | Replaced if the day lies within the last 8 days, whose hours are all kept: each lookup stays in one day. Older days keep the numbers of their time, so the one at the border can be off by some hours |
-| A day begins as time passes        | What is there for its date is erased, as with an hour: a clock that was ahead made it                                                                                                                 |
-| All 40 places taken                | The oldest day before the last 30 makes room, then one in the future. The 10 spare places cover a clock that is wrong for 10 days                                                                     |
+| Case                                 | What happens                                                                                                                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Same midnight as before              | Replaced only by a sum of more known hours, or of as many with more lookups. So hours that made room, were erased by a wrong clock or got lost in a crash never make a day smaller                      |
+| Another midnight (a new time zone)   | Replaced if the day lies within the last 8 days and the kept hours reach it: each lookup stays in one day. Older days keep the numbers of their time, so the one at the border can be off by some hours |
+| A day begins as time passes          | What is there for its date is erased, as with an hour: a clock that was ahead made it. If the board is off at that midnight, the made-up counts can stay                                                |
+| Clock wrongly behind over a midnight | The price: the real days it goes through are replaced. Mostly by days known only in part, but a clock that is behind for several days makes whole ones with wrong numbers                               |
+| All 40 places taken                  | The oldest day before the last 30 makes room, then one in the future. The 10 spare places cover a clock that is wrong for 10 days                                                                       |
 
 **Privacy.** The lists follow the query log's level (§4.4), under the same lock as the
 counting: `anon` keeps names without devices, `off` keeps neither. Any change of the level
@@ -586,10 +589,11 @@ The days are in a file of their own (`/days.bin`, magic `ADDT`, the same header,
 `/history.bin` with anything else in it. That one is unchanged, so going back to 1.0.0 keeps the 8 days; it ignores
 the new file. It is written in the same save as the hours and after them, only if a finished day has changed:
 about once a day, calculated 700 more erased blocks a year. If it is damaged, the days
-are added up again from the hours.
+are added up again from the hours. If it only could not be read at boot, it is left alone: each save tries to read
+it again first, and adds what it holds.
 
 **`GET /api/history`** (login, `no-store`): the page asks once a minute. Snapshot (14 KB) and
-answer (reserved at its largest size, 33 KB) are one PSRAM block each for the time of the
+answer (reserved at its largest size, 45 KB) are one PSRAM block each for the time of the
 request. 503 without memory for the tables.
 
 ```json
@@ -2727,7 +2731,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                                        |
 | Found names (§5.9): 96 devices, 2 × 8 packets                               | 35 KB; a save briefly another 15 KB                                                                                                                                                                                                  |
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                               |
-| Chart counters (§4.5), allocated at boot                                    | 96 KB: names 77, hours 9, days 1, devices 1, file buffer 8; +47 KB during a `GET /api/history`                                                                                                                                       |
+| Chart counters (§4.5), allocated at boot                                    | 96 KB: names 77, hours 9, days 1, devices 1, file buffer 8; +59 KB during a `GET /api/history`                                                                                                                                       |
 | `GET /metrics`, `GET /api/summary` (§4.6), only during the answer           | 12 KB, 1.3 KB                                                                                                                                                                                                                        |
 | Following (§8.7), only while a copy is made or taken over                   | as an export or an import; nothing in between                                                                                                                                                                                        |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                                           |

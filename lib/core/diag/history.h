@@ -50,7 +50,7 @@ struct HourTotals {
 // A finished local day. 16 bytes, here and on flash.
 struct DayTotals {
   uint16_t date;   // days since 1 January 1970, by the local calendar; 0 = not used
-  uint8_t hours;   // clock hours with the board on and the counts kept
+  uint8_t hours;   // clock hours with the board on at any time in them (a gap of almost 2 h can hide)
   uint8_t of;      // clock hours the day had (23 to 25); more than `hours`: only partly known
   uint32_t start;  // unix time of its midnight, tells a day of another time zone
   uint32_t n, b;   // as in HourTotals
@@ -106,9 +106,10 @@ class History {
 
   // The days, in a file of their own: version 1.0.0 drops a file of hours with anything else in it.
   static constexpr size_t kDayFileBytes = kHeaderBytes + kDaySlots * sizeof(DayTotals);
-  size_t saveDays(uint8_t* out) const;                // kDayFileBytes; returns the length
-  bool restoreDays(const uint8_t* data, size_t len);  // as restore()
-  uint32_t dayChanges() const;                        // anything new to save?
+  size_t saveDays(uint8_t* out) const;  // kDayFileBytes; returns the length
+  // As restore(), but at any time (maintenance or web task): a day that is there stays if it knows more.
+  bool restoreDays(const uint8_t* data, size_t len);
+  uint32_t dayChanges() const;  // anything new to save?
 
   // Web task. Copies one entry per lock. False if nothing is available.
   bool snapshot(HistorySnapshot& out) const;
