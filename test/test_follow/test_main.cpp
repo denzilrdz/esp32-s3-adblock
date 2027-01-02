@@ -146,7 +146,7 @@ struct Device {  // what outlasts a restart, and a board on it
     follow::Collected c;
     b->collect(c);
     config::BackupMeta meta;
-    meta.keep = follow::copiedSetting;
+    meta.keep = follow::sentSetting;
     util::TextBlock t(HeapMemory::get());
     config::writeBackup(c.data, meta, t);
     return str(t);
@@ -1085,6 +1085,45 @@ void test_a_newer_main_board() {
   TEST_ASSERT_TRUE(p.second.has("b.example"));
 }
 
+// A follower with 1.0.0 refuses a copy with a key it doesn't know, so the newer ones are only in it
+// while they aren't at their default. And one that gets a copy without them takes the default.
+void test_settings_that_1_0_0_does_not_know() {
+  char value[32];
+  TEST_ASSERT_TRUE(config::fieldText(config::AppConfig{}, "stale", value, sizeof(value)));
+  TEST_ASSERT_FALSE(follow::sentSetting("stale", value));
+  TEST_ASSERT_TRUE(follow::sentSetting("stale", "0"));
+  TEST_ASSERT_TRUE(follow::sentSetting("cname", "1"));  // as in 1.0.0: always
+  TEST_ASSERT_TRUE(follow::sentSetting("cname", "0"));
+  TEST_ASSERT_FALSE(follow::sentSetting("led", "off"));  // never copied
+  Pair p;
+  p.main.rule("a.example");
+  p.pair();
+  TEST_ASSERT_TRUE(p.main.text().find("\"stale\"") == std::string::npos);
+  TEST_ASSERT_TRUE(p.main.text().find("\"cname\"") != std::string::npos);
+  // Off on the main board: both are off.
+  p.main.set("stale", "0");
+  TEST_ASSERT_TRUE(p.main.text().find("\"stale\": false") != std::string::npos);
+  p.now();
+  p.expect(Note::kNone);
+  TEST_ASSERT_FALSE(p.second.b->config.serveStale);
+  // On again there, which the copy says by leaving it out: on here, and it isn't a change each time.
+  p.main.set("stale", "1");
+  p.now();
+  p.expect(Note::kNone);
+  TEST_ASSERT_TRUE(p.second.b->config.serveStale);
+  const size_t lines = p.second.log.lines.size();
+  p.main.b->source.changed();
+  p.now();
+  p.expect(Note::kNone);
+  TEST_ASSERT_EQUAL(lines, p.second.log.lines.size());
+  // Its own "off" from before it followed is gone with the first copy.
+  Pair q;
+  q.second.set("stale", "0");
+  q.main.rule("a.example");
+  q.pair();
+  TEST_ASSERT_TRUE(q.second.b->config.serveStale);
+}
+
 // ---- Restarts
 
 void test_settings_that_need_a_restart() {
@@ -1525,6 +1564,7 @@ int main() {
   RUN_TEST(test_the_main_board_refuses_to_serve_what_is_not_whole);
   RUN_TEST(test_a_loop_and_no_memory_on_the_main_board);
   RUN_TEST(test_a_newer_main_board);
+  RUN_TEST(test_settings_that_1_0_0_does_not_know);
   RUN_TEST(test_settings_that_need_a_restart);
   RUN_TEST(test_never_two_restarts_for_the_same);
   RUN_TEST(test_wrong_requests_never_lock_the_follower_out);

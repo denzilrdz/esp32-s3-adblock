@@ -277,6 +277,7 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"rebind\": true"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"find_names\": false"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"stale\": false"));
+  TEST_ASSERT_NOT_NULL(strstr(write(Backup{}, meta).c_str(), "\"stale\": true"));  // at its default too
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"192.168.1.50\""));
   TEST_ASSERT_NULL(strstr(text.c_str(), "pass"));  // never any password field
   for (size_t i = 0; i < config::kKeyCount; i++) {

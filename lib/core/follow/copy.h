@@ -15,6 +15,12 @@ namespace follow {
 bool copiedSetting(const char* key);
 bool knownSetting(const char* key);  // in one of the two lists
 
+// Firmware refuses a whole copy with a setting that it doesn't know (Note::kNewerMain). So one that is
+// newer than 1.0.0 (kLater in copy.cpp) is only in a copy while it isn't at its default, and a copy
+// without it means the default: also from a main board that doesn't know it. A settings file has it always.
+bool sentSetting(const char* key, const char* value);  // config::BackupMeta::keep
+void laterToDefaults(config::AppConfig& c);            // before such a copy is read into `c`
+
 enum class Part : uint8_t {
   kSettings,
   kListUrl,

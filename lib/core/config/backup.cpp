@@ -527,8 +527,8 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) 
   char text[128];
   for (size_t i = 0; i < kKeyCount; i++) {
     const char* k = kKeys[i];
-    if (meta.keep && !meta.keep(k)) continue;
     if (!fieldText(b.settings, k, text, sizeof(text))) continue;
+    if (meta.keep && !meta.keep(k, text)) continue;
     w.key(k);
     switch (kindOf(k)) {
       case Kind::kBool: w.value(strcmp(text, "0") != 0); break;

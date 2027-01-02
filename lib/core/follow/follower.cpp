@@ -394,8 +394,9 @@ Note Follower::take(IBoard& board, const Result& r, bool& restart) {
   config::Backup in;
   char why[config::kMaxWhy];
   const bool sameVersion = strncmp(r.head.version, version_, kVersionText - 1) == 0;
-  if (!config::parseBackup(r.body.data() + r.textAt, r.textLen, board.settings(), in, why, sizeof(why),
-                           memory_)) {
+  config::AppConfig base = board.settings();
+  laterToDefaults(base);
+  if (!config::parseBackup(r.body.data() + r.textAt, r.textLen, base, in, why, sizeof(why), memory_)) {
     if (in.noMemory) return Note::kMemory;
     log_.log(LogLevel::kWarn, kTag, "copy refused: %s", why);
     return sameVersion ? Note::kBadCopy : Note::kNewerMain;
