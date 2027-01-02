@@ -209,7 +209,7 @@ bool nextReboot(util::CivilTime& out) {
   return gReboots && gReboots->next(out);
 }
 
-// What is otherwise saved once per hour: the hourly totals, and names of devices.
+// What is otherwise saved once per hour: the totals of hours and days, and names of devices.
 void saveBeforeRestart() {
   if (gHistory) gHistory->saveNow();
   if (gFinder) gFinder->saveNow();

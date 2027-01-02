@@ -21,7 +21,8 @@ constexpr uint32_t kMinUnix = 1000000000;
 constexpr int64_t kSlackS = 300;
 
 constexpr uint8_t kMagic[4] = {'A', 'D', 'H', 'T'};
-constexpr uint32_t kVersion = 1;
+constexpr uint8_t kDayMagic[4] = {'A', 'D', 'D', 'T'};
+constexpr uint32_t kVersion = 1;                // of each
 constexpr uint64_t kMaxSum = (1ull << 48) - 1;  // of an hour's times on flash
 
 class Guard {
@@ -49,11 +50,31 @@ uint32_t fileCrc(const uint8_t* file, size_t len) {
   return util::crc32Update(util::crc32(file, 12), file + History::kHeaderBytes, len - History::kHeaderBytes);
 }
 
+// Both files: magic, version, number of entries, CRC-32, entries.
+size_t finishFile(uint8_t* out, const uint8_t (&magic)[4], uint32_t count, size_t entryBytes) {
+  const size_t len = History::kHeaderBytes + count * entryBytes;
+  memcpy(out, magic, 4);
+  util::writeU32Le(out + 4, kVersion);
+  util::writeU32Le(out + 8, count);
+  util::writeU32Le(out + 12, fileCrc(out, len));
+  return len;
+}
+
+bool checkFile(const uint8_t* data, size_t len, const uint8_t (&magic)[4], size_t maxCount, size_t entryBytes,
+               uint32_t& count) {
+  if (len < History::kHeaderBytes || memcmp(data, magic, 4) != 0 || util::readU32Le(data + 4) != kVersion)
+    return false;
+  count = util::readU32Le(data + 8);
+  return count <= maxCount && len == History::kHeaderBytes + count * entryBytes &&
+         util::readU32Le(data + 12) == fileCrc(data, len);
+}
+
 }  // namespace
 
 struct History::Tables {
   uint32_t starts[kSlots];  // apart from the totals: a search reads 832 bytes, not 9 KB
   HourTotals hours[kSlots];
+  DayTotals days[kDaySlots];
   uint32_t devices;  // in use
   uint32_t ip[kDevices], n[kDevices], b[kDevices];
 };
@@ -121,6 +142,7 @@ void History::rollIfDue(uint64_t nowMs) {
     restartLists(hourEndMs_);
     wholeDay_ = true;
     midnight_ = nextStart_;
+    dayBegan_ = true;
     wipe_ = true;
   }
   dayEnds_ = false;  // of the hour after it only tick() knows
@@ -262,6 +284,10 @@ uint32_t History::dayStart(int64_t at) const {
   return static_cast<uint32_t>(start);
 }
 
+uint16_t History::dateOf(int64_t at) const {
+  return static_cast<uint16_t>(util::unixFromCivil(clock_.localTimeAt(at), 0) / 86400);
+}
+
 void History::tick() {
   if (!t_) return;
   const uint64_t nowMs = clock_.monotonicMs();
@@ -275,10 +301,13 @@ void History::tick() {
   const uint32_t hour = hourStart(now), midnight = dayStart(now);
   const int64_t hourEnd = static_cast<int64_t>(hour) + kHourS;
   const bool dayEnds = clock_.localTimeAt(hourEnd).dateKey() != clock_.localTimeAt(now).dateKey();
+  const uint16_t today = dateOf(now);
   bool wipe;
   {
     Guard g(lock_);
     rollIfDue(nowMs);
+    bool dayBegan = dayBegan_ && midnight_ == midnight;
+    dayBegan_ = false;
     const uint32_t running = t_->starts[run_];
     if (!clocked_) {
       clocked_ = true;
@@ -286,7 +315,9 @@ void History::tick() {
       countIn(hour, false);
     } else if (hour > running) {
       // Begins now if it was due anyway, else the clock was put forward into it.
-      countIn(hour, hour == nextStart_ && hourEndMs_ - nowMs <= kSlackS * 1000);
+      const bool begins = hour == nextStart_ && hourEndMs_ - nowMs <= kSlackS * 1000;
+      if (begins && dayEnds_) dayBegan = true;
+      countIn(hour, begins);
     } else if (running > now) {
       if (running - now <= kSlackS) again_ = running;
       countIn(hour, false);
@@ -299,11 +330,86 @@ void History::tick() {
       restartLists(nowMs);
       wipe_ = true;
     }
+    // As with an hour that begins: what is there was counted by a clock that was ahead.
+    for (DayTotals& d : t_->days) {
+      if (!dayBegan || d.date != today) continue;
+      d = DayTotals{};
+      dayChanges_++;
+    }
     wipe = wipe_;
     wipe_ = false;
   }
   if (wipe) wipeNames();
   if (early_) placeEarlyHours(now, nowMs);
+  if (midnight != daysFor_) {
+    addUpDays(now, midnight);
+    daysFor_ = midnight;
+  }
+}
+
+// The finished days from the hours that are kept, one hour per lock. Up to a few thousand short locks,
+// once a day.
+void History::addUpDays(int64_t now, uint32_t midnight) {
+  const uint16_t today = dateOf(now);
+  uint32_t oldest = UINT32_MAX;
+  for (size_t i = 0; i < kSlots; i++) {
+    Guard g(lock_);
+    if (t_->starts[i] >= kMinUnix) oldest = std::min(oldest, t_->starts[i]);
+  }
+  uint32_t end = midnight;
+  for (size_t back = 0; back < kDays; back++) {
+    const uint32_t start = dayStart(int64_t{end} - 1);
+    // The hours of the last 8 days never had to make room. But the file of hours may have been lost: then
+    // nothing is known of the days before (a new zone moves an hour by about a day at most).
+    const bool allKept = start + int64_t{kHours} * kHourS > now && int64_t{end} + 86400 > oldest;
+    if (end <= oldest && !allKept) return;
+    uint64_t n = 0, b = 0;
+    uint32_t hours = 0;
+    for (size_t i = 0; i < kSlots; i++) {
+      Guard g(lock_);
+      if (t_->starts[i] < start || t_->starts[i] >= end) continue;
+      n += t_->hours[i].n;
+      b += t_->hours[i].b;
+      hours++;
+    }
+    DayTotals d{};
+    d.date = dateOf(int64_t{end} - 1);
+    d.of = static_cast<uint8_t>((end - start) / kHourS);
+    // A clock change or a new zone of half an hour makes hours that overlap.
+    d.hours = static_cast<uint8_t>(std::min<uint32_t>(hours, d.of));
+    d.start = start;
+    d.n = static_cast<uint32_t>(std::min<uint64_t>(n, UINT32_MAX));
+    d.b = static_cast<uint32_t>(std::min<uint64_t>(b, UINT32_MAX));
+    keepDay(d, allKept, today);
+    end = start;
+  }
+}
+
+// Takes the place of what is there for this date, if it knows more. `allKept`: none of its hours
+// has made room for others.
+void History::keepDay(const DayTotals& d, bool allKept, uint16_t today) {
+  Guard g(lock_);
+  DayTotals* const first = t_->days;
+  DayTotals* const last = first + kDaySlots;
+  DayTotals* at = std::find_if(first, last, [&d](const DayTotals& x) { return x.date == d.date; });
+  if (at == last) {
+    if (!d.hours) return;
+    // Room: an unused place, else the oldest of the days before the last 30, else one that only a
+    // wrong clock has made or sees in the future.
+    const auto rank = [today](const DayTotals& x) {
+      const uint32_t kind = !x.date ? 0 : x.date + kDays < today ? 1 : x.date >= today ? 2 : 3;
+      return kind << 16 | x.date;
+    };
+    at = std::min_element(first, last,
+                          [&rank](const DayTotals& x, const DayTotals& y) { return rank(x) < rank(y); });
+  } else if (at->start != d.start) {
+    if (!allKept) return;  // counted in another time zone, and nobody knows better any more
+  } else if (d.hours < at->hours || (d.hours == at->hours && d.n <= at->n)) {
+    return;
+  }
+  *at = d.hours ? d : DayTotals{};
+  dayChanges_++;
+  changes_++;
 }
 
 // Moves what was counted by uptime to clock hours, one hour per lock.
@@ -375,21 +481,12 @@ size_t History::save(uint8_t* out) const {
     count++;
   }
   if (!count) return 0;
-  const size_t len = static_cast<size_t>(p - out);
-  memcpy(out, kMagic, 4);
-  util::writeU32Le(out + 4, kVersion);
-  util::writeU32Le(out + 8, count);
-  util::writeU32Le(out + 12, fileCrc(out, len));
-  return len;
+  return finishFile(out, kMagic, count, kHourBytes);
 }
 
 bool History::restore(const uint8_t* data, size_t len) {
-  if (!t_ || len < kHeaderBytes || memcmp(data, kMagic, 4) != 0 || util::readU32Le(data + 4) != kVersion)
-    return false;
-  const uint32_t count = util::readU32Le(data + 8);
-  if (count > kSlots || len != kHeaderBytes + count * kHourBytes ||
-      util::readU32Le(data + 12) != fileCrc(data, len))
-    return false;
+  uint32_t count;
+  if (!t_ || !checkFile(data, len, kMagic, kSlots, kHourBytes, count)) return false;
   Guard g(lock_);
   memset(t_->starts, 0, sizeof(t_->starts));
   const uint8_t* p = data + kHeaderBytes;
@@ -408,6 +505,51 @@ bool History::restore(const uint8_t* data, size_t len) {
   }
   next_ = count % kSlots;
   startUptimeHours();
+  return true;
+}
+
+uint32_t History::dayChanges() const {
+  if (!t_) return 0;
+  Guard g(lock_);
+  return dayChanges_;
+}
+
+size_t History::saveDays(uint8_t* out) const {
+  if (!t_) return 0;
+  uint32_t count = 0;
+  uint8_t* p = out + kHeaderBytes;
+  for (size_t i = 0; i < kDaySlots; i++) {
+    DayTotals d;
+    {
+      Guard g(lock_);
+      d = t_->days[i];
+    }
+    if (!d.date) continue;
+    util::writeU32Le(p, d.date | uint32_t{d.hours} << 16 | uint32_t{d.of} << 24);
+    util::writeU32Le(p + 4, d.start);
+    util::writeU32Le(p + 8, d.n);
+    util::writeU32Le(p + 12, d.b);
+    p += sizeof(DayTotals);
+    count++;
+  }
+  return finishFile(out, kDayMagic, count, sizeof(DayTotals));
+}
+
+bool History::restoreDays(const uint8_t* data, size_t len) {
+  uint32_t count;
+  if (!t_ || !checkFile(data, len, kDayMagic, kDaySlots, sizeof(DayTotals), count)) return false;
+  for (uint32_t i = 0; i < count; i++) {
+    DayTotals d;
+    const uint8_t* p = data + kHeaderBytes + i * sizeof(DayTotals);
+    const uint32_t head = util::readU32Le(p);
+    d.date = static_cast<uint16_t>(head);
+    d.hours = static_cast<uint8_t>(head >> 16);
+    d.of = static_cast<uint8_t>(head >> 24);
+    d.start = util::readU32Le(p + 4);
+    d.n = util::readU32Le(p + 8);
+    d.b = util::readU32Le(p + 12);
+    keepDay(d, false, 0);
+  }
   return true;
 }
 
@@ -446,6 +588,7 @@ bool History::snapshot(HistorySnapshot& out) const {
   if (!t_) return false;
   const uint64_t nowMs = clock_.monotonicMs();
   const int64_t now = clock_.unixTime();
+  const uint16_t today = dateOf(now);
   // Again if an hour or a day changed meanwhile. That is rare; the last try counts anyway.
   for (int attempt = 0; attempt < 3; attempt++) {
     uint32_t changes, midnight, running;
@@ -471,8 +614,8 @@ bool History::snapshot(HistorySnapshot& out) const {
     out.since = 0;
     if (clocked) {
       const int64_t from = now - (nowMs > fromMs ? static_cast<int64_t>((nowMs - fromMs) / 1000) : 0);
-      const bool today = from < midnight || (wholeDay && from <= midnight + kSlackS);
-      out.since = static_cast<uint32_t>(today ? midnight : from);
+      const bool whole = from < midnight || (wholeDay && from <= midnight + kSlackS);
+      out.since = static_cast<uint32_t>(whole ? midnight : from);
     }
     out.hours = 0;
     for (size_t i = 0; clocked && i < kSlots; i++) {
@@ -482,6 +625,12 @@ bool History::snapshot(HistorySnapshot& out) const {
       if (start < kMinUnix || (start > now && start != running) || start + int64_t{kHours} * kHourS <= now)
         continue;
       out.hour[out.hours++] = {start, t_->hours[i]};
+    }
+    out.days = 0;
+    for (size_t i = 0; clocked && i < kDaySlots; i++) {
+      Guard g(lock_);
+      const DayTotals& d = t_->days[i];
+      if (d.date && d.date < today && d.date + kDays >= today) out.day[out.days++] = d;
     }
     out.devices = 0;
     for (size_t i = 0; i < devices; i++) {
@@ -497,6 +646,8 @@ bool History::snapshot(HistorySnapshot& out) const {
     std::copy(out.hour + (out.hours - kHours), out.hour + out.hours, out.hour);
     out.hours = kHours;
   }
+  std::sort(out.day, out.day + out.days,
+            [](const DayTotals& a, const DayTotals& b) { return a.date < b.date; });
   using Device = HistorySnapshot::Device;
   std::sort(out.device, out.device + out.devices,
             [](const Device& a, const Device& b) { return a.n != b.n ? a.n > b.n : a.ip < b.ip; });

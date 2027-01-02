@@ -1124,7 +1124,7 @@ const manageKey = (K) =>
           () =>
             ask(
               "Replace the key?",
-              K.gone + " until they have the new one.",
+              K.gone + " until they have the new one." + (K.runs || ""),
               "Replace key",
               () => newKey(K, { replace: 1 }, x),
               "kn",

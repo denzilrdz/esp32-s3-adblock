@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows
   guide](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md#4-pause-blocking) has a switch to
   copy. With two blockers, a pause counts only for the one that is asked. Version 1.0.0 ignores the key, and there holding **BOOT** doesn't remove
   it: if you go back, remove the key first.
+- _Home_ shows the lookups and blocked ones of the last 30 days: tap _30 days_ above the columns. The blocker keeps
+  these totals through a restart, without names or devices. After the update the first days are there already,
+  as far as the 8 days of hours reach. A day with hours missing is hatched; a gap under about 2 hours may not show. Scripts find them as `days` in `/api/history`.
 - Choose 240 or 160 MHz under _Settings → Technical details_ and see the current CPU speed under _State_.
 
 ## [1.0.0] - 2027-01-01

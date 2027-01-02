@@ -308,7 +308,7 @@ From the projects' own pages and code, read on 31 December 2026:
 | Size of the blocklist                 | up to 900,000 names                                                                | no limit named                                                                                                                   | no limit named                                                                                                                                                                                            | about 250,000; 537,000 without firmware updates over Wi-Fi                      |
 | Rules by device                       | profiles, with bedtimes and services to block                                      | [groups](https://docs.pi-hole.net/group_management/) with their own lists and rules; times aren't mentioned                      | [settings for each device](https://adguard-dns.io/kb/adguard-home/configuration/): services to block, safe search, parental protection; a schedule for blocked services is in the general settings        | ban a device                                                                    |
 | Names for things at home              | redirects, for good or for a time                                                  | [yes, for good](https://docs.pi-hole.net/ftldns/configfile/)                                                                     | [yes, for good](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                                    | not named                                                                       |
-| History                               | names until a restart, hourly totals for 8 days                                    | names, [91 days](https://docs.pi-hole.net/ftldns/configfile/) unless you change it                                               | names, from [an hour to a year](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                    | counts per device                                                               |
+| History                               | names until a restart, totals for 30 days                                          | names, [91 days](https://docs.pi-hole.net/ftldns/configfile/) unless you change it                                               | names, from [an hour to a year](https://adguard-dns.io/kb/adguard-home/configuration/)                                                                                                                    | counts per device                                                               |
 | Trackers behind another name          | blocked                                                                            | [blocked](https://docs.pi-hole.net/ftldns/configfile/#cnamedeepinspect)                                                          | [blocked](https://adguard-dns.io/kb/adguard-home/faq/)                                                                                                                                                    | not named                                                                       |
 | Public names that point into the home | refused, if you switch it on                                                       | no setting of its own; [an extra line](https://docs.pi-hole.net/ftldns/configfile/#dnsmasq_lines) for dnsmasq can do it          | refused, if you switch on [one of its filters](https://github.com/AdguardTeam/AdGuardHome/issues/102)                                                                                                     | not named                                                                       |
 | A second one with the same rules      | built in                                                                           | with [another project](https://github.com/lovelaze/nebula-sync)                                                                  | with [another project](https://github.com/bakito/adguardhome-sync); built in is [asked for](https://github.com/AdguardTeam/AdGuardHome/issues/8151)                                                       | not named                                                                       |
@@ -909,7 +909,7 @@ it is on, nothing else. With two blockers, a pause counts only for the one that 
 
 ### Counters for the charts
 
-`GET /api/history` (login needed) returns the totals of each hour of the last 8 days, and for
+`GET /api/history` (login needed) returns the totals of each hour of the last 8 days and of the 30 days before today, and for
 today the lookups per device and the 10 most blocked names:
 
 ```bash
@@ -918,11 +918,15 @@ curl -u admin:<password> http://s3adblock.local/api/history
 
 - `hours`: start (unix time), all lookups, blocked, answered from memory, sent on, and the summed
   answer times of these three in milliseconds. Hours in which the board was off are missing.
+- `days`: number of the day (days since 1 January 1970, by the blocker's time zone), all lookups, blocked, how many
+  hours of the day are known, and how many it had (23 to 25). Fewer known hours mean that the board was
+  off or not set up yet for the rest. Gaps of less than about 2 hours may not show: an hour is known if the board was
+  on at any time in it, and after a power cut up to an hour of counts is missing. Days without a known hour are missing.
 - `today`: `devices` and `top` (most blocked names), counted since `since`: midnight, or later if
   the board started, the log was cleared or its setting changed after that. Up to 256
   different blocked names a day the counts in `top` are exact. With more they can be too low, but
   never too high, and a rare name may be missing.
-- The hourly totals are saved once an hour and survive a restart. Names and devices are kept in memory only and
+- The hourly and daily totals are saved and survive a restart. Names and devices are kept in memory only and
   follow the query log setting below.
 
 ### Query log
@@ -954,7 +958,7 @@ changes, the log was cleared or the board restarted: start again without `since`
 To keep less, choose _No devices_ or _Nothing_ under _Settings → Privacy_ (`qlog` = `anon` or
 `off` for scripts). This erases what was
 recorded so far and needs no restart; _Clear_ there (`/api/log/clear`) only erases. Both also apply to today's
-devices and most blocked names; the hourly totals stay:
+devices and most blocked names; the hourly and daily totals stay:
 
 ```bash
 curl -u admin:<password> -H 'X-Requested-With: adblock' -d qlog=anon http://s3adblock.local/api/config
@@ -1078,6 +1082,8 @@ who can see it:
   device addresses out of the log or turn the log off under _Settings → Privacy_. That covers the most blocked names and today's lookups per device too.
 - **On the blocker for 8 days, also after a restart:** how many lookups there were in each hour,
   how many were blocked, and how long answers took. No names or devices; kept whatever you choose for the log.
+- **On the blocker, also after a restart:** how many lookups there were on each of the last 40 days it was on (30 are shown), and how many
+  were blocked. Also without names or devices, and kept whatever you choose for the log.
 - **On the blocker, also after a restart:** settings, rules, banned devices, the names you
   gave devices (both with MAC and last IP address), DNS rewrites and the Wi-Fi password. Somebody who has the blocker in hand could read out the Wi-Fi password; of the dashboard password it keeps only a hash.
   [Erase the blocker](#stop-using-the-blocker) before you give it away.

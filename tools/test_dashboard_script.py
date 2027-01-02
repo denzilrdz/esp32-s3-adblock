@@ -687,7 +687,7 @@ class DashboardScriptTest(unittest.TestCase):
         )
 
     def test_the_firmwares_history_answer_fits(self):
-        # The text that test/test_history (test_json) expects from the firmware's own writer.
+        # What test/test_history (test_json) expects from the firmware's own writer.
         self.run_js(
             UI,
             self.POLL,
@@ -697,7 +697,7 @@ class DashboardScriptTest(unittest.TestCase):
         Date.now = () => T;
         S = {timeSynced: true, now: '2026-12-31 10:01', _at: T, clients: [
           {ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:0f', blocked: 9, allowed: 0, banned: false, seen: true}]};
-        const answer = (now, hours, today) => ({now, you: '192.168.1.31', hours, today, _at: T});
+        const answer = (now, hours, today) => ({now, you: '192.168.1.31', hours, days: [], today, _at: T});
         HI = answer(T / 1000, [[T / 1000 - 100, 7, 4, 1, 2, 1, 1, 41]], {since: T / 1000, names: true, devicesOn: true,
           devices: [{ip: '192.168.1.31', mac: '', n: 4, b: 1}, {ip: '192.168.1.20', mac: 'aa:bb:cc:dd:ee:0f', n: 3, b: 3}],
           top: [{d: 'ads.example', n: 3, ip: '192.168.1.20'}]});
@@ -757,6 +757,32 @@ class DashboardScriptTest(unittest.TestCase):
         assert.equal(days({now: 0, hours}, zone), null); assert.equal(days(null, zone), null);
         }"""
         for tz, zone in (("UTC", 0), ("Asia/Kolkata", 5.5), ("America/New_York", 2)):
+            self.run_js(
+                UI,
+                self.POLL,
+                DATA,
+                code.replace("ZONE", str(int(zone * 3600000))),
+                tz=tz,
+            )
+
+    def test_thirty_days(self):
+        code = r"""
+        // 21:30 there on 30 December (day 20817).
+        const zone = ZONE, T = Date.UTC(2026, 11, 30, 21, 30) - zone;
+        Date.now = () => T;
+        S = {timeSynced: true, now: '2026-12-30 21:30', _at: T};
+        HI = {now: T / 1000, hours: [[T / 1000 - 1800, 7, 4, 1, 2, 0, 0, 0]], _at: T,
+          days: [[20786, 1, 1, 24, 24], [20788, 50, 5, 24, 24], [20815, 9, 2, 13, 24], [20816, 0, 0, 23, 23]]};
+        const L = month(HI, days(HI, zoneMs()));
+        assert.equal(L.length, 30);
+        assert.deepEqual([L[0][0], L[29][0]], [20788, 20817]);
+        assert.deepEqual([L[0][1].q, L[0][1].b, L[0][1].part], [50, 5, '']);
+        assert.equal(L[1][1], null);                      // no data, not zero
+        assert.equal(L[27][1].part, '13 of 24 hours');
+        assert.deepEqual([L[28][1].q, L[28][1].part], [0, '']);  // 23 hours are a whole day in spring
+        assert.deepEqual([L[29][1].q, L[29][1].b], [7, 4]);      // today comes from the hours
+        """
+        for tz, zone in (("UTC", 0), ("Asia/Kolkata", 5.5), ("America/New_York", -5)):
             self.run_js(
                 UI,
                 self.POLL,

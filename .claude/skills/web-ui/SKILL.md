@@ -120,7 +120,8 @@ hatched. Hatching or a dotted line carries the difference where colour can't.
   states and words are a table in `test_every_answer_of_the_check`; change both together.
 - One request at a time, for everything: `round()` in `data.js` picks what is most overdue for
   the open page, one request every 10 s. The charts come from `GET /api/history`, where the board
-  counts hours for 8 days (ARCHITECTURE.md §4.5); the page only keeps the last answer times of the
+  counts hours for 8 days and keeps the totals of 30 finished days (ARCHITECTURE.md §4.5; a day known only in part is hatched
+  and says so, never drawn like a quiet one); the page only keeps the last answer times of the
   providers and lookups per minute, until it is closed. A new kind of data goes into `wants()` and `ASK`,
   never into a timer of its own. `begin()` (after a login) clears every wait.
 - Every change goes through `post()` (the only one that sends a POST, with

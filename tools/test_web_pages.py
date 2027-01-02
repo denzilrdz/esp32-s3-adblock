@@ -44,7 +44,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Bytes of flash and of every visit: the page is stored and sent gzipped.
 PAGE_GZ_BUDGET = 12 * 1024
 SCRIPT_GZ_BUDGET = 80 * 1024  # sent once per browser and firmware version
-RAW_BUDGET = 250 * 1024  # both, as the browser parses them; stops growth nobody notices
+RAW_BUDGET = 256 * 1024  # both, as the browser parses them; stops growth nobody notices
 
 
 def header_bytes(text: str, name: str = "kPageGz") -> bytes:
@@ -294,6 +294,12 @@ class DashboardPageTest(unittest.TestCase):
         self.html = dashboard()
         self.app = app_script()
         self.all = self.html + self.app
+
+    def test_the_hatch_of_a_day_lies_over_its_column(self):
+        # Behind it, it can't be seen on the tallest day.
+        rule = re.search(r"\.bars \.hatch::?before\{([^}]*)\}", self.html).group(1)
+        self.assertRegex(rule, r"z-index:1(;|$)")
+        self.assertIn("repeating-linear-gradient", rule)
 
     def test_fits_budgets(self):
         page, script = self.html.encode(), self.app.encode()
@@ -4003,6 +4009,12 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.histKeys = [keys(h0), keys(h0.today), keys(h0.today.devices[0] || {})];
   out.histHours = h0.hours.length === 192 && h0.hours.every((h, i, a) => h.length === 8 && h.every(Number.isInteger)
     && (!i || h[0] === a[i - 1][0] + 3600) && h[1] >= h[2] + h[3] + h[4]);
+  const d0 = h0.days, dayNow = Math.floor((h0.now - new Date(h0.now * 1000).getTimezoneOffset() * 60) / 86400);
+  out.histDays = d0.length === 30 && d0.every((d, i) => d.length === 5 && d.every(Number.isInteger) && d[0] === dayNow - 30 + i
+    && d[1] > d[2] && d[2] > 0 && d[3] <= d[4] && d[4] >= 23 && d[4] <= 25) && d0.filter(d => d[3] < d[4]).length === 1;
+  // Yesterday is the sum of its hours, as on the board (each hour is rounded down).
+  const ymd = h0.hours.filter(h => Math.floor((h[0] - new Date(h[0] * 1000).getTimezoneOffset() * 60) / 86400) === dayNow - 1);
+  out.histDaysFit = Math.abs(ymd.reduce((s, h) => s + h[1], 0) - d0[29][1]) <= 25;
   out.histNow = h0.now >= h0.hours[191][0] && h0.now < h0.hours[191][0] + 3600 && h0.today.since <= h0.now;
   out.histSorted = [h0.today.devices, h0.today.top].every(l => l.length <= 32 && l.every((x, i) => !i || x.n <= l[i - 1].n));
   await post('/api/config', {qlog: 'anon'});
@@ -4434,12 +4446,12 @@ class DemoSiteTest(unittest.TestCase):
             self.assertTrue(res["log" + k], "log" + k)
         self.assertEqual(res["logBad"], [400, 400, 400])
         self.assertEqual(res["logBadLevel"], 400)
-        self.assertEqual(res["histKeys"][0], "hours,now,today,you")
+        self.assertEqual(res["histKeys"][0], "days,hours,now,today,you")
         self.assertEqual(res["histKeys"][1], "devices,devicesOn,names,since,top")
         self.assertIn(
             res["histKeys"][2], ("b,ip,mac,n,name,type", "")
         )  # "": just after midnight
-        for k in ("Hours", "Now", "Sorted", "Anon", "Off"):
+        for k in ("Hours", "Days", "DaysFit", "Now", "Sorted", "Anon", "Off"):
             self.assertTrue(res["hist" + k], "hist" + k)
         self.assertEqual(res["loggedOutHistory"], 401)
         self.assertEqual(res["loggedOutLog"], 401)

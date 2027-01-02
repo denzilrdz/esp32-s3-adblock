@@ -51,7 +51,7 @@ test/
   test_query_log/test_main.cpp   query log: ring vs a model, wrap, privacy levels, paging,
                                  filters, writers and a reader in threads
   test_history/test_main.cpp     chart counters: hours against unset, stepped and changing
-                                 clocks, today's lists, levels, the file, JSON; TopNames
+                                 clocks, finished days, today's lists, levels, both files, JSON; TopNames
                                  against exact counts
   test_clients/test_main.cpp     pause timer, per-client in-flight limiter
   test_devices/test_main.cpp     names and bans on a simulated network: new addresses, take-over,

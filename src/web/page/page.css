@@ -759,6 +759,18 @@ dialog h2 {
   color: var(--sub);
   line-height: 1.2;
 }
+.x7 .hd h2 {
+  margin-right: auto;
+}
+@media (max-width: 480px) {
+  .x7 .hd {
+    flex-wrap: wrap;
+  }
+  .x7 .seg {
+    order: 1;
+    flex: 1 0 100%;
+  }
+}
 .big {
   font-size: 54px;
   line-height: 1.02;
@@ -1010,6 +1022,7 @@ dialog h2 {
 .bars i::after {
   content: "";
   position: absolute;
+  z-index: 1;
   inset: 0;
   border-radius: 9px;
   box-shadow: inset 0 0 0 2px var(--ink);
@@ -1018,6 +1031,18 @@ dialog h2 {
 }
 .bars i.at::after {
   opacity: 1;
+}
+.bars .hatch,
+.sw.hatch {
+  background: repeating-linear-gradient(-55deg, var(--sub) 0 1.5px, transparent 1.5px 6px);
+}
+/* and cut out of the column itself, which may fill its track */
+.bars .hatch::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: repeating-linear-gradient(-55deg, transparent 0 3px, var(--card) 3px 5px, transparent 5px 6px);
 }
 .bax {
   display: flex;

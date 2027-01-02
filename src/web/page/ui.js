@@ -31,6 +31,7 @@ const nf = new Intl.NumberFormat(),
   n1 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }),
   tf = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }),
   df = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" }),
+  ds = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", timeZone: "UTC" }),
   H12 = tf.resolvedOptions().hour12;
 const f = (n) => nf.format(Math.round(n)),
   many = (n, one, more) => f(n) + " " + (n === 1 ? one : more),
@@ -58,14 +59,14 @@ const IC = {
   ok: "M5 12.5l4.5 4.5L19 7.5",
   pause: "M9 6v12M15 6v12",
   search: "M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5",
-  eye: "M3 12c2.5-4.5 5.500-6 9-6s6.500 1.500 9 6c-2.500 4.500-5.500 6-9 6s-6.500-1.500-9-6zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z",
-  up: "M12 16V5M7.5 9.5L12 5l4.500 4.500M5 19h14",
-  play: "M8 5.5l10 6.500-10 6.500z",
+  eye: "M3 12c2.5-4.5 5.5-6 9-6s6.5 1.5 9 6c-2.5 4.5-5.5 6-9 6s-6.5-1.5-9-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+  up: "M12 16V5M7.5 9.5L12 5l4.5 4.5M5 19h14",
+  play: "M8 5.5l10 6.5-10 6.5z",
   x: "M7 7l10 10M17 7L7 17",
   tab: "M4 6h16M4 12h16M4 18h16M10 6v12",
   chart: "M6 19v-7M12 19V5M18 19v-10",
   mem: "M12 7v5l3 2M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z",
-  warn: "M12 3.5a8.5 8.5 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 8v4.500M12 15.900v.1",
+  warn: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8v4.5M12 15.9v.1",
   phone: "M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM11 18h2",
   tablet:
     "M6.5 3h11A1.5 1.5 0 0 1 19 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5v-15A1.5 1.5 0 0 1 6.5 3zM11 18h2",
@@ -74,14 +75,14 @@ const IC = {
   speaker:
     "M8.5 3h7A1.5 1.5 0 0 1 17 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5v-15A1.5 1.5 0 0 1 8.5 3zM12 11.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 7v.1",
   console:
-    "M8 8h8a5 5 0 0 1 4.9 4l.8 4a2.4 2.4 0 0 1-4.3 1.8L15.5 15h-7l-1.9 2.8A2.4 2.4 0 0 1 2.3 16l.8-4A5 5 0 0 1 8 8zM8 10.500v3M6.500 12h3M16 12v.1",
+    "M8 8h8a5 5 0 0 1 4.9 4l.8 4a2.4 2.4 0 0 1-4.3 1.8L15.5 15h-7l-1.9 2.8A2.4 2.4 0 0 1 2.3 16l.8-4A5 5 0 0 1 8 8zM8 10.5v3M6.5 12h3M16 12v.1",
   camera:
     "M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM12 6.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM12 16.5v.1",
   printer:
     "M7 9V4h10v5M7 17H4.5A1.5 1.5 0 0 1 3 15.5v-5A1.5 1.5 0 0 1 4.5 9h15a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H17M7 14h10v6H7z",
-  watch: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM9.5 7.500L10 3h4l.5 4.500M9.500 16.500L10 21h4l.5-4.500",
+  watch: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM9.5 7.5L10 3h4l.5 4.5M9.5 16.5L10 21h4l.5-4.5",
   smart: "M9 3v5M15 3v5M6 8h12v3.5a6 6 0 0 1-12 0zM12 17.5V21",
-  info: "M12 3.5a8.5 8.5 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11v5M12 8v.1",
+  info: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 11v5M12 8v.1",
 };
 IC.other = IC.devices;
 const ic = (k) =>

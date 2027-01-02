@@ -10,7 +10,7 @@ hanging build for minutes. Ask before a test that takes it down, and end with th
 settings, list and firmware. Run one test at a time: two spoil each other's numbers.
 
 What no backup brings back: every restart clears the query log and today's lists of devices and
-blocked names, and test lookups stay in the owner's hourly charts for 8 days. Say so when you ask.
+blocked names, and test lookups stay in the owner's charts for 30 days. Say so when you ask.
 
 Ports and flashing: skill `build-flash`. Logs, crashes and memory: `debugging`.
 

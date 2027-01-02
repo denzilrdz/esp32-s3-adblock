@@ -105,6 +105,45 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(say(null), /Counted since the last start, 25 hours ago\./);
         """)
 
+    def test_the_30_days(self):
+        self.run_page(r"""
+        const d0 = Math.floor(NOW / 864e5), show = (l, o = {}) => { at('home'); HI = aHist([[0, 40, 10], [1, 20, 5]], {days: l, ...o}); M = days(HI, zoneMs()); return bars() };
+        const day = (back, q, b = 0, had = 24, of = 24) => [d0 - back, q, b, had, of];
+        // Without a finished day there is nothing to choose.
+        assert.ok(!button(show([]), '30 days')); assert.ok(!button(show(undefined), '30 days'));
+        let c = show([day(1, 500, 100)]); assert.match(text(c), /^Last 24 hours/); assert.equal(button(c, '24 hours').at['aria-pressed'], 'true');
+        press(c, '30 days'); assert.equal(st.days, true);
+        // Only a day that is no longer shown: no choice either.
+        assert.ok(!button(show([day(30, 9)]), '30 days')); assert.ok(button(show([day(29, 9)]), '30 days'));
+        // Every number in words; today is in it.
+        const all = Array.from({length: 30}, (_, i) => day(30 - i, 100 + i, 10)); c = show(all);
+        assert.match(text(c), /^Last 30 days/); assert.equal(button(c, '30 days').at['aria-pressed'], 'true');
+        const q = all.slice(1).reduce((s, d) => s + d[1], 60);
+        assert.equal(text(c.querySelector('.big')), f(q) + 'lookups');
+        assert.match(text(c), /Busiest: [^,]+, with 129 lookups\. 305 were blocked in all\./);
+        assert.doesNotMatch(text(c), /a minute|known|Counted since/);
+        assert.equal(c.querySelector('.bars')._c.d.L.length, 30);
+        assert.match(c.querySelector('.bars').at['aria-label'], /^Lookups per day\. Most: [^,]+, 129, 10 blocked\.$/);
+        // A gap and a day known in part look and read unlike a quiet day.
+        c = show(all.filter((_, i) => i !== 9).map((d, i) => i === 19 ? [d[0], 3, 1, 13, 24] : i === 21 ? [d[0], 0, 0, 24, 24] : d));
+        assert.match(text(c), /2 days are not fully known\./); assert.match(text(c), /Not fully known$/);
+        const L = c.querySelector('.bars')._c.d.L; assert.deepEqual(L.map((x, i) => x[2] ? i : 0).filter(Boolean), [8, 19]);
+        st.tbl.b = 1; c = bars(); const rows = inside(c, 'tr').map(text); assert.equal(rows.length, 31); assert.match(rows[0], /^DayLookupsBlocked$/);
+        assert.match(rows[9], /no data$/); assert.match(rows[20], /, only 13 of 24 hours31$/); assert.match(rows[22], /00$/); assert.match(rows[30], /^Today6015$/); st.tbl.b = 0;
+        // A new blocker: the days before it are not called missing in words.
+        c = show([day(2, 30, 3, 9), day(1, 50, 5)]); assert.match(text(c), /Busiest: Today, with 60 lookups.*Counted since .*1 day is not fully known\./);
+        press(c, '24 hours'); assert.match(text(bars()), /^Last 24 hours/);
+        // Just after midnight yesterday comes from its hours.
+        st.days = true; c = show([day(2, 9, 1)], {hours: aHist([[0, 1, 0], [20, 40, 4], [21, 30, 3]]).hours}); let L1 = c.querySelector('.bars')._c.d.L; assert.deepEqual([L1[28][1].q, L1[28][1].b, L1[28][2]], [70, 7, false]);
+        assert.doesNotMatch(text(c), /not fully known\./);
+        // The busiest day can be one that is known in part: its column is hatched all the same.
+        c = show([day(2, 900, 90, 22), day(1, 50, 5)]); const e0 = c.querySelector('.bars'); C.days(e0)(e0._c.d); assert.deepEqual(inside(e0, 'i').map(x => x.className).filter(x => /^at/.test(x)), ['at hatch']);
+        // The pointer.
+        c = show([day(2, 1200, 100, 9), day(1, 50, 5)]); const e = c.querySelector('.bars'); const up = C.days(e); up(e._c.d);
+        const at1 = i => { e.onpointermove({clientX: (i + 0.5) * 100 / 30}); return text(e.querySelector('.bub')) };
+        assert.match(at1(0), /no data$/); assert.match(at1(27), /1.2k asked in 9 of 24 hours$/); assert.match(at1(28), /50 asked, 5 blocked$/); assert.equal(at1(29), 'Today  60 asked, 15 blocked');
+        """)
+
     def test_shares_are_never_zero_for_something(self):
         self.run_page(r"""
         at('home');
@@ -1350,6 +1389,7 @@ class DashboardLogicTest(unittest.TestCase):
         // Replaced and removed without touching the other one.
         const C = {...N, key: true, pause_key: true, pause_key_used: 61}; GET['/api/config'] = () => aConfig(C); show1(C); assert.match(text(row2()), /Last used 1 minute ago/); tap('Manage the pause key'); assert.match(text(dialog()), /stays.*password.*10 seconds/s);
         press(dialog(), 'Replace'); assert.match(text(dialog()), /can’t pause blocking any more until they have the new one/); reply = () => [200, JSON.stringify({key: P})]; await press(dialog(), 'Replace key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/new', {replace: 1}]]); dialog().close();
+        show1(C); tap('Manage the pause key'); press(dialog(), 'Replace'); assert.match(text(dialog()), /Replace the key\?.*new one\. A running pause goes on/); for (const d of document.querySelectorAll('dialog')) d.remove();
         show1(C); tap('Manage the pause key'); press(dialog(), 'Remove'); assert.match(text(dialog()), /running pause goes on/); GET['/api/config'] = () => aConfig({...C, pause_key: false}); reply = () => [200, 'key removed']; await press(dialog(), 'Remove key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/remove', {}]]); assert.match(text(row2()), /Create/); assert.match(text(row1()), /Manage/);
         // With two blockers it is said that a pause counts for one.
         show1(N, {follow: 'main'}); tap('Create a pause key'); assert.match(text(dialog()), /counts for this blocker only.*key of its own/); dialog().close();
