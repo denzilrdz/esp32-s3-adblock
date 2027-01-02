@@ -14,9 +14,10 @@
 namespace diag {
 
 // The longest answer: reserved at once, so that the buffer never grows. An hour has a start,
-// four counts and three sums; a name can be all quotes, which JSON writes as two characters.
+// four counts and three sums, a day its number,
+// two counts and its hours; a name can be all quotes, which JSON writes as two characters.
 constexpr size_t kHistoryJsonMax =
-    256 + History::kHours * (4 + 5 * 11 + 3 * 21) +
+    256 + History::kHours * (4 + 5 * 11 + 3 * 21) + History::kDays * (3 + 5 + 2 * 11 + 2 * 4) +
     History::kDevicesShown * (128 + 2 * clients::kMaxNameBytes) +
     History::kTopShown * (2 * dns::kMaxNameText + 80 + 2 * clients::kMaxNameBytes);
 
@@ -34,6 +35,11 @@ bool writeHistoryJson(Buffer& out, const HistorySnapshot& s, uint32_t you, Descr
     const HourTotals& t = s.hour[i].t;
     j << (i ? ",[" : "[") << s.hour[i].start << "," << t.n << "," << t.b << "," << t.m << "," << t.f << ","
       << ms(t.bUs) << "," << ms(t.mUs) << "," << ms(t.fUs) << "]";
+  }
+  j << "],\"days\":[";
+  for (size_t i = 0; i < s.days; i++) {
+    const DayTotals& d = s.day[i];
+    j << (i ? ",[" : "[") << d.date << "," << d.n << "," << d.b << "," << d.hours << "," << d.of << "]";
   }
   j << "],\"today\":{\"since\":" << s.since
     << ",\"names\":" << (s.level != QueryLogLevel::kOff ? "true" : "false")

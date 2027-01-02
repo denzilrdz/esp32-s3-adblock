@@ -38,7 +38,7 @@ void Dashboard::handleLog() {
 
 void Dashboard::handleLogClear() {
   if (!guard(Access::kAuth)) return;
-  ctx_.history->clearLists();  // today's names and devices; the hourly totals stay
+  ctx_.history->clearLists();  // today's names and devices; the totals of hours and days stay
   if (!ctx_.queryLog->available()) {
     sendText(503, "the query log is unavailable (no memory for it at boot)");
     return;

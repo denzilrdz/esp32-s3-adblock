@@ -136,7 +136,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               why.{h,cpp}         GET /api/why: what decides about a name (§5.8)
               dns_check.{h,cpp}   "Is it working?": one-time names, who asked for them (§5.10)
               history.{h,cpp}     counters behind the charts: hours, today's lists (§4.5)
-              history_file.{h,cpp}  the hourly totals on flash
+              history_file.{h,cpp}  the totals of hours and days on flash
               history_api.h       GET /api/history: the JSON
               top_names.{h,cpp}   the names seen most often in fixed memory
               metrics.{h,cpp}     GET /metrics and GET /api/summary (§4.6)
@@ -485,6 +485,12 @@ other than QUERY, and sources outside the LAN.
   A banned client's lookups are not "blocked" here, unlike in `/api/stats`. The time is
   measured until the reply is built, before it is sent. Counts are 32-bit (8 days at 1,000 a
   second are 0.7 billion), the sums 64-bit microseconds.
+- **Days:** lookups and blocked ones of each finished local day, 30 shown and 40 kept, 16 bytes each. They are not
+  counted but added up from the hours, in `tick()`: when a day has ended, when the clock is first
+  known, and when today's midnight is another moment than before. So the DNS tasks have no extra work, a day that
+  ended while the board was off is there too, and an update from 1.0.0 starts with the days its hours
+  reach. Each day also says how many of its clock hours are known; fewer than it had (23 to 25) means only partly
+  known. An hour counts as known if the board was on at any time in it.
 - **Today**, since local midnight: lookups and blocked ones per device, and the most blocked
   names. 96 devices are counted, the 32 busiest shown; if more addresses than that turn up in a
   day, a new one replaces the quietest.
@@ -550,11 +556,20 @@ from the time zone rules, so half-hour zones and days of 23 or 25 hours need no 
 | New time zone             | New hours start at the new zone's full hours; old ones keep their start                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Lists older than midnight | After a clock step or a new zone, lists that reach back more than 5 min before today's midnight start again. `since` always says from when they count: midnight, the start, or when they were cleared or the level changed                                                                                                                                                                                                                                                                                                                                                                                          |
 
+The finished days, each time they are added up again:
+
+| Case                               | What happens                                                                                                                                                                                          |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Same midnight as before            | Replaced only by a sum of more known hours, or of as many with more lookups. So hours that made room, were erased by a wrong clock or got lost in a crash never make a day smaller                    |
+| Another midnight (a new time zone) | Replaced if the day lies within the last 8 days, whose hours are all kept: each lookup stays in one day. Older days keep the numbers of their time, so the one at the border can be off by some hours |
+| A day begins as time passes        | What is there for its date is erased, as with an hour: a clock that was ahead made it                                                                                                                 |
+| All 40 places taken                | The oldest day before the last 30 makes room, then one in the future. The 10 spare places cover a clock that is wrong for 10 days                                                                     |
+
 **Privacy.** The lists follow the query log's level (§4.4), under the same lock as the
 counting: `anon` keeps names without devices, `off` keeps neither. Any change of the level
 starts them again (also a looser one, or `since` would be wrong for the part that is new), and
-`POST /api/log/clear` too; erased names are overwritten. They are in RAM only. The hourly
-totals are numbers and stay at every level; blocking doesn't depend on any of this.
+`POST /api/log/clear` too; erased names are overwritten. They are in RAM only. The totals of
+hours and days are numbers and stay at every level; blocking doesn't depend on any of this.
 
 **File** (`/history.bin`, `util::SafeFile`, §8): only the hours, 16 bytes of header (magic
 `ADHT`, version, count, CRC-32) and 38 bytes each, at most 7,920 bytes = 2 flash blocks. The
@@ -567,8 +582,14 @@ then), so about 20,000 a year. LittleFS spreads them over the free blocks, 1,000
 so about 20 erases per block and year of the 100,000 it is rated for. The daily list update
 (~1.9 MB) erases about eight times as much.
 
+The days are in a file of their own (`/days.bin`, magic `ADDT`, the same header, at most 656 bytes), because 1.0.0 drops a
+`/history.bin` with anything else in it. That one is unchanged, so going back to 1.0.0 keeps the 8 days; it ignores
+the new file. It is written in the same save as the hours and after them, only if a finished day has changed:
+about once a day, calculated 700 more erased blocks a year. If it is damaged, the days
+are added up again from the hours.
+
 **`GET /api/history`** (login, `no-store`): the page asks once a minute. Snapshot (14 KB) and
-answer (reserved at its largest size, 32 KB) are one PSRAM block each for the time of the
+answer (reserved at its largest size, 33 KB) are one PSRAM block each for the time of the
 request. 503 without memory for the tables.
 
 ```json
@@ -576,6 +597,7 @@ request. 503 without memory for the tables.
   "now": 1767139200,
   "you": "192.168.1.23",
   "hours": [[1767135600, 250, 50, 110, 80, 9, 31, 1920]],
+  "days": [[20452, 24310, 5120, 24, 24]],
   "today": {
     "since": 1767119400,
     "names": true,
@@ -596,7 +618,8 @@ request. 503 without memory for the tables.
 ```
 
 An hour is start, lookups, blocked, cached, forwarded, and the summed milliseconds of these
-three; the last one is running. `now` is 0 and `hours` empty until the clock is set. `names`
+three; the last one is running. A day is its number (days since 1970-01-01 by the local calendar), lookups,
+blocked, known hours and hours it had; today isn't in `days`, and a day without a known hour is missing. `now` is 0, `hours` and `days` are empty until the clock is set. `names`
 and `devicesOn` say what the level allows; `mac` is empty until it is known. A
 device that gets another address keeps its counts (§5.9).
 
@@ -2342,7 +2365,7 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
   sniff the dashboard's plain HTTP (accepted above) can read it too: `anon` or `off`
   avoid that.
 - **`GET /api/history`** (§4.5) has today's devices and most blocked names: the same rules as
-  for the query log, whose level and clearing apply to it. Only its hourly totals, numbers
+  for the query log, whose level and clearing apply to it. Only its totals of hours and days, numbers
   without names or devices, are on flash; they are in no export.
 - **`GET /api/why`** (§5.8) shows which rules and bans apply to a name: it needs a login
   (`Access::kRead`), is `no-store` and never logs the name.
@@ -2704,7 +2727,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                                        |
 | Found names (§5.9): 96 devices, 2 × 8 packets                               | 35 KB; a save briefly another 15 KB                                                                                                                                                                                                  |
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                               |
-| Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                               |
+| Chart counters (§4.5), allocated at boot                                    | 96 KB: names 77, hours 9, days 1, devices 1, file buffer 8; +47 KB during a `GET /api/history`                                                                                                                                       |
 | `GET /metrics`, `GET /api/summary` (§4.6), only during the answer           | 12 KB, 1.3 KB                                                                                                                                                                                                                        |
 | Following (§8.7), only while a copy is made or taken over                   | as an export or an import; nothing in between                                                                                                                                                                                        |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                                           |
@@ -2743,7 +2766,7 @@ nvs,       data, nvs,      0x9000,    0x5000     20 KB   settings, Wi-Fi, ETag
 otadata,   data, ota,      0xe000,    0x2000      8 KB
 app0,      app,  ota_0,    0x10000,   0x400000    4 MB   firmware slot A
 app1,      app,  ota_1,    0x410000,  0x400000    4 MB   firmware slot B
-spiffs,    data, spiffs,   0x810000,  0x7E0000  ~7.9 MB  LittleFS: blocklists, custom rules, rewrites, hourly totals
+spiffs,    data, spiffs,   0x810000,  0x7E0000  ~7.9 MB  LittleFS: blocklists, custom rules, rewrites, totals of hours and days
 coredump,  data, coredump, 0xFF0000,  0x10000    64 KB   crash dumps
 ```
 
