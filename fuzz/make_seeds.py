@@ -269,7 +269,7 @@ def seeds():
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
         sys.exit("usage: make_seeds.py <out-dir>")
     for target, files in seeds().items():
         d = os.path.join(sys.argv[1], target)
