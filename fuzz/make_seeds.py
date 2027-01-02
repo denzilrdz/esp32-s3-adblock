@@ -137,7 +137,12 @@ def seeds():
         "exported": "2026-12-07 10:00",
         "settings": {},
         "blocklist": {"url": "https://example.com/list.bin", "time": "02:00"},
-        "rules": {"block": ["ads.example.com"], "allow": ["good.example.com"]},
+        "rules": {
+            "block": ["ads.example.com"],
+            "allow": ["good.example.com"],
+            "blockPatterns": ["ads*.example.com"],
+            "allowPatterns": ["*good*"],
+        },
         "bans": ["192.168.1.50"],
         "bansByMac": [
             {

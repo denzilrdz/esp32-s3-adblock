@@ -1344,7 +1344,7 @@ itself (§5.5, §5.10).
     removes them. Its settings import refuses a whole file for one rule that is no domain, so a file has
     patterns under keys of their own (§8.1).
   - **The page** shows before it saves which of the remembered lookups fit, and warns if they are many. It asks
-    `/api/log` for the longest part of the pattern (at most 800 records) and compares by itself (`starFits()` in `data.js`, the same table
+    `/api/log` for the part of the pattern with the most letters and digits (at most 800 records) and compares by itself (`starFits()` in `data.js`, the same table
     of cases as the native test).
 - **Allow rules with an end** (`rules/timed_allow.*`): `POST /api/rules/add` with
   `list=allow` and `s` = 60 to 86400 seconds. At most 32, apart from the 1000; they are in

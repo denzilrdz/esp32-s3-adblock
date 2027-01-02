@@ -308,7 +308,10 @@ class DashboardLogicTest(unittest.TestCase):
         [D, F, asked] = await open('ads*.com', 'block', some(['loads.net'], {more: true}));
         assert.match(text(D), /None of the latest lookups fits it/); assert.equal(asked.length, 9); D.remove();
         // Nothing known, and a short part: a warning all the same.
-        for (const p of ['*.com', '*e*a*']) { [D] = await open(p, 'block', some([], {level: 'off'})); assert.match(text(D), /short part is in many names/); D.remove() }
+        for (const p of ['*.com', '*e*a*', '*.info']) { [D] = await open(p, 'block', some([], {level: 'off'})); assert.match(text(D), /short part is in many names/); D.remove() }
+        // A later page fails: what was found before still counts.
+        [D] = await open('ads*.com', 'block', p => p.includes('before=') ? 503 : some(['ads1.foo.com'], {more: true}));
+        assert.match(text(D), /Fits at least 1 name that your devices asked for: ads1\.foo\.com\./); D.remove();
         // There already: said at the field, without a question.
         at('blocking'); app.replaceChildren(); S.rules = {block: ['ads*'], allow: [], allowUntil: []}; draw();
         F = document.querySelector('form'); F.elements.nr.value = 'ads*'; await addSite(F, 'block');

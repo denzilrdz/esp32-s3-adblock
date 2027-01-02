@@ -72,12 +72,13 @@ async function askPattern(p, list, job) {
   let text = "The latest lookups can’t be read now, so it isn’t known what this fits.",
     short = len(part) < 4,
     wide = short && /^\*.*\*$/.test(p);
+  if (/^\*\.[^.*]+$/.test(p)) short = 1; // a whole ending, as *.info
   try {
     const all = await get("/api/log?limit=100"),
       few = names(all),
-      hit = new Set();
+      hit = new Set(few.filter((x) => starFits(p, x)));
     if (few.length > 19) {
-      const n = few.filter((x) => starFits(p, x)).length;
+      const n = hit.size;
       short = 0;
       if (n * 10 >= few.length) wide = `${f(n)} of the latest ${f(few.length)} names`;
     }
@@ -89,7 +90,12 @@ async function askPattern(p, list, job) {
       for (let i = 0; i < 8 && j.more && hit.size < 6; i++) {
         const q = new URLSearchParams({ limit: 100, q: part });
         if (i) q.set("before", j.records[j.records.length - 1].seq);
-        j = await get("/api/log?" + q);
+        try {
+          j = await get("/api/log?" + q);
+        } catch (e) {
+          if (e.status === 401 || !hit.size) throw e;
+          break; // what was found before still counts
+        }
         for (const n of names(j)) if (starFits(p, n)) hit.add(n);
       }
       const some = [...hit];
