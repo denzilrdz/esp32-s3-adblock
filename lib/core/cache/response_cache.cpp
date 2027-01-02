@@ -203,10 +203,16 @@ void ResponseCache::remove(uint32_t idx) {
   freeEntry_ = idx;
 }
 
-bool ResponseCache::evictOne(uint64_t now) {
-  if (stats_.entries == 0) return false;
-  const Index first = expiry_[0];
-  remove(now >= entries_[first].expiresMs() ? first : lruTail_);
+bool ResponseCache::evictOne(uint64_t now, uint32_t keep) {
+  if (stats_.entries <= (keep == kNone ? 0u : 1u)) return false;
+  uint32_t first = expiry_[0];
+  if (first == keep) {  // then the next to expire is one of the two below it
+    first = expiry_[1];
+    if (stats_.entries > 2 && entries_[expiry_[2]].expiresMs() < entries_[first].expiresMs())
+      first = expiry_[2];
+  }
+  const uint32_t last = lruTail_ == keep ? entries_[lruTail_].lruPrev : lruTail_;
+  remove(now >= entries_[first].expiresMs() ? first : last);
   stats_.evictions++;
   return true;
 }
@@ -249,12 +255,15 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
 
   const uint32_t hash = key && key->valid_ ? key->value_ : keyHash(q);
   const uint32_t existing = find(q, hash);
-  if (existing != kNone) remove(existing);
+  if (!cacheable && existing != kNone) remove(existing);
   const uint32_t need = blocksFor(len);
   if (!cacheable || len > cfg_.maxPayload || len > UINT16_MAX || need > blockCount_) return false;
   const uint64_t now = clock_.monotonicMs();
-  for (int n = 0; freeEntry_ == kNone || stats_.freeBlocks < need; n++)
-    if (n == kMaxEvictions || !evictOne(now)) return false;
+  // The one it replaces goes when there is room: an old answer is better than none.
+  const uint32_t own = existing == kNone ? 0 : blocksFor(entries_[existing].len);
+  for (int n = 0; (freeEntry_ == kNone && existing == kNone) || stats_.freeBlocks + own < need; n++)
+    if (n == kMaxEvictions || !evictOne(now, existing)) return false;
+  if (existing != kNone) remove(existing);
 
   const uint32_t idx = freeEntry_;
   Entry& e = entries_[idx];

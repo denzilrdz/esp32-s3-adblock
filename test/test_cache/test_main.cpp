@@ -636,9 +636,42 @@ static void test_the_work_for_one_answer_is_limited() {
   TEST_ASSERT_EQUAL(65 - need, c->stats().entries);
 }
 
+// The answer has grown and doesn't fit at the first try: the old one stays until the new one is there.
+static void test_an_old_answer_stays_until_the_new_one_fits() {
+  for (const bool oldest : {false, true}) {  // the next to go, by time and by use
+    cache::CacheConfig cfg;
+    cfg.maxEntries = 64;
+    cfg.arenaBytes = 64 * cache::ResponseCache::kBlockSize;
+    makeCache(cfg);
+    const dns::Query q = query("grown.example", dns::kTypeTxt);
+    const Bytes small = ResponseBuilder(1, "grown.example", dns::kTypeTxt).answerTxt(10, 20).build();
+    const Bytes big = ResponseBuilder(1, "grown.example", dns::kTypeTxt).answerTxt(300, 1600).build();
+    if (oldest) TEST_ASSERT_TRUE(put(q, small));
+    for (int i = 0; i < 63; i++) {
+      const std::string n = "n" + std::to_string(i) + ".example";
+      TEST_ASSERT_TRUE(put(query(n), answerA(n, i % 2 ? 20 : 300)));
+    }
+    if (!oldest) TEST_ASSERT_TRUE(put(q, small));
+    TEST_ASSERT_EQUAL(0, c->stats().freeBlocks);
+    fakeClock.advanceMs(30000);
+    bool stale = false;
+    TEST_ASSERT_FALSE(put(q, big));
+    TEST_ASSERT_EQUAL(cache::ResponseCache::kMaxEvictions, c->stats().evictions);
+    TEST_ASSERT_EQUAL(small.size(), c->lookupStale(q, out, sizeof(out), stale));
+    TEST_ASSERT_TRUE(stale);
+    TEST_ASSERT_TRUE(put(q, big));
+    TEST_ASSERT_EQUAL(big.size(), c->lookupStale(q, out, sizeof(out), stale));
+    TEST_ASSERT_FALSE(stale);
+    // Only expired ones had to go.
+    for (int i = 0; i < 63; i += 2)
+      TEST_ASSERT_TRUE(c->lookup(query("n" + std::to_string(i) + ".example"), out, sizeof(out)) > 0);
+  }
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_the_work_for_one_answer_is_limited);
+  RUN_TEST(test_an_old_answer_stays_until_the_new_one_fits);
   RUN_TEST(test_an_expired_answer_stays_for_a_day);
   RUN_TEST(test_a_fresh_answer_is_not_called_old);
   RUN_TEST(test_the_wall_clock_does_not_matter);

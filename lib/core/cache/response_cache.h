@@ -129,7 +129,7 @@ class ResponseCache {
   void heapPut(uint32_t pos, Index idx);
   void heapSift(uint32_t pos, Index idx);  // puts idx at pos, or up or down from there
   void heapRemove(uint32_t pos);
-  bool evictOne(uint64_t now);
+  bool evictOne(uint64_t now, uint32_t keep);
   size_t copyFresh(const Entry& e, uint64_t now, uint8_t* out) const;
   uint32_t ttlFor(const dns::ResponseInfo& info, bool& cacheable) const;
 
