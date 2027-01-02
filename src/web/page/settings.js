@@ -150,6 +150,56 @@ function healthCard() {
     ),
   );
 }
+// The notes of every version that is newer than this one, or else of this one. They come as plain text
+// (tools/make_changes_json.py); ** is bold.
+async function whatsNew() {
+  const u = UP,
+    bold = (t) => t.split("**").map((x, i) => (i % 2 ? B(x) : x));
+  let notes = [];
+  try {
+    const r = await fetch(S.updateUrl + "changes.json", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+    const all = (await r.json()).versions;
+    if (!S) return; // the session has ended meanwhile
+    notes = all
+      .filter(({ version: v }) => (u.state === "latest" ? v === S.version : newer(v, S.version)))
+      .map((v) => [
+        h("h3", {}, "Version " + v.version),
+        sub(ds.format(new Date(v.date))),
+        v.text.map((x) =>
+          Array.isArray(x)
+            ? h(
+                "ul",
+                {},
+                x.map((y) => h("li", {}, bold(y))),
+              )
+            : x.h
+              ? h("h4", {}, x.h)
+              : h("p", {}, bold(x)),
+        ),
+      ]);
+  } catch {
+    if (!S) return;
+  }
+  sheet(
+    "What’s new",
+    notes.length ? "" : "The notes can’t be shown here right now.",
+    (x) => [
+      notes.length
+        ? h("div", { class: "wn", tabindex: 0, role: "group", "aria-label": "Notes" }, notes)
+        : null,
+      h(
+        "div",
+        { class: "g" },
+        h("a", { class: "btn", href: u.release, target: "_blank", rel: "noopener noreferrer" }, "On GitHub"),
+        btn("Close", x, { cls: "main" }),
+      ),
+    ],
+    "wn",
+  );
+}
 function updateCard() {
   const u = UP || { state: "asking" },
     fresh1 = u.state === "new",
@@ -157,7 +207,10 @@ function updateCard() {
   return card(
     "x5 c-in upc",
     head("Update"),
-    big(h("span", {}, fresh1 ? u.version : S.version)),
+    big(
+      h("span", {}, fresh1 ? u.version : S.version),
+      u.release ? sm("What’s new", work("Loading", whatsNew), { cls: "gh1", k: "wn" }) : null,
+    ),
     say(
       {
         asking: "Looking for a newer version…",
@@ -166,24 +219,13 @@ function updateCard() {
         new: [B("A new version is ready."), ` You have ${S.version}. Your settings stay.`],
         cable: [
           B(`Version ${u.version} is out,`),
-          ` but it can’t be installed directly from ${S.version}. The release notes say what to do.`,
+          ` but it can’t be installed directly from ${S.version}. What’s new says what to do.`,
         ],
       }[u.state],
       fresh1 && keep("undone") === u.version
         ? " It was undone last time because it didn’t start properly."
         : null,
     ),
-    u.release && u.state !== "latest"
-      ? h(
-          "p",
-          { class: "gap" },
-          h(
-            "a",
-            { class: "lk", href: u.release, target: "_blank", rel: "noopener noreferrer" },
-            u.state === "cable" ? "Release notes" : "What’s new",
-          ),
-        )
-      : null,
     S.signedUpdates === false
       ? sub("This version was built without signing keys, so it can’t check who made an update.")
       : null,

@@ -46,6 +46,7 @@ tools/make_factory.sh                    # merged image flashable at 0x0 (after 
 python3 tools/build_blocklist.py out.bin # build a format-v2 blocklist (stdlib only)
 python3 tools/site_lists.py out/ --rebuild   # the three published lists + lists.json (downloads the sources)
 python3 tools/make_update_json.py fw.bin vX.Y.Z update.json   # dashboard update manifest
+python3 tools/make_changes_json.py CHANGELOG.md vX.Y.Z changes.json   # the dashboard's "What's new"
 python3 tools/build_demo.py out/demo 0.5.0   # Pages dashboard demo (src/web/page/ + installer/demo/api.js)
 gh workflow run pages.yml                # redeploy the Pages site (installer/ on main + latest release)
 python3 tools/sim_board/build.py          # a simulated second blocker for this computer (--state <folder>)
@@ -73,7 +74,7 @@ tools/         blocklist, site and factory image builders, checks, board tests, 
 installer/     browser installer + 404 (esp-web-tools pinned by SHA-512), deployed by CI;
                demo/api.js = simulated device for the dashboard demo (site/demo/)
 signing/       public keys for signed updates; private ones never come near the repository
-docs/          ARCHITECTURE.md, ROUTER_SETUP.md, HOME_ASSISTANT.md
+docs/          ARCHITECTURE.md, DESIGN.md (look, parts and words of the pages), ROUTER_SETUP.md, HOME_ASSISTANT.md
 .github/       CI (build.yml), release.yml (v* tags), pages.yml (manual Pages redeploy),
                blocklist.yml (daily), fuzz.yml (weekly + PRs on lib/core), scorecard.yml,
                codeql.yml (SAST; replaces CodeQL default setup, which must stay off)

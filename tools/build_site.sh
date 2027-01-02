@@ -64,4 +64,6 @@ cp "$dist/firmware-esp32s3-${tag}.bin" "$site/firmware-esp32s3.bin"
 python3 "$root/tools/make_update_json.py" --min-update-from "$min_from" \
   "$site/firmware-esp32s3.bin" "$tag" "$site/update.json" \
   "https://github.com/${GITHUB_REPOSITORY:-denzilrdz/esp32-s3-adblock}/releases/tag/${tag}"
+# "What's new" in the dashboard. CHANGELOG.md may be main's, so only versions up to this tag.
+python3 "$root/tools/make_changes_json.py" "$root/CHANGELOG.md" "$tag" "$site/changes.json"
 echo "site for ${tag} in ${site}"

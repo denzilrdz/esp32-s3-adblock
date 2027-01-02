@@ -332,16 +332,16 @@ class DashboardPageTest(unittest.TestCase):
     def test_loads_nothing_from_other_sites(self):
         self.assertEqual(external_loads(self.html), [])
         self.assertNotIn("<link", self.html)
-        # Its own API, update.json with the file it names, and the check's one-time names, which
+        # Its own API, update.json with the file it names, lists.json, changes.json, and the check's one-time names, which
         # get nothing but the name: no path, cookies, referrer or anything about this browser.
         calls = re.findall(r"\bfetch\((.{0,60})", self.app)
         for c in calls:
             self.assertRegex(
                 c,
-                r'^(path,|"/api/|S\.updateUrl\+"(?:update|lists)\.json"|new URL\(want\.|'
+                r'^(path,|"/api/|S\.updateUrl\+"(?:update|lists|changes)\.json"|new URL\(want\.|'
                 r'"http://"\+n\+"/",\{mode:"no-cors",credentials:"omit",referrerP)',
             )
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 7)
         self.assertNotRegex(self.all, r"WebSocket|EventSource|sendBeacon")
 
     def test_every_change_goes_through_post(self):

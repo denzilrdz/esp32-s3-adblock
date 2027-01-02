@@ -2556,6 +2556,9 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
     no CORS headers while Pages does; the device itself never contacts the update
     site. The page's CSP allows `connect-src` to the device, that one origin and the names of §5.10 only
     (`auth::urlOrigin()` builds it and refuses anything but `http(s)://host[:port]`).
+    _What's new_ reads `changes.json` from there when it is tapped: the version sections of `CHANGELOG.md` up to that release as
+    plain text (`tools/make_changes_json.py`, called by `tools/build_site.sh`). Not from raw.githubusercontent.com: that would be one more
+    origin in the CSP, and `main` has text about what isn't released.
     The page brings its own SHA-256, because WebCrypto needs a secure context and the page is plain
     HTTP. A file chosen by hand has nothing to be compared with; the device rejects a damaged image
     when it verifies the image's own hash before switching slots. SHA-256 and size only find damage: they come

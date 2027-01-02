@@ -46,7 +46,8 @@ Dashboard updates skip versions: a board jumps from whatever it runs to the late
    tag and version differ), and `CHANGELOG.md`: the `[Unreleased]` items under
    `## [X.Y.Z] - YYYY-MM-DD`, an empty `[Unreleased]`, the compare links at the bottom. No
    `<!--` comment may be left in the section. The section becomes the release notes (the workflow
-   fails without it): start it with what users have to do, as the ones before.
+   fails without it) and _What's new_ in the dashboard (`tools/make_changes_json.py`: paragraphs, one level of
+   bullets, `###`, bold; links lose their address): start it with what users have to do, as the ones before.
 4. Commit `chore(release): vX.Y.Z` (signed). **Ask the user before pushing**, open a PR with that title.
    If the release changes the lists, disable the daily build before the push (ask first): `gh workflow disable blocklist.yml`.
    Its scheduled runs can start hours late (30 Dec 2026: 23:53 UTC instead of 18:30), also in the middle of a release.
