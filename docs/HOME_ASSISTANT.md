@@ -165,7 +165,7 @@ sum(increase(adblock_dns_blocked_total[1h])) / sum(increase(adblock_dns_queries_
 - Names that end in `_total` count up from 0 since the last start; `increase()` and `rate()` cope with that. Only
   `adblock_boots_total` and `adblock_crashes_total` go on over restarts.
 - `adblock_dns_stale_total` goes up while no DNS server answers and the blocker uses [old answers](../README.md#when-no-dns-provider-answers).
-  They are part of `adblock_dns_cached_total`.
+  Each is also in `adblock_dns_cached_total`, or in `adblock_dns_forwarded_total` if the DNS servers were tried first.
 - The counters of lookups overlap (a lookup that was sent to a DNS server can also fail), so they don't add up to
   `adblock_dns_queries_total`.
 - `upstream="custom-dot"` is a DNS server of your own; its name and address are not shown.

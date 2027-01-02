@@ -1003,6 +1003,7 @@
         cacheEntries: f(st.cacheEntries),
       },
       plainFallback: false,
+      oldAnswers: st.cfg.stale,
       upstreamTest: !!st.testUntil,
       upstreams: st.ups.map((u) => {
         const o = {

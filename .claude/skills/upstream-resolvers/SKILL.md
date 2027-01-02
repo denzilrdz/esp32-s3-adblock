@@ -152,8 +152,8 @@ dashboard warns on _Home_ and _Settings_. Clear AD on these answers. With the se
 - Negative TTL = min(SOA TTL, SOA MINIMUM), ≤ 3 h, or 30 s if there's no SOA.
 - Never cache SERVFAIL/REFUSED/TC, TTL 0, answers to CD=1 queries or from plain DNS.
 - An expired entry is a miss but stays for 24 h: `lookupStale()` gives it out only when no upstream answers
-  (`Failure::kNoAnswer`, or `upstream::OutageGate` open), ARCHITECTURE.md §7.4. Expired entries are evicted first.
-  Such a reply must go through the answer check, never has AD, and a lookup must still go upstream.
+  (`upstream::OutageGate`, fed by `upstream::OutageDetector`), ARCHITECTURE.md §7.4. Expired entries are evicted first.
+  Such a reply must go through the answer check, never has AD, and every lookup must still go upstream: never limit those to one at a time.
 - Fixed pool and slab arena in PSRAM: **no malloc after boot**.
 - An upstream change restarts the board (`config::requiresRestart()`), so the cache starts empty.
 

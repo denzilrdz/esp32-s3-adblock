@@ -285,4 +285,12 @@ size_t buildRewriteReply(const Query& q, const RewriteAnswer& rw, const uint8_t*
   return n ? n : servfail(q, out, cap);
 }
 
+size_t buildStoredReply(const Query& q, const Query* rewriteOf, const RewriteAnswer* rw,
+                        const uint8_t* answer, size_t len, const ClientReplyOptions& opt, uint8_t* out,
+                        size_t cap) {
+  if (answer < out + cap && out < answer + len) return 0;
+  if (rewriteOf) return buildRewriteReply(*rewriteOf, *rw, answer, len, opt.sizeLimit, out, cap, opt.stale);
+  return finalizeForClient(answer, len, q, opt, out, cap);
+}
+
 }  // namespace dns

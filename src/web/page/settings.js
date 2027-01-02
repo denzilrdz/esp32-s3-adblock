@@ -469,7 +469,7 @@ function providerCard() {
           : now2(
               "stale",
               "If no provider answers",
-              "Give the last known answer, up to a day old",
+              "Give the last known answer, up to a day after it ran out",
               null,
               "Old answers help out when no provider answers",
             ),
@@ -1251,7 +1251,7 @@ const facts = () => [
   HL && HL.sockets && ["Connections", `${HL.sockets.used} of ${HL.sockets.max}`],
   [
     "Lookups",
-    `${f(S.dns.queries)} since the last start: ${f(S.dns.blocked)} blocked, ${f(S.dns.cacheHits)} from memory${S.dns.stale ? ` (${f(S.dns.stale)} old answers)` : ""}, ${f(S.dns.forwarded)} sent on, ${f(S.dns.local)} answered here, ${f(S.dns.rewritten)} redirected, ${f(S.dns.servfail)} without an answer, ${f(S.dns.tcp)} over TCP`,
+    `${f(S.dns.queries)} since the last start: ${f(S.dns.blocked)} blocked, ${f(S.dns.cacheHits)} from memory, ${f(S.dns.forwarded)} sent on, ${f(S.dns.local)} answered here, ${f(S.dns.rewritten)} redirected, ${f(S.dns.servfail)} without an answer, ${f(S.dns.tcp)} over TCP${S.dns.stale ? `, ${f(S.dns.stale)} old answers` : ""}`,
   ],
 ];
 function support() {

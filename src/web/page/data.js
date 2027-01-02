@@ -680,7 +680,7 @@ const ISS = {
     "The blocker can’t reach its DNS providers.",
     () =>
       "Check that your internet works." +
-      ((S.dns || {}).stale ? " Meanwhile, names it looked up before get their last known answer." : ""),
+      (S.oldAnswers ? " Meanwhile, names it looked up before get their last known answer." : ""),
   ],
   rules_off: ["Your own sites are switched off after a failed start.", "They are still stored.", "Try again"],
   blocklist_empty: ["No blocklist loaded.", "Almost nothing is blocked.", "Update now"],

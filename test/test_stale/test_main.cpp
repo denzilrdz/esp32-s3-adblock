@@ -1,10 +1,11 @@
-// Old answers during an outage (RFC 8767, ARCHITECTURE.md §7.4): the real forwarder, cache, outage gate
-// and answer check put together as src/tasks/dns_service.cpp does, with providers that go away and
-// come back.
+// Old answers during an outage (RFC 8767, ARCHITECTURE.md §7.4): the real forwarder, cache, outage gate,
+// answer check and reply builder put together as src/tasks/dns_service.cpp does, with providers that go
+// away and come back.
 
 #include <unity.h>
 
 #include <algorithm>
+#include <deque>
 #include <map>
 #include <memory>
 #include <set>
@@ -29,7 +30,6 @@ using upstream::Failure;
 namespace {
 
 constexpr uint32_t kPhone = 0x1401A8C0;  // 192.168.1.20
-constexpr uint32_t kRefresh = 1000;      // token of the lookup without a client
 
 struct Rules final : dns::IAnswerSources {
   std::set<std::string> blocked;
@@ -60,12 +60,12 @@ struct Reply {
   }
 };
 
-// processQuery(), processRewrite(), onAnswer() and onFailure() without the tasks and queues.
+// processQuery(), processRewrite(), onAnswer(), onFailure() and a turn of upstreamLoop(), in one task.
 struct Board final : upstream::IForwarderSink {
   struct Waiting {
     dns::Query q, clientQ;
     dns::RewriteAnswer rewrite;
-    bool rewritten = false, tcp = false;
+    bool rewritten = false, tcp = false, answered = false;
     uint64_t sinceMs = 0;
     size_t reply = 0;
   };
@@ -76,44 +76,67 @@ struct Board final : upstream::IForwarderSink {
   Rules rules;
   FakeTransport dot1{"cf-dot", upstream::TransportKind::kDoT, true, true};
   FakeTransport dot2{"q9-dot", upstream::TransportKind::kDoT, true, true};
+  FakeTransport doh{"cf-doh", upstream::TransportKind::kDoH, true, false};
   FakeTransport plain{"cf-udp", upstream::TransportKind::kUdp, false, true};
+  std::vector<upstream::ITransport*> chain;
   std::vector<uint64_t> memory;
   std::unique_ptr<cache::ResponseCache> cache;
   std::unique_ptr<upstream::Forwarder> fwd;
   upstream::OutageGate gate;
   std::map<uint32_t, Waiting> waiting;
   std::vector<Reply> replies;
+  std::deque<uint32_t> queue;      // upQ_
+  std::function<void()> arrivals;  // what came in while the forwarder was busy
   uint32_t nextToken = 0;
-  int refreshes = 0, maxRefreshing = 0, refreshing = 0;
+  int background = 0;       // sent on though the client had its answer
+  uint64_t freshSince = 0;  // when a provider first answered since this was 0
 
-  explicit Board(bool allowPlain = false, uint32_t entries = 64) {
+  explicit Board(bool allowPlain = false, std::vector<upstream::ITransport*> upstreams = {},
+                 bool checks = true) {
     cache::CacheConfig cc;
-    cc.maxEntries = entries;
+    cc.maxEntries = 64;
     cc.arenaBytes = 256 * 1024;
     memory.assign(cache::ResponseCache::requiredBytes(cc) / 8 + 1, 0);
     cache = std::make_unique<cache::ResponseCache>(cc, memory.data(), clock);
     upstream::ForwarderConfig fc;
     fc.allowPlainFallback = allowPlain;
     fc.health.jitterPercent = 0;
-    upstream::ITransport* chain[] = {&dot1, &dot2, &plain};
-    fwd = std::make_unique<upstream::Forwarder>(fc, chain, 3, clock, random, log, *this);
+    if (!checks) fc.outageCheckMs = UINT32_MAX;
+    chain = upstreams.empty() ? std::vector<upstream::ITransport*>{&dot1, &dot2, &plain} : upstreams;
+    fwd = std::make_unique<upstream::Forwarder>(fc, chain.data(), chain.size(), clock, random, log, *this);
   }
 
   void internet(bool on, FakeTransport::Mode off = FakeTransport::Mode::kRefuseConnect) {
-    for (FakeTransport* t : {&dot1, &dot2, &plain}) {
+    for (FakeTransport* t : {&dot1, &dot2, &doh, &plain}) {
       t->mode = on ? FakeTransport::Mode::kAnswer : off;
       if (!on) t->close();
     }
   }
-  void noteOutage() { gate.update(fwd->unreachable(upstream::OutageGate::kEvidenceMs)); }
-  void pass(uint64_t ms) {
-    for (const uint64_t end = clock.monotonicMs() + ms; clock.monotonicMs() < end;) {
-      fwd->poll(0);
+  void noteOutage() {
+    if (arrivals) arrivals();
+    gate.update(fwd->unreachable());
+  }
+  void turn() {
+    const uint64_t begun = clock.monotonicMs();
+    for (int i = 0; i < 8 && !queue.empty(); i++) {
+      const uint32_t token = queue.front();
+      queue.pop_front();
+      const Waiting& w = waiting.at(token);
+      const auto age = static_cast<uint32_t>(clock.monotonicMs() - w.sinceMs);
+      if (!fwd->submit(token, w.q, age)) onFailure(token, w.q, Failure::kNoAnswer);
       noteOutage();
-      clock.advanceMs(std::min<uint64_t>(fwd->inFlight() ? 50 : 1000, end - clock.monotonicMs()));
+      if (clock.monotonicMs() - begun >= 20) break;
     }
     fwd->poll(0);
     noteOutage();
+  }
+  void pass(uint64_t ms) {
+    for (const uint64_t end = clock.monotonicMs() + ms; clock.monotonicMs() < end;) {
+      turn();
+      if (clock.monotonicMs() >= end) break;
+      clock.advanceMs(std::min<uint64_t>(fwd->inFlight() ? 50 : 1000, end - clock.monotonicMs()));
+    }
+    turn();
   }
 
   void finish(const Waiting& w, const uint8_t* msg, size_t len, bool stale, bool refused) {
@@ -128,67 +151,68 @@ struct Board final : upstream::IForwarderSink {
   size_t limit(const dns::Query& q, const Waiting& w) const { return w.tcp ? 65535 : q.udpReplyLimit(); }
 
   // As DnsService::staleReply().
-  bool staleReply(const Waiting& w) {
+  size_t staleReply(const Waiting& w) {
     uint8_t scratch[4096];
     bool stale = false;
-    size_t n = cache->lookupStale(w.q, scratch, sizeof(scratch), stale);
-    if (!n) return false;
-    return reply(w, scratch, n, true, stale);
+    const size_t n = cache->lookupStale(w.q, scratch, sizeof(scratch), stale);
+    return n ? reply(w, scratch, n, true, stale) : 0;
   }
-  bool reply(const Waiting& w, const uint8_t* answer, size_t n, bool authenticated, bool stale) {
+  size_t reply(const Waiting& w, const uint8_t* answer, size_t n, bool authenticated, bool stale) {
     uint8_t out[4096];
     dns::AnswerVerdict v;
-    const dns::Query& cq = w.rewritten ? w.clientQ : w.q;
     if (!w.rewritten && dns::refuseAnswer(rules, w.q, kPhone, answer, n, {true, false}, v)) {
       n = dns::buildRefusedReply(w.q, v, {}, out, sizeof(out));
       finish(w, out, n, false, true);
-      return true;
+      return n;
     }
-    if (w.rewritten) {
-      n = dns::buildRewriteReply(cq, w.rewrite, answer, n, limit(cq, w), out, sizeof(out), stale);
-    } else {
-      dns::ClientReplyOptions co;
-      co.authenticatedUpstream = authenticated;
-      co.sizeLimit = limit(cq, w);
-      co.stale = stale;
-      n = dns::finalizeForClient(answer, n, w.q, co, out, sizeof(out));
-    }
-    if (!n) return false;
-    finish(w, out, n, stale, false);
-    return true;
+    dns::ClientReplyOptions co;
+    co.authenticatedUpstream = authenticated;
+    co.sizeLimit = limit(w.rewritten ? w.clientQ : w.q, w);
+    co.stale = stale;
+    n = dns::buildStoredReply(w.q, w.rewritten ? &w.clientQ : nullptr, &w.rewrite, answer, n, co, out,
+                              sizeof(out));
+    if (n) finish(w, out, n, stale, false);
+    return n;
+  }
+  size_t servfail(const Waiting& w) {
+    uint8_t out[512];
+    const size_t n =
+        dns::buildErrorReply(w.rewritten ? w.clientQ : w.q, dns::Rcode::kServFail, out, sizeof(out));
+    finish(w, out, n, false, false);
+    return n;
   }
 
   void onAnswer(uint32_t token, const dns::Query& q, const uint8_t* answer, size_t len,
                 const dns::ResponseInfo& info, bool authenticated) override {
     if (authenticated) cache->insert(q, answer, len, info);
-    if (token == kRefresh) return refreshed();
-    TEST_ASSERT_TRUE(reply(waiting.at(token), answer, len, authenticated, false));
+    if (!freshSince) freshSince = clock.monotonicMs();
+    const Waiting& w = waiting.at(token);
+    if (!w.answered) TEST_ASSERT_TRUE(reply(w, answer, len, authenticated, false));
     waiting.erase(token);
   }
   void onFailure(uint32_t token, const dns::Query&, Failure why) override {
-    if (token == kRefresh) return refreshed();
     const Waiting& w = waiting.at(token);
-    if (why != Failure::kNoAnswer || !gate.enabled() || !staleReply(w)) {
-      uint8_t out[512];
-      finish(w, out,
-             dns::buildErrorReply(w.rewritten ? w.clientQ : w.q, dns::Rcode::kServFail, out, sizeof(out)),
-             false, false);
-    }
+    if (!w.answered) gate.onFailure(why, [&] { return staleReply(w); }, [&] { return servfail(w); });
     waiting.erase(token);
   }
-  void refreshed() {
-    refreshing--;
-    gate.refreshDone();
+  // As DnsService::forward().
+  bool send(Waiting w, bool answered) {
+    if (waiting.size() >= upstream::Forwarder::kMaxInFlight) return false;
+    w.answered = answered;
+    background += answered;
+    waiting[nextToken] = w;
+    queue.push_back(nextToken++);
+    return true;
   }
 
   // Returns the number of its reply, which may come later.
   size_t ask(const std::string& name, QueryOpts o = {}, uint16_t type = dns::kTypeA, bool tcp = false,
-             const dns::RewriteAnswer* rw = nullptr) {
+             const dns::RewriteAnswer* rw = nullptr, uint64_t at = 0) {
     const Bytes pkt = makeQuery(name, type, o);
     Waiting w;
     TEST_ASSERT_TRUE(dns::parseQuery(pkt.data(), pkt.size(), w.q) == dns::ParseStatus::kOk);
     w.tcp = tcp;
-    w.sinceMs = clock.monotonicMs();
+    w.sinceMs = at ? at : clock.monotonicMs();
     w.reply = replies.size();
     replies.emplace_back();
     if (rw) {
@@ -207,19 +231,8 @@ struct Board final : upstream::IForwarderSink {
       reply(w, scratch, n, true, false);
       return w.reply;
     }
-    if (gate.open() && staleReply(w)) {
-      if (gate.takeRefresh()) {
-        refreshes++;
-        maxRefreshing = std::max(maxRefreshing, ++refreshing);
-        fwd->submit(kRefresh, w.q);
-        noteOutage();
-      }
-      return w.reply;
-    }
-    const uint32_t token = nextToken++;
-    waiting[token] = w;
-    fwd->submit(token, w.q);
-    noteOutage();
+    gate.onMiss([&] { return staleReply(w); }, [&](bool answered) { return send(w, answered); },
+                [&] { return servfail(w); });
     return w.reply;
   }
   // ...and this one waits for it.
@@ -227,8 +240,7 @@ struct Board final : upstream::IForwarderSink {
                    const dns::RewriteAnswer* rw = nullptr) {
     const size_t i = ask(name, o, type, tcp, rw);
     for (int k = 0; k < 400 && !replies[i].done; k++) {
-      fwd->poll(0);
-      noteOutage();
+      turn();
       if (!replies[i].done) clock.advanceMs(20);
     }
     TEST_ASSERT_TRUE(replies[i].done);
@@ -327,7 +339,7 @@ static void test_during_an_outage_nobody_waits() {
   const Reply& r = b.get("shop.example");
   TEST_ASSERT_TRUE(r.stale);
   TEST_ASSERT_EQUAL(0, r.waitedMs);
-  TEST_ASSERT_EQUAL(1, b.refreshes);  // and the lookup goes upstream all the same
+  TEST_ASSERT_EQUAL(1, b.background);  // and the lookup goes upstream all the same
 }
 
 // How long after the internet is back a fresh answer comes, with a device that asks every `everyMs`.
@@ -348,7 +360,6 @@ static uint64_t recovery(bool enabled, uint32_t everyMs) {
     b.pass(everyMs);
     if (b.replies[n].done && !b.replies[n].stale && b.replies[n].rcode() == 0) {
       TEST_ASSERT_FALSE(b.gate.open());
-      TEST_ASSERT_TRUE(b.maxRefreshing <= 1);
       return b.clock.monotonicMs() - back;
     }
   }
@@ -371,7 +382,7 @@ static void test_what_is_known_about_the_providers_must_be_new() {
   b.get("shop.example");
   b.pass(301 * 1000);
   b.goDown();
-  b.pass(upstream::OutageGate::kEvidenceMs + 1000);
+  b.pass(2 * upstream::OutageDetector::kEvidenceMs + 1000);  // the checks of our own end 30 s after it
   TEST_ASSERT_FALSE(b.gate.open());
   b.internet(true);
   const Reply& r = b.get("shop.example");
@@ -414,7 +425,7 @@ static void test_the_rules_of_now_decide() {
     const Reply& r = b.get("shop.example");
     TEST_ASSERT_TRUE(r.refused && !r.stale);
     TEST_ASSERT_TRUE(b.get("plain.example").refused);
-    b.pass(upstream::OutageGate::kEvidenceMs + 1000);  // the second time after trying everything
+    b.pass(upstream::OutageDetector::kEvidenceMs + 1000);  // the second time after trying everything
   }
 }
 
@@ -546,19 +557,361 @@ static void test_many_clients_wait_for_one_name() {
   TEST_ASSERT_EQUAL(0, b.fwd->inFlight());
 }
 
-static void test_only_one_lookup_without_a_client_at_a_time() {
+// ---- With the real times: a connect into nothing takes 1 s (TlsStream), a handshake 0.3 to 1.5 s, and
+// what comes in meanwhile waits.
+
+struct Rnd {
+  uint32_t s;
+  uint32_t operator()(uint32_t n) { return (s = s * 1103515245u + 12345u) / 65536u % n; }
+};
+
+struct Lookup {
+  uint64_t at;
+  std::string name;  // "x...": its own server is dead
+};
+
+struct House {
+  enum class Cut { kNothingComesBack, kNoRoute };
+  std::vector<std::unique_ptr<FakeTransport>> t;
+  std::unique_ptr<Board> b;
+  std::vector<Lookup> plan;
+  std::vector<size_t> asked;  // replies of the plan
+  uint64_t start = 0;
+  uint32_t handshakeMs = 400;
+  bool up = true, deadNames = false;
+  Cut how = Cut::kNothingComesBack;
+
+  // "t" DoT, "h" DoH, "u" plain, as in config::buildChain().
+  House(const char* kinds, bool allowPlain, bool enabled, bool checks) {
+    std::vector<upstream::ITransport*> chain;
+    for (const char* k = kinds; *k; k++) {
+      const auto kind = *k == 't'   ? upstream::TransportKind::kDoT
+                        : *k == 'h' ? upstream::TransportKind::kDoH
+                                    : upstream::TransportKind::kUdp;
+      t.push_back(std::make_unique<FakeTransport>(k, kind, *k != 'u', *k != 'h'));
+      if (*k != 'u')
+        t.back()->onConnect = [this] {
+          b->clock.advanceMs(up ? handshakeMs : how == Cut::kNoRoute ? 5 : 1000);
+        };
+      t.back()->responder = [this](const Bytes& q) {
+        dns::Query p;
+        dns::parseQuery(q.data(), q.size(), p);
+        return deadNames && p.qname[0] == 'x' ? Bytes{} : FakeTransport::defaultAnswer(q);
+      };
+      chain.push_back(t.back().get());
+    }
+    b = std::make_unique<Board>(allowPlain, chain, checks);
+    b->gate.setEnabled(enabled);
+  }
+  // Known, and expired a minute ago.
+  void know(const std::vector<std::string>& names) {
+    for (const auto& n : names) b->get(n);
+    b->pass(360 * 1000);
+    deadNames = true;
+  }
+  void internet(bool on) {
+    up = on;
+    modes();
+  }
+  // An open connection stays open and silent, a new one fails.
+  void modes() {
+    for (auto& x : t)
+      x->mode = up ? FakeTransport::Mode::kAnswer
+                : x->connected() || x->kind() == upstream::TransportKind::kUdp
+                    ? FakeTransport::Mode::kSilent
+                    : FakeTransport::Mode::kRefuseConnect;
+  }
+  template <typename Done>
+  uint64_t run(const std::vector<Lookup>& lookups, uint64_t ms, Done done) {
+    plan = lookups;
+    asked.clear();
+    start = b->clock.monotonicMs();
+    b->arrivals = [this] {
+      while (asked.size() < plan.size() && start + plan[asked.size()].at <= b->clock.monotonicMs()) {
+        const Lookup& l = plan[asked.size()];
+        asked.push_back(b->ask(l.name, {}, dns::kTypeA, false, nullptr, start + l.at));
+      }
+    };
+    while (b->clock.monotonicMs() < start + ms && !done()) {
+      modes();
+      b->turn();
+      b->clock.advanceMs(b->fwd->inFlight() || !b->queue.empty() ? 10 : 50);
+    }
+    b->arrivals = nullptr;
+    return b->clock.monotonicMs() - start;
+  }
+  const Reply& reply(size_t i) const { return b->replies[asked[i]]; }
+  bool fresh(size_t i) const { return reply(i).done && !reply(i).stale && reply(i).rcode() == 0; }
+};
+
+const std::vector<std::string> kHouse = {"a.example",  "b.example",  "c.example",  "d.example",
+                                         "x1.example", "x2.example", "x3.example", "x4.example"};
+
+std::vector<Lookup> lookups(Rnd& rnd, uint32_t everyMs, unsigned deadPercent, uint64_t ms) {
+  std::vector<Lookup> v;
+  for (uint64_t at = rnd(everyMs); at < ms; at += everyMs / 2 + rnd(everyMs))
+    v.push_back({at, kHouse[(rnd(100) < deadPercent ? 4 : 0) + rnd(4)]});
+  return v;
+}
+
+struct Recovery {
+  uint64_t over = 0;      // no old answers at once any more
+  uint64_t client = 0;    // a client has a fresh answer
+  unsigned notFresh = 0;  // in the minute after that, for names that are alive
+};
+
+// The same house and the same lookups, with old answers and without.
+Recovery recover(bool enabled, bool checks, const char* kinds, uint32_t seed) {
+  Rnd rnd{seed};
+  const uint32_t everyMs = (const uint32_t[]){300, 1000, 3000, 10000}[rnd(4)];
+  const unsigned deadPercent = (const unsigned[]){0, 25, 50, 75, 90}[rnd(5)];
+  House h(kinds, false, enabled, checks);
+  h.handshakeMs = 300 + rnd(1200);
+  h.how = rnd(4) ? House::Cut::kNothingComesBack : House::Cut::kNoRoute;
+  h.know(kHouse);
+  const uint64_t outage = 20000 + rnd(60000);
+  const auto during = lookups(rnd, everyMs, deadPercent, outage);
+  const auto after = lookups(rnd, everyMs, deadPercent, 400000);
+  const auto later = lookups(rnd, everyMs, deadPercent, 60000);
+  h.internet(false);
+  h.run(during, outage, [] { return false; });
+  h.internet(true);
+  Recovery r;
+  const uint64_t back = h.b->clock.monotonicMs();
+  h.run(after, 400000, [&] {
+    const uint64_t now = h.b->clock.monotonicMs() - back;
+    if (!r.over && !h.b->gate.open()) r.over = now + 1;
+    for (size_t i = 0; i < h.asked.size() && !r.client; i++)
+      if (h.fresh(i)) r.client = now;
+    return r.over && r.client;
+  });
+  // Without old answers it can take longer than this: only lookups try the providers then.
+  TEST_ASSERT_TRUE(!checks || (r.over && r.client));
+  if (!r.over) r.over = 400000;
+  if (!r.client) r.client = 400000;
+  h.run(later, 70000, [] { return false; });
+  for (size_t i = 0; i < later.size(); i++)
+    if (later[i].name[0] != 'x' && !h.fresh(i)) r.notFresh++;
+  return r;
+}
+
+static void test_an_outage_ends_as_soon_whatever_is_asked() {
+  // Without old answers the one lookup that comes at the right moment finds it. With them the worst is a
+  // check of our own that has just begun to fail (1 s), and the next one 3 s later.
+  constexpr uint64_t kMarginMs = 4000;
+  constexpr uint64_t kLongestMs = 8000;  // whatever luck the other house had: that, and two handshakes
+  unsigned with = 0, without = 0;
+  for (const char* kinds : {"tu", "ttu", "tttu", "tttthhuu"})
+    for (uint32_t seed = 1; seed <= 25; seed++) {
+      // Off: as the firmware was before, without checks of its own.
+      const Recovery on = recover(true, true, kinds, seed * 7919),
+                     off = recover(false, false, kinds, seed * 7919);
+      char what[120];
+      snprintf(what, sizeof(what), "%s, seed %u: %u ms, without old answers %u ms", kinds,
+               static_cast<unsigned>(seed), static_cast<unsigned>(on.over),
+               static_cast<unsigned>(off.client));
+      // From then on every lookup waits for a provider again.
+      TEST_ASSERT_TRUE_MESSAGE(on.over <= off.client + kMarginMs && on.over <= kLongestMs, what);
+      with += on.notFresh;
+      without += off.notFresh;
+    }
+  TEST_ASSERT_TRUE(with <= without + 2);  // and it is no worse than before
+}
+
+// The checks would hide it if fewer lookups went upstream during an outage: without them it ends with the
+// same lookup as without old answers.
+static void test_every_lookup_still_looks_for_the_internet() {
+  for (const char* kinds : {"tu", "ttu", "tttu"})
+    for (uint32_t seed = 1; seed <= 25; seed++) {
+      const Recovery on = recover(true, false, kinds, seed * 7919),
+                     off = recover(false, false, kinds, seed * 7919);
+      char what[120];
+      snprintf(what, sizeof(what), "%s, seed %u: %u ms, without old answers %u ms", kinds,
+               static_cast<unsigned>(seed), static_cast<unsigned>(on.over),
+               static_cast<unsigned>(off.client));
+      TEST_ASSERT_TRUE_MESSAGE(on.over <= off.client + 10, what);
+    }
+}
+
+// One name whose own server is dead, asked again and again, and a phone: what the review found.
+static void test_one_dead_name_does_not_keep_an_outage_going() {
+  for (const uint32_t deadEvery : {500u, 1000u, 2000u, 5000u})
+    for (const uint32_t phoneEvery : {1000u, 3000u, 10000u}) {
+      House h("ttu", false, true, true);
+      h.know(kHouse);
+      std::vector<Lookup> v;
+      for (uint64_t t = 0; t < 120000; t += 100) {
+        if (t % deadEvery == 0) v.push_back({t, "x1.example"});
+        if (t % phoneEvery == 300) v.push_back({t, "a.example"});
+      }
+      h.internet(false);
+      h.run(v, 60000, [] { return false; });
+      TEST_ASSERT_TRUE(h.b->gate.open());
+      h.internet(true);
+      // The next check is due after 3 s, the handshake takes 0.4 s. And the phone has to ask.
+      const uint64_t ms = h.run(v, 120000, [&] {
+        for (size_t i = 0; i < h.asked.size(); i++)
+          if (v[i].name[0] == 'a' && h.fresh(i)) return true;
+        return false;
+      });
+      TEST_ASSERT_TRUE(ms <= 3000 + 1000 + 400 + phoneEvery + 100);
+    }
+}
+
+// How long after the first lookup of an outage known names are answered at once. 0 = never.
+static uint64_t onset(const char* kinds, bool allowPlain, House::Cut how, bool connected, uint32_t everyMs) {
+  House h(kinds, allowPlain, true, true);
+  h.how = how;
+  h.know(kHouse);
+  if (connected) h.b->get("new.example");
+  std::vector<Lookup> v;
+  for (uint64_t t = 0; t < 300000; t += everyMs) v.push_back({t, kHouse[t / everyMs % 4]});
+  h.internet(false);
+  const uint64_t ms = h.run(v, 300000, [&] { return h.b->gate.open(); });
+  for (size_t i = 0; i < h.asked.size(); i++)  // nobody gets an error
+    TEST_ASSERT_TRUE(!h.reply(i).done || h.reply(i).stale);
+  return h.b->gate.open() ? ms : 0;
+}
+
+static void test_old_answers_come_at_once_soon_after_the_internet_is_gone() {
+  for (const char* kinds : {"tu", "ttuu", "tttthhuu"})
+    for (const bool allowPlain : {false, true})
+      for (const auto how : {House::Cut::kNothingComesBack, House::Cut::kNoRoute})
+        for (const bool connected : {false, true})
+          for (const uint32_t every : {300u, 1000u, 5000u}) {
+            const uint64_t ms = onset(kinds, allowPlain, how, connected, every);
+            char what[100];
+            snprintf(what, sizeof(what), "%s, no route %d, connected %d, every %u ms: %u ms", kinds,
+                     how == House::Cut::kNoRoute, connected, static_cast<unsigned>(every),
+                     static_cast<unsigned>(ms));
+            TEST_ASSERT_TRUE_MESSAGE(ms > 0 && ms <= 4500, what);  // the first failure comes after 1 s
+          }
+}
+
+// Captive portals and broken providers: they take the connection, and that is all.
+static void test_providers_that_connect_and_never_answer() {
+  House h("ttu", false, true, true);
+  h.know(kHouse);
+  for (auto& x : h.t) x->responder = [](const Bytes&) { return Bytes{}; };
+  std::vector<Lookup> v;
+  for (uint64_t t = 0; t < 120000; t += 500) v.push_back({t, kHouse[t / 500 % 4]});
+  const uint64_t ms = h.run(v, 60000, [&] { return h.b->gate.open(); });
+  TEST_ASSERT_TRUE(ms <= 8000);
+  const size_t from = h.asked.size();
+  h.run({v.begin(), v.begin() + 120}, 60000, [] { return false; });  // a handshake changes nothing
+  TEST_ASSERT_TRUE(from && h.b->gate.open());
+  for (size_t i = 0; i < h.asked.size(); i++)
+    TEST_ASSERT_TRUE(h.reply(i).stale && h.reply(i).waitedMs < 1000);
+}
+
+static void test_no_room_for_a_lookup() {
   Board b;
-  b.get("a.example");
-  b.get("b.example");
+  b.get("shop.example");
   b.pass(301 * 1000);
-  b.goDown();
-  b.pass(upstream::ForwarderConfig{}.outageProbeMs);  // the next try is due
-  b.internet(false, FakeTransport::Mode::kSilent);    // and stays out for a while
-  for (int i = 0; i < 20; i++) TEST_ASSERT_TRUE(b.get(i % 2 ? "a.example" : "b.example").stale);
-  TEST_ASSERT_EQUAL(1, b.fwd->inFlight());
-  TEST_ASSERT_EQUAL(1, b.maxRefreshing);
-  b.pass(6000);
-  TEST_ASSERT_EQUAL(0, b.refreshing);  // and its turn ends
+  b.internet(false, FakeTransport::Mode::kSilent);
+  for (size_t i = 0; i < upstream::Forwarder::kMaxInFlight; i++) b.ask("n" + std::to_string(i) + ".example");
+  TEST_ASSERT_FALSE(b.gate.open());  // nobody knows yet
+  const size_t known = b.ask("shop.example"), unknown = b.ask("never.example");
+  TEST_ASSERT_TRUE(b.replies[known].done && b.replies[known].stale);
+  TEST_ASSERT_TRUE(b.replies[unknown].done);
+  TEST_ASSERT_EQUAL(2, b.replies[unknown].rcode());
+  b.gate.setEnabled(false);
+  const size_t off = b.ask("shop.example");
+  TEST_ASSERT_TRUE(b.replies[off].done);
+  TEST_ASSERT_EQUAL(2, b.replies[off].rcode());
+}
+
+// What the DNS tasks ask of the gate: each step once, in this order.
+static void test_the_steps_of_a_lookup() {
+  upstream::OutageGate g;
+  std::string did;
+  const auto miss = [&](size_t old, bool room) {
+    did.clear();
+    return g.onMiss([&] { return did += "old ", old; },
+                    [&](bool answered) { return did += answered ? "send! " : "send ", room; },
+                    [&] { return did += "fail", size_t{1}; });
+  };
+  const auto is = [&](size_t want, size_t got, const char* steps) {
+    TEST_ASSERT_EQUAL(want, got);
+    TEST_ASSERT_EQUAL_STRING(steps, did.c_str());
+  };
+  is(0, miss(7, true), "send ");
+  is(7, miss(7, false), "send old ");
+  is(1, miss(0, false), "send old fail");
+  g.update(true);
+  is(7, miss(7, true), "old send! ");
+  is(7, miss(7, false), "old send! ");
+  is(0, miss(0, true), "old send ");
+  is(1, miss(0, false), "old send fail");
+  g.setEnabled(false);
+  is(0, miss(7, true), "send ");
+  is(1, miss(7, false), "send fail");
+  const auto failed = [&](Failure why, size_t old) {
+    did.clear();
+    return g.onFailure(why, [&] { return did += "old ", old; }, [&] { return did += "fail", size_t{1}; });
+  };
+  is(1, failed(Failure::kNoAnswer, 7), "fail");
+  g.setEnabled(true);
+  is(7, failed(Failure::kNoAnswer, 7), "old ");
+  is(1, failed(Failure::kNoAnswer, 0), "old fail");
+  is(1, failed(Failure::kTooBig, 7), "fail");
+}
+
+// The one builder for stored answers: an old one is marked for both kinds of lookup.
+static void test_the_reply_from_a_stored_answer() {
+  const Bytes pkt = makeQuery("shop.example", dns::kTypeA, edns());
+  dns::Query q, target;
+  TEST_ASSERT_TRUE(dns::parseQuery(pkt.data(), pkt.size(), q) == dns::ParseStatus::kOk);
+  Bytes wire;
+  putName(wire, "target.example");
+  dns::RewriteAnswer rw;
+  rw.end = dns::RewriteAnswer::End::kForward;
+  TEST_ASSERT_TRUE(rw.addHop(wire.data(), wire.size()));
+  TEST_ASSERT_TRUE(dns::rewriteTargetQuery(q, rw, target));
+  for (const bool rewritten : {false, true})
+    for (const bool stale : {false, true}) {
+      const dns::Query& asked = rewritten ? target : q;
+      Bytes a = ResponseBuilder(1, asked.qname, dns::kTypeA, 0x81A0).answerA(30, 1, 2, 3, 4).build();
+      dns::ClientReplyOptions co;
+      co.sizeLimit = 1232;
+      co.stale = stale;
+      uint8_t out[512];
+      const auto build = [&](const uint8_t* from, uint8_t* to, size_t cap) {
+        return dns::buildStoredReply(asked, rewritten ? &q : nullptr, &rw, from, a.size(), co, to, cap);
+      };
+      const size_t n = build(a.data(), out, sizeof(out));
+      TEST_ASSERT_TRUE(n > 0);
+      const Bytes r(out, out + n);
+      if (stale) TEST_ASSERT_EQUAL(dns::kEdeStale, get16(r, n - 2));
+      if (!stale) TEST_ASSERT_EQUAL(0, get16(r, n - 2));  // an OPT without options
+      a.resize(600);
+      TEST_ASSERT_EQUAL(0, build(a.data(), a.data() + 10, 500));  // would read what it has written
+      TEST_ASSERT_EQUAL(0, build(a.data() + 10, a.data(), 500));
+    }
+}
+
+static void test_what_is_no_outage() {
+  // Names whose own servers are dead, and nothing else is asked.
+  for (const char* kinds : {"tu", "ttu", "thu", "tttthhuu"}) {
+    House h(kinds, false, true, true);
+    h.know(kHouse);
+    std::vector<Lookup> v;
+    for (uint64_t t = 0; t < 120000; t += 700) v.push_back({t, kHouse[4 + t / 700 % 4]});
+    h.run(v, 120000, [&] {
+      TEST_ASSERT_FALSE(h.b->gate.open());
+      return false;
+    });
+  }
+  // A gap of half a second in the Wi-Fi: every connect fails at once.
+  House h("tttthhuu", true, true, true);
+  h.know(kHouse);
+  h.how = House::Cut::kNoRoute;
+  h.internet(false);
+  h.run({{0, "a.example"}, {250, "b.example"}}, 500, [] { return false; });
+  TEST_ASSERT_FALSE(h.b->gate.open());
+  h.internet(true);
+  h.run({{0, "a.example"}}, 1000, [] { return false; });
+  TEST_ASSERT_TRUE(h.fresh(0));
 }
 
 int main(int, char**) {
@@ -580,6 +933,14 @@ int main(int, char**) {
   RUN_TEST(test_over_tcp_and_cut_for_udp);
   RUN_TEST(test_redirects_to_another_name);
   RUN_TEST(test_many_clients_wait_for_one_name);
-  RUN_TEST(test_only_one_lookup_without_a_client_at_a_time);
+  RUN_TEST(test_an_outage_ends_as_soon_whatever_is_asked);
+  RUN_TEST(test_every_lookup_still_looks_for_the_internet);
+  RUN_TEST(test_one_dead_name_does_not_keep_an_outage_going);
+  RUN_TEST(test_old_answers_come_at_once_soon_after_the_internet_is_gone);
+  RUN_TEST(test_what_is_no_outage);
+  RUN_TEST(test_providers_that_connect_and_never_answer);
+  RUN_TEST(test_no_room_for_a_lookup);
+  RUN_TEST(test_the_steps_of_a_lookup);
+  RUN_TEST(test_the_reply_from_a_stored_answer);
   return UNITY_END();
 }

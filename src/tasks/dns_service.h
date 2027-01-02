@@ -78,7 +78,7 @@ struct DnsStats {
   uint32_t blocked = 0;
   uint32_t local = 0;
   uint32_t cacheHits = 0;
-  uint32_t stale = 0;  // old answers, as no upstream answered (also counted as cacheHits)
+  uint32_t stale = 0;  // old answers, as no upstream answered (also cacheHits, or forwarded if tried first)
   uint32_t forwarded = 0;
   uint32_t servfail = 0;
   uint32_t errors = 0;       // FORMERR/NOTIMP/REFUSED replies
@@ -147,7 +147,7 @@ class DnsService : private upstream::IForwarderSink {
     dns::Query q;                            // what goes upstream (a rewrite's alias target)
     cache::ResponseCache::KeyHash cacheKey;  // computed by the lookup of q
     ClientRef client;
-    bool refresh = false;    // no client waits for it: only for the cache (refreshInBackground())
+    bool answered = false;   // the client has an old answer: for the cache and the forwarder only
     bool rewritten = false;  // then clientQ/rewrite hold the client's query and the chain
     dns::Query clientQ;
     dns::RewriteAnswer rewrite;
@@ -191,22 +191,23 @@ class DnsService : private upstream::IForwarderSink {
                       size_t outCap, bool* forwarded = nullptr);
   size_t processRewrite(const dns::Query& q, const ClientRef& client, Work& work, uint8_t* out, size_t outCap,
                         bool* forwarded);
-  // Hands a cache miss to dns_up. `rewriteOf` = the client's query when `q` is a
-  // rewrite's alias target. Returns 0, or a SERVFAIL reply in `out` if the pool is full.
-  size_t forward(const dns::Query& q, cache::ResponseCache::KeyHash cacheKey, const ClientRef& client,
-                 const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite, uint8_t* out, size_t outCap,
-                 bool* forwarded);
-  // The last answer known for `q` (as in forward()), for when no upstream answers: built, counted and
-  // logged like any other, and the policy decides about it as it is now. 0 = there is none.
-  // `scratch` and `out` must not overlap.
+  // A cache miss (OutageGate::onMiss()). `rewriteOf` = the client's query when `q` is a rewrite's alias
+  // target. Returns the length of the reply in `out`, or 0 if dns_up has the query now.
+  size_t notCached(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey,
+                   const ClientRef& client, const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite,
+                   Work& work, uint8_t* out, size_t outCap, bool* forwarded);
+  // Hands it to dns_up. False if the pool is full, or `overShare`: for this client. `answered`: it has
+  // its reply, and counts for the pool and its share like any other.
+  bool forward(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey, const ClientRef& client,
+               const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite, bool answered, bool* forwarded,
+               bool& overShare);
+  // The last answer known for `q`: built, counted (`sentOn`: it is in stats_.forwarded) and logged like
+  // any other, and the policy decides about it as it is now. 0 = there is none. `scratch` and `out` must
+  // not overlap.
   size_t staleReply(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey, ClientRef client,
-                    const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite, uint8_t* scratch,
-                    size_t scratchCap, dns::AnswerVerdict& verdict, uint8_t* out, size_t outCap);
-  // After such a reply: sends the lookup upstream all the same, without a client, one at a time.
-  // This keeps the upstreams probed, so that an outage ends as soon as without old answers.
-  void refreshInBackground(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey,
-                           const ClientRef& client);
-  void finishRefresh(uint16_t idx);  // dns_up: gives its slot back
+                    const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite, bool sentOn,
+                    uint8_t* scratch, size_t scratchCap, dns::AnswerVerdict& verdict, uint8_t* out,
+                    size_t outCap);
   // The reply instead of an answer that the policy refuses: counters and the reason too.
   size_t refuse(const dns::Query& q, ClientRef& client, const dns::AnswerVerdict& v, uint8_t* out,
                 size_t cap);

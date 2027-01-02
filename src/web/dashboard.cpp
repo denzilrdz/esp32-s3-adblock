@@ -588,8 +588,8 @@ void Dashboard::handleStats() {
     << ",\"forwarded\":" << d.forwarded << ",\"servfail\":" << d.servfail << ",\"rewritten\":" << d.rewritten
     << ",\"disguised\":" << d.disguised << ",\"rebind\":" << d.rebind << ",\"sendFailed\":" << d.sendFailed
     << ",\"cacheEntries\":" << cs.entries << "}";
-  j << ",\"plainFallback\":" << b(us.plainFallback) << ",\"upstreamTest\":" << b(us.testing)
-    << ",\"upstreams\":[";
+  j << ",\"plainFallback\":" << b(us.plainFallback) << ",\"oldAnswers\":" << b(ctx_.config->serveStale)
+    << ",\"upstreamTest\":" << b(us.testing) << ",\"upstreams\":[";
   for (size_t i = 0; i < us.count; i++) {
     const upstream::UpstreamStatus& u = us.status[i];
     if (i) j << ",";

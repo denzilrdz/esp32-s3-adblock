@@ -1768,6 +1768,8 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   validate those, so they must not reach clients that rely on its validation.
 - **Evicts** expired entries first when the pool or arena is full, the one that expired the longest time ago before
   the others, and only then the least-recently-used fresh one. So an old answer never costs a fresh one its place.
+  At most 8 for one answer (`kMaxEvictions`), as the DNS tasks wait for the lock: one of more than 1 KB may not be stored
+  the first time into a full cache. What was freed for it stays free for the next try.
 - Holds what the upstreams said, never a decision about it (§5.13), so a changed rule needs no flush.
 - Flushed when upstreams change, and from the dashboard.
 
@@ -1775,15 +1777,28 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 the client gets the last known answer instead of SERVFAIL, up to 24 h after it expired (`maxStaleSec`), with a TTL of
 30 s on every record. `test/test_stale` puts the real parts together and lets providers go away and come back.
 
-- **When:** where SERVFAIL would be sent, that is after all tries (`Failure::kNoAnswer` in `onFailure()`).
-  Or at once, if `upstream::OutageGate` is open: every upstream that a query may use is Down or Probing
-  (plain DNS counts only if the fallback is on), and one of them failed in the last 30 s. Without that second condition
-  an outage at night would still decide about the first lookup in the morning. A fresh answer always wins: the cache is
-  looked at first, and `lookupStale()` gives a fresh one if another lookup has brought it meanwhile.
-- **The outage doesn't last longer for it.** After a reply at once the same lookup still goes upstream without a client
-  (`refreshInBackground()`), one at a time. It probes as any query does (§7.2), and the first answer closes the gate and
-  is cached. It uses one pool slot, no client's share, and isn't in `dns.forwarded`. So the lookup that finds the
-  internet again is still answered from memory, and the next one fresh.
+- **When:** where SERVFAIL would be sent: after all tries (`Failure::kNoAnswer`), and if there is no room for a lookup.
+  Or at once, during an outage (`OutageGate::onMiss()`). A fresh answer always wins: the cache is looked at first, and
+  `lookupStale()` gives a fresh one if another lookup has brought it meanwhile.
+- **What an outage is** (`upstream::OutageDetector`, fed by the forwarder). The states of §7.2 come too late: 40 s to
+  4 min with the whole chain, in the model of `test/test_stale` with the real times. So, since the last reply of any
+  upstream, a lookup has failed and
+  - connects to two upstreams have failed, a second or more apart (to one, if there is only one), or
+  - two DoT upstreams were silent, and so was the next one that we asked for `example.com`. Silence alone may be the fault
+    of the names: their own servers can be dead. Or
+  - every upstream that a query may use is Down or Probing.
+
+  In the same model this takes 1 to 4.5 s from the first lookup. It ends with the first valid reply. A finished TLS
+  handshake isn't one: a broken provider or a captive portal may take connections and never answer. It also ends 30 s after
+  the last failure: otherwise an outage at night would still decide about the first lookup in the morning.
+
+- **The outage doesn't last longer for it.** After a reply at once the same lookup still goes upstream, as it would
+  without old answers: the same slot, the same share of the client (`Pending::answered`), only nothing is sent. So the
+  forwarder sees the same lookups either way. One at a time was wrong: a name whose own server is dead took the
+  only turn again and again, and everybody stayed on old answers. Besides, while lookups come in, the
+  forwarder asks one upstream in turn for `example.com` if no connect has failed for 3 s (`outageCheckMs`), whatever its backoff.
+  The lookup that finds the internet again is answered from memory, the ones after it fresh. In the model the outage ends
+  at most 4 s later than without old answers (a check that has just begun to fail, and the time to the next), mostly earlier.
 - **An upstream that answers was reached**, whatever it says. SERVFAIL and REFUSED go to the client as they are:
   SERVFAIL is also what a validating resolver says when DNSSEC fails for a name, and an old answer would hide that.
   RFC 8767 §6 allows both. They don't remove the old answer, so that it is there if the next lookup gets no reply at all.
@@ -1795,7 +1810,7 @@ the client gets the last known answer instead of SERVFAIL, up to 24 h after it e
 - **Extended DNS Error** for clients with EDNS: 3 (Stale Answer), or 19 (Stale NXDOMAIN Answer) for an NXDOMAIN (RFC 8914).
 - **Time** is monotonic, so setting the clock changes nothing. A restart empties the cache.
 - **Shown** as `cached` or `rewritten` with `"by":"stale"` in the query log, as `dns.stale` in `/api/stats` (also in
-  `dns.cacheHits`) and as `adblock_dns_stale_total`. `cacheEntries` counts expired answers too.
+  `dns.cacheHits`, or in `dns.forwarded` if it was tried first) and as `adblock_dns_stale_total`. `cacheEntries` counts expired answers too.
 
 ---
 
@@ -2121,7 +2136,9 @@ the blocklist's address and the settings in `kCopied`: DNS provider, privacy, ti
 reboot, help page, old answers (`stale`), finding names (`find_names`: off is meant for the home, not for one board). **Never:** names that were found, Wi-Fi, passwords, keys, hostname, static IP, log detail, CPU speed (`cpu_mhz`), pauses, rules and
 rewrites with an end, help requests, the query log, counts, the follow settings themselves, and an
 uploaded list file (the reply says that there is one, `mainUploaded`). A new settings key must go into
-`kCopied` or `kOwn`: until then `test_follow` fails, and a main board doesn't send it.
+`kCopied` or `kOwn`: until then `test_follow` fails, and a main board doesn't send it. One that is copied and that
+firmware 1.0.0 doesn't know also goes into `kLater`. It is only in a copy while it isn't at its default, or every follower with
+an older firmware would refuse the whole copy (`newer_main`, below), and a copy without it means the default.
 
 **Times are shifted** (`adapt()`), so that the two boards never download, load or restart together: the
 daily list and a scheduled reboot run 90 minutes later than on the main board (150 or 210 if one would

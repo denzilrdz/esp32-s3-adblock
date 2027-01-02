@@ -31,6 +31,7 @@
 #include "hal/logger.h"
 #include "hal/random.h"
 #include "upstream/health.h"
+#include "upstream/outage_detector.h"
 #include "upstream/transport.h"
 
 namespace upstream {
@@ -57,6 +58,12 @@ struct ForwarderConfig {
   // cause (ISP outage), not the providers: probe at least this often so lookups recover
   // within seconds of it coming back, instead of after a backoff of up to 5 min.
   uint32_t outageProbeMs = 10000;
+  // During an outage (OutageDetector), while lookups come in, one encrypted upstream is also asked for
+  // kHealthCheckName whenever no connect has failed for this long: in turn, whatever its backoff. So
+  // the end is noticed soon even if the only lookups are few, or for names whose own server is dead.
+  // The same question, at most this often, decides whether it is one when all that is known is silence.
+  uint32_t outageCheckMs = 3000;
+  uint32_t outageCheckReplyMs = 1500;  // every provider has that answer at hand
   // Each TLS session takes ~45 KB of internal RAM (mbedTLS can't use PSRAM here).
   // Found on hardware: after a router restart the slow, just-restored internet made
   // every query hedge, a connection opened to each upstream in turn, and internal RAM
@@ -151,9 +158,8 @@ class Forwarder {
   void poll(uint32_t waitMs);
 
   size_t inFlight() const;
-  // No upstream that a query could go to is usable, and one of them has failed in the last
-  // `withinMs`: without queries nobody tries them, and the states say nothing about now.
-  bool unreachable(uint32_t withinMs) const;
+  // No upstream can be reached, as far as anybody knows now (OutageDetector).
+  bool unreachable() const { return detector_.outage(clock_.monotonicMs()); }
   bool plainFallbackActive() const { return plainActive_; }
   void setAllowPlainFallback(bool allow) { cfg_.allowPlainFallback = allow; }
   size_t upstreamCount() const { return count_; }
@@ -187,12 +193,14 @@ class Forwarder {
     uint32_t tried = 0;        // bitmask of upstreams already used
     bool probe = false;        // pinned to upstream, no client sink
     bool healthProbe = false;  // automatic DoH silence check, not a dashboard test
+    bool outageCheck = false;  // nor is this one (outageCheckMs)
   };
 
   // A new/unsent query may wait behind a DoH health check; a hedge must not.
   int selectUpstream(const Slot& s, uint64_t now, bool waitForCheck = true);
   bool allEncryptedDown(uint64_t now) const;
-  bool allDown() const;  // every upstream Down or Probing
+  bool allDown() const;     // every upstream Down or Probing
+  bool usableDown() const;  // the same for those that a query could go to
   bool busy(int u) const;
   // False: `s` is too old for the connect that `u` needs. Plain UDP has none.
   bool mayConnect(const Slot& s, int u, uint64_t now) const;
@@ -214,6 +222,7 @@ class Forwarder {
   bool encryptedAllFailing() const;  // every encrypted upstream Down or Probing
   uint16_t freshId(int u);
   void driveProbe();
+  int outageCheckDue(uint64_t now);  // the upstream to ask, -1 = none
   void sendPending();
   void refreshTicket(uint64_t now);
   void finishProbe(Slot& s, ProbeResult r, int32_t tlsError = 0, uint32_t latencyMs = 0, uint8_t rcode = 0);
@@ -235,8 +244,11 @@ class Forwarder {
   IForwarderSink& sink_;
   Slot slots_[kMaxInFlight + 1];  // +1: a probe never takes a client's slot
   bool plainActive_ = false;
-  bool outage_ = false;         // every upstream went down at once (see outageProbeMs)
-  uint64_t lastFailureMs_ = 0;  // recordFailure()
+  bool outage_ = false;  // every upstream went down at once (see outageProbeMs)
+  OutageDetector detector_;
+  uint64_t lastConnectFailMs_ = 0;  // for outageCheckMs
+  uint64_t lastCheckMs_ = 0;
+  size_t checkNext_ = 0;
   uint64_t callStartMs_ = 0;
   bool probeActive_ = false;
   size_t probeNext_ = 0;

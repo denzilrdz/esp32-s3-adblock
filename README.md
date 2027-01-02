@@ -786,8 +786,8 @@ If your internet or all DNS providers are down, the blocker answers from memory 
 day after that answer ran out. So devices still find the servers they used before, and when only the DNS providers fail,
 many sites go on working.
 
-- **Never instead of a fresh answer.** It first tries every provider. Once it knows that none can be reached, it answers
-  at once and keeps trying in the background.
+- **Never instead of a fresh answer.** It tries the providers first. Once it knows that none can be reached, after a few
+  seconds, it answers at once and keeps trying in the background.
 - **What you block stays blocked,** also if you blocked it only after the answer was stored.
 - **An old answer can be wrong,** if a site moved to another server meanwhile. Devices ask again after 30 seconds.
 - _Activity_ calls them _Old answer_. A restart of the blocker clears them.

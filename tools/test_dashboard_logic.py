@@ -623,7 +623,7 @@ class DashboardLogicTest(unittest.TestCase):
         assert.ok(COPIED.test('stale')); const N = 'If no provider answers', row2 = () => inside(cardOf('DNS provider'), 'li').find(x => text(x).startsWith(N));
         // Older firmware doesn't know it.
         show1(); assert.ok(!row2());
-        show1({stale: true}); assert.match(text(row2()), /last known answer, up to a day old/); GET['/api/config'] = () => aConfig({stale: false}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {stale: 0}]]); assert.match(said(), /Switched off.*Undo/); assert.equal(CF.stale, false);
+        show1({stale: true}); assert.match(text(row2()), /last known answer, up to a day after it ran out/); GET['/api/config'] = () => aConfig({stale: false}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {stale: 0}]]); assert.match(said(), /Switched off.*Undo/); assert.equal(CF.stale, false);
         show1({stale: false}); GET['/api/config'] = () => aConfig({stale: true}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {stale: 1}]]); assert.match(said(), /Old answers help out/);
         // The list says what it was, and doesn't mix it with the fresh answers for the same name.
         const line = (seq, o) => ({seq, at: NOW, name: 'shop.example', client: '', outcome: 'cached', ms: 1, ...o}), g = group([line(3, {outcome: 'forwarded'}), line(2, {by: 'stale'}), line(1, {})]);
@@ -631,8 +631,8 @@ class DashboardLogicTest(unittest.TestCase):
         const w1 = y => { at('activity'); WY = {id: 'x', r: {n: 'shop.example', ip: '192.168.1.20', o: 'o', t: NOW, ms: 1, x: 1, by: 'stale'}, data: y}; return [text(why(WY)), inside(whyActs(WY), 'button').map(text)] };
         let t = w1({outcome: 'forwarded', by: 'none'}); assert.match(t[0], /No DNS provider answered then, so the blocker gave the last answer it knew\./); assert.doesNotMatch(t[0], /would|Now:|Not on any list/); assert.deepEqual(t[1], ['Block this name']);
         t = w1({outcome: 'blocked', by: 'block', rule: 'shop.example'}); assert.match(t[0], /last answer it knew\. Now: You block shop\.example\. It would be blocked now\./);
-        // The warning only promises it once there was one.
-        S = aStats(); assert.doesNotMatch(ISS.upstream_down[1](), /last known/); S.dns.stale = 3; assert.match(ISS.upstream_down[1](), /names it looked up before get their last known answer/);
+        // The warning promises it only while it is on, whatever there was before.
+        S = aStats(); S.dns.stale = 3; assert.doesNotMatch(ISS.upstream_down[1](), /last known/); S.oldAnswers = true; S.dns.stale = 0; assert.match(ISS.upstream_down[1](), /names it looked up before get their last known answer/);
         """)
 
     def test_a_device_without_an_address_goes_by_its_hardware_address(self):
