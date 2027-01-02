@@ -1769,7 +1769,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **Evicts** expired entries first when the pool or arena is full, the one that expired the longest time ago before
   the others, and only then the least-recently-used fresh one. So an old answer never costs a fresh one its place.
   At most 8 for one answer (`kMaxEvictions`), as the DNS tasks wait for the lock: one of more than 1 KB may not be stored
-  the first time into a full cache. What was freed for it stays free for the next try.
+  the first time into a full cache. What was freed for it stays free for the next try, and the old answer stays until then.
 - Holds what the upstreams said, never a decision about it (§5.13), so a changed rule needs no flush.
 - Flushed when upstreams change, and from the dashboard.
 
@@ -1791,9 +1791,18 @@ the client gets the last known answer instead of SERVFAIL, up to 24 h after it e
   In the same model this takes 1 to 4.5 s from the first lookup. It ends with the first valid reply. A finished TLS
   handshake isn't one: a broken provider or a captive portal may take connections and never answer. It also ends 30 s after
   the last failure: otherwise an outage at night would still decide about the first lookup in the morning.
+  Accepted: if providers take connections and never answer, and there is only a lookup every 12 s or so, each handshake clears
+  the evidence. Then every lookup gets its old answer after all tries (2.5 s), not at once.
+
+  **While plain DNS is in use** failed connects to the encrypted ones say nothing. So it is no outage while a plain upstream
+  works (`plainWorks()`): one has answered since, and not two checks in a row got no reply. Then only plain ones are checked,
+  only while an outage is suspected, and a reply also takes back a Down that dead names caused. Before, one dead name opened the
+  gate again and again. If plain DNS doesn't answer either, encrypted and plain ones are checked in turn. Nothing is asked over
+  plain DNS before lookups use it.
 
 - **The outage doesn't last longer for it.** After a reply at once the same lookup still goes upstream, as it would
-  without old answers: the same slot, the same share of the client (`Pending::answered`), only nothing is sent. So the
+  without old answers: the same slot, the same share of the client (`Pending::answered`), only nothing is sent. Over TCP it
+  doesn't count for its connection, which would read no further; at most 8 of them are on their way, more aren't sent on. So the
   forwarder sees the same lookups either way. One at a time was wrong: a name whose own server is dead took the
   only turn again and again, and everybody stayed on old answers. Besides, while lookups come in, the
   forwarder asks one upstream in turn for `example.com` if no connect has failed for 3 s (`outageCheckMs`), whatever its backoff.

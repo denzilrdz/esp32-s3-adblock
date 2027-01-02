@@ -578,7 +578,7 @@ struct House {
   std::vector<size_t> asked;  // replies of the plan
   uint64_t start = 0;
   uint32_t handshakeMs = 400;
-  bool up = true, deadNames = false;
+  bool up = true, plainUp = true, deadNames = false;  // `up`: for the encrypted ones
   Cut how = Cut::kNothingComesBack;
 
   // "t" DoT, "h" DoH, "u" plain, as in config::buildChain().
@@ -609,17 +609,20 @@ struct House {
     b->pass(360 * 1000);
     deadNames = true;
   }
-  void internet(bool on) {
-    up = on;
+  void internet(bool on) { internet(on, on); }
+  void internet(bool encrypted, bool plain) {
+    up = encrypted;
+    plainUp = plain;
     modes();
   }
   // An open connection stays open and silent, a new one fails.
   void modes() {
-    for (auto& x : t)
-      x->mode = up ? FakeTransport::Mode::kAnswer
-                : x->connected() || x->kind() == upstream::TransportKind::kUdp
-                    ? FakeTransport::Mode::kSilent
-                    : FakeTransport::Mode::kRefuseConnect;
+    for (auto& x : t) {
+      const bool udp = x->kind() == upstream::TransportKind::kUdp;
+      x->mode = (udp ? plainUp : up)    ? FakeTransport::Mode::kAnswer
+                : x->connected() || udp ? FakeTransport::Mode::kSilent
+                                        : FakeTransport::Mode::kRefuseConnect;
+    }
   }
   template <typename Done>
   uint64_t run(const std::vector<Lookup>& lookups, uint64_t ms, Done done) {
@@ -661,11 +664,13 @@ struct Recovery {
 };
 
 // The same house and the same lookups, with old answers and without.
-Recovery recover(bool enabled, bool checks, const char* kinds, uint32_t seed) {
+enum class Back { kAllNoFallback, kAll, kEncrypted, kPlain };
+Recovery recover(bool enabled, bool checks, const char* kinds, uint32_t seed,
+                 Back what = Back::kAllNoFallback) {
   Rnd rnd{seed};
   const uint32_t everyMs = (const uint32_t[]){300, 1000, 3000, 10000}[rnd(4)];
   const unsigned deadPercent = (const unsigned[]){0, 25, 50, 75, 90}[rnd(5)];
-  House h(kinds, false, enabled, checks);
+  House h(kinds, what != Back::kAllNoFallback, enabled, checks);
   h.handshakeMs = 300 + rnd(1200);
   h.how = rnd(4) ? House::Cut::kNothingComesBack : House::Cut::kNoRoute;
   h.know(kHouse);
@@ -675,7 +680,7 @@ Recovery recover(bool enabled, bool checks, const char* kinds, uint32_t seed) {
   const auto later = lookups(rnd, everyMs, deadPercent, 60000);
   h.internet(false);
   h.run(during, outage, [] { return false; });
-  h.internet(true);
+  h.internet(what != Back::kPlain, what != Back::kEncrypted);
   Recovery r;
   const uint64_t back = h.b->clock.monotonicMs();
   h.run(after, 400000, [&] {
@@ -731,6 +736,83 @@ static void test_every_lookup_still_looks_for_the_internet() {
                static_cast<unsigned>(off.client));
       TEST_ASSERT_TRUE_MESSAGE(on.over <= off.client + 10, what);
     }
+}
+
+// With the fallback to plain DNS: both come back, only encrypted DNS, or only plain DNS.
+static void test_an_outage_ends_as_soon_with_plain_dns() {
+  for (const Back what : {Back::kAll, Back::kEncrypted, Back::kPlain})
+    for (const char* kinds : {"tu", "ttu", "tttu", "tttthhuu"}) {
+      // So many dead ones in turn that either house may need minutes, by luck, until plain DNS is in use.
+      if (what == Back::kPlain && strlen(kinds) > 4) continue;
+      for (uint32_t seed = 1; seed <= 10; seed++) {
+        const Recovery on = recover(true, true, kinds, seed * 7919, what),
+                       off = recover(false, false, kinds, seed * 7919, what);
+        char text[120];
+        snprintf(text, sizeof(text), "%d, %s, seed %u: %u ms, without old answers %u ms",
+                 static_cast<int>(what), kinds, static_cast<unsigned>(seed), static_cast<unsigned>(on.over),
+                 static_cast<unsigned>(off.client));
+        TEST_ASSERT_TRUE_MESSAGE(on.over <= off.client + 4000, text);
+        TEST_ASSERT_TRUE_MESSAGE(what == Back::kPlain || on.over <= 8000, text);
+      }
+    }
+}
+
+// Encrypted DNS is blocked, plain DNS works and is allowed: no outage, whatever else is asked.
+struct OverPlain {
+  unsigned fresh = 0, asked = 0, open = 0, seen = 0;
+};
+static void overPlain(OverPlain& r, bool enabled, const char* kinds, uint32_t dead, uint32_t phone,
+                      uint32_t seed) {
+  Rnd rnd{seed};
+  House h(kinds, true, enabled, enabled);
+  h.know(kHouse);
+  std::vector<Lookup> v;
+  const auto some = [&](const char* name, uint32_t every) {
+    for (uint64_t t = rnd(every); t < 420000; t += every * 3 / 4 + rnd(every / 2)) v.push_back({t, name});
+  };
+  some("x1.example", dead);
+  some("a.example", phone);
+  std::sort(v.begin(), v.end(), [](const Lookup& a, const Lookup& b) { return a.at < b.at; });
+  h.internet(false, true);
+  const uint64_t begun = h.b->clock.monotonicMs();
+  h.run(v, 430000, [&] {
+    if (h.b->clock.monotonicMs() - begun > 120000) r.seen++, r.open += h.b->gate.open();
+    return false;
+  });
+  for (size_t i = 0; i < v.size(); i++)
+    if (v[i].at > 120000 && v[i].name[0] == 'a') r.asked++, r.fresh += h.fresh(i);
+}
+
+static void test_plain_dns_that_works_is_no_outage() {
+  for (const char* kinds : {"ttu", "tttthhuu"})
+    for (const uint32_t dead : {1000u, 2000u, 5000u}) {
+      OverPlain on, off;
+      for (uint32_t seed = 1; seed <= 4; seed++) {
+        overPlain(on, true, kinds, dead, seed % 2 ? 5000 : 10000, seed * 7919);
+        overPlain(off, false, kinds, dead, seed % 2 ? 5000 : 10000, seed * 7919);
+      }
+      char what[120];
+      snprintf(what, sizeof(what), "%s, dead every %u: %u of %u fresh, without old answers %u; open %u of %u",
+               kinds, static_cast<unsigned>(dead), on.fresh, on.asked, off.fresh, on.open, on.seen);
+      TEST_ASSERT_TRUE_MESSAGE(on.fresh * 100 >= off.fresh * 97, what);
+      TEST_ASSERT_TRUE_MESSAGE(on.open == 0, what);
+    }
+}
+
+// And when that goes too, old answers come at once again: after two checks, as one may be a lost packet.
+static void test_an_outage_while_plain_dns_is_in_use() {
+  for (const char* kinds : {"ttu", "tttthhuu"}) {
+    House h(kinds, true, true, true);
+    h.know(kHouse);
+    std::vector<Lookup> v;
+    for (uint64_t t = 0; t < 120000; t += 1000) v.push_back({t, kHouse[t / 1000 % 4]});
+    h.internet(false, true);
+    h.run(v, 120000, [] { return false; });
+    TEST_ASSERT_TRUE(h.b->fwd->plainFallbackActive());
+    TEST_ASSERT_FALSE(h.b->gate.open());
+    h.internet(false);
+    TEST_ASSERT_TRUE(h.run(v, 120000, [&] { return h.b->gate.open(); }) <= 15000);
+  }
 }
 
 // One name whose own server is dead, asked again and again, and a phone: what the review found.
@@ -935,6 +1017,9 @@ int main(int, char**) {
   RUN_TEST(test_many_clients_wait_for_one_name);
   RUN_TEST(test_an_outage_ends_as_soon_whatever_is_asked);
   RUN_TEST(test_every_lookup_still_looks_for_the_internet);
+  RUN_TEST(test_plain_dns_that_works_is_no_outage);
+  RUN_TEST(test_an_outage_ends_as_soon_with_plain_dns);
+  RUN_TEST(test_an_outage_while_plain_dns_is_in_use);
   RUN_TEST(test_one_dead_name_does_not_keep_an_outage_going);
   RUN_TEST(test_old_answers_come_at_once_soon_after_the_internet_is_gone);
   RUN_TEST(test_what_is_no_outage);

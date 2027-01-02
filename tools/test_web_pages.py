@@ -2741,13 +2741,30 @@ class QueryLogTest(unittest.TestCase):
         )
         # Every lookup takes its slot and its client's share, also one that has its reply.
         forward = flat("bool DnsService::forward(")
-        self.assertEqual(forward.count("answered"), 4)  # nothing else depends on it
+        self.assertEqual(forward.count("answered"), 6)  # nothing else depends on it
         self.assertIn("p.answered = answered;", forward)
         self.assertEqual(forward.count("udpInFlight_.release("), 2)  # no room after all
         self.assertIn("if (!answered) stats_.forwarded++;", forward)
-        self.assertIn("if (forwarded) *forwarded = true;", forward)
-        for line in ("p.q = q;", "p.cacheKey = cacheKey;", "p.client = client;"):
+        # Without p.replyLen = 0 an answered lookup sends the reply of the slot's last client.
+        for line in (
+            "p.q = q;",
+            "p.cacheKey = cacheKey;",
+            "p.client = client;",
+            "p.replyLen = 0;",
+        ):
             self.assertIn(line, forward)
+        # Over TCP it doesn't hold up its connection, but all of them together have a limit.
+        for line in (
+            "const bool tcpAnswered = !udp && answered;",
+            "if (tcpAnswered && tcpAnswered_ >= kTcpMaxInFlightTotal) return false;",
+            "if (tcpAnswered) tcpAnswered_++; if (forwarded) *forwarded = !answered; return true;",
+        ):
+            self.assertIn(line, forward)
+        self.assertIn(
+            "if (p.answered) { // the connection didn't count it tcpAnswered_--; "
+            "xQueueSend(freeQ_, &idx, 0); continue; } if (tcpPending_) tcpPending_--;",
+            flat("void DnsService::tcpLoop("),
+        )
         answer, failed = flat("void DnsService::onAnswer("), flat(
             "void DnsService::onFailure("
         )
@@ -2781,6 +2798,7 @@ class QueryLogTest(unittest.TestCase):
             old,
         )
         self.assertEqual(old.count("co.stale"), 2)
+        self.assertIn("co.maxTtl = client.maxTtl;", old)  # the limit of a profile
         # After everything that can change what is known about the upstreams.
         loop = src[src.index("void DnsService::upstreamLoop()") :]
         self.assertEqual(loop.count("noteOutage();"), 2)

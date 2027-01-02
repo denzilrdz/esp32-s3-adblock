@@ -523,6 +523,8 @@ first), and it copies the first, so you change things in one place. You set it u
 
 - **It asks every 5 minutes.** Until then a change may not work yet, as devices use either blocker. Its
   daily list update and planned restart run at least 90 minutes later, so that the two don't restart together.
+- **Update both.** If you switch off [old answers](#when-no-dns-provider-answers) on the main blocker, one that is still on
+  1.0.0 copies nothing any more, not even rules and bans, until you update it.
 - **Is the main blocker gone?** The second goes on with what it has, and warns after 24 hours.
 - **Change rules, devices, redirects and profiles on the main blocker only.** What you remove there also disappears on the
   second one.
