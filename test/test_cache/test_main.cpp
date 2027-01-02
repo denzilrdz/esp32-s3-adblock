@@ -611,8 +611,34 @@ static void test_no_fresh_answer_goes_before_an_expired_one() {
   }
 }
 
+// A large answer into a cache full of small ones: never more than a few evictions under the lock.
+static void test_the_work_for_one_answer_is_limited() {
+  constexpr int kMax = cache::ResponseCache::kMaxEvictions;
+  cache::CacheConfig cfg;
+  cfg.maxEntries = 64;
+  cfg.arenaBytes = 64 * cache::ResponseCache::kBlockSize;
+  makeCache(cfg);
+  for (int i = 0; i < 64; i++)
+    TEST_ASSERT_TRUE(
+        put(query("n" + std::to_string(i) + ".example"), answerA("n" + std::to_string(i) + ".example", 300)));
+  const dns::Query big = query("big.example", dns::kTypeTxt);
+  const Bytes answer = ResponseBuilder(1, "big.example", dns::kTypeTxt).answerTxt(300, 2400).build();
+  const int need = static_cast<int>((answer.size() + 127) / 128);
+  TEST_ASSERT_TRUE(need > 2 * kMax);
+  int tries = 1;
+  for (uint64_t before = 0; !put(big, answer); tries++) {
+    TEST_ASSERT_EQUAL(before + kMax, c->stats().evictions);
+    before = c->stats().evictions;
+    TEST_ASSERT_TRUE(tries < 5);
+  }
+  TEST_ASSERT_EQUAL((need + kMax - 1) / kMax, tries);  // each try kept what it had freed
+  TEST_ASSERT_TRUE(c->lookup(big, out, sizeof(out)) > 0);
+  TEST_ASSERT_EQUAL(65 - need, c->stats().entries);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_the_work_for_one_answer_is_limited);
   RUN_TEST(test_an_expired_answer_stays_for_a_day);
   RUN_TEST(test_a_fresh_answer_is_not_called_old);
   RUN_TEST(test_the_wall_clock_does_not_matter);

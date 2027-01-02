@@ -42,6 +42,10 @@ struct CacheStats {
 class ResponseCache {
  public:
   static constexpr size_t kBlockSize = 128;
+  // For one answer. The caller holds a lock that the DNS tasks wait for, and each one costs a walk
+  // through expiry_ in PSRAM. Enough for 1 KB in a cache full of small answers; a larger answer may
+  // not be stored the first time, but what was freed for it stays free for the next.
+  static constexpr int kMaxEvictions = 8;
   static constexpr uint32_t kStaleTtl = 30;  // of every record in an old answer (RFC 8767 §4)
 
   // Bytes of memory the constructor needs (8-byte aligned region), or zero if the
@@ -66,7 +70,7 @@ class ResponseCache {
 
   // Stores an upstream answer for `q`. `answer` must already have its OPT stripped and
   // `info` must come from dns::inspectResponse on it. Returns false if the answer is
-  // not cacheable (SERVFAIL, TC, TTL 0, too big) or memory could not be freed. An answer that
+  // not cacheable (SERVFAIL, TC, TTL 0, too big) or it would take more than kMaxEvictions. An answer that
   // can't be stored but says what holds now (TTL 0, too big) still removes the older one for `q`;
   // an error (SERVFAIL, REFUSED) leaves it (RFC 8767 §4).
   bool insert(const dns::Query& q, const uint8_t* answer, size_t len, const dns::ResponseInfo& info,

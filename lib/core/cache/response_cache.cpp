@@ -253,8 +253,8 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
   const uint32_t need = blocksFor(len);
   if (!cacheable || len > cfg_.maxPayload || len > UINT16_MAX || need > blockCount_) return false;
   const uint64_t now = clock_.monotonicMs();
-  while (freeEntry_ == kNone || stats_.freeBlocks < need)
-    if (!evictOne(now)) return false;
+  for (int n = 0; freeEntry_ == kNone || stats_.freeBlocks < need; n++)
+    if (n == kMaxEvictions || !evictOne(now)) return false;
 
   const uint32_t idx = freeEntry_;
   Entry& e = entries_[idx];
