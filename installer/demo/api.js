@@ -340,8 +340,24 @@
   }
 
   // A rule with "*" fits like blocklist::Pattern: "*" is anything, from the start of any label.
-  const fits = (p, name) =>
-    new RegExp("(^|\\.)" + p.replace(/\./g, "\\.").replace(/\*/g, ".*") + "$").test(name);
+  // The same as starFits() of the page.
+  const fits = (p, name) => {
+    const s = p.split("*"),
+      a = s.shift(),
+      z = s.pop();
+    let at = 0;
+    if (a) {
+      at = ("." + name).indexOf("." + a);
+      if (at < 0) return false;
+      at += a.length;
+    }
+    for (const x of s) {
+      at = name.indexOf(x, at);
+      if (at < 0) return false;
+      at += x.length;
+    }
+    return at + z.length <= name.length && name.endsWith(z);
+  };
   const inZone = (name, zones) =>
     zones.find((z) => name === z || (z.includes("*") ? fits(z, name) : name.endsWith("." + z)));
   const timeOk = (t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t);

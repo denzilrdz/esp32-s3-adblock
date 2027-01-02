@@ -297,9 +297,9 @@ class DashboardLogicTest(unittest.TestCase):
             for a, b in names
         ]
         demo = (ROOT / "installer/demo/api.js").read_text(encoding="utf-8")
-        demo_fits = re.search(r"const fits = (\(p, name\) =>.*?);\n", demo, re.S).group(
-            1
-        )
+        demo_fits = re.search(
+            r"const fits = (\(p, name\) => \{.*?\n  \});\n", demo, re.S
+        ).group(1)
         self.run_page(
             f"const names = {json.dumps(names)}, fit = {json.dumps(fit)}, demo = {demo_fits};"
             r"""
