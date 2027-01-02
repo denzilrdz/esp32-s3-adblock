@@ -167,7 +167,7 @@ class Forwarder {
 
   size_t inFlight() const;
   // No upstream can be reached, as far as anybody knows now (OutageDetector).
-  bool unreachable() const { return detector_.outage(clock_.monotonicMs()); }
+  bool unreachable() const { return detector_.outage(clock_.monotonicMs()) && !plainWorks(); }
   bool plainFallbackActive() const { return plainActive_; }
   void setAllowPlainFallback(bool allow) { cfg_.allowPlainFallback = allow; }
   size_t upstreamCount() const { return count_; }
@@ -231,6 +231,9 @@ class Forwarder {
   uint16_t freshId(int u);
   void driveProbe();
   int outageCheckDue(uint64_t now);  // the upstream to ask, -1 = none
+  // While plain DNS is in use, failed connects to the encrypted ones say nothing about an outage.
+  bool plainInUse() const { return plainActive_ && cfg_.allowPlainFallback; }
+  bool plainWorks() const { return plainInUse() && plainMisses_ < kPlainMisses; }
   void sendPending();
   void refreshTicket(uint64_t now);
   void finishProbe(Slot& s, ProbeResult r, int32_t tlsError = 0, uint32_t latencyMs = 0, uint8_t rcode = 0);
@@ -256,7 +259,10 @@ class Forwarder {
   OutageDetector detector_;
   uint64_t lastConnectFailMs_ = 0;  // for outageCheckMs
   uint64_t lastCheckMs_ = 0;
-  size_t checkNext_ = 0;
+  size_t checkNext_[2] = {};                  // encrypted, plain
+  static constexpr uint8_t kPlainMisses = 2;  // one may be a lost packet
+  uint8_t plainMisses_ = kPlainMisses;        // checks without a reply since the last from a plain upstream
+  bool checkedPlain_ = false;                 // the last check
   uint64_t callStartMs_ = 0;
   bool probeActive_ = false;
   size_t probeNext_ = 0;

@@ -1486,10 +1486,12 @@ static void test_checks_during_an_outage_only_while_somebody_asks() {
       fwd->poll(0);
     }
   };
+  const int plainBefore = plain->connects;
   int before = connects();
   idle(20000);
   TEST_ASSERT_TRUE(connects() - before >= 5 && connects() - before <= 7);  // every 3 s, in turn
   TEST_ASSERT_TRUE(dot1->connects && dot2->connects && doh->connects);
+  TEST_ASSERT_TRUE(plain->connects - plainBefore >= 5);  // it is in use: in between
   idle(20000);
   before = connects();
   idle(60000);

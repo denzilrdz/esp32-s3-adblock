@@ -70,9 +70,9 @@ class ResponseCache {
 
   // Stores an upstream answer for `q`. `answer` must already have its OPT stripped and
   // `info` must come from dns::inspectResponse on it. Returns false if the answer is
-  // not cacheable (SERVFAIL, TC, TTL 0, too big) or it would take more than kMaxEvictions. An answer that
-  // can't be stored but says what holds now (TTL 0, too big) still removes the older one for `q`;
-  // an error (SERVFAIL, REFUSED) leaves it (RFC 8767 §4).
+  // not cacheable (SERVFAIL, TC, TTL 0, too big) or it would take more than kMaxEvictions. An answer with
+  // TTL 0 still removes the older one for `q`, as it says what holds now. One that is too big or an
+  // error (SERVFAIL, REFUSED) leaves it (RFC 8767 §4).
   bool insert(const dns::Query& q, const uint8_t* answer, size_t len, const dns::ResponseInfo& info,
               const KeyHash* key = nullptr);
 
@@ -129,7 +129,7 @@ class ResponseCache {
   void heapPut(uint32_t pos, Index idx);
   void heapSift(uint32_t pos, Index idx);  // puts idx at pos, or up or down from there
   void heapRemove(uint32_t pos);
-  bool evictOne(uint64_t now);
+  bool evictOne(uint64_t now, uint32_t keep);
   size_t copyFresh(const Entry& e, uint64_t now, uint8_t* out) const;
   uint32_t ttlFor(const dns::ResponseInfo& info, bool& cacheable) const;
 

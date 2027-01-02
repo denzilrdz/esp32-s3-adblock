@@ -490,6 +490,9 @@ bool DnsService::forward(const dns::Query& q, const cache::ResponseCache::KeyHas
   const bool udp = client.origin == Origin::kUdp;
   overShare = udp && !udpInFlight_.tryAcquire(client.addr.sin_addr.s_addr, uxQueueMessagesWaiting(freeQ_));
   if (overShare) return false;
+  // Nobody waits for it, so it doesn't hold up its connection. But together they are limited too.
+  const bool tcpAnswered = !udp && answered;
+  if (tcpAnswered && tcpAnswered_ >= kTcpMaxInFlightTotal) return false;
   uint16_t idx;
   if (xQueueReceive(freeQ_, &idx, 0) != pdTRUE) {
     if (udp) udpInFlight_.release(client.addr.sin_addr.s_addr);
@@ -513,7 +516,8 @@ bool DnsService::forward(const dns::Query& q, const cache::ResponseCache::KeyHas
     return false;
   }
   if (!answered) stats_.forwarded++;
-  if (forwarded) *forwarded = true;
+  if (tcpAnswered) tcpAnswered_++;
+  if (forwarded) *forwarded = !answered;
   return true;
 }
 
@@ -705,6 +709,11 @@ void DnsService::tcpLoop() {
     while (xQueueReceive(tcpReplyQ_, &idx, 0) == pdTRUE) {
       Pending& p = pool_[idx];
       const uint8_t i = p.client.conn;
+      if (p.answered) {  // the connection didn't count it
+        tcpAnswered_--;
+        xQueueSend(freeQ_, &idx, 0);
+        continue;
+      }
       if (tcpPending_) tcpPending_--;  // counted until dequeued, even if the connection closed
       if (tcp_[i].fd >= 0 && tcp_[i].gen == p.client.connGen) {
         if (tcp_[i].inFlight) tcp_[i].inFlight--;

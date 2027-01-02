@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-02
+
 Your internet may fail, your sites less often: the blocker now helps out with what it remembers. You can also block by
 pattern, see 30 days, and pause blocking from Home Assistant.
 
@@ -1098,7 +1100,8 @@ password setup.
   flash are required), upstream's 40-bit blocklist format, the Japanese README,
   the C3 web-installer binaries and the C3 SuperMini enclosure.
 
-[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.10.0...v1.0.0
 [0.10.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.2...v0.9.0

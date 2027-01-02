@@ -541,8 +541,8 @@ first), and it copies the first, so you change things in one place. You set it u
 - **A blocker is lost or given away?** Withdraw the key on the main one, press _Stop following_ on every other one, and pair
   those again with a new key. The reset with **BOOT** doesn't end the pairing.
 - Several can follow one, but not in a chain.
-- **Update both.** A second blocker with an older version than the main one may stop copying until you update it. It says
-  so, and goes on with what it copied last.
+- **Update both.** A second blocker that is still on 1.0.0 copies nothing any more, not even rules and bans, while the main
+  one has a [pattern](#patterns) or [old answers](#when-no-dns-provider-answers) switched off. It says so, and goes on with what it copied last.
 
 So far this was [tested with one real and one simulated board](#hardware), not with two real ones over weeks.
 

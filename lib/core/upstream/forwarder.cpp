@@ -87,6 +87,7 @@ void Forwarder::recordSuccess(int u, uint32_t latencyMs) {
   }
   if (plainActive_ && transports_[u]->authenticated()) {
     plainActive_ = false;
+    plainMisses_ = kPlainMisses;
     // Plain upstreams are only used during fallback: whatever state they were left in
     // ("up" or "down") would otherwise be shown forever. Not in use: "unknown".
     for (size_t i = 0; i < count_; i++)
@@ -360,6 +361,8 @@ void Forwarder::trySend(Slot& s) {
         if (t->authenticated()) {
           lastConnectFailMs_ = clock_.monotonicMs();
           detector_.onConnectFailed(u, lastConnectFailMs_);
+        } else {
+          plainMisses_ = kPlainMisses;  // no packet can be lost here
         }
         if (s.probe) {
           const int32_t err = t->lastError();
@@ -421,6 +424,7 @@ void Forwarder::trySend(Slot& s) {
 
 void Forwarder::failTransport(int u, ProbeResult probeResult) {
   transports_[u]->close();
+  if (!transports_[u]->authenticated()) plainMisses_ = kPlainMisses;
   // A probe alone on the connection doesn't count against its health.
   bool clientQueries = false;
   bool healthCheck = false;
@@ -483,7 +487,10 @@ void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
     lastReplyMs_[u] = clock_.monotonicMs();
     dohSilences_[u] = 0;
     // The dashboard also tests plain upstreams that lookups may not use.
-    if (transports_[u]->authenticated() || !match->probe) detector_.onReply();
+    if (transports_[u]->authenticated() || !match->probe || match->outageCheck) {
+      detector_.onReply();
+      if (!transports_[u]->authenticated()) plainMisses_ = 0;
+    }
   }
   if (match->probe) {
     const uint32_t latency = static_cast<uint32_t>(clock_.monotonicMs() - match->sentMs);
@@ -733,13 +740,21 @@ void Forwarder::driveProbe() {
 }
 
 int Forwarder::outageCheckDue(uint64_t now) {
-  if (now - lastCheckMs_ < cfg_.outageCheckMs || now - lastSubmitMs_ >= OutageDetector::kEvidenceMs)
+  // Twice as often if it's the turn of both kinds: a plain check costs the lookups nothing.
+  if (now - lastCheckMs_ < (plainInUse() && !plainWorks() ? cfg_.outageCheckMs / 2 : cfg_.outageCheckMs) ||
+      now - lastSubmitMs_ >= OutageDetector::kEvidenceMs)
     return -1;
-  if (unreachable() ? now - lastConnectFailMs_ < cfg_.outageCheckMs : !detector_.suspected(now)) return -1;
+  const bool outage = detector_.outage(now);
+  if (!outage && !detector_.suspected(now)) return -1;
+  // A connect that fails takes a second from all lookups: not while plain DNS works.
+  const bool encrypted = !plainWorks() && (!outage || now - lastConnectFailMs_ >= cfg_.outageCheckMs);
+  const bool plain = plainInUse() && !(encrypted && checkedPlain_);  // in turn
+  if (!plain && !encrypted) return -1;
   for (size_t i = 0; i < count_; i++) {
-    const size_t u = checkNext_++ % count_;
-    if (!transports_[u]->authenticated()) continue;
+    const size_t u = checkNext_[plain]++ % count_;
+    if (transports_[u]->authenticated() == plain) continue;
     lastCheckMs_ = now;
+    checkedPlain_ = plain;
     return static_cast<int>(u);
   }
   return -1;  // only plain ones, which every lookup tries
@@ -756,7 +771,14 @@ void Forwarder::finishProbe(Slot& s, ProbeResult r, int32_t tlsError, uint32_t l
     return;
   }
   if (s.outageCheck) {  // handleReply() and trySend() have told the detector, but for silence
-    if (r == ProbeResult::kTimeout && !s.needsSend) detector_.onCheckSilent(u, clock_.monotonicMs());
+    if (!transports_[u]->authenticated()) {
+      if (r == ProbeResult::kOk)
+        health_[u].reset();  // it was blamed for names whose own server is dead
+      else if (plainMisses_ < kPlainMisses)
+        plainMisses_++;
+    } else if (r == ProbeResult::kTimeout && !s.needsSend) {
+      detector_.onCheckSilent(u, clock_.monotonicMs());
+    }
     return;
   }
   if (s.healthProbe) {

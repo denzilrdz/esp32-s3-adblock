@@ -224,6 +224,7 @@ class DnsService : private upstream::IForwarderSink {
   // Pool slots held by TCP queries until their reply is dequeued, including queries
   // from connections that have since closed (dns_tcp task only).
   uint8_t tcpPending_ = 0;
+  uint8_t tcpAnswered_ = 0;  // lookups of TCP clients that have their (old) answer (dns_tcp only)
   clients::InFlightLimiter udpInFlight_;  // pool slots held per UDP client (dns_io only)
   bool createWakePair(int& rxFd, struct sockaddr_in& addr);
   void tcpAccept();
