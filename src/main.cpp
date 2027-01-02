@@ -107,7 +107,6 @@ auth::LoginGuard gLogins(gClock);
 auth::SessionStore gSessions(gClock, gRandom);
 auth::ReadKey* gReadKey = nullptr;
 auth::PauseKey* gPauseKey = nullptr;
-auth::LoginGuard gKeyLogins(gClock);
 web::Dashboard* gDashboard = nullptr;
 diag::RestartInfo gRestart;
 web::HealthSources gHealth;  // GET /api/health extras (dashboard.h)
@@ -966,7 +965,6 @@ void setup() {
   ctx.sessions = &gSessions;
   ctx.readKey = gReadKey;
   ctx.pauseKey = gPauseKey;
-  ctx.keyLogins = &gKeyLogins;
   ctx.random = &gRandom;
   ctx.restart = &gRestart;
   ctx.alive = []() { gLiveness.beat(gWebAlive); };

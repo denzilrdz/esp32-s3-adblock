@@ -1958,8 +1958,8 @@ class RouteAccessTest(unittest.TestCase):
         """It is looked at in one place, for one kind of route, before anything a login opens."""
         self.assertEqual(self.src.count("bearerKey("), 2)  # and for the pause key
         self.assertEqual(self.src.count("verifyKey(*ctx_.readKey"), 1)
-        self.assertNotRegex(self.src, r"(readKey|pauseKey|own)(->|\.)verify\(")
-        self.assertEqual(self.src.count("key.verify(given)"), 1)
+        self.assertNotRegex(self.src, r"(->|\.)verify\((?!user)")
+        self.assertEqual(self.src.count(".check(given"), 1)
         body = self.src[self.src.index("Dashboard::check(Access access) {") :]
         body = body[: body.index("\n}\n")]
         body = body[: body.index("if (access == Access::kPauseKey) {")] + (
@@ -1979,17 +1979,52 @@ class RouteAccessTest(unittest.TestCase):
         at = [body.find(x) for x in steps]
         self.assertNotIn(-1, at)
         self.assertEqual(at, sorted(at))
+        # What opens is decided in auth::RandomKey::check() (test_auth). Here only: its answer is passed
+        # on, without a delay (any LAN host could hold up the dashboard with it), and what was sent
+        # isn't logged.
         wrong = self.src[self.src.index("Dashboard::verifyKey(") :]
-        wrong = wrong[: wrong.index("\n}\n")]
-        self.assertNotIn("logins->", wrong.replace("keyLogins->", ""))
-        for part in ("keyLogins->allowed(", "keyLogins->onFailure("):
-            self.assertIn(part, wrong)
-        self.assertNotIn(
-            "delay(", wrong
-        )  # any LAN host could hold up the dashboard with it
-        # The name of the key is logged, what was sent never.
-        self.assertEqual(wrong.count("log->log("), 1)
-        self.assertIn('"wrong %s key from %s", name,', wrong)
+        wrong = " ".join(wrong[wrong.index("{") + 1 : wrong.index("\n}\n")].split())
+        self.assertEqual(
+            wrong,
+            "const IPAddress from = ctx_.server->client().remoteIP(); uint32_t retryAfter = 0; "
+            "switch (key.check(given, static_cast<uint32_t>(from), retryAfter)) { "
+            'case auth::KeyCheck::kOpen: return {true, 200, ""}; '
+            "case auth::KeyCheck::kLocked: "
+            'return {false, 429, "too many wrong keys; try again later", retryAfter}; '
+            "case auth::KeyCheck::kWrong: break; } "
+            'ctx_.log->log(LogLevel::kWarn, kTag, "wrong %s key from %s", name, '
+            'from.toString().c_str()); return {false, 401, "wrong key"};',
+        )
+        key = (ROOT / "lib/core/auth/random_key.cpp").read_text(encoding="utf-8")
+        self.assertEqual(key.count("util::constantTimeEqual(h, hash_, sizeof(h))"), 1)
+        self.assertNotIn("memcmp", key)
+
+    def test_each_key_is_made_and_removed_by_its_own_routes(self):
+        """A mix-up would say "removed" while the key goes on working."""
+        routes = re.findall(
+            r'"(/api/key/[\w/]+)", HTTP_POST, \[this\]\(\) \{ (\w+\(\w*\));', self.src
+        )
+        self.assertEqual(
+            dict(routes),
+            {
+                "/api/key/new": "handleKeyNew(false)",
+                "/api/key/remove": "handleKeyRemove(false)",
+                "/api/key/pause/new": "handleKeyNew(true)",
+                "/api/key/pause/remove": "handleKeyRemove(true)",
+            },
+        )
+        self.assertRegex(
+            self.src,
+            r"Dashboard::keyFor\(bool pause\) \{\s+if \(pause\) return \*ctx_\.pauseKey;"
+            r"\s+return \*ctx_\.readKey;\s+\}",
+        )
+        self.assertIn(
+            "auth::RandomKey& own = keyFor(pause); "
+            'if (own.exists() && ctx_.server->arg("replace") != "1") { sendText(409, '
+            '"there is a key already; a new one replaces it"); return; }',
+            " ".join(self.handler("handleKeyNew").split()),
+        )
+        self.assertIn("if (!keyFor(pause).remove()) {", self.handler("handleKeyRemove"))
 
     def test_pause_key(self):
         """Its routes open with the key in the header and nothing else: a cookie or a password is what

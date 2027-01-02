@@ -7,12 +7,16 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "auth/auth.h"
 #include "hal/clock.h"
 #include "hal/kv_store.h"
 #include "hal/random.h"
 #include "util/sha256.h"
 
 namespace auth {
+
+// What a request with a key gets. Only kOpen opens the route.
+enum class KeyCheck : uint8_t { kOpen, kWrong, kLocked };
 
 class RandomKey {
  public:
@@ -24,6 +28,10 @@ class RandomKey {
   bool make(hal::IRandom& random, char (&out)[kLength + 1]);
   bool remove();  // false: not erased, it still works
   bool verify(const char* key);
+  // The whole decision about a key that came with a request from `client`: routes ask this, not verify().
+  // Wrong ones lock the address out for this key only, so neither the password nor the other key is
+  // affected. The right one always opens. kLocked: `retryAfterS` is set.
+  KeyCheck check(const char* given, uint32_t client, uint32_t& retryAfterS);
   // Seconds since the key was last used, -1 = not since the start.
   int32_t usedSecondsAgo() const;
 
@@ -34,6 +42,7 @@ class RandomKey {
  private:
   hal::IKeyValueStore& kv_;
   const hal::IClock& clock_;
+  LoginGuard wrong_;
   const char* const storeKey_;
   const char* const prefix_;
   bool exists_ = false;

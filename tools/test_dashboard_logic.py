@@ -1247,7 +1247,7 @@ class DashboardLogicTest(unittest.TestCase):
         await press(dialog(), 'Remove key'); await flush(); assert.deepEqual(SENT, [['/api/key/remove', {}]]); assert.ok(!document.querySelectorAll('dialog').some(d => d.open)); assert.match(text(row1()), /Create/);
         show1(C); tap('Manage the read-only key'); press(dialog(), 'Remove'); GET['/api/config'] = () => aConfig(C); reply = () => [507, 'not removed: storage is full or failing; the key still works']; await press(dialog(), 'Remove key'); await flush(); assert.match(said(), /the key still works/); assert.equal(CF.key, true);
         // Who changes the password because somebody knows it has to know that the key stays.
-        for (const key of [true, false]) { show1({key, key_used: -1}); password('pw'); assert.equal(/read-only key.*replace it too/i.test(text(dialog())), key) }
+        for (const key of [true, false]) { show1({key, key_used: -1}); password('pw'); assert.equal(/keys for other programs.*replace it too/i.test(text(dialog())), key) }
         show1({}); assert.ok(!row1());
         """)
 
@@ -1262,10 +1262,10 @@ class DashboardLogicTest(unittest.TestCase):
         // Replaced and removed without touching the other one.
         const C = {...N, key: true, pause_key: true, pause_key_used: 61}; GET['/api/config'] = () => aConfig(C); show1(C); assert.match(text(row2()), /Last used 1 minute ago/); tap('Manage the pause key'); assert.match(text(dialog()), /stays.*password.*10 seconds/s);
         press(dialog(), 'Replace'); assert.match(text(dialog()), /can’t pause blocking any more until they have the new one/); reply = () => [200, JSON.stringify({key: P})]; await press(dialog(), 'Replace key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/new', {replace: 1}]]); dialog().close();
-        show1(C); tap('Manage the pause key'); press(dialog(), 'Remove'); GET['/api/config'] = () => aConfig({...C, pause_key: false}); reply = () => [200, 'key removed']; await press(dialog(), 'Remove key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/remove', {}]]); assert.match(text(row2()), /Create/); assert.match(text(row1()), /Manage/);
+        show1(C); tap('Manage the pause key'); press(dialog(), 'Remove'); assert.match(text(dialog()), /running pause goes on/); GET['/api/config'] = () => aConfig({...C, pause_key: false}); reply = () => [200, 'key removed']; await press(dialog(), 'Remove key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/remove', {}]]); assert.match(text(row2()), /Create/); assert.match(text(row1()), /Manage/);
         // With two blockers it is said that a pause counts for one.
         show1(N, {follow: 'main'}); tap('Create a pause key'); assert.match(text(dialog()), /counts for this blocker only.*key of its own/); dialog().close();
-        for (const [o, words] of [[{pause_key: true}, /The pause key stays valid.*replace it too/], [{key: true, pause_key: true}, /The read-only key and the pause key stay valid.*replace them too/], [{}, null]]) { show1({...N, ...o}); password('pw'); words ? assert.match(text(dialog()), words) : assert.doesNotMatch(text(dialog()), /stays? valid/); dialog().close() }
+        for (const [o, said1] of [[{pause_key: true}, true], [{key: true, pause_key: true}, true], [{}, false]]) { show1({...N, ...o}); password('pw'); assert.equal(/Keys for other programs stay valid.*replace it too/.test(text(dialog())), said1); dialog().close() }
         show1({key: true, key_used: -1}); assert.ok(!row2()); // firmware without it
         """)
 

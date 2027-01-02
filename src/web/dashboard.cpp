@@ -308,22 +308,19 @@ Dashboard::Check Dashboard::verifyPassword(const String& user, const String& pas
   return {true, 200, ""};
 }
 
-// Wrong keys have a lockout of their own, with the same limits: a program that goes on
-// with an old key would otherwise lock out the owner at that computer. No delay as for a wrong
-// password: 160 random bits can't be found by trying, and it would only hold up the web task. For the
-// same reason the right key works during a lockout, so that a new one in Home Assistant needn't wait.
+// Decided in auth::RandomKey::check(). Wrong keys have a lockout of their own, with the same limits: a
+// program that goes on with an old key would otherwise lock out the owner at that computer. No delay as for
+// a wrong password: 160 random bits can't be found by trying, and it would only hold up the web task. For
+// the same reason the right key works during a lockout, so that a new one in Home Assistant needn't wait.
 Dashboard::Check Dashboard::verifyKey(auth::RandomKey& key, const char* given, const char* name) {
-  WebServer& s = *ctx_.server;
-  const uint32_t client = static_cast<uint32_t>(s.client().remoteIP());
-  if (key.verify(given)) {
-    ctx_.keyLogins->onSuccess(client);
-    return {true, 200, ""};
+  const IPAddress from = ctx_.server->client().remoteIP();
+  uint32_t retryAfter = 0;
+  switch (key.check(given, static_cast<uint32_t>(from), retryAfter)) {
+    case auth::KeyCheck::kOpen: return {true, 200, ""};
+    case auth::KeyCheck::kLocked: return {false, 429, "too many wrong keys; try again later", retryAfter};
+    case auth::KeyCheck::kWrong: break;
   }
-  if (!ctx_.keyLogins->allowed(client))
-    return {false, 429, "too many wrong keys; try again later", ctx_.keyLogins->retryAfterSeconds(client)};
-  ctx_.keyLogins->onFailure(client);
-  ctx_.log->log(LogLevel::kWarn, kTag, "wrong %s key from %s", name,
-                s.client().remoteIP().toString().c_str());
+  ctx_.log->log(LogLevel::kWarn, kTag, "wrong %s key from %s", name, from.toString().c_str());
   return {false, 401, "wrong key"};
 }
 

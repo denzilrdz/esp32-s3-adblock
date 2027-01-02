@@ -1063,7 +1063,7 @@ who can see it:
 - **After a crash:** a technical crash record, which also survives a restart. It can contain a
   few names looked up at that moment, which only somebody with the blocker in hand can read.
 - **For whoever has the read-only key,** if you made one: [totals](docs/HOME_ASSISTANT.md) without names or devices. They
-  still show when much is looked up, so roughly when somebody is at home. Whoever has the pause key sees only whether blocking is on.
+  still show when much is looked up, so roughly when somebody is at home. Whoever has the pause key sees only whether blocking is on, and how long a pause still lasts.
 - **On a second blocker,** if you set one up: a copy of your rules, devices, redirects, profiles and most settings.
 - **In a backup file:** settings, the blocklist's address, rules, banned devices and device
   names (with their addresses), profiles with their devices, and permanent DNS rewrites. Not in it: passwords, keys, Wi-Fi details, the blocker's name and a static IP.

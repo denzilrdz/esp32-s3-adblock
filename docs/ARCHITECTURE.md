@@ -2370,7 +2370,7 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
   - **Only as a header,** never in the address, where it would end up in logs and histories.
   - **Wrong keys** lock the address out like wrong passwords, but without the 1 s delay (nobody can
     guess 160 random bits, and it would only let any LAN host hold up the web task) and in a `LoginGuard` of
-    their own (`keyLogins`): an old key in Home Assistant must not lock the owner out on the same
+    the key itself (`auth::RandomKey::check()`, the whole decision): an old key in Home Assistant must not lock the owner out on the same
     computer, and a right key must not reset the count of wrong passwords. The right key works during a
     lockout, so that a corrected one works at once.
   - **It goes** with "remove", with a new key, with the BOOT reset (§8.4) and with an installation that erases NVS. It stays
@@ -2379,7 +2379,8 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
     how much is looked up at what time, so roughly when somebody is at home.
 - **Pause key** (`auth::PauseKey`, NVS `pause_key`, "ap\_"), for a switch in Home Assistant. Made, stored, shown once, compared,
   replaced, removed and erased by the same code as the read-only key (`auth::RandomKey`, `POST /api/key/pause/new` and
-  `/remove`), and with the same `keyLogins` for wrong ones.
+  `/remove`), and with a `LoginGuard` of its own, so a good
+  read-only key doesn't reset the count of an old pause key on the same computer.
   - **What it opens:** `Access::kPauseKey`, which is `/api/pause`: GET says whether blocking is on and how many seconds are
     left, POST takes `blocking=off` with `minutes` (1 to 1440, the dashboard's limit for a timed pause) or `blocking=on`. Anything
     else is a 400 (`clients::readPauseRequest()`), so it can't pause without an end.
@@ -2388,8 +2389,10 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
     which gets no CORS answer, and a foreign `Origin` or `Referer` is refused as well.
   - **What it does** is the pause of the dashboard (`ClientTable::pause()`): profiles, bedtimes, bans and rewrites go on. It is no
     login of the owner, and not a change that a follower has to ask for (§8.7): a pause counts for the board that is asked.
-  - **Log:** a line (info) for each pause and each end, with the address. Not for GET, which comes every 30 seconds.
-  - **Accepted:** whoever has the key, or reads it from the air, can keep ad blocking off for everyone until it is removed. Firmware
+  - **Log:** a line (info) for each pause and each early end made with the key, with the address. Not for a pause that runs out, and
+    not for GET, which comes every 30 seconds.
+  - **Accepted:** whoever has the key, or reads it from the air, can keep ad blocking off for everyone until it is removed
+    or replaced, and for up to 24 hours more: a running pause goes on, as it may be the owner's by then, and is ended on _Home_. Firmware
     1.0.0 ignores it, and its BOOT reset leaves it in NVS.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of

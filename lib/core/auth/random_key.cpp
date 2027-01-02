@@ -17,7 +17,7 @@ void hashOf(const char* key, uint8_t (&out)[util::kSha256Size]) {
 
 RandomKey::RandomKey(hal::IKeyValueStore& kv, const hal::IClock& clock, const char* storeKey,
                      const char* prefix)
-    : kv_(kv), clock_(clock), storeKey_(storeKey), prefix_(prefix) {
+    : kv_(kv), clock_(clock), wrong_(clock), storeKey_(storeKey), prefix_(prefix) {
   size_t len = 0;
   exists_ = kv_.getBlob(storeKey_, hash_, sizeof(hash_), len) && len == sizeof(hash_);
 }
@@ -51,6 +51,20 @@ bool RandomKey::verify(const char* key) {
   used_ = true;
   usedMs_ = clock_.monotonicMs();
   return true;
+}
+
+KeyCheck RandomKey::check(const char* given, uint32_t client, uint32_t& retryAfterS) {
+  retryAfterS = 0;
+  if (verify(given)) {
+    wrong_.onSuccess(client);
+    return KeyCheck::kOpen;
+  }
+  if (!wrong_.allowed(client)) {
+    retryAfterS = wrong_.retryAfterSeconds(client);
+    return KeyCheck::kLocked;
+  }
+  wrong_.onFailure(client);
+  return KeyCheck::kWrong;
 }
 
 int32_t RandomKey::usedSecondsAgo() const {

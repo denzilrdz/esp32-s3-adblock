@@ -97,7 +97,6 @@ struct DashboardContext {
   auth::SessionStore* sessions = nullptr;
   auth::ReadKey* readKey = nullptr;
   auth::PauseKey* pauseKey = nullptr;
-  auth::LoginGuard* keyLogins = nullptr;  // for wrong keys of these two
   hal::IRandom* random = nullptr;
   const diag::RestartInfo* restart = nullptr;  // read once at boot
   config::AppConfig* config = nullptr;

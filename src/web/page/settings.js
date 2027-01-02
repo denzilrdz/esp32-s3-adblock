@@ -872,11 +872,9 @@ const password = (k) =>
     "Change the password",
     [
       "You need it to open this page. Every other device is logged out.",
-      CF.key && CF.pause_key
-        ? " The read-only key and the pause key stay valid. If somebody else knows them, replace them too."
-        : CF.key || CF.pause_key
-          ? ` The ${CF.key ? "read-only" : "pause"} key stays valid. If somebody else knows it, replace it too.`
-          : null,
+      CF.key || CF.pause_key
+        ? " Keys for other programs stay valid. If somebody else knows one, replace it too."
+        : null,
     ],
     (x) =>
       form(
@@ -976,6 +974,7 @@ const READKEY = {
     ],
     copy: " Copy it into the program that pauses blocking.",
     gone: "Programs with the old key can’t pause blocking any more",
+    runs: " A running pause goes on: end it on Home.",
   };
 const keyRow = (K) =>
   CF[K.cf] === undefined
@@ -1107,7 +1106,7 @@ const manageKey = (K) =>
           () =>
             ask(
               "Remove the key?",
-              K.gone + ".",
+              K.gone + "." + (K.runs || ""),
               "Remove key",
               async () => {
                 const r = await act(K.path + "remove", {}, "The key is removed");

@@ -180,9 +180,11 @@ Make the key under _Settings → Access and setup → Pause key_. It starts with
 - **A pause always ends by itself.** A new one replaces the one before, also one from the dashboard.
 - It is the same pause as on the dashboard: ads come back for every device. Bedtimes, limits of profiles, devices you
   paused and redirects stay as they are.
-- Each pause, and each end of one, is a line in the log on the serial port, with the address it came from.
+- Each pause made with the key, and each early end, is a line in the log on the serial port, with the address it came from. A
+  pause that runs out isn't.
 - Replacing, changing the password and **BOOT** work as for the read-only key. Whoever gets hold of the key can switch ad
-  blocking off again and again until you remove the key, but nothing else.
+  blocking off again and again until you remove or replace the key, but nothing else. **A pause that is running then still goes on:** end
+  it on _Home_.
 
 Put it into `secrets.yaml`, with the word `Bearer` before it:
 
@@ -274,12 +276,12 @@ Always send the key in the header. In the address it isn't accepted.
 
 ## If it doesn't work
 
-| Answer                    | What to do                                                                                                                                                 |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `401 login required`      | The key didn't arrive. The header is `Authorization: Bearer ab_...`                                                                                        |
-| `401 pause key required`  | The same for `/api/pause`. The dashboard password doesn't open it                                                                                          |
-| `400 send blocking=off…`  | The request isn't exactly one of those [above](#for-other-programs), or the `Content-Type` is missing                                                      |
-| `401 wrong key`           | The key was replaced or removed, isn't complete, or is the other one of the two                                                                            |
-| `429 too many wrong keys` | After 5 wrong ones an address has to wait, 30 seconds at first and up to 5 minutes. The right key works at once, and you can still log in to the dashboard |
-| `403 unknown Host header` | Use the blocker's IP address or `s3adblock.local`, not a name of your own such as `blocker.lan`, and no proxy in between                                   |
-| No answer                 | The address is wrong or has changed, or the program is in another network than the blocker                                                                 |
+| Answer                    | What to do                                                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401 login required`      | The key didn't arrive. The header is `Authorization: Bearer ab_...`                                                                                                 |
+| `401 pause key required`  | The same for `/api/pause`. The dashboard password doesn't open it                                                                                                   |
+| `400 send blocking=off…`  | The request isn't exactly one of those [above](#for-other-programs), or the `Content-Type` is missing                                                               |
+| `401 wrong key`           | The key was replaced or removed, isn't complete, or is the other one of the two                                                                                     |
+| `429 too many wrong keys` | After 5 wrong ones in a row an address has to wait, 30 seconds at first and up to 5 minutes. The right key works at once, and you can still log in to the dashboard |
+| `403 unknown Host header` | Use the blocker's IP address or `s3adblock.local`, not a name of your own such as `blocker.lan`, and no proxy in between                                            |
+| No answer                 | The address is wrong or has changed, or the program is in another network than the blocker                                                                          |
