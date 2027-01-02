@@ -2715,6 +2715,47 @@ class QueryLogTest(unittest.TestCase):
             r"\s+if \(!forwarder_->submit\(idx, pool_\[idx\]\.q, ageMs\)\)",
         )
 
+    def test_old_answers_only_when_no_upstream_answers(self):
+        """ARCHITECTURE.md §7.4; test/test_stale has the same steps with the real parts."""
+        src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+        for fn in (
+            "size_t DnsService::processQuery(",
+            "size_t DnsService::processRewrite(",
+        ):
+            body = self.body(src, fn)
+            fresh, gate = body.index("cache_->lookup("), body.index("outage_.open()")
+            self.assertLess(fresh, gate, fn)
+            self.assertLess(gate, body.index("staleReply("), fn)
+            # The upstreams are still asked, or nobody would notice that they are back.
+            self.assertRegex(body[gate:], r"if \(n\) \{\s+refreshInBackground\(", fn)
+        failed = self.body(src, "void DnsService::onFailure(")
+        self.assertIn(
+            "if (why == upstream::Failure::kNoAnswer && outage_.enabled())\n    n = staleReply(",
+            failed,
+        )
+        self.assertEqual(src.count("staleReply("), 4)
+        # A lookup without a client gets no reply and is no device's: its slot goes straight back.
+        for fn in ("onAnswer(", "onFailure("):
+            body = self.body(src, f"void DnsService::{fn}")
+            self.assertLess(
+                body.index("if (p.refresh) return finishRefresh("),
+                body.index("logged(" if fn == "onAnswer(" else "staleReply("),
+                fn,
+            )
+        self.assertIn(
+            "p.refresh = false;", self.body(src, "size_t DnsService::forward(")
+        )
+        # After everything that can change the health of an upstream.
+        loop = src[src.index("void DnsService::upstreamLoop()") :]
+        self.assertEqual(loop.count("noteOutage();"), 2)
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertEqual(main.count("->setServeStale("), 2)
+        dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        self.assertRegex(
+            self.body(dash, "void Dashboard::handleStats()"),
+            r'\\"stale\\":" << d\.stale',
+        )
+
     def test_every_reply_of_the_pipeline_is_recorded(self):
         src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
         start = src.index("size_t DnsService::processQuery(")
@@ -2757,7 +2798,15 @@ class AnswerCheckTest(unittest.TestCase):
             answer.index("policy_.refuses(q, "), answer.index("finalizeForClient(")
         )
         self.assertRegex(answer, r"!p\.rewritten &&\s+policy_\.refuses\(")
-        self.assertEqual(self.service.count("policy_.refuses("), 2)
+        old = self.body("size_t DnsService::staleReply(")
+        self.assertLess(
+            old.index("cache_->lookupStale(q, "), old.index("policy_.refuses(q, ")
+        )
+        self.assertLess(
+            old.index("policy_.refuses(q, "), old.index("finalizeForClient(")
+        )
+        self.assertIn("if (!rewriteOf && policy_.refuses(", old)
+        self.assertEqual(self.service.count("policy_.refuses("), 3)
         self.assertNotIn("refuses(", self.body("size_t DnsService::processRewrite("))
         self.assertEqual(self.service.count("cache_->insert("), 1)
 
@@ -3911,6 +3960,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.firmware = (await post('/api/firmware'))[0];
   // What a tab of an older visit doesn't have, and what the dashboard reads for its newer parts.
   const cfg = await get('/api/config'), s9 = await get('/api/stats?view=live');
+  out.stale = [cfg.stale, s0.dns.stale > 0 && s0.dns.stale < s0.dns.cacheHits];
   out.newer = [cfg.btn_pause, cfg.led, cfg.led_pin, cfg.cname, cfg.rebind, cfg.key, cfg.key_used, s9.signedUpdates, s9.follow, s9.wifi.weak, s9.wifi.bssid.startsWith('02:00:5e'), s9.dns.disguised > 0, s9.dns.rebind];
   out.settingTexts = [await post('/api/config', {led: 'x'}), await post('/api/config', {led_pin: 5}), (await post('/api/config', {led_pin: 38, led: 'always', btn_pause: 1}))[0]];
   const cfg2 = await get('/api/config'); out.settingsKept = [cfg2.btn_pause, cfg2.led, cfg2.led_pin];
@@ -4134,6 +4184,7 @@ class DemoSiteTest(unittest.TestCase):
             + [True, 0],
         )
         # What was found is never the owner's, not in a backup, and gone with the setting.
+        self.assertEqual(res["stale"], [True, True])
         on, some, saved, off, none, now, again, back, saved2 = res["found"]
         self.assertEqual([on, off[0], none, now, again], [True, 200, [], False, 200])
         self.assertEqual([back, saved2], [some, saved])

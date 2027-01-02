@@ -179,7 +179,9 @@ const then1 = ({ data: y, r }) =>
 const reason = (w) => {
   const led = ledTo(w);
   if (led) return led;
-  const t = then1(w);
+  const t =
+    then1(w) ||
+    (w.r.o === "o" ? "No DNS provider answered then, so the blocker gave the last answer it knew." : "");
   return !t
     ? because(w)
     : [t, w.data.by === "none" && !noStore() ? "" : [w.data.by === "paused" ? " " : " Now: ", because(w)]];

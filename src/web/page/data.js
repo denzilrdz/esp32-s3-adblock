@@ -610,6 +610,7 @@ const OUT = {
   b: ["s-or", "blocking", "Blocked"],
   s: ["s-ye", "go", "Sent on"],
   m: ["s-st", "mem", "From memory"],
+  o: ["s-st", "mem", "Old answer"], // no DNS provider answered
   l: ["s-in", "home", "Answered here"],
   r: ["s-in", "next", "Redirected"],
   p: ["s-in", "pause", "Device paused"],
@@ -635,7 +636,9 @@ function group(rows) {
     const o =
         r.by === "closed"
           ? "c"
-          : (r.by === "profile" && { blocked: "q", rewritten: "e" }[r.outcome]) || KIND[r.outcome] || "f",
+          : r.by === "stale"
+            ? "o"
+            : (r.by === "profile" && { blocked: "q", rewritten: "e" }[r.outcome]) || KIND[r.outcome] || "f",
       id = [r.client, r.name, o === "m" ? "s" : o, Math.floor(r.at / 3e5)].join("|"),
       g = by.get(id);
     if (g) g.x++;
@@ -673,7 +676,12 @@ const ISS = {
         : "Nothing was erased. Unplug the blocker for a few seconds first."),
     "Start empty",
   ],
-  upstream_down: ["The blocker can’t reach its DNS providers.", "Check that your internet works."],
+  upstream_down: [
+    "The blocker can’t reach its DNS providers.",
+    () =>
+      "Check that your internet works." +
+      ((S.dns || {}).stale ? " Meanwhile, names it looked up before get their last known answer." : ""),
+  ],
   rules_off: ["Your own sites are switched off after a failed start.", "They are still stored.", "Try again"],
   blocklist_empty: ["No blocklist loaded.", "Almost nothing is blocked.", "Update now"],
   plain_fallback: [

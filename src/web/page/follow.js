@@ -23,7 +23,8 @@ const follows = () => !!S && S.follow === "follower",
         )
       : t || "the main blocker";
 // The settings that are copied, by their names in /api/config.
-const COPIED = /^(up_|pad$|ad$|blk_ttl|icloud|ff_canary|priv_rev|tz$|rb_|qlog|find_names|help$|cname|rebind)/;
+const COPIED =
+  /^(up_|pad$|ad$|blk_ttl|icloud|ff_canary|priv_rev|tz$|rb_|qlog|find_names|help$|cname|rebind|stale$)/;
 // A note with some room around it.
 const far = (...k) => h("p", { class: "sub far" }, k);
 // Said in each part that can't be changed here, and where it can be.
