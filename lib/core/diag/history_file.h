@@ -17,6 +17,7 @@ namespace diag {
 class HistoryFile {
  public:
   static constexpr uint32_t kEveryMs = 3600 * 1000;
+  static constexpr uint8_t kMaxDayReads = 24;  // one each time the hours are saved
 
   // `buf`: History::kFileBytes, used while loading and saving.
   HistoryFile(History& history, hal::IFileSystem& fs, const hal::IClock& clock, util::Pacing pacing,
@@ -46,6 +47,7 @@ class HistoryFile {
   util::SafeFile file_;
   util::SafeFile days_;
   util::SaveMode daysMode_ = util::SaveMode::kEdit;
+  uint8_t dayReads_ = 0;  // that failed since the start, without the one at boot
   uint8_t* buf_;
   uint32_t saved_ = 0;      // History::recorded() at the last save
   uint32_t savedDays_ = 0;  // History::dayChanges() at the last save

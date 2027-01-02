@@ -1505,6 +1505,72 @@ void test_days_that_could_not_be_read_are_not_lost() {
   }
 }
 
+// It can never be read: after a day of tries it is given up, or no new day would be kept any more.
+void test_days_that_can_never_be_read_are_given_up() {
+  Disk::fs() = MemFileSystem();
+  Board b;
+  {
+    Board old;
+    Disk d(old);
+    d.file.load();
+    setClock(local(2026, 12, 1, 0));
+    old.h.tick();
+    live(old, 48, 1);
+    d.file.saveNow();
+  }
+  const std::vector<uint8_t> good = *Disk::fs().get(kDayPath);
+  Disk::fs().failReadPath = kDayPath;
+  Disk d(b);
+  d.file.load();
+  b.h.tick();
+  for (int i = 1; i < 24; i++) {
+    live(b, 1, 1);
+    expectSave(HistoryFile::Save::kFailed, d.file.saveNow());
+    TEST_ASSERT_TRUE(good == *Disk::fs().get(kDayPath));
+  }
+  live(b, 1, 1);
+  expectSave(HistoryFile::Save::kSaved, d.file.saveNow());
+  Disk::fs().failReadPath.clear();
+  Board after;
+  Disk e(after);
+  expectLoad(HistoryFile::Load::kLoaded, e.file.load());
+  after.h.tick();
+  TEST_ASSERT_EQUAL_UINT(3, finished(after).size());
+}
+
+// Read late, after the time zone has changed: a day added up in the new zone stays as it is.
+void test_days_read_late_do_not_replace_those_of_a_new_zone() {
+  Disk::fs() = MemFileSystem();
+  {
+    Board b;
+    Disk d(b);
+    d.file.load();
+    setClock(local(2026, 12, 1, 0));
+    b.h.tick();
+    for (int i = 0; i < 20 * 24; i++) live(b, 1, 1 + i % 7);
+    d.file.saveNow();
+  }
+  Disk::fs().failReadPath = kDayPath;
+  fakeClock.setUtcOffset(0);
+  Board b;
+  Disk d(b);
+  d.file.load();
+  b.h.tick();
+  const auto before = finished(b);
+  TEST_ASSERT_GREATER_THAN(5, before.size());
+  Disk::fs().failReadPath.clear();
+  b.ask(1);
+  d.file.saveNow();
+  const auto all = finished(b);
+  TEST_ASSERT_GREATER_THAN(before.size(), all.size());
+  for (const auto& x : before) {
+    const auto at = std::find_if(all.begin(), all.end(), [&x](const auto& y) { return y.date == x.date; });
+    TEST_ASSERT_TRUE(at != all.end());
+    TEST_ASSERT_EQUAL_UINT32(x.start, at->start);
+    TEST_ASSERT_EQUAL_UINT32(x.n, at->n);
+  }
+}
+
 // The hours are lost, then the time zone changes: nobody knows better, so the days stay.
 void test_a_new_time_zone_after_the_hours_were_lost() {
   Disk::fs() = MemFileSystem();
@@ -1870,6 +1936,8 @@ int main(int, char**) {
   RUN_TEST(test_days_are_written_once_a_day);
   RUN_TEST(test_a_failed_write_of_the_days);
   RUN_TEST(test_days_that_could_not_be_read_are_not_lost);
+  RUN_TEST(test_days_that_can_never_be_read_are_given_up);
+  RUN_TEST(test_days_read_late_do_not_replace_those_of_a_new_zone);
   RUN_TEST(test_a_new_time_zone_after_the_hours_were_lost);
   RUN_TEST(test_days_do_not_shrink_after_a_crash);
   RUN_TEST(test_damaged_day_files_are_dropped);

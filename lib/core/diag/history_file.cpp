@@ -52,8 +52,11 @@ HistoryFile::Save HistoryFile::saveNow() {
     saved_ = recorded;
   }
   // Not so the days, which would take a month to come back: what could not be read at boot is
-  // read again first, and left alone while that fails.
-  if (days_.loadIncomplete() && daysMode_ == util::SaveMode::kEdit) loadDays();
+  // read again first, and left alone while that fails: for a day, or no new day would ever be kept.
+  if (days_.loadIncomplete() && daysMode_ == util::SaveMode::kEdit) {
+    loadDays();
+    if (days_.loadIncomplete() && ++dayReads_ >= kMaxDayReads) daysMode_ = util::SaveMode::kReplace;
+  }
   const uint32_t days = history_.dayChanges();
   if (days != savedDays_) {
     if (!days_.save(buf_, history_.saveDays(buf_), daysMode_)) return Save::kFailed;

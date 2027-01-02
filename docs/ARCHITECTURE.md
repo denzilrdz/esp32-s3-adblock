@@ -593,7 +593,7 @@ The days are in a file of their own (`/days.bin`, magic `ADDT`, the same header,
 the new file. It is written in the same save as the hours and after them, only if a finished day has changed:
 about once a day, calculated 700 more erased blocks a year. If it is damaged, the days
 are added up again from the hours. If it only could not be read at boot, it is left alone: each save tries to read
-it again first, and adds what it holds.
+it again first, and adds what it holds. After 24 failed tries (a day) it is given up and written anew.
 
 **`GET /api/history`** (login, `no-store`): the page asks once a minute. Snapshot (14 KB) and
 answer (reserved at its largest size, 45 KB) are one PSRAM block each for the time of the
