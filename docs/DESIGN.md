@@ -30,15 +30,15 @@ The owner approved this look and turned down earlier ones as machine-made. Keep 
 
 ### Sizes
 
-| What             | Value                                                                              |
-| ---------------- | ---------------------------------------------------------------------------------- |
-| Font             | Outfit, 300 to 500; 300 for big numbers and titles, 400 for text, 500 for emphasis |
-| Text             | 16 px, line height 1.4; quiet text 14 to 15 px, never under 12 px                  |
-| Number of a card | `big()`: 54 px and up                                                              |
-| Title of a sheet | 28 px                                                                              |
-| Corners          | cards 30 px (`--r`), sheets 32 px, buttons half their height                       |
-| Targets          | at least 44 px; a button is 46 px high                                             |
-| Widths           | 320 px is the smallest screen; two columns and more from 900 px                    |
+| What             | Value                                                                                                     |
+| ---------------- | --------------------------------------------------------------------------------------------------------- |
+| Font             | Outfit, 300 to 500; 300 for big numbers and titles, 400 for text, 500 for emphasis                        |
+| Text             | 16 px, line height 1.4; quiet text 14 to 15 px, 12 px and up, 11.5 px in the menu of the smallest screens |
+| Number of a card | `big()`: about 50 px, more on wide screens                                                                |
+| Title of a sheet | 28 px                                                                                                     |
+| Corners          | cards 30 px (`--r`), sheets 32 px, buttons half their height                                              |
+| Targets          | at least 44 px; a button is 46 px high                                                                    |
+| Widths           | 320 px is the smallest screen; two columns and more from 900 px                                           |
 
 ### Motion
 

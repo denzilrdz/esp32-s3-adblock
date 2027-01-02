@@ -62,6 +62,11 @@ In `docs/DESIGN.md`: read it before you add or restyle anything. What is only ab
 - `label(ip)`, `dic(d)` (a row of `devices()`, not an address), `mineTag(ip)` are the only places that name a device or draw its circle.
   What a row changes goes to the device it shows: `target(d)` picks hardware or IP address, and
   `moved(d)` stops it if the address has another owner by now. Never look the device up by IP alone.
+- `found` and `foundType` are what a device says about itself, so anybody can forge them. The owner's `name` and `type` win,
+  each by itself: `nameOf(c)` for what is shown, `foundName(c)` for "it is only a claim". The list, a request and the form of a
+  profile say so in words; a found name like another one gets its address (`label()`), the owner's names never change
+  because of it. Who the owner knows goes by `name` alone. A found kind is a guess and said as one
+  (`guess()`), and never stored unless the owner chose it. A kind that isn't in `KINDS` gets no icon and no word.
 - Links to other sites: `target="_blank"` with `rel="noopener noreferrer"`, or the blocker's address is passed on.
 - Time zones: the table in `settings.js` (label | POSIX string | IANA names); check new ones against nayarsystems/posix_tz_db.
 - _What's new_ (`whatsNew()`) reads `changes.json` from the update site, made from `CHANGELOG.md` by
@@ -143,7 +148,8 @@ In `docs/DESIGN.md`: read it before you add or restyle anything. What is only ab
 Build the demo and open it (`?state=noclock` and `?state=damaged` show these states): `python3 tools/build_demo.py <dir> 0.10.0`, then serve `<dir>`
 over HTTP. Its login accepts any password. Never build a preview or picture from a real `/api/stats`: it has
 the names and addresses of the devices at home. To see a state (a problem, an empty list, a full
-memory), wrap `fetch` after `api.js` and change the answer.
+memory), wrap `fetch` after `api.js` and change the answer. The update card asks the folder above the demo: for
+_What's new_ put an `update.json` and a `changes.json` there.
 
 Check 390 and 1280 px, dark and light, and every accent on Home before committing. The
 real CSP isn't in the demo: `script_sources()` in `tools/web_page.py` gives the hashes to

@@ -78,9 +78,21 @@ class MakeChangesJsonTest(unittest.TestCase):
         self.assertEqual(build(LOG, "v1.0.0"), {"versions": []})
 
     def test_what_would_look_wrong_stops_the_release(self):
-        for bad in ("**open", "`a**b`"):
+        for bad in (
+            "**open",
+            "`a**b`",
+            "_`x`_",
+            "*it*",
+            "`open",
+            "[a](b c)",
+        ):
             with self.assertRaises(ValueError):
                 plain(bad)
+        for body in ("- a\n  - b", "1. a", "#### a", "- a\n\n  b", "> a", "| a |"):
+            with self.assertRaises(ValueError, msg=body):
+                build(f"## [1.1.0] - 2027-01-02\n\n{body}\n", "v1.1.0")
+        with self.assertRaises(ValueError):
+            build("## [1.1.0] - 2027-13-45\n\na\n", "v1.1.0")
         for tag in ("v1.2.5", "v9.0.0", "1.2", "x"):
             with self.assertRaises(ValueError):
                 build(LOG, tag)

@@ -1203,6 +1203,17 @@ class DashboardLogicTest(unittest.TestCase):
           const d = await open('new', bad); assert.match(text(d), /can’t be shown here right now.*GitHub.*Close/s, JSON.stringify(bad));
           assert.equal($('a', d).getAttribute('href'), 'https://x.example/r');
         }
+        // The same button whether there is an update or not, readable on the filled card.
+        for (const state of ['new', 'latest', 'cable']) { at('settings'); UP = {state, version: '1.10.0', release: 'https://x.example/r'};
+          const b = $('[data-k=wn]', updateCard()); assert.equal(text(b), 'What’s new'); assert.match(b.getAttribute('class'), /gh1/) }
+        const d = await open('latest', {versions: all}); assert.equal($('a', d).getAttribute('rel'), 'noopener noreferrer');
+        assert.equal($('.wn', d).getAttribute('tabindex'), '0'); assert.equal(text($('b', await open('new', {versions: all}))), 'bold');
+        // The session ended or another page was opened while it was loading: no sheet over it.
+        for (const answer of [{versions: all}, 404]) for (const leave of [() => { S = null }, () => { st.v = 'home' }]) {
+          at('settings'); UP = {state: 'new', version: '1.3.0', release: 'https://x.example/r'}; const before = $$('dialog').length;
+          let go; GET[url] = () => new Promise(r => go = () => r(answer)); const w = whatsNew(); await flush(); leave(); go(); await w;
+          assert.equal($$('dialog').length, before);
+        }
         // Without an answer about updates there is nothing to point to.
         at('settings'); UP = {state: 'failed'}; assert.doesNotMatch(text(updateCard()), /What’s new/);
         """)

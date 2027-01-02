@@ -154,7 +154,8 @@ function healthCard() {
 // (tools/make_changes_json.py); ** is bold.
 async function whatsNew() {
   const u = UP,
-    bold = (t) => t.split("**").map((x, i) => (i % 2 ? B(x) : x));
+    bold = (t) => t.split("**").map((x, i) => (i % 2 ? B(x) : x)),
+    gone = () => !S || st.v !== "settings"; // the session has ended, or another page is open
   let notes = [];
   try {
     const r = await fetch(S.updateUrl + "changes.json", {
@@ -162,7 +163,7 @@ async function whatsNew() {
       signal: AbortSignal.timeout(15000),
     });
     const all = (await r.json()).versions;
-    if (!S) return; // the session has ended meanwhile
+    if (gone()) return;
     notes = all
       .filter(({ version: v }) => (u.state === "latest" ? v === S.version : newer(v, S.version)))
       .map((v) => [
@@ -181,7 +182,7 @@ async function whatsNew() {
         ),
       ]);
   } catch {
-    if (!S) return;
+    if (gone()) return;
   }
   sheet(
     "What’s new",

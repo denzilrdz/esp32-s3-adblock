@@ -16,6 +16,7 @@ and those before 1.1.0, whose dashboards don't read this file.
 Usage: make_changes_json.py <CHANGELOG.md> <vX.Y.Z> <out.json>
 """
 
+import datetime
 import json
 import re
 import sys
@@ -33,6 +34,8 @@ def plain(text: str) -> str:
         if i % 2 == 0:
             part = re.sub(r"\[([^\]]+)\]\([^)\s]+\)", r"\1", part)
             part = re.sub(r"(?<!\w)_([^_]+)_(?!\w)", r"\1", part)
+            if re.search(r"`|\]\(|(?<!\w)_|_(?!\w)|(?<!\*)\*(?!\*)", part):
+                raise ValueError(f"Markdown the dashboard can't show: {text!r}")
         elif "**" in part:
             raise ValueError(f"** inside code can't be shown: {part!r}")
         out.append(part)
@@ -47,6 +50,10 @@ def parts(lines: list) -> list:
     blocks, last = [], ""
     for line in lines:
         text = line.strip()
+        if re.match(r"\s+- |#{4,}|\d+\. |[|>]|<!--", line) or (
+            not last and line[:1] == " "
+        ):
+            raise ValueError(f"Markdown the dashboard can't show: {line!r}")
         if not text:
             last = ""
         elif text.startswith("### "):
@@ -85,6 +92,9 @@ def build(changelog: str, tag: str) -> dict:
             lines = None
             m = _HEAD.match(line)
             if m and FIRST <= tuple(map(int, m.groups()[:3])) <= newest:
+                datetime.date.fromisoformat(
+                    m.group(4)
+                )  # the page can't show a wrong one
                 lines = []
                 versions.append((".".join(m.groups()[:3]), m.group(4), lines))
         elif lines is not None:
