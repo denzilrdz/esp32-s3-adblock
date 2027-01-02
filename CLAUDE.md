@@ -293,8 +293,8 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **Answer check** (ARCHITECTURE.md §5.13): the cache holds the upstream's answer for everybody, and
   `policy_.refuses()` decides for each reply. Never cache or flush because of a decision. Test
   `rebind` from a LAN host (`dig @<board-ip> 10.0.0.1.nip.io`): the board's own lookups skip it.
-- **A second blocker copies settings** (ARCHITECTURE.md §8.7): sort a new settings key into `kCopied` or
-  `kOwn` (`lib/core/follow/copy.cpp`), and a new route that changes something into `LOCKED` (with
+- **A second blocker copies settings** (ARCHITECTURE.md §8.7): sort a new settings key into `kCopied` (then
+  also into `kLater`, or followers with an older firmware refuse the whole copy) or `kOwn` (`lib/core/follow/copy.cpp`), and a new route that changes something into `LOCKED` (with
   `mayEdit()`) or `FREE` (`tools/test_web_pages.py`); tests fail until then. Keys, passwords and what makes
   a board itself (name, address, button, light) are never copied.
 - **DNS rewrites** (ARCHITECTURE.md §5.7) run before the blocklist and skip the

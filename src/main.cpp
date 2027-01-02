@@ -198,6 +198,7 @@ void applyLiveConfig(const config::AppConfig& c) {
   gButtonPause.store(c.buttonPause);
   platform::statusLight().configure(c.light, c.lightPin);
   if (gPolicy) gPolicy->setChecks(c.checks);
+  if (gDns) gDns->setServeStale(c.serveStale);
   if (gQueryLog) gQueryLog->setLevel(c.queryLog);           // a stricter level erases the log
   if (gHistory) gHistory->counters().setLevel(c.queryLog);  // and today's names and devices
   platform::LockGuard g(gRebootMutex);
@@ -378,6 +379,7 @@ void startDnsService() {
   cfg.selftestHang = &gSelftestUpstream;
 #endif
   gDns = new app::DnsService(cfg, *gPolicy, gClock, gRandom, gLog, chain, n);
+  gDns->setServeStale(gConfig.serveStale);
   tryStartDns();
 }
 

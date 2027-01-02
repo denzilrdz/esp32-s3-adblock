@@ -464,6 +464,15 @@ function providerCard() {
           ["cloudflare", "quad9", "custom", "none"].filter((k) => k !== p).map((k) => [k, PRO[k]]),
         ),
         sw("up_plain", "If encryption fails", "Keep the internet working, not encrypted"),
+        CF.stale === undefined
+          ? null
+          : now2(
+              "stale",
+              "If no provider answers",
+              "Give the last known answer, up to a day after it ran out",
+              null,
+              "Old answers help out when no provider answers",
+            ),
       ),
     ),
     h(
@@ -1270,7 +1279,7 @@ const facts = () => [
   HL && HL.sockets && ["Connections", `${HL.sockets.used} of ${HL.sockets.max}`],
   [
     "Lookups",
-    `${f(S.dns.queries)} since the last start: ${f(S.dns.blocked)} blocked, ${f(S.dns.cacheHits)} from memory, ${f(S.dns.forwarded)} sent on, ${f(S.dns.local)} answered here, ${f(S.dns.rewritten)} redirected, ${f(S.dns.servfail)} without an answer, ${f(S.dns.tcp)} over TCP`,
+    `${f(S.dns.queries)} since the last start: ${f(S.dns.blocked)} blocked, ${f(S.dns.cacheHits)} from memory, ${f(S.dns.forwarded)} sent on, ${f(S.dns.local)} answered here, ${f(S.dns.rewritten)} redirected, ${f(S.dns.servfail)} without an answer, ${f(S.dns.tcp)} over TCP${S.dns.stale ? `, ${f(S.dns.stale)} old answers` : ""}`,
   ],
 ];
 function support() {

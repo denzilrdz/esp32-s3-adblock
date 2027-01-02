@@ -142,7 +142,7 @@ Reason Source::makeCopy(IBoard& board, const Request& r, ReplyHead& head, util::
     out = util::TextBlock(memory_);
     if (!beginReply(out, config::backupTextSize(b))) return Reason::kMemory;
     config::BackupMeta meta;  // no names or dates: the same content is always the same text
-    meta.keep = copiedSetting;
+    meta.keep = sentSetting;
     config::writeBackup(b, meta, out);
   }
   if (!out.ok()) return Reason::kMemory;

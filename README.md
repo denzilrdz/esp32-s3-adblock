@@ -67,7 +67,7 @@ The whole thing: one board, one USB cable. The 3D-printed case is optional.
 - [How it works](#how-it-works)
 - [Using it](#configuration): [redirects](#dns-rewrites) · [devices](#device-names-and-bans) ·
   [profiles](#profiles-for-some-devices) · [help page](#help-page) ·
-  [names that lead somewhere else](#names-that-lead-somewhere-else) · [button and light](#button-and-light) ·
+  [names that lead somewhere else](#names-that-lead-somewhere-else) · [old answers](#when-no-dns-provider-answers) · [button and light](#button-and-light) ·
   [why is this blocked?](#why-is-this-blocked) · [stricter lists](#stricter-blocklists) · [backup](#backup-and-restore) · [a second blocker](#a-second-blocker)
 - [For scripts and monitoring](#for-scripts-and-monitoring)
 - [Privacy](#privacy)
@@ -260,7 +260,7 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
 - **[Dashboard](#configuration)** at `http://s3adblock.local`, for phone and computer, with a test whether
   the device in your hand uses the blocker.
 - **It stays up.** Several DNS servers with their health tracked, an answer within a few seconds or a clean
-  SERVFAIL, a watchdog on every task, Wi-Fi supervision, and automatic rollback of bad firmware. The
+  SERVFAIL, [old answers](#when-no-dns-provider-answers) during an internet outage, a watchdog on every task, Wi-Fi supervision, and automatic rollback of bad firmware. The
   dashboard tests every DNS server with one click.
 - **[Backup](#backup-and-restore)**: settings, rules, lasting redirects, devices and profiles in one file, for the same
   or a new board.
@@ -415,7 +415,8 @@ A full recursive resolver like Unbound would be slow on this CPU and [show the I
 _more_](docs/ARCHITECTURE.md#13-is-an-unbound-style-recursive-resolver-feasible-here).
 
 **Cache.** Answers are cached in PSRAM with their real TTLs, so repeat lookups are
-answered locally in milliseconds.
+answered locally in milliseconds. Expired ones stay for a day, only for the case that
+[no DNS provider answers](#when-no-dns-provider-answers).
 
 **Daily update.** At 02:00 local time (plus a few random minutes), once the clock is
 synced over NTP, the device fetches the list over verified HTTPS. A list is only installed
@@ -459,6 +460,7 @@ The page needs Safari 16.4, Chrome 111, Firefox 113 or newer.
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | Primary / secondary upstream                                                    | Cloudflare / Quad9 (or a custom DoT server: IP + TLS name) |
 | DoH fallback / plain-DNS fallback                                               | on / on                                                    |
+| Old answers when no provider answers                                            | on                                                         |
 | Query padding, DNSSEC AD pass-through                                           | on                                                         |
 | Blocked answer TTL                                                              | 10 s                                                       |
 | Firefox DoH canary / iCloud Private Relay opt-out                               | on / off                                                   |
@@ -800,6 +802,20 @@ your router or other devices through your browser ("DNS rebinding"). The blocker
 - Your redirects, names such as `nas.home` or `nas.lan`, Plex and Synology's direct QuickConnect go on working.
 - It stays on while blocking is paused. It doesn't recognise your home's own public addresses.
 
+### When no DNS provider answers
+
+If your internet or all DNS providers are down, the blocker answers from memory with what it last knew, for up to a
+day after that answer ran out. So devices still find the servers they used before, and when only the DNS providers fail,
+many sites go on working.
+
+- **Never instead of a fresh answer.** It tries the providers first. Once it knows that none can be reached, after a few
+  seconds, it answers at once and keeps trying in the background.
+- **What you block stays blocked,** also if you blocked it only after the answer was stored.
+- **An old answer can be wrong,** if a site moved to another server meanwhile. Devices ask again after 30 seconds.
+- _Activity_ calls them _Old answer_. A restart of the blocker clears them.
+
+Switch it off under _Settings → DNS provider → If no provider answers_; for scripts the setting is `stale`.
+
 ### Button and light
 
 Both are off until you switch them on under _Settings → Button and light_.
@@ -951,7 +967,7 @@ curl -u admin:<password> 'http://s3adblock.local/api/log?outcome=blocked&limit=2
 The answer lists `records`, newest first, each with `seq`, `ageMs`, `client`, `name`,
 `qtype` (the DNS type number), `outcome`, `rcode` and `ms` (time to answer). Some records have `by`: `profile` (a
 limit of the device's profile), `closed` (its bedtime or pause), or `cname`, `rebind` and `no_address` for [where a name
-leads](#names-that-lead-somewhere-else). `leadsTo` is the name or address it leads to, if that decided. When `reset`
+leads](#names-that-lead-somewhere-else), or `stale`: an [old answer](#when-no-dns-provider-answers), as no DNS provider answered. `leadsTo` is the name or address it leads to, if that decided. When `reset`
 changes, the log was cleared or the board restarted: start again without `since`.
 `available` is `false` if the board had no memory for the log.
 

@@ -9,12 +9,14 @@ namespace follow {
 
 namespace {
 
-const char* const kCopied[] = {"up_pri",    "up_sec",   "up_doh", "up_plain", "up_cip",    "up_cip2",
-                               "up_cname",  "up_cdoh",  "pad",    "ad",       "blk_ttl",   "icloud",
-                               "ff_canary", "priv_rev", "tz",     "rb_mode",  "rb_day",    "rb_time",
-                               "qlog",      "help",     "cname",  "rebind",   "find_names"};
+const char* const kCopied[] = {"up_pri",    "up_sec",   "up_doh", "up_plain", "up_cip",     "up_cip2",
+                               "up_cname",  "up_cdoh",  "pad",    "ad",       "blk_ttl",    "icloud",
+                               "ff_canary", "priv_rev", "tz",     "rb_mode",  "rb_day",     "rb_time",
+                               "qlog",      "help",     "cname",  "rebind",   "find_names", "stale"};
 const char* const kOwn[] = {"log", "btn_pause", "led", "led_pin",
                             "cpu_mhz"};  // about this one board and where it stands
+// Those of kCopied that firmware 1.0.0 doesn't know.
+const char* const kLater[] = {"stale"};
 
 constexpr int kDay = 24 * 60;
 constexpr int kListMinutes = 20;    // up to 10 of jitter, the download, loading
@@ -150,6 +152,21 @@ bool knownSetting(const char* key) {
   for (const char* k : kOwn)
     if (!strcmp(k, key)) return true;
   return copiedSetting(key);
+}
+
+bool sentSetting(const char* key, const char* value) {
+  if (!copiedSetting(key)) return false;
+  char text[128];
+  for (const char* k : kLater)
+    if (!strcmp(k, key))
+      return !config::fieldText(config::AppConfig{}, k, text, sizeof(text)) || strcmp(text, value) != 0;
+  return true;
+}
+
+void laterToDefaults(config::AppConfig& c) {
+  char text[128];
+  for (const char* k : kLater)
+    if (config::fieldText(config::AppConfig{}, k, text, sizeof(text))) config::setField(c, k, text);
 }
 
 bool nothingIn(const config::Backup& b) {

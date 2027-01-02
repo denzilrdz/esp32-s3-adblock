@@ -745,6 +745,23 @@ class DashboardLogicTest(unittest.TestCase):
         show1({cname: true, rebind: false}); GET['/api/config'] = () => aConfig({cname: false}); tap('Block disguised trackers'); await flush(); assert.match(said(), /^Switched offUndo$/); await press(document.querySelector('.toast') && document.querySelectorAll('.toast').find(e => text(e)), 'Undo'); await flush(); assert.deepEqual(SENT.map(x => x[1]), [{cname: 0}, {cname: 1}]); assert.doesNotMatch(said(), /Undo/);
         """)
 
+    def test_old_answers_while_no_provider_answers(self):
+        self.run_page(self.BOX + r"""
+        assert.ok(COPIED.test('stale')); const N = 'If no provider answers', row2 = () => inside(cardOf('DNS provider'), 'li').find(x => text(x).startsWith(N));
+        // Older firmware doesn't know it.
+        show1(); assert.ok(!row2());
+        show1({stale: true}); assert.match(text(row2()), /last known answer, up to a day after it ran out/); GET['/api/config'] = () => aConfig({stale: false}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {stale: 0}]]); assert.match(said(), /Switched off.*Undo/); assert.equal(CF.stale, false);
+        show1({stale: false}); GET['/api/config'] = () => aConfig({stale: true}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {stale: 1}]]); assert.match(said(), /Old answers help out/);
+        // The list says what it was, and doesn't mix it with the fresh answers for the same name.
+        const line = (seq, o) => ({seq, at: NOW, name: 'shop.example', client: '', outcome: 'cached', ms: 1, ...o}), g = group([line(3, {outcome: 'forwarded'}), line(2, {by: 'stale'}), line(1, {})]);
+        assert.deepEqual(g.map(x => [x.o, x.x]), [['s', 2], ['o', 1]]); assert.equal(OUT.o[2], 'Old answer'); assert.equal(group([line(1, {outcome: 'rewritten', by: 'stale'})])[0].o, 'o');
+        const w1 = y => { at('activity'); WY = {id: 'x', r: {n: 'shop.example', ip: '192.168.1.20', o: 'o', t: NOW, ms: 1, x: 1, by: 'stale'}, data: y}; return [text(why(WY)), inside(whyActs(WY), 'button').map(text)] };
+        let t = w1({outcome: 'forwarded', by: 'none'}); assert.match(t[0], /No DNS provider answered then, so the blocker gave the last answer it knew\./); assert.doesNotMatch(t[0], /would|Now:|Not on any list/); assert.deepEqual(t[1], ['Block this name']);
+        t = w1({outcome: 'blocked', by: 'block', rule: 'shop.example'}); assert.match(t[0], /last answer it knew\. Now: You block shop\.example\. It would be blocked now\./);
+        // The warning promises it only while it is on, whatever there was before.
+        S = aStats(); S.dns.stale = 3; assert.doesNotMatch(ISS.upstream_down[1](), /last known/); S.oldAnswers = true; S.dns.stale = 0; assert.match(ISS.upstream_down[1](), /names it looked up before get their last known answer/);
+        """)
+
     def test_a_device_without_an_address_goes_by_its_hardware_address(self):
         self.run_page(r"""
         // Shared behind a repeater ("key": "ip"), but its address is not known: "" would name no device.
@@ -1532,7 +1549,7 @@ class DashboardLogicTest(unittest.TestCase):
         fol('settings'); for (const c of ['Privacy', 'Protection', 'DNS provider', 'Technical details']) assert.match(text(c === 'Technical details' ? inside(page(), 'details').at(-1) : cardOf(c)), COPY, c);
         const open = inside(page(), 'select,button,input').filter(x => !x.disabled && !x.closest('fieldset[disabled]')).map(x => x.dataset.k).filter(Boolean);
         // Every setting of the first list comes from there; the others are this blocker's own.
-        for (const k of ['lvoff', 'lvfull', 'pvquad9', 'sup_sec', 'gup_plain', 'gcname', 'grebind', 'gfind_names', 'ghelp', 'tz', 'srb_mode', 'gff_canary', 'gicloud', 'gpriv_rev', 'sblk_ttl', 'gup_doh', 'gup_cdoh', 'gpad', 'gad', 're']) assert.ok(!open.includes(k), k + ' is open');
+        for (const k of ['lvoff', 'lvfull', 'pvquad9', 'sup_sec', 'gup_plain', 'gstale', 'gcname', 'grebind', 'gfind_names', 'ghelp', 'tz', 'srb_mode', 'gff_canary', 'gicloud', 'gpriv_rev', 'sblk_ttl', 'gup_doh', 'gup_cdoh', 'gpad', 'gad', 're']) assert.ok(!open.includes(k), k + ' is open');
         for (const k of ['cl2', 'cn', 'gbtn_pause', 'sled', 'sled_pin', 'slog', 'scpu_mhz', 'fl', 'wf', 'ad', 'hn', 'bk', 'rs', 'pw', 'lo', 'ui', 'uf', 'uc', 'fn1', 'fs1'].filter(k => !['ui', 'uc'].includes(k))) assert.ok(open.includes(k), k + ' is locked');
         assert.match(text(cardOf('Care')), /Restore.*main blocker/);
         put1('settings', 'none', {}); assert.ok(button(page(), 'Find names of devices')); assert.doesNotMatch(text(page()), COPY); assert.equal(inside(page(), 'fieldset').length, 0);

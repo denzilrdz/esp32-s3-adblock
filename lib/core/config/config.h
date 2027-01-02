@@ -35,6 +35,7 @@ struct AppConfig {
   char customIp2[16] = "";
   char customName[64] = "";  // TLS name to verify, e.g. dns.example.net
   bool customDoh = false;    // custom provider also serves DoH at /dns-query
+  bool serveStale = true;    // "stale": old answers while no provider answers (§7.4), applied live
   bool padding = true;       // RFC 7830/8467 query padding
   bool passAd = true;        // pass the DNSSEC AD bit from encrypted upstreams
   uint32_t blockedTtl = 10;

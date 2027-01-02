@@ -420,6 +420,46 @@ static void test_a_client_may_get_shorter_ttls() {
   TEST_ASSERT_EQUAL_HEX32(0x00008000, testdns::get32(out, n - 6));
 }
 
+// An expired answer (RFC 8767): never AD, and the client's OPT says what it is (RFC 8914).
+static void test_an_old_answer_says_so() {
+  QueryOpts o;
+  o.edns = o.dnssecOk = true;
+  const Query q = parseOk(makeQuery("example.com", dns::kTypeA, o));
+  Bytes r = ResponseBuilder(1, "example.com", dns::kTypeA, 0x81A0).answerA(7, 1, 2, 3, 4).build();
+  TEST_ASSERT_TRUE(dns::setTtls(r.data(), r.size(), 30));
+  dns::ClientReplyOptions co;
+  co.stale = true;
+  size_t n = dns::finalizeForClient(r.data(), r.size(), q, co, out, sizeof(out));
+  TEST_ASSERT_EQUAL(r.size() + 17, n);
+  TEST_ASSERT_FALSE(get16(out, 2) & dns::flag::kAd);
+  dns::ResponseInfo info;
+  TEST_ASSERT_TRUE(dns::inspectResponse(out, n, info));
+  TEST_ASSERT_TRUE(info.hasOpt && info.optIsLast);
+  TEST_ASSERT_EQUAL_UINT32(30, info.minTtl);
+  TEST_ASSERT_EQUAL(6, get16(out, n - 8));  // RDLENGTH
+  TEST_ASSERT_EQUAL(15, get16(out, n - 6));
+  TEST_ASSERT_EQUAL(2, get16(out, n - 4));
+  TEST_ASSERT_EQUAL(3, get16(out, n - 2));
+
+  co.maxTtl = 10;  // a device with limits keeps its shorter time
+  n = dns::finalizeForClient(r.data(), r.size(), q, co, out, sizeof(out));
+  TEST_ASSERT_TRUE(dns::inspectResponse(out, n, info));
+  TEST_ASSERT_EQUAL_UINT32(10, info.minTtl);
+
+  const Bytes nx = ResponseBuilder(1, "example.com", dns::kTypeA, 0x8183).authoritySoa(30, 30).build();
+  n = dns::finalizeForClient(nx.data(), nx.size(), q, co, out, sizeof(out));
+  TEST_ASSERT_EQUAL(19, get16(out, n - 2));
+
+  const Query plain = parseOk(makeQuery("example.com", dns::kTypeA));  // no EDNS: nowhere to say it
+  TEST_ASSERT_EQUAL(r.size(), dns::finalizeForClient(r.data(), r.size(), plain, co, out, sizeof(out)));
+
+  // The 6 bytes count: an answer that only fits without them is cut, as with any OPT.
+  co.sizeLimit = r.size() + 16;
+  n = dns::finalizeForClient(r.data(), r.size(), q, co, out, sizeof(out));
+  TEST_ASSERT_TRUE(get16(out, 2) & dns::flag::kTc);
+  TEST_ASSERT_TRUE(n <= co.sizeLimit);
+}
+
 static void test_ttl_above_2_pow_31_is_treated_as_zero() {
   Bytes r = ResponseBuilder(1, "example.com", dns::kTypeA).answerA(0x80000000u, 1, 2, 3, 4).build();
   dns::ResponseInfo info;
@@ -587,6 +627,7 @@ static void test_well_formed_queries_the_device_refuses() {
 
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_an_old_answer_says_so);
   RUN_TEST(test_a_client_may_get_shorter_ttls);
   RUN_TEST(test_well_formed_queries_the_device_refuses);
   RUN_TEST(test_replies_echo_the_question_case_exactly);

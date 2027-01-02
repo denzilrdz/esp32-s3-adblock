@@ -9,6 +9,12 @@ using hal::LogLevel;
 namespace {
 constexpr const char* kTag = "up";
 constexpr const char* kHealthCheckName = "example.com";
+
+size_t encryptedOrAll(ITransport* const* t, size_t count) {
+  size_t n = 0;
+  for (size_t i = 0; i < count; i++) n += t[i]->authenticated() ? 1 : 0;
+  return n ? n : count;
+}
 }  // namespace
 
 const char* probeResultName(ProbeResult r) {
@@ -32,7 +38,8 @@ Forwarder::Forwarder(const ForwarderConfig& cfg, ITransport* const* transports, 
       clock_(clock),
       random_(random),
       log_(log),
-      sink_(sink) {
+      sink_(sink),
+      detector_(encryptedOrAll(transports, count_)) {
   for (size_t i = 0; i < count_; i++) {
     transports_[i] = transports[i];
     health_[i] = UpstreamHealth(cfg.health);
@@ -97,6 +104,7 @@ void Forwarder::recordFailure(int u, bool confirmed) {
   const HealthState before = health_[u].state();
   dohSilences_[u] = 0;
   health_[u].onFailure(now, random_.next32(), confirmed);
+  if (usableDown()) detector_.onAllDown(now);
   const bool everythingDown = allDown();
   // Cap first, so the log below shows the real retry delay. Every upstream down: our
   // own internet is the likely cause. Every encrypted one down while plain DNS still
@@ -140,6 +148,7 @@ void Forwarder::blameSilence(int u, uint64_t sentMs, uint64_t now) {
                healthStateName(before));
     return;
   }
+  detector_.onSilence(u, now);  // not for DoH: driveProbe() has a check of its own for that
   recordFailure(u);
 }
 
@@ -160,6 +169,17 @@ bool Forwarder::allDown() const {
     if (st != HealthState::kDown && st != HealthState::kProbing) return false;
   }
   return count_ > 0;
+}
+
+bool Forwarder::usableDown() const {
+  bool any = false;
+  for (size_t i = 0; i < count_; i++) {
+    if (!transports_[i]->authenticated() && !cfg_.allowPlainFallback) continue;
+    any = true;
+    const HealthState st = health_[i].state();
+    if (st != HealthState::kDown && st != HealthState::kProbing) return false;
+  }
+  return any;
 }
 
 bool Forwarder::allEncryptedDown(uint64_t now) const {
@@ -267,11 +287,12 @@ void Forwarder::closeAbandoned(const Slot& s) {
     transports_[s.upstream]->close();
 }
 
-void Forwarder::finishFailed(Slot& s) {
+void Forwarder::finishFailed(Slot& s, Failure why) {
   const uint32_t token = s.token;
   const dns::Query q = s.q;
   s.used = false;
-  sink_.onFailure(token, q);
+  if (why == Failure::kNoAnswer) detector_.onLookupFailed();
+  sink_.onFailure(token, q, why);
 }
 
 void Forwarder::reroute(Slot& s) {
@@ -336,6 +357,10 @@ void Forwarder::trySend(Slot& s) {
       if (clock_.monotonicMs() - callStartMs_ + cfg_.connectTimeoutMs > cfg_.maxBlockingMs) return;
       if (!roomToConnect(u, true)) return;  // at the TLS limit: retry on the next poll()
       if (t->connect(cfg_.connectTimeoutMs) != IoStatus::kOk) {
+        if (t->authenticated()) {
+          lastConnectFailMs_ = clock_.monotonicMs();
+          detector_.onConnectFailed(u, lastConnectFailMs_);
+        }
         if (s.probe) {
           const int32_t err = t->lastError();
           t->close();
@@ -355,6 +380,7 @@ void Forwarder::trySend(Slot& s) {
       // A successful handshake can itself outlast the client deadline. Keep
       // the warm connection for the next query, but don't send an expired one.
       lastActivityMs_[u] = clock_.monotonicMs();
+      if (t->authenticated()) detector_.onHandshake();
       if (lastActivityMs_[u] >= s.deadlineMs) {
         if (s.probe)
           finishProbe(s, ProbeResult::kTimeout);
@@ -387,6 +413,7 @@ void Forwarder::trySend(Slot& s) {
     s.hedgeAtMs = sent + cfg_.hedgeAfterMs;
     // Give the independent check a full response window after TLS setup.
     if (s.healthProbe) s.deadlineMs = sent + cfg_.probeTimeoutMs;
+    if (s.outageCheck) s.deadlineMs = sent + cfg_.outageCheckReplyMs;
     s.attempts++;
     lastActivityMs_[u] = sent;
   }
@@ -402,7 +429,10 @@ void Forwarder::failTransport(int u, ProbeResult probeResult) {
     clientQueries |= !s.probe;
     healthCheck |= s.healthProbe && !s.needsSend;
   }
-  if (clientQueries && !healthCheck) recordFailure(u);
+  if (clientQueries && !healthCheck) {
+    detector_.onSilence(u, clock_.monotonicMs());
+    recordFailure(u);
+  }
   // Reroute everything assigned to it, including queries queued behind a busy DoH
   // connection (needsSend with upstream == u): left alone, each would reconnect to the
   // failed server on its own.
@@ -435,6 +465,7 @@ void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
     if (transports_[u]->authenticated() && dns::inspectResponse(msg, len, late)) {
       lastReplyMs_[u] = lastActivityMs_[u] = clock_.monotonicMs();
       dohSilences_[u] = 0;
+      detector_.onReply();
     }
     log_.log(LogLevel::kDebug, kTag, "%s: ignoring unmatched reply id %u", transports_[u]->name(), id);
     return;
@@ -451,6 +482,8 @@ void Forwarder::handleReply(int u, uint8_t* msg, size_t len) {
   if (ok) {
     lastReplyMs_[u] = clock_.monotonicMs();
     dohSilences_[u] = 0;
+    // The dashboard also tests plain upstreams that lookups may not use.
+    if (transports_[u]->authenticated() || !match->probe) detector_.onReply();
   }
   if (match->probe) {
     const uint32_t latency = static_cast<uint32_t>(clock_.monotonicMs() - match->sentMs);
@@ -495,6 +528,7 @@ void Forwarder::handleTooBig(int u, const uint8_t* msg, size_t len) {
   if (!transports_[u]->authenticated()) return;
   lastReplyMs_[u] = lastActivityMs_[u] = clock_.monotonicMs();
   dohSilences_[u] = 0;
+  detector_.onReply();
   const bool haveId = len >= 2;
   const uint16_t id = haveId ? static_cast<uint16_t>((msg[0] << 8) | msg[1]) : 0;
   for (Slot& s : slots_) {
@@ -507,7 +541,7 @@ void Forwarder::handleTooBig(int u, const uint8_t* msg, size_t len) {
     if (s.probe)
       finishProbe(s, s.healthProbe ? ProbeResult::kOk : ProbeResult::kBadReply);
     else
-      finishFailed(s);
+      finishFailed(s, Failure::kTooBig);
     return;
   }
 }
@@ -543,6 +577,7 @@ void Forwarder::refreshTicket(uint64_t now) {
     t->close();  // says nothing about health: the next real query decides
     return;
   }
+  detector_.onHandshake();
   ticketRefreshes_++;
   lastActivityMs_[u] = clock_.monotonicMs();  // idle-closes like any connection (idleCloseMs)
   log_.log(LogLevel::kDebug, kTag, "%s: TLS session renewed before its ticket expired", t->name());
@@ -615,7 +650,7 @@ void Forwarder::poll(uint32_t waitMs) {
       // budget in its connect timeout, says nothing about its health.
       if (!s.needsSend && s.upstream >= 0 && now - s.sentMs >= cfg_.hedgeAfterMs)
         blameSilence(s.upstream, s.sentMs, now);
-      log_.log(LogLevel::kInfo, kTag, "timeout for %s, answering SERVFAIL", s.q.qname);
+      log_.log(LogLevel::kInfo, kTag, "no answer for %s in time", s.q.qname);
       closeAbandoned(s);
       finishFailed(s);
       continue;
@@ -661,9 +696,10 @@ void Forwarder::sendPending() {
 void Forwarder::driveProbe() {
   Slot& s = slots_[kMaxInFlight];
   if (s.used) return;  // share the existing reserved slot, one test at a time
+  const uint64_t now = clock_.monotonicMs();
   int u = -1;
   dns::Query q;
-  bool automatic = false;
+  bool automatic = false, outageCheck = false;
   if (probeActive_) {
     if (probeNext_ >= count_) {
       probeActive_ = false;
@@ -679,19 +715,34 @@ void Forwarder::driveProbe() {
       u = static_cast<int>(i);
       break;
     }
+    automatic = u >= 0;
+    if (!automatic) u = outageCheckDue(now);
     if (u < 0 || !dns::makeSelfQuery(kHealthCheckName, dns::kTypeA, q)) return;
-    automatic = true;
+    outageCheck = !automatic;
   }
-  const uint64_t now = clock_.monotonicMs();
   s = Slot{};
   s.used = true;
   s.needsSend = true;
   s.probe = true;
   s.healthProbe = automatic;
+  s.outageCheck = outageCheck;
   s.q = q;
   s.upstream = u;
   s.arrivalMs = now;
   s.deadlineMs = now + cfg_.probeTimeoutMs;
+}
+
+int Forwarder::outageCheckDue(uint64_t now) {
+  if (now - lastCheckMs_ < cfg_.outageCheckMs || now - lastSubmitMs_ >= OutageDetector::kEvidenceMs)
+    return -1;
+  if (unreachable() ? now - lastConnectFailMs_ < cfg_.outageCheckMs : !detector_.suspected(now)) return -1;
+  for (size_t i = 0; i < count_; i++) {
+    const size_t u = checkNext_++ % count_;
+    if (!transports_[u]->authenticated()) continue;
+    lastCheckMs_ = now;
+    return static_cast<int>(u);
+  }
+  return -1;  // only plain ones, which every lookup tries
 }
 
 void Forwarder::finishProbe(Slot& s, ProbeResult r, int32_t tlsError, uint32_t latencyMs, uint8_t rcode) {
@@ -702,6 +753,10 @@ void Forwarder::finishProbe(Slot& s, ProbeResult r, int32_t tlsError, uint32_t l
   if (u < 0 || static_cast<size_t>(u) >= count_) {
     probeActive_ = false;
     log_.log(LogLevel::kError, kTag, "test: invalid upstream index");
+    return;
+  }
+  if (s.outageCheck) {  // handleReply() and trySend() have told the detector, but for silence
+    if (r == ProbeResult::kTimeout && !s.needsSend) detector_.onCheckSilent(u, clock_.monotonicMs());
     return;
   }
   if (s.healthProbe) {

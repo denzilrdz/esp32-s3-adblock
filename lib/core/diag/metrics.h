@@ -22,6 +22,7 @@ struct MetricsInput {
   uint32_t rewritten = 0;
   uint32_t byProfile = 0;
   uint32_t invalid = 0;
+  uint32_t stale = 0;
   uint32_t sendFailed = 0;
   // Names are those of config::buildChain() ("cloudflare-dot", "custom-doh"), never an address.
   const upstream::UpstreamStatus* upstreams = nullptr;

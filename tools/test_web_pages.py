@@ -2829,6 +2829,86 @@ class QueryLogTest(unittest.TestCase):
             r"\s+if \(!forwarder_->submit\(idx, pool_\[idx\]\.q, ageMs\)\)",
         )
 
+    def test_old_answers_only_when_no_upstream_answers(self):
+        """ARCHITECTURE.md §7.4. The steps are upstream::OutageGate's, tested with the real parts in
+        test/test_stale. This is what dns_service.cpp gives to them."""
+        src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+
+        def flat(fn):
+            return " ".join(self.body(src, fn).split())
+
+        query, rewrite = flat("size_t DnsService::processQuery("), flat(
+            "size_t DnsService::processRewrite("
+        )
+        for body, call in (
+            (query, "return notCached(q, cacheKey, client, nullptr, nullptr, work,"),
+            # The target is looked up, the client's own name is only for the reply.
+            (rewrite, "return notCached(work.target, cacheKey, client, &q, &rw, work,"),
+        ):
+            self.assertLess(body.index("cache_->lookup("), body.index(call))
+        miss = flat("size_t DnsService::notCached(")
+        self.assertIn(
+            "return outage_.onMiss( [&]() { return staleReply(q, cacheKey, client, rewriteOf, rewrite, "
+            "false, work.scratch, work.scratchCap, work.verdict, out, outCap); }, [&](bool answered) { "
+            "return forward(q, cacheKey, client, rewriteOf, rewrite, answered, forwarded, overShare); },",
+            miss,
+        )
+        # Every lookup takes its slot and its client's share, also one that has its reply.
+        forward = flat("bool DnsService::forward(")
+        self.assertEqual(forward.count("answered"), 4)  # nothing else depends on it
+        self.assertIn("p.answered = answered;", forward)
+        self.assertEqual(forward.count("udpInFlight_.release("), 2)  # no room after all
+        self.assertIn("if (!answered) stats_.forwarded++;", forward)
+        self.assertIn("if (forwarded) *forwarded = true;", forward)
+        for line in ("p.q = q;", "p.cacheKey = cacheKey;", "p.client = client;"):
+            self.assertIn(line, forward)
+        answer, failed = flat("void DnsService::onAnswer("), flat(
+            "void DnsService::onFailure("
+        )
+        done = "if (p.answered) return completeSlot(static_cast<uint16_t>(token));"
+        # What comes back is for the cache, and its slot goes back the way of all others.
+        self.assertRegex(
+            answer,
+            r"if \(authenticated\) \{ platform::LockGuard g\(cacheMutex_\); cache_->insert\(",
+        )
+        self.assertLess(answer.index("cache_->insert("), answer.index(done))
+        self.assertLess(answer.index(done), answer.index("policy_.refuses("))
+        self.assertIn("{ Pending& p = pool_[token]; " + done, failed)
+        self.assertIn(
+            "outage_.onFailure( why, [&]() { return staleReply(p.q, p.cacheKey, p.client, "
+            "p.rewritten ? &p.clientQ : nullptr, &p.rewrite, true, upScratch_, cfg_.replyCap, "
+            "upVerdict_, p.reply, cfg_.replyCap); },",
+            failed,
+        )
+        self.assertEqual(src.count("staleReply("), 3)
+        old = flat("size_t DnsService::staleReply(")
+        self.assertIn(
+            "n = cache_->lookupStale(q, scratch, scratchCap, co.stale, &cacheKey);", old
+        )
+        self.assertIn(
+            "n = dns::buildStoredReply(q, rewriteOf, rewrite, scratch, n, co, out, outCap);",
+            old,
+        )
+        self.assertIn(
+            "if (!sentOn) stats_.cacheHits++; // else it is in stats_.forwarded: each lookup counts once "
+            "if (co.stale) { stats_.stale++; client.reason = diag::QueryReason::kStale; }",
+            old,
+        )
+        self.assertEqual(old.count("co.stale"), 2)
+        # After everything that can change what is known about the upstreams.
+        loop = src[src.index("void DnsService::upstreamLoop()") :]
+        self.assertEqual(loop.count("noteOutage();"), 2)
+        self.assertIn(
+            "outage_.update(forwarder_->unreachable());",
+            flat("void DnsService::noteOutage("),
+        )
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertEqual(main.count("->setServeStale("), 2)
+        dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        stats = self.body(dash, "void Dashboard::handleStats()")
+        self.assertRegex(stats, r'\\"stale\\":" << d\.stale')
+        self.assertIn('\\"oldAnswers\\":" << b(ctx_.config->serveStale)', stats)
+
     def test_every_reply_of_the_pipeline_is_recorded(self):
         src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
         start = src.index("size_t DnsService::processQuery(")
@@ -2839,7 +2919,7 @@ class QueryLogTest(unittest.TestCase):
             body = self.body(src, f"void DnsService::{fn}")
             self.assertEqual(body.count("logged("), 1, fn)
             # The slot belongs to another task after completeSlot().
-            self.assertLess(body.index("logged("), body.index("completeSlot("), fn)
+            self.assertLess(body.index("logged("), body.rindex("completeSlot("), fn)
 
 
 class AnswerCheckTest(unittest.TestCase):
@@ -2871,7 +2951,15 @@ class AnswerCheckTest(unittest.TestCase):
             answer.index("policy_.refuses(q, "), answer.index("finalizeForClient(")
         )
         self.assertRegex(answer, r"!p\.rewritten &&\s+policy_\.refuses\(")
-        self.assertEqual(self.service.count("policy_.refuses("), 2)
+        old = self.body("size_t DnsService::staleReply(")
+        self.assertLess(
+            old.index("cache_->lookupStale(q, "), old.index("policy_.refuses(q, ")
+        )
+        self.assertLess(
+            old.index("policy_.refuses(q, "), old.index("buildStoredReply(")
+        )
+        self.assertIn("if (!rewriteOf && policy_.refuses(", old)
+        self.assertEqual(self.service.count("policy_.refuses("), 3)
         self.assertNotIn("refuses(", self.body("size_t DnsService::processRewrite("))
         self.assertEqual(self.service.count("cache_->insert("), 1)
 
@@ -3275,7 +3363,13 @@ class DnsCheckTest(unittest.TestCase):
         self.assertLess(body.index("isPrivateSource("), answer)
         self.assertIn("cfg_.check && cfg_.check->inZone(q)", body[:answer])
         # ...and before anything counts, logs, blocks or forwards it.
-        for later in ("stats_.", "logged(", "dns::planQuery(", "cache_->", "forward("):
+        for later in (
+            "stats_.",
+            "logged(",
+            "dns::planQuery(",
+            "cache_->",
+            "notCached(",
+        ):
             self.assertGreater(body.index(later), answer, later)
         self.assertEqual(self.service.count("cfg_.check->answer("), 1)
         self.assertIn(
@@ -4035,6 +4129,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.firmware = (await post('/api/firmware'))[0];
   // What a tab of an older visit doesn't have, and what the dashboard reads for its newer parts.
   const cfg = await get('/api/config'), s9 = await get('/api/stats?view=live');
+  out.stale = [cfg.stale, s0.dns.stale > 0 && s0.dns.stale < s0.dns.cacheHits];
   out.newer = [cfg.btn_pause, cfg.led, cfg.led_pin, cfg.cname, cfg.rebind, cfg.key, cfg.key_used, s9.signedUpdates, s9.follow, s9.wifi.weak, s9.wifi.bssid.startsWith('02:00:5e'), s9.dns.disguised > 0, s9.dns.rebind];
   out.settingTexts = [await post('/api/config', {led: 'x'}), await post('/api/config', {led_pin: 5}), (await post('/api/config', {led_pin: 38, led: 'always', btn_pause: 1}))[0]];
   const cfg2 = await get('/api/config'); out.settingsKept = [cfg2.btn_pause, cfg2.led, cfg2.led_pin];
@@ -4258,6 +4353,7 @@ class DemoSiteTest(unittest.TestCase):
             + [True, 0],
         )
         # What was found is never the owner's, not in a backup, and gone with the setting.
+        self.assertEqual(res["stale"], [True, True])
         on, some, saved, off, none, now, again, back, saved2 = res["found"]
         self.assertEqual([on, off[0], none, now, again], [True, 200, [], False, 200])
         self.assertEqual([back, saved2], [some, saved])

@@ -178,6 +178,7 @@
     cname: true,
     rebind: false,
     find_names: true,
+    stale: true,
   };
   function fresh(now) {
     const cfg = {
@@ -565,6 +566,9 @@
       ptr = name.endsWith(".arpa");
     let by = "";
     let outcome = x < 0.6 ? "cached" : x < 0.995 ? "forwarded" : "failed";
+    // Now and then no provider answers in time. For some of these names there is an old answer.
+    const old = st.cfg.stale && x >= 0.9975;
+    if (old) outcome = "cached";
     const fam = c.banned || ptr ? null : familyVerdict(name, profileOf(c), at);
     const lead = leading(name);
     let leadsTo = "";
@@ -585,8 +589,15 @@
         leadsTo = lead.leadsTo;
       }
     }
+    if (old && outcome === "cached") by = "stale";
     const ms =
-      outcome === "forwarded" ? 14 + f(40 * hash(seq * 5.9)) : outcome === "failed" ? 2500 : f(1.2 * x);
+      by === "stale"
+        ? 2500
+        : outcome === "forwarded"
+          ? 14 + f(40 * hash(seq * 5.9))
+          : outcome === "failed"
+            ? 2500
+            : f(1.2 * x);
     return {
       seq,
       at,
@@ -1015,6 +1026,7 @@
         blocked: f(n.b),
         local: f(n.local),
         cacheHits: f(n.cache),
+        stale: st.cfg.stale ? f(n.cache * 0.004) : 0,
         forwarded: f(n.fwd),
         servfail: f(n.fail),
         rewritten: f(n.rw),
@@ -1024,6 +1036,7 @@
         cacheEntries: f(st.cacheEntries),
       },
       plainFallback: false,
+      oldAnswers: st.cfg.stale,
       upstreamTest: !!st.testUntil,
       upstreams: st.ups.map((u) => {
         const o = {

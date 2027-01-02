@@ -149,7 +149,7 @@ bool DnsService::start(bool allowUdpOnly) {
   // Large, long-lived allocations happen once per successful startup (PSRAM).
   cacheMemory_ = platform::makeLargeBuffer(cache::ResponseCache::requiredBytes(cfg_.cache));
   poolMemory_ = platform::makeLargeBuffer(sizeof(Pending) * cfg_.pendingSlots);
-  replyMemory_ = platform::makeLargeBuffer(cfg_.replyCap * cfg_.pendingSlots);
+  replyMemory_ = platform::makeLargeBuffer(cfg_.replyCap * (cfg_.pendingSlots + 1));
   void* fwdMemory = platform::allocLarge(sizeof(upstream::Forwarder));
   void* cacheObj = platform::allocLarge(sizeof(cache::ResponseCache));
   if (!cacheMemory_ || !poolMemory_ || !replyMemory_ || !fwdMemory || !cacheObj) {
@@ -166,6 +166,7 @@ bool DnsService::start(bool allowUdpOnly) {
     new (&pool_[i]) Pending();
     pool_[i].reply = replyMemory_.get() + cfg_.replyCap * i;
   }
+  upScratch_ = replyMemory_.get() + cfg_.replyCap * cfg_.pendingSlots;
 
   freeQ_ = xQueueCreate(cfg_.pendingSlots, sizeof(uint16_t));
   upQ_ = xQueueCreate(cfg_.pendingSlots, sizeof(uint16_t));
@@ -387,7 +388,7 @@ size_t DnsService::processQuery(const uint8_t* pkt, size_t len, const ClientRef&
     return logged(q, client, diag::QueryOutcome::kCached, out,
                   dns::finalizeForClient(work.scratch, n, q, co, out, outCap));
   }
-  return forward(q, cacheKey, client, nullptr, nullptr, out, outCap, forwarded);
+  return notCached(q, cacheKey, client, nullptr, nullptr, work, out, outCap, forwarded);
 }
 
 // A DNS rewrite (ARCHITECTURE.md §5.7): answered locally, or the alias target's records
@@ -426,29 +427,73 @@ size_t DnsService::processRewrite(const dns::Query& q, const ClientRef& client, 
     stats_.cacheHits++;
     return done(dns::buildRewriteReply(q, rw, work.scratch, n, limit, out, outCap));
   }
-  return forward(work.target, cacheKey, client, &q, &rw, out, outCap, forwarded);
+  return notCached(work.target, cacheKey, client, &q, &rw, work, out, outCap, forwarded);
 }
 
-size_t DnsService::forward(const dns::Query& q, cache::ResponseCache::KeyHash cacheKey,
-                           const ClientRef& client, const dns::Query* rewriteOf,
-                           const dns::RewriteAnswer* rewrite, uint8_t* out, size_t outCap, bool* forwarded) {
-  const dns::Query& replyTo = rewriteOf ? *rewriteOf : q;  // what the client asked
-  const auto refused = [&]() {
-    return logged(replyTo, client, diag::QueryOutcome::kFailed, out,
-                  dns::buildErrorReply(replyTo, dns::Rcode::kServFail, out, outCap));
-  };
+size_t DnsService::notCached(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey,
+                             const ClientRef& client, const dns::Query* rewriteOf,
+                             const dns::RewriteAnswer* rewrite, Work& work, uint8_t* out, size_t outCap,
+                             bool* forwarded) {
+  bool overShare = false;
+  return outage_.onMiss(
+      [&]() {
+        return staleReply(q, cacheKey, client, rewriteOf, rewrite, false, work.scratch, work.scratchCap,
+                          work.verdict, out, outCap);
+      },
+      [&](bool answered) {
+        return forward(q, cacheKey, client, rewriteOf, rewrite, answered, forwarded, overShare);
+      },
+      [&]() {
+        stats_.servfail++;
+        if (overShare) stats_.rateLimited++;
+        const dns::Query& replyTo = rewriteOf ? *rewriteOf : q;  // what the client asked
+        return logged(replyTo, client, diag::QueryOutcome::kFailed, out,
+                      dns::buildErrorReply(replyTo, dns::Rcode::kServFail, out, outCap));
+      });
+}
+
+size_t DnsService::staleReply(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey,
+                              ClientRef client, const dns::Query* rewriteOf,
+                              const dns::RewriteAnswer* rewrite, bool sentOn, uint8_t* scratch,
+                              size_t scratchCap, dns::AnswerVerdict& verdict, uint8_t* out, size_t outCap) {
+  dns::ClientReplyOptions co;
+  size_t n;
+  {
+    platform::LockGuard g(cacheMutex_);
+    // Not stale: another lookup got a fresh one meanwhile.
+    n = cache_->lookupStale(q, scratch, scratchCap, co.stale, &cacheKey);
+  }
+  if (!n) return 0;
+  // As for every answer: with the rules of now. The owner chose the target of a rewrite.
+  if (!rewriteOf && policy_.refuses(q, client.addr.sin_addr.s_addr, scratch, n, verdict)) {
+    n = refuse(q, client, verdict, out, outCap);
+    return logged(q, client, diag::QueryOutcome::kBlocked, out, n, dns::Rcode::kNoError, &verdict);
+  }
+  const dns::Query& cq = rewriteOf ? *rewriteOf : q;  // what the client asked
+  co.authenticatedUpstream = cfg_.passAd;             // only authenticated answers are cached
+  co.maxTtl = client.maxTtl;
+  co.sizeLimit = sizeLimit(cq, client, outCap);
+  n = dns::buildStoredReply(q, rewriteOf, rewrite, scratch, n, co, out, outCap);
+  if (!n) return 0;
+  if (!sentOn) stats_.cacheHits++;  // else it is in stats_.forwarded: each lookup counts once
+  if (co.stale) {
+    stats_.stale++;
+    client.reason = diag::QueryReason::kStale;
+  }
+  return logged(cq, client, rewriteOf ? diag::QueryOutcome::kRewritten : diag::QueryOutcome::kCached, out, n);
+}
+
+bool DnsService::forward(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey,
+                         const ClientRef& client, const dns::Query* rewriteOf,
+                         const dns::RewriteAnswer* rewrite, bool answered, bool* forwarded, bool& overShare) {
   // UDP clients get at most their share of the pool (TCP has per-connection limits).
   const bool udp = client.origin == Origin::kUdp;
-  if (udp && !udpInFlight_.tryAcquire(client.addr.sin_addr.s_addr, uxQueueMessagesWaiting(freeQ_))) {
-    stats_.servfail++;
-    stats_.rateLimited++;
-    return refused();
-  }
+  overShare = udp && !udpInFlight_.tryAcquire(client.addr.sin_addr.s_addr, uxQueueMessagesWaiting(freeQ_));
+  if (overShare) return false;
   uint16_t idx;
   if (xQueueReceive(freeQ_, &idx, 0) != pdTRUE) {
     if (udp) udpInFlight_.release(client.addr.sin_addr.s_addr);
-    stats_.servfail++;
-    return refused();
+    return false;
   }
   Pending& p = pool_[idx];
   p.q = q;
@@ -456,6 +501,7 @@ size_t DnsService::forward(const dns::Query& q, cache::ResponseCache::KeyHash ca
   p.client = client;
   p.replyLen = 0;
   p.forwardUs = nowUs();
+  p.answered = answered;
   p.rewritten = rewriteOf != nullptr;
   if (p.rewritten) {
     p.clientQ = *rewriteOf;
@@ -464,12 +510,11 @@ size_t DnsService::forward(const dns::Query& q, cache::ResponseCache::KeyHash ca
   if (xQueueSend(upQ_, &idx, 0) != pdTRUE) {
     xQueueSend(freeQ_, &idx, 0);
     if (udp) udpInFlight_.release(client.addr.sin_addr.s_addr);
-    stats_.servfail++;
-    return refused();
+    return false;
   }
-  stats_.forwarded++;
+  if (!answered) stats_.forwarded++;
   if (forwarded) *forwarded = true;
-  return 0;
+  return true;
 }
 
 // --------------------------------------------------------------------------------
@@ -711,7 +756,8 @@ void DnsService::onAnswer(uint32_t token, const dns::Query& q, const uint8_t* an
     platform::LockGuard g(cacheMutex_);
     cache_->insert(p.q, answer, len, info, &p.cacheKey);
   }
-  const dns::Query& cq = p.rewritten ? p.clientQ : q;  // what the client asked
+  if (p.answered) return completeSlot(static_cast<uint16_t>(token));  // without a reply
+  const dns::Query& cq = p.rewritten ? p.clientQ : q;                 // what the client asked
   const size_t limit = sizeLimit(cq, p.client, cfg_.replyCap);
   diag::QueryOutcome outcome = p.rewritten ? diag::QueryOutcome::kRewritten : diag::QueryOutcome::kForwarded;
   // With the rules of now, not of when it was sent on. The owner chose the target of a rewrite.
@@ -742,13 +788,27 @@ void DnsService::onAnswer(uint32_t token, const dns::Query& q, const uint8_t* an
   completeSlot(static_cast<uint16_t>(token));
 }
 
-void DnsService::onFailure(uint32_t token, const dns::Query& q) {
+void DnsService::onFailure(uint32_t token, const dns::Query& q, upstream::Failure why) {
   Pending& p = pool_[token];
-  stats_.servfail++;
-  const dns::Query& cq = p.rewritten ? p.clientQ : q;  // echo the client's own question
-  p.replyLen = static_cast<uint16_t>(dns::buildErrorReply(cq, dns::Rcode::kServFail, p.reply, cfg_.replyCap));
-  logged(cq, p.client, diag::QueryOutcome::kFailed, p.reply, p.replyLen);
+  if (p.answered) return completeSlot(static_cast<uint16_t>(token));  // without a reply
+  const size_t n = outage_.onFailure(
+      why,
+      [&]() {
+        return staleReply(p.q, p.cacheKey, p.client, p.rewritten ? &p.clientQ : nullptr, &p.rewrite, true,
+                          upScratch_, cfg_.replyCap, upVerdict_, p.reply, cfg_.replyCap);
+      },
+      [&]() {
+        stats_.servfail++;
+        const dns::Query& cq = p.rewritten ? p.clientQ : q;  // echo the client's own question
+        return logged(cq, p.client, diag::QueryOutcome::kFailed, p.reply,
+                      dns::buildErrorReply(cq, dns::Rcode::kServFail, p.reply, cfg_.replyCap));
+      });
+  p.replyLen = static_cast<uint16_t>(n);
   completeSlot(static_cast<uint16_t>(token));
+}
+
+void DnsService::noteOutage() {
+  outage_.update(forwarder_->unreachable());
 }
 
 void DnsService::publishSnapshot() {
@@ -783,7 +843,9 @@ void DnsService::upstreamLoop() {
       wait = 0;
       // With its time in the queue: the connects of others may have held it up for seconds.
       const uint32_t ageMs = (nowUs() - pool_[idx].client.arrivalUs) / 1000;
-      if (!forwarder_->submit(idx, pool_[idx].q, ageMs)) onFailure(idx, pool_[idx].q);
+      if (!forwarder_->submit(idx, pool_[idx].q, ageMs))
+        onFailure(idx, pool_[idx].q, upstream::Failure::kNoAnswer);
+      noteOutage();
       // Each submit() may block up to ForwarderConfig::maxBlockingMs (one connect to
       // an unreachable upstream), so feed per query: draining several queued queries
       // before one feed exceeded the 5 s watchdog and crash-looped the board while
@@ -795,6 +857,7 @@ void DnsService::upstreamLoop() {
     // Poll between batches, but do not sleep while submissions are queued.
     const bool queued = uxQueueMessagesWaiting(upQ_) > 0;
     forwarder_->poll(!queued && (forwarder_->inFlight() > 0 || forwarder_->probing()) ? 10 : 0);
+    noteOutage();
     esp_task_wdt_reset();
     if (cfg_.liveness) cfg_.liveness->beat(cfg_.livenessId);
 #ifdef ADBLOCK_SELFTEST
@@ -825,6 +888,7 @@ DnsStats DnsService::stats() const {
   s.blocked = stats_.blocked.load();
   s.local = stats_.local.load();
   s.cacheHits = stats_.cacheHits.load();
+  s.stale = stats_.stale.load();
   s.forwarded = stats_.forwarded.load();
   s.servfail = stats_.servfail.load();
   s.errors = stats_.errors.load();
@@ -868,7 +932,9 @@ cache::CacheStats DnsService::cacheStats() {
 size_t DnsService::peekCache(const dns::Query& q, uint8_t* out, size_t cap) {
   if (!running()) return 0;
   platform::LockGuard g(cacheMutex_);
-  return cache_->peek(q, out, cap);
+  // What a query would get now.
+  bool stale;
+  return outage_.open() ? cache_->lookupStale(q, out, cap, stale) : cache_->peek(q, out, cap);
 }
 
 bool DnsService::startUpstreamTest() {

@@ -30,6 +30,7 @@ void Dashboard::handleMetrics() {
     in.rewritten = d.rewritten;
     in.byProfile = d.limited;
     in.invalid = d.errors;
+    in.stale = d.stale;
     in.sendFailed = d.sendFailed;
     in.upstreams = us.status;
     in.upstreamCount = us.count;

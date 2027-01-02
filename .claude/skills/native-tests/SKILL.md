@@ -28,6 +28,8 @@ test/
   test_blocklist/test_main.cpp   hash, index, parent matching, collisions, format
   test_cache/test_main.cpp       TTL decrement/expiry, LRU eviction, negative caching,
                                  CD=1 answers never cached
+  test_stale/test_main.cpp       old answers during an outage: forwarder, cache, outage gate and answer
+                                 check together, with providers that go away and come back
   test_scheduler/test_main.cpp   02:00 local trigger, dedupe, retry, no-sync gating
   test_upstream/test_main.cpp    fallback chain, health FSM, pipelining, timeouts, blame
                                  windows (stuck bursts), kTooBig, plain-UDP socket rotation

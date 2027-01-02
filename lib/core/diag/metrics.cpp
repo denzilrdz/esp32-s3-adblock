@@ -86,6 +86,8 @@ size_t writeMetrics(const MetricsInput& in, const char* version, const char* bui
             "Lookups blocked by a list, a rule or a profile, or because the device is paused.");
   m.counter("dns_profile_blocked_total", in.byProfile, "Part of adblock_dns_blocked_total: by a profile.");
   m.counter("dns_cached_total", h.cached, "Lookups answered from memory.");
+  m.counter("dns_stale_total", in.stale,
+            "Old answers, as no DNS server answered. Each is also in cached or forwarded.");
   m.counter("dns_forwarded_total", h.forwarded, "Lookups sent to a DNS server.");
   m.counter("dns_local_total", in.local, "Lookups the blocker answered itself.");
   m.counter("dns_redirected_total", in.rewritten, "Lookups that a redirect applied to.");
