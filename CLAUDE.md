@@ -298,6 +298,9 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **DNS rewrites** (ARCHITECTURE.md §5.7) run before the blocklist and skip the
   device's own lookups (127.0.0.1): test them from another LAN host. Replies they build must
   keep AD clear and answer the client's question, not the alias target's.
+- **Rules with `*`** (`blocklist::Pattern`, ARCHITECTURE.md §6.1): every lookup passes them and strangers choose the
+  names, so their work must stay linear in the name: no regular expressions, no search that tries each place again.
+  The page (`starFits()`) and the demo have a copy each, tested with the tables of `test_patterns`.
 - **Profiles** (`lib/core/family`, ARCHITECTURE.md §5.11): a limit never opens a name that is blocked for
   everyone, and `/profiles.txt` that can't be read means "limits may be missing", never "no limits".
   Service names are checked by hand: change `kServicesChecked` with them, and the ids and names in

@@ -40,10 +40,10 @@ async function addSite(F, list) {
     return bad(
       i,
       i.value.includes("*")
-        ? "A pattern needs at least two letters or digits beside the *, and no spaces. Try something like ads*.example.com."
+        ? "That pattern can’t work. Use letters, digits, dots and *, with at least two letters or digits, like ads*.example.com."
         : plain("invalid domain"),
     );
-  if (v.includes("*")) return askPattern(v, list, () => put(v));
+  if (v.includes("*") && !(S.rules[list] || []).includes(v)) return askPattern(v, list, () => put(v));
   const w = v.replace(/^www\./, "");
   if (w === v || !site(w)) return put(v);
   sheet(
@@ -65,31 +65,49 @@ async function addSite(F, list) {
 }
 // What a pattern would do is shown before it is saved, by the lookups the blocker remembers.
 async function askPattern(p, list, job) {
-  const part = p.split("*").sort((a, b) => b.length - a.length)[0],
+  // The blocker looks for one piece, the one with the most letters: of two the first, as the last is often ".com".
+  const len = (x) => x.replace(/[^a-z0-9]/g, "").length,
+    part = p.split("*").sort((a, b) => len(b) - len(a))[0],
     names = (j) => [...new Set(j.records.map((r) => r.name))];
   let text = "The latest lookups can’t be read now, so it isn’t known what this fits.",
-    wide = /^\*[^*]{1,3}\*$/.test(p);
+    short = len(part) < 4,
+    wide = short && /^\*.*\*$/.test(p);
   try {
-    // All that hold its longest part, and, for a sense of how much it is, the latest of any kind.
-    const some = await get("/api/log?" + new URLSearchParams({ limit: 100, q: part })),
-      hit = names(some).filter((n) => starFits(p, n));
-    if (some.level === "off" || !some.available)
+    const all = await get("/api/log?limit=100"),
+      few = names(all),
+      hit = new Set();
+    if (few.length > 19) {
+      const n = few.filter((x) => starFits(p, x)).length;
+      short = 0;
+      if (n * 10 >= few.length) wide = `${f(n)} of the latest ${f(few.length)} names`;
+    }
+    if (all.level === "off" || !all.available)
       text = "Lookups aren’t remembered here, so it isn’t known what this fits.";
     else {
-      const all = names(await get("/api/log?limit=100")),
-        n = all.filter((x) => starFits(p, x)).length;
-      if (all.length > 19 && n * 10 >= all.length) wide = `${f(n)} of the latest ${f(all.length)} names`;
-      text = hit.length
+      // Some hundred that only have the piece may come before one that fits.
+      let j = { more: 1 };
+      for (let i = 0; i < 8 && j.more && hit.size < 6; i++) {
+        const q = new URLSearchParams({ limit: 100, q: part });
+        if (i) q.set("before", j.records[j.records.length - 1].seq);
+        j = await get("/api/log?" + q);
+        for (const n of names(j)) if (starFits(p, n)) hit.add(n);
+      }
+      const some = [...hit];
+      text = some.length
         ? [
-            `Fits ${some.more ? "at least " : ""}${many(hit.length, "name", "names")} that your devices asked for: `,
-            B(hit.slice(0, 5).join(", ")),
-            hit.length > 5 ? ` and ${f(hit.length - 5)} more.` : ".",
+            `Fits ${j.more ? "at least " : ""}${many(some.length, "name", "names")} that your devices asked for: `,
+            B(some.slice(0, 5).join(", ")),
+            some.length > 5 ? ` and ${f(some.length - 5)} more.` : ".",
           ]
-        : "None of the lookups remembered here fits it.";
+        : j.more
+          ? "None of the latest lookups fits it."
+          : "None of the lookups remembered here fits it.";
     }
   } catch (e) {
     if (e.status === 401) return signedOut();
   }
+  if (st.v !== "blocking") return; // gone on to another page meanwhile
+  wide = wide || !!short;
   const block = list === "block";
   ask(
     `${block ? "Block" : "Allow"} everything that fits ${p}?`,

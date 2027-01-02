@@ -538,6 +538,8 @@ first), and it copies the first, so you change things in one place. You set it u
 - **A blocker is lost or given away?** Withdraw the key on the main one, press _Stop following_ on every other one, and pair
   those again with a new key. The reset with **BOOT** doesn't end the pairing.
 - Several can follow one, but not in a chain.
+- **Update both.** A second blocker with an older version than the main one may stop copying until you update it. It says
+  so, and goes on with what it copied last.
 
 So far this was [tested with one real and one simulated board](#hardware), not with two real ones over weeks.
 
@@ -563,6 +565,7 @@ Some trackers use a new name every week. Under _Blocking → Allowed and blocked
 
 - The page first shows which of the latest lookups fit, and warns if that is a lot. `*ads*` also fits `downloads.example.com`.
 - **Allow is stronger than block,** with and without `*`. To keep one site that a pattern blocks, allow its name.
+  An allowed site opens everything under it, so with `shop.example` allowed, `*casino*` doesn't block `casino.shop.example`.
 - `*.example.com` is the same as `example.com`: a site always covers everything under it.
 - Up to 32 patterns to block and 32 to allow, each with at least two letters or digits. There are no regular expressions,
   and none for a single [profile](#profiles-for-some-devices) or for an hour.

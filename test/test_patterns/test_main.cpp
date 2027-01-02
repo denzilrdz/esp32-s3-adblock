@@ -3,6 +3,8 @@
 
 #include <unity.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <random>
 #include <string>
@@ -167,15 +169,27 @@ static void test_random_patterns_match_by_definition() {
   TEST_ASSERT_GREATER_THAN(5000, yes);
 }
 
-// The patterns and names that take a plain search a whole second here.
+// The names and patterns that make a plain search try ~100 letters at every place. Compared with one
+// that looks at each letter once, so that the speed of the computer doesn't matter.
 static void test_the_worst_patterns_end_soon() {
   const std::string name(253, 'a');
   const std::string stars = "*" + std::string(97, 'a') + "b*";
   std::string many;
   while (many.size() < blocklist::kMaxPatternText - 4) many += "*aa";
   many += "*b*";
+  const auto cost = [&](const std::string& text) {
+    const Pattern p(text.data(), text.size());
+    auto best = std::chrono::steady_clock::duration::max();
+    for (int run = 0; run < 15; run++) {
+      const auto start = std::chrono::steady_clock::now();
+      for (int i = 0; i < 300; i++) TEST_ASSERT_FALSE(p.matches(name.data(), name.size()));
+      best = std::min(best, std::chrono::steady_clock::now() - start);
+    }
+    return std::chrono::duration<double, std::micro>(best).count();
+  };
+  const double once = cost("*b*");
   for (const std::string& p : {stars, std::string(97, 'a') + "b*", many})
-    for (int i = 0; i < 20000; i++) TEST_ASSERT_FALSE(fits(p, name));
+    TEST_ASSERT_TRUE_MESSAGE(cost(p) < 12 * once, p.c_str());
 }
 
 static void test_a_set_finds_the_first_and_can_skip_one() {

@@ -565,13 +565,18 @@ function starred(v) {
     .toLowerCase()
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .split(/[/?#\s]/)[0]
+    .replace(/:\d+$/, "")
     .replace(/\*+/g, "*")
     .replace(/^\.+|\.+$/g, "");
+  if (v.includes("..")) return "";
   // What is under a rule is covered anyway.
   while (/^\*\..*\*/.test(v)) v = v.slice(2);
   return (
     site(v) ||
-    (/^[a-z0-9_.*-]{1,100}$/.test(v) && v.includes("*") && !v.includes("..") && /[a-z0-9].*[a-z0-9]/.test(v)
+    (/^[a-z0-9_.*-]{1,100}$/.test(v) &&
+    v.includes("*") &&
+    !/^\*\.[^*]*\./.test(v) &&
+    /[a-z0-9].*[a-z0-9]/.test(v)
       ? v
       : "")
   );

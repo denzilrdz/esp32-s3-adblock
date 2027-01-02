@@ -276,14 +276,14 @@ class DashboardLogicTest(unittest.TestCase):
         const some = (names, o = {}) => ({level: 'full', available: true, newest: 99, reset: 1, more: false, records: rec(...names), ...o});
         const open = async (typed, list, found, all = shops) => {
           at('blocking'); app = document.querySelector('#app'); app.replaceChildren(); draw();
-          const asked = []; GET['/api/log'] = p => { asked.push(p); return p.includes('q=') ? found : some(all) };
+          const asked = []; GET['/api/log'] = p => { asked.push(p); return p.includes('q=') ? typeof found === 'function' ? found(p) : found : typeof found === 'number' ? found : found.level === 'off' ? found : some(all) };
           const F = document.querySelector('form'); F.elements.nr.value = typed;
           await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: inside(F, 'button').find(b => b.at.value === list)});
           return [dialog(), F, asked];
         };
         let [D, F, asked] = await open(' ADS*.Example.com', 'block', some(['ads1.example.com', 'x.ads2.example.com', 'ads1.example.com', 'bads.example.com']));
         assert.deepEqual(SENT, []);  // nothing is saved yet
-        assert.match(asked[0], /q=.example.com/);
+        assert.match(asked[1], /q=.example.com/);
         assert.match(text(D), /^Block everything that fits ads\*\.example\.com\?Fits 2 names that your devices asked for: ads1\.example\.com, x\.ads2\.example\.com\. What you allow stays allowed\./);
         await press(D, 'Block'); await flush();
         assert.deepEqual(SENT, [['/api/rules/add', {list: 'block', d: 'ads*.example.com'}]]);
@@ -301,6 +301,22 @@ class DashboardLogicTest(unittest.TestCase):
         // No pattern.
         [D, F] = await open('*', 'block', 503); assert.equal(dialog(), null); assert.match(text(inside(F, '.msg')), /at least two letters or digits/);
         assert.deepEqual(SENT, []);
+        // One that fits comes after hundreds that only have a piece of it. The piece isn't ".com".
+        [D, F, asked] = await open('ads*.com', 'block', p => p.includes('before=') ? some(['ads1.foo.com']) : some(['loads.net'], {more: true}));
+        assert.match(asked[1], /q=ads$/); assert.match(asked[2], /before=99/); assert.equal(asked.length, 3);
+        assert.match(text(D), /Fits 1 name that your devices asked for: ads1\.foo\.com\./); D.remove();
+        [D, F, asked] = await open('ads*.com', 'block', some(['loads.net'], {more: true}));
+        assert.match(text(D), /None of the latest lookups fits it/); assert.equal(asked.length, 9); D.remove();
+        // Nothing known, and a short part: a warning all the same.
+        for (const p of ['*.com', '*e*a*']) { [D] = await open(p, 'block', some([], {level: 'off'})); assert.match(text(D), /short part is in many names/); D.remove() }
+        // There already: said at the field, without a question.
+        at('blocking'); app.replaceChildren(); S.rules = {block: ['ads*'], allow: [], allowUntil: []}; draw();
+        F = document.querySelector('form'); F.elements.nr.value = 'ads*'; await addSite(F, 'block');
+        assert.equal(dialog(), null); assert.match(text(inside(F, '.msg')), /ads\* is already blocked/); assert.deepEqual(SENT, []);
+        // On another page by the time of the answer: no question there.
+        GET['/api/log'] = () => { st.v = 'home'; return some([]) }; F.elements.nr.value = 'pix*'; await addSite(F, 'block');
+        assert.equal(dialog(), null); assert.deepEqual(SENT, []);
+        for (const [v, want] of [['*.example.123', ''], ['*..b*x', ''], ['ads..*', ''], ['ads*.com:443', 'ads*.com']]) assert.equal(site(v) || starred(v), want, v);
         """)
 
     def test_the_reason_names_a_pattern(self):

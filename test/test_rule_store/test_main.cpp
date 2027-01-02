@@ -340,6 +340,8 @@ static void test_patterns_live_in_the_same_files() {
   // A timed rule doesn't touch them.
   expect(RuleStatus::kOk, addTimed(r, "pix1.example", 60));
   TEST_ASSERT_EQUAL_STRING("a", r.verdict("a.pix1.example"));
+  TEST_ASSERT_TRUE(why(r, "a.pix1.example").timed);
+  TEST_ASSERT_FALSE(why(r, "pixel.example").timed);  // the pattern, not a part of the name
   r.clock.advanceSeconds(60);
   r.store.tickTimed();
   TEST_ASSERT_EQUAL_STRING("b", r.verdict("a.pix1.example"));
@@ -349,6 +351,19 @@ static void test_patterns_live_in_the_same_files() {
   again.begin(true);
   TEST_ASSERT_TRUE(matcher.match("a.pix1.example", 14) == blocklist::MatchResult::kBlocked);
   TEST_ASSERT_TRUE(matcher.match("pixel.example", 13) == blocklist::MatchResult::kAllowed);
+  // No memory for one more pattern: nothing changes, neither on flash nor for lookups.
+  for (size_t room = 0, done = 0; !done; room += 64) {
+    TEST_ASSERT_LESS_THAN(100000, room);
+    HeapMemory::limit = HeapMemory::used + room;
+    const RuleStatus st = r.store.add(false, rule("more*"));
+    HeapMemory::limit = SIZE_MAX;
+    done = st == RuleStatus::kOk;
+    if (!done) expect(RuleStatus::kNoMemory, st);
+    TEST_ASSERT_EQUAL_STRING(done ? "b" : "-", r.verdict("more.example"));
+    TEST_ASSERT_EQUAL_STRING("b", r.verdict("a.pix1.example"));
+    TEST_ASSERT_EQUAL_STRING("a", r.verdict("pixel.example"));
+  }
+  expect(RuleStatus::kOk, r.store.remove(false, rule("more*")));
   expect(RuleStatus::kOk, r.store.remove(false, rule("pix*.example")));
   TEST_ASSERT_EQUAL_STRING("-", r.verdict("a.pix1.example"));
   expectText(kBlockText, r.file(kBlock));
@@ -1068,6 +1083,22 @@ static void test_the_owner_hears_what_an_allow_rule_goes_over() {
                       sizeof(text));
   TEST_ASSERT_EQUAL_STRING("some of your own block rules can't be read, and this may go over one of them",
                            text);
+  {
+    Rig r;
+    r.put(kBlock, "ads*.example\n");
+    r.store.begin(false);
+    TEST_ASSERT_EQUAL_STRING(
+        "your own block rule ads*.example was off after a failed start, and this goes over it",
+        allow(r, "ads1.example").c_str());
+  }
+  {
+    Rig r;
+    r.put(kBlock, "ads1.example\n");
+    r.store.begin(false);
+    TEST_ASSERT_EQUAL_STRING(
+        "your own block rule ads1.example was off after a failed start, and this goes over it",
+        allow(r, "ads*").c_str());
+  }
 }
 
 int main(int, char**) {

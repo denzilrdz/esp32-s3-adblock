@@ -579,11 +579,16 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) 
   writeRules(w, b.blockRules, false);
   w.key("allow");
   writeRules(w, b.allowRules, false);
-  // Apart: 1.0.0 refuses the whole file for one rule with "*", and ignores keys it doesn't know.
-  w.key("blockPatterns");
-  writeRules(w, b.blockRules, true);
-  w.key("allowPatterns");
-  writeRules(w, b.allowRules, true);
+  // Apart: 1.0.0 refuses the whole file for one rule with "*", and ignores keys it doesn't know. But as a
+  // second blocker it takes no copy with such a key, so none without need.
+  if (b.blockRules && b.blockRules->patterns()) {
+    w.key("blockPatterns");
+    writeRules(w, b.blockRules, true);
+  }
+  if (b.allowRules && b.allowRules->patterns()) {
+    w.key("allowPatterns");
+    writeRules(w, b.allowRules, true);
+  }
   w.endObject();
 
   w.key("bans");

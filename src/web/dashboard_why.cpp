@@ -49,6 +49,10 @@ void Dashboard::handleWhy() {
 }
 
 String Dashboard::allowedText(const String& domain, uint32_t client) {
+  char rule[rules::kMaxRuleDomain + 1];
+  if (rules::normaliseRule(domain.c_str(), domain.length(), rule, sizeof(rule)) &&
+      rules::isPattern(rule, strlen(rule)))
+    return String();  // "*.xyz" is not about the name "xyz"
   std::unique_ptr<diag::WhyReport> report(new (std::nothrow) diag::WhyReport());
   std::unique_ptr<char[]> text(new (std::nothrow) char[diag::kWhyTextMax]);
   if (!report || !text || !explainNow(ctx_, domain, client, *report)) return String();

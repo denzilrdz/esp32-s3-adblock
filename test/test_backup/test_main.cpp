@@ -560,6 +560,11 @@ static void test_patterns_have_keys_of_their_own() {
   TEST_ASSERT_EQUAL_STRING("a.example\nb.example\nads*\n*.xyz\n", textOf(in.blockRules).c_str());
   TEST_ASSERT_EQUAL_STRING("*good*\n", textOf(in.allowRules).c_str());
   TEST_ASSERT_EQUAL(2, in.blockRules->patterns());
+  // Without patterns no key that 1.0.0 doesn't know: as a second blocker it would take no copy.
+  b.allowRules = ruleList({"good.example"});
+  TEST_ASSERT_EQUAL(std::string::npos, write(b).find("allowPatterns"));
+  b.blockRules = ruleList({"a.example"});
+  TEST_ASSERT_EQUAL(std::string::npos, write(b).find("Patterns"));
   expectError(wrap("\"rules\":{\"block\":[\"ads*\"]}"), "invalid domain \"ads*\"");
   expectError(wrap("\"rules\":{\"block\":[],\"blockPatterns\":[\"a.example\"]}"), "invalid pattern");
   expectError(wrap("\"rules\":{\"block\":[],\"blockPatterns\":[\"*\"]}"), "invalid pattern");

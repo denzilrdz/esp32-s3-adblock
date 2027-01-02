@@ -204,6 +204,7 @@ def seeds():
         "rules": {
             "rewrites": b"\0nas.home 192.168.1.10 1767229200\n*.lab.home fd00::1 0\n"
             b"www.home nas.home 1767229200\n",
+            "patterns": b"\x02ads*.example.com\nx.ads1.example.com\n*doubleclick*\n**.a*b**c\n*.xyz\n",
             "names": b"\x0102:00:00:00:00:01 192.168.1.50 192.168.1.20 - phone Dana's phone\n"
             b"02:00:00:00:00:02 10.0.0.7 10.0.0.7 shared - TV\n- 10.0.0.8 - - tv \n",
             "bans": b"\x05192.168.1.50\n10.0.0.7\n#02:00:00:00:00:01 192.168.1.50 192.168.1.20 -\n"

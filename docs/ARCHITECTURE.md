@@ -100,6 +100,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               format.{h,cpp}      v2 header, streaming + full-file validation, CRC
               index.{h,cpp}       MemoryIndex, FileIndex, IndexHolder (lock-free swap)
               matcher.{h,cpp}     custom allow/block sets + parent-domain matching
+              pattern_set.{h,cpp} rules with *: linear matching (§6.1)
   rules/      rewrites.{h,cpp}    DNS rewrites: input validation, exact/wildcard
                                   matching, alias chains, loop checks, /rewrites.txt
               rewrite_store.{h,cpp} the table with its file: saves, damaged file
@@ -1337,12 +1338,13 @@ itself (§5.5, §5.10).
     the parts between two stars are found with Knuth-Morris-Pratt: the steps per pattern are at most about
     twice the length of the name, whatever the pattern. No regular expressions for the same reason.
   - **No pattern** in profiles, in rules with an end and on the help page. A request there is refused if a pattern blocks the site, or
-    if its fixed end lies below it (`rules::goesOver()`).
+    if its fixed end lies below it (`rules::goesOver()`). `*casino*` could fit something below any site, so it stops no
+    request: with `shop.example` allowed, `casino.shop.example` is open too.
   - **Older firmware:** 1.0.0 leaves the lines out when it reads the files, and its next change of that list
     removes them. Its settings import refuses a whole file for one rule that is no domain, so a file has
     patterns under keys of their own (§8.1).
   - **The page** shows before it saves which of the remembered lookups fit, and warns if they are many. It asks
-    `/api/log` for the longest part of the pattern and compares by itself (`starFits()` in `data.js`, the same table
+    `/api/log` for the longest part of the pattern (at most 800 records) and compares by itself (`starFits()` in `data.js`, the same table
     of cases as the native test).
 - **Allow rules with an end** (`rules/timed_allow.*`): `POST /api/rules/add` with
   `list=allow` and `s` = 60 to 86400 seconds. At most 32, apart from the 1000; they are in
@@ -1918,9 +1920,10 @@ metadata only and never imported):
   doesn't count. Both lose the timed rewrites that couldn't be read. `format` and `version` are required; a higher
   `version` is refused (newer firmware), unknown keys are skipped and counted, so a
   file from newer firmware with only new keys still imports.
-- **Patterns** (§6.1) are in `rules.blockPatterns` and `rules.allowPatterns`, which 1.0.0 skips. Each belongs to
+- **Patterns** (§6.1) are in `rules.blockPatterns` and `rules.allowPatterns`, which 1.0.0 skips. They are there only if there are patterns. Each belongs to
   its list: a file with the patterns alone is refused, and one with the list alone removes the patterns. A second
-  blocker (§8.7) gets them in the same way, so one with 1.0.0 has all rules but these.
+  blocker (§8.7) gets them in the same way; one with 1.0.0 then takes no copy at all and says `newer_main`, as for
+  every key that it doesn't know.
 - **Profiles** (§5.11) are one more list: present, it replaces all of them. Pauses are in no file, and
   a profile that is paused stays so if the file has one of its name, or one with another name and one of its devices. Firmware that doesn't know the
   key skips it. A service that this firmware doesn't know is skipped and counted. The answer names a
