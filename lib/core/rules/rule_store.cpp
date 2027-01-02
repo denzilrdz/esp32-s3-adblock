@@ -27,7 +27,7 @@ void warnGoesOver(const RuleProblems& before, const RuleProblems& now, const Rul
   out[0] = 0;
   char name[kMaxRuleDomain + 1];
   Rule own;
-  if (!normaliseRuleDomain(domain, strlen(domain), name, sizeof(name))) return;
+  if (!normaliseRule(domain, strlen(domain), name, sizeof(name))) return;
   if (before.skipped && goesOver(blocks, name, own))
     snprintf(out, cap, "your own block rule %.*s was off after a failed start, and this goes over it",
              static_cast<int>(own.len), own.text);
@@ -242,16 +242,28 @@ RuleStatus RuleStore::noMemory(const char* doing) {
 bool RuleStore::reserve(const RuleList& block, const RuleList& allow, Sets& out) const {
   out.block = blocklist::DomainSet(memory_);
   out.allow = blocklist::DomainSet(memory_);
-  return out.block.reserve(block.count()) && out.allow.reserve(allow.count() + TimedAllowTable::kMax);
+  out.blockPatterns = blocklist::PatternSet(memory_);
+  out.allowPatterns = blocklist::PatternSet(memory_);
+  return out.block.reserve(block.count()) && out.allow.reserve(allow.count() + TimedAllowTable::kMax) &&
+         out.blockPatterns.reserve(block.patterns()) && out.allowPatterns.reserve(allow.patterns());
 }
 
 void RuleStore::publish(Sets& sets) {
-  for (const Rule r : *block_) sets.block.add(r.text, r.len);
-  for (const Rule r : *allow_) sets.allow.add(r.text, r.len);
+  const auto fill = [](const RuleList& list, blocklist::DomainSet& names, blocklist::PatternSet& patterns) {
+    for (const Rule r : list) {
+      if (isPattern(r.text, r.len))
+        patterns.add(r.text, r.len);
+      else
+        names.add(r.text, r.len);
+    }
+  };
+  fill(*block_, sets.block, sets.blockPatterns);
+  fill(*allow_, sets.allow, sets.allowPatterns);
   if (timed_) timed_->forEachActive([&](const char* d, size_t len) { sets.allow.add(d, len); });
   sets.block.finalize();
   sets.allow.finalize();
-  matcher_.setCustom(std::move(sets.block), std::move(sets.allow));
+  matcher_.setCustom(std::move(sets.block), std::move(sets.allow), std::move(sets.blockPatterns),
+                     std::move(sets.allowPatterns));
   setsRevision_++;
   stale_ = false;
 }
@@ -482,7 +494,7 @@ diag::WhyMatch RuleStore::explain(const char* name, size_t len, blocklist::Match
     m = diag::WhyMatch{};
     m.result = matcher_.match(name, len, &trace);
     const bool allow = trace.source == blocklist::MatchSource::kCustomAllow;
-    if (!allow) return m;
+    if (!allow || trace.offset == blocklist::MatchTrace::kNoRule) return m;  // a pattern has no end
     std::lock_guard<hal::ILock> g(listsLock_);
     m.timed = timed_ &&
               timed_->active(name + trace.offset, len - trace.offset, clock_.monotonicMs(), m.secondsLeft);

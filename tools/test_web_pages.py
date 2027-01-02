@@ -3753,6 +3753,10 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await post('/api/rules/add', {list: 'block', d: 'ads.example.org'});
   out.rule = (await get('/api/stats')).rules.block.includes('ads.example.org');
   out.badRule = (await post('/api/rules/add', {list: 'block', d: 'not a domain'}))[0];
+  await post('/api/rules/add', {list: 'block', d: 'pix*.example.net'});
+  const star = await get('/api/why?name=a.pix7.example.net');
+  out.pattern = [star.next.by, star.next.rule, (await post('/api/rules/add', {list: 'block', d: '*'}))[0]].join();
+  await post('/api/rules/remove', {list: 'block', d: 'pix*.example.net'});
   const add = d => post('/api/rules/add', {list: 'allow', ...d});
   const why = async (name, client) => {
     const w = await get('/api/why?name=' + encodeURIComponent(name) + (client ? '&client=' + client : ''));
@@ -4216,7 +4220,8 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["alwaysWins"], "doubleclick.net is always allowed")
         self.assertEqual(res["timedGone"], 0)
         self.assertEqual(res["timedRemoved"], 0)
-        self.assertEqual(res["exported"], "allow,block")
+        self.assertEqual(res["exported"], "allow,allowPatterns,block,blockPatterns")
+        self.assertEqual(res["pattern"], "block,pix*.example.net,400")
         self.assertEqual(res["rewrite"]["k"], "ipv4")
         self.assertEqual([res["forGood"]["s"], res["forGood"]["wait"]], [0, False])
         # Only those without an end are in the settings file.

@@ -157,7 +157,15 @@
   }
 
   // Settings that an older visit in this tab doesn't have yet.
-  const LATER = { cpu_mhz: 240, btn_pause: false, led: "off", led_pin: 48, cname: true, rebind: false, find_names: true };
+  const LATER = {
+    cpu_mhz: 240,
+    btn_pause: false,
+    led: "off",
+    led_pin: 48,
+    cname: true,
+    rebind: false,
+    find_names: true,
+  };
   function fresh(now) {
     const cfg = {
       hostname: "s3adblock",
@@ -317,7 +325,11 @@
     }
   }
 
-  const inZone = (name, zones) => zones.find((z) => name === z || name.endsWith("." + z));
+  // A rule with "*" fits like blocklist::Pattern: "*" is anything, from the start of any label.
+  const fits = (p, name) =>
+    new RegExp("(^|\\.)" + p.replace(/\./g, "\\.").replace(/\*/g, ".*") + "$").test(name);
+  const inZone = (name, zones) =>
+    zones.find((z) => name === z || (z.includes("*") ? fits(z, name) : name.endsWith("." + z)));
   const timeOk = (t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t);
   // demo/?state=noclock: the blocker doesn't know the time. demo/?state=damaged: some profiles can't be read.
   const STATE = new URL(location.href).searchParams.get("state"),
@@ -536,7 +548,7 @@
     for (const x of live) if ((pick -= x.w) <= 0 && (c = x)) break;
     const [name, listed] = NAMES[f(hash(seq * 2.3 + 0.7) * NAMES.length)],
       x = hash(seq * 3.1 + 0.3),
-      has = (list) => list.some((d) => name === d || name.endsWith("." + d)),
+      has = (list) => !!inZone(name, list),
       ptr = name.endsWith(".arpa");
     let by = "";
     let outcome = x < 0.6 ? "cached" : x < 0.995 ? "forwarded" : "failed";
@@ -763,7 +775,7 @@
     ) =>
       list
         .filter((d) => inZone(name, [d]) && !(skip && skip.rule === d))
-        .sort((a, b) => b.length - a.length)[0];
+        .sort((a, b) => a.includes("*") - b.includes("*") || b.length - a.length)[0];
     const off = (by) => skip && skip.by === by;
     // A limit never opens what is blocked for everyone.
     const blockedForAll = () =>
@@ -1257,7 +1269,12 @@
           version: 1,
           settings,
           blocklist: { url: st.bl.url, time: st.bl.time },
-          rules: st.rules,
+          rules: {
+            block: st.rules.block.filter((d) => !d.includes("*")),
+            allow: st.rules.allow.filter((d) => !d.includes("*")),
+            blockPatterns: st.rules.block.filter((d) => d.includes("*")),
+            allowPatterns: st.rules.allow.filter((d) => d.includes("*")),
+          },
           bans: st.clients.filter((c) => c.banned && c.ip).map((c) => c.ip),
           bansByMac: st.clients.filter((c) => c.banned).map(entry),
           devices: st.clients
@@ -1317,6 +1334,7 @@
       case "/api/rules/remove": {
         const list = st.rules[a.get("list")],
           d = (a.get("d") || "").trim().toLowerCase().replace(/\.$/, ""),
+          star = /^[a-z0-9_.*-]{2,100}$/.test(d) && d.includes("*") && /[a-z0-9].*[a-z0-9]/.test(d),
           allow = a.get("list") === "allow",
           s = path.endsWith("add") && a.has("s") ? a.get("s") : null;
         endAllowances(now);
@@ -1329,9 +1347,17 @@
         } else if (a.has("client") && !lanIp(a.get("client"))) {
           code = 400;
           msg = "client must be an IPv4 address of your network";
-        } else if (!list || !domainOk(d) || d.startsWith("*.")) {
+        } else if (!list || !(star ? s === null : domainOk(d))) {
           code = 400;
           msg = "invalid domain";
+        } else if (
+          star &&
+          path.endsWith("add") &&
+          !list.includes(d) &&
+          list.filter((x) => x.includes("*")).length >= 32
+        ) {
+          code = 409;
+          msg = "pattern list full (32): remove one first";
         } else if (path.endsWith("add")) {
           if (s !== null && !list.includes(d)) {
             const rest = st.allowUntil.filter((r) => r.d !== d);
@@ -1342,7 +1368,7 @@
             }
             st.allowUntil = rest.concat({ d, end: now + Number(s) * 1000 });
           } else if (!list.includes(d)) list.push(d);
-          msg = allow ? afterAllow(why(d, a.get("client") || "", now)) : "ok";
+          msg = allow && !star ? afterAllow(why(d, a.get("client") || "", now)) : "ok";
         } else {
           const i = list.indexOf(d),
             had = st.allowUntil.length;
@@ -1718,7 +1744,10 @@
             if (LEVELS.indexOf(st.cfg.qlog) > old) eraseLog();
             else if (LEVELS.indexOf(st.cfg.qlog) < old) st.listsFrom = now;
             if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow))
-              st.rules = { block: j.rules.block, allow: j.rules.allow };
+              st.rules = {
+                block: j.rules.block.concat(j.rules.blockPatterns || []),
+                allow: j.rules.allow.concat(j.rules.allowPatterns || []),
+              };
             if (Array.isArray(j.rewrites))
               st.rewrites = st.rewrites
                 .filter((r) => r.end && !j.rewrites.some((n) => n.name === r.d))

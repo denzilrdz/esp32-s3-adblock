@@ -548,6 +548,36 @@ static void test_rules_are_normalised_and_deduplicated() {
   TEST_ASSERT_EQUAL(2u, countOf(b.blockRules));
 }
 
+static void test_patterns_have_keys_of_their_own() {
+  Backup b;
+  b.blockRules = ruleList({"a.example", "ads*", "b.example", "*.xyz"});
+  b.allowRules = ruleList({"*good*"});
+  const std::string text = write(b);
+  // 1.0.0 refuses the file for one rule with "*" in these two.
+  Backup in;
+  TEST_ASSERT_TRUE(parse(text, in));
+  TEST_ASSERT_EQUAL(0, in.ignoredKeys);
+  TEST_ASSERT_EQUAL_STRING("a.example\nb.example\nads*\n*.xyz\n", textOf(in.blockRules).c_str());
+  TEST_ASSERT_EQUAL_STRING("*good*\n", textOf(in.allowRules).c_str());
+  TEST_ASSERT_EQUAL(2, in.blockRules->patterns());
+  expectError(wrap("\"rules\":{\"block\":[\"ads*\"]}"), "invalid domain \"ads*\"");
+  expectError(wrap("\"rules\":{\"block\":[],\"blockPatterns\":[\"a.example\"]}"), "invalid pattern");
+  expectError(wrap("\"rules\":{\"block\":[],\"blockPatterns\":[\"*\"]}"), "invalid pattern");
+  expectError(wrap("\"rules\":{\"blockPatterns\":[\"ads*\"]}"), "rules.blockPatterns needs rules.block");
+  // In any order, twice the same, and none at all, as from 1.0.0.
+  TEST_ASSERT_TRUE(parse(
+      wrap("\"rules\":{\"allowPatterns\":[\"AD*\",\"ad**\"],\"blockPatterns\":[],\"allow\":[\"a.example\"]}"),
+      in));
+  TEST_ASSERT_EQUAL_STRING("a.example\nad*\n", textOf(in.allowRules).c_str());
+  TEST_ASSERT_FALSE(in.hasBlockRules);
+  TEST_ASSERT_TRUE(parse(wrap("\"rules\":{\"block\":[\"a.example\"]}"), in));
+  TEST_ASSERT_EQUAL_STRING("a.example\n", textOf(in.blockRules).c_str());
+  std::string many;
+  for (size_t i = 0; i <= rules::kMaxPatterns; i++)
+    many += (i ? ",\"ad" : "\"ad") + std::to_string(i) + "*\"";
+  expectError(wrap("\"rules\":{\"block\":[],\"blockPatterns\":[" + many + "]}"), "more than 32 patterns");
+}
+
 static void test_rule_and_ban_limits() {
   std::string list;
   for (size_t i = 0; i < config::kMaxBackupRules; i++) {
@@ -1172,6 +1202,7 @@ int main(int, char**) {
   RUN_TEST(test_missing_sections_leave_the_device_unchanged);
   RUN_TEST(test_settings_values_accept_text_too);
   RUN_TEST(test_rules_are_normalised_and_deduplicated);
+  RUN_TEST(test_patterns_have_keys_of_their_own);
   RUN_TEST(test_rule_and_ban_limits);
   RUN_TEST(test_rejects_wrong_files_with_a_reason);
   RUN_TEST(test_rejects_invalid_values_with_the_field_name);

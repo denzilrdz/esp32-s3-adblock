@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Patterns in your own rules:** `*` stands for anything, as in `ads*.example.com`, `*doubleclick*` or `*.xyz`, in the
+  same field for allowed and blocked sites. Before it saves, the page shows which of the latest lookups fit.
+  Up to 32 per list. A site that you allow stays allowed. They are in backups and copied to a second blocker. Version 1.0.0 doesn't know them:
+  it ignores them, and its next change of the same list removes them.
 - Choose 240 or 160 MHz under _Settings → Technical details_ and see the current CPU speed under _State_.
 
 ## [1.0.0] - 2027-01-01

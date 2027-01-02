@@ -227,7 +227,8 @@ The first name is blocked; the second gets a real answer, fetched over DNS-over-
   [your own](#your-own-blocklist) can have up to 900,000. A listed domain also blocks its subdomains.
 - **Trackers behind another name.** Some sites hide a tracker behind a name of their own. The blocker looks
   [where a name leads](#names-that-lead-somewhere-else) and blocks it too.
-- **Your own allowed and blocked sites,** for an hour or for good.
+- **Your own allowed and blocked sites,** for an hour or for good, also as a [pattern](#patterns) like
+  `ads*.example.com`.
 - **A new list every night** at 02:00 local time (you can change that). An unchanged list isn't
   downloaded again, and a bad download never replaces the working one.
 - **Pause** blocking for everyone, from the dashboard or, if you like, with the [button on the
@@ -549,6 +550,24 @@ The dashboard shows the next one. It waits for the clock to be set, never reboot
 twice in one day (also when daylight saving time repeats an hour), skips a day if the
 device started less than 10 minutes before, and tries for an hour if it was off or busy at that time. The
 reason shows under _Settings → Technical details → Last restart_.
+
+### Patterns
+
+Some trackers use a new name every week. Under _Blocking → Allowed and blocked sites_, `*` stands for anything, dots too:
+
+| You enter          | Fits                                                          | Doesn't fit         |
+| ------------------ | ------------------------------------------------------------- | ------------------- |
+| `ads*.example.com` | `ads.example.com`, `ads1.example.com`, `x.ads-eu.example.com` | `myads.example.com` |
+| `*doubleclick*`    | every name with `doubleclick` in it                           | `double.click.net`  |
+| `*.xyz`            | every name that ends in `.xyz`                                | `xyz.example.com`   |
+
+- The page first shows which of the latest lookups fit, and warns if that is a lot. `*ads*` also fits `downloads.example.com`.
+- **Allow is stronger than block,** with and without `*`. To keep one site that a pattern blocks, allow its name.
+- `*.example.com` is the same as `example.com`: a site always covers everything under it.
+- Up to 32 patterns to block and 32 to allow, each with at least two letters or digits. There are no regular expressions,
+  and none for a single [profile](#profiles-for-some-devices) or for an hour.
+- Backups and a [second blocker](#a-second-blocker) have them too. Version 1.0.0 ignores them, and after its next change
+  of the same list they are gone.
 
 ### DNS rewrites
 

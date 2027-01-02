@@ -558,6 +558,43 @@ function site(v, one) {
     : "";
 }
 
+// A rule with "*" in the form that the blocker keeps (rules::normaliseRule()), or "". "**.a.example" is a name.
+function starred(v) {
+  v = v
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .split(/[/?#\s]/)[0]
+    .replace(/\*+/g, "*")
+    .replace(/^\.+|\.+$/g, "");
+  // What is under a rule is covered anyway.
+  while (/^\*\..*\*/.test(v)) v = v.slice(2);
+  return (
+    site(v) ||
+    (/^[a-z0-9_.*-]{1,100}$/.test(v) && v.includes("*") && !v.includes("..") && /[a-z0-9].*[a-z0-9]/.test(v)
+      ? v
+      : "")
+  );
+}
+// Whether a name fits such a rule, as blocklist::Pattern does it.
+function starFits(p, n) {
+  const s = p.split("*"),
+    a = s.shift(),
+    z = s.pop();
+  let at = 0;
+  if (a) {
+    at = ("." + n).indexOf("." + a);
+    if (at < 0) return false;
+    at += a.length;
+  }
+  for (const x of s) {
+    at = n.indexOf(x, at);
+    if (at < 0) return false;
+    at += x.length;
+  }
+  return at + z.length <= n.length && n.endsWith(z);
+}
+
 // ---- the lookups page: newest first, kept while the page is open
 const LG = { rows: [], newest: 0, reset: null, level: "", more: false, key: "", wait: 0 };
 const LOGMAX = 600;

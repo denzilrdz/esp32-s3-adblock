@@ -2,6 +2,7 @@
 // the dashboard: DNS rewrites, timed allow rules, banned clients, device names, custom rule domains, names
 // for GET /api/why and the help page, reboot mode.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -9,6 +10,7 @@
 #include <set>
 #include <string>
 
+#include "blocklist/pattern_set.h"
 #include "clients/device_list.h"
 #include "diag/why.h"
 #include "dns/rewrite_reply.h"
@@ -101,6 +103,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         size_t end = text.find('\n', start);
         if (end == std::string::npos) end = text.size();
         (void)rules::normaliseRuleDomain(text.data() + start, end - start, out, sizeof(out));
+        if (rules::normaliseRule(text.data() + start, end - start, out, sizeof(out))) {
+          char again[sizeof(out)];
+          if (!rules::normaliseRule(out, strlen(out), again, sizeof(again)) || strcmp(out, again)) abort();
+          // A rule covers what its text says with the stars as they are, and the next line is a name.
+          const blocklist::Pattern pattern(out, strlen(out));
+          if (rules::isPattern(out, strlen(out)) && !pattern.matches(out, strlen(out))) abort();
+          (void)pattern.matches(text.data() + end, std::min<size_t>(text.size() - end, 253));
+        }
         (void)diag::whyName(text.data() + start, end - start, out, sizeof(out));
         uint64_t key;  // the help page, open to everybody in the network
         (void)help::parseKey(text.data() + start, end - start, key);

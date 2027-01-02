@@ -564,6 +564,23 @@ void test_everything_is_copied() {
   TEST_ASSERT_TRUE(p.main.b->collected < 40);
 }
 
+void test_patterns_are_copied_once() {
+  Pair p;
+  p.main.rule("ads*");
+  p.main.rule("a.example");  // the copy has the patterns at the end: no reason to copy again
+  p.main.rule("*good*", true);
+  p.pair();
+  TEST_ASSERT_TRUE(p.second.has("ads*") && p.second.has("a.example") && p.second.has("*good*", true));
+  p.second.b->saved = 0;
+  p.main.rewrite("nas.home", "192.168.1.9");
+  p.pass(300);
+  TEST_ASSERT_EQUAL(follow::partBit(Part::kRewrites), p.second.b->saved);
+  TEST_ASSERT_TRUE(p.main.b->store.remove(false, {"ads*", 4}) == rules::RuleStatus::kOk);
+  p.main.b->service.changed();
+  p.pass(300);
+  TEST_ASSERT_FALSE(p.second.has("ads*"));
+}
+
 void test_an_edit_arrives_and_only_what_changed_is_saved() {
   Pair p;
   p.main.rule("a.example");
@@ -1502,6 +1519,7 @@ int main() {
   RUN_TEST(test_the_two_boards_never_do_it_at_the_same_time);
   RUN_TEST(test_shifted_times);
   RUN_TEST(test_everything_is_copied);
+  RUN_TEST(test_patterns_are_copied_once);
   RUN_TEST(test_an_edit_arrives_and_only_what_changed_is_saved);
   RUN_TEST(test_one_role_each);
   RUN_TEST(test_not_itself);

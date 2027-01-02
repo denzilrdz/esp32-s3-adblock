@@ -3,14 +3,17 @@
 polling: test_dashboard_script.py. How it is built and served: test_web_pages.py.
 """
 
+import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import unittest
 
 from web_page import SCRIPT, PAGE
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 HARNESS = pathlib.Path(__file__).with_name("page_harness.js")
 
 
@@ -240,6 +243,72 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(await site1('block', 'ok'), /not blocked now. Blocking is off right now/);
         GET['/api/why'] = () => 503; assert.match(await site1('block', 'ok'), /^shop.example is added\.$/);
         assert.equal(odd({text: 'shop.example is allowed for 1 h'}), '');
+        """)
+
+    def test_patterns_mean_the_same_as_on_the_blocker(self):
+        # The tables of the native test, so that both sides answer the same questions.
+        c = (ROOT / "test/test_patterns/test_main.cpp").read_text(encoding="utf-8")
+        names = re.findall(r'^ +\{"([^"\\]*)", "([^"]*)"\},', c, re.M)
+        fit = re.findall(r'^ +\{"([^"]*)", "([^"]*)", (true|false)\},', c, re.M)
+        self.assertGreater(len(names), 25)
+        self.assertGreater(len(fit), 25)
+        # A path is cut off here, as of every pasted address.
+        names = [
+            (a, "ads*.com" if a == "ads*.com/x" else "" if b == "-" else b)
+            for a, b in names
+        ]
+        demo = (ROOT / "installer/demo/api.js").read_text(encoding="utf-8")
+        demo_fits = re.search(r"const fits = (\(p, name\) =>.*?);\n", demo, re.S).group(
+            1
+        )
+        self.run_page(
+            f"const names = {json.dumps(names)}, fit = {json.dumps(fit)}, demo = {demo_fits};"
+            r"""
+        for (const [typed, want] of names) assert.equal(site(typed) || starred(typed), want, typed);
+        for (const [p, n, yes] of fit) for (const ask of [starFits, demo]) assert.equal(ask(p, n), yes === 'true', p + ' ' + n);
+        """
+        )
+
+    def test_a_pattern_is_shown_before_it_is_saved(self):
+        self.run_page(r"""
+        const rec = (...n) => n.map((name, i) => ({name, seq: 99 - i, ageMs: i, client: '', outcome: 'cached', qtype: 1, ms: 1}));
+        const shops = Array.from({length: 30}, (_, i) => `shop${i}.example`);
+        const some = (names, o = {}) => ({level: 'full', available: true, newest: 99, reset: 1, more: false, records: rec(...names), ...o});
+        const open = async (typed, list, found, all = shops) => {
+          at('blocking'); app = document.querySelector('#app'); app.replaceChildren(); draw();
+          const asked = []; GET['/api/log'] = p => { asked.push(p); return p.includes('q=') ? found : some(all) };
+          const F = document.querySelector('form'); F.elements.nr.value = typed;
+          await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: inside(F, 'button').find(b => b.at.value === list)});
+          return [dialog(), F, asked];
+        };
+        let [D, F, asked] = await open(' ADS*.Example.com', 'block', some(['ads1.example.com', 'x.ads2.example.com', 'ads1.example.com', 'bads.example.com']));
+        assert.deepEqual(SENT, []);  // nothing is saved yet
+        assert.match(asked[0], /q=.example.com/);
+        assert.match(text(D), /^Block everything that fits ads\*\.example\.com\?Fits 2 names that your devices asked for: ads1\.example\.com, x\.ads2\.example\.com\. What you allow stays allowed\./);
+        await press(D, 'Block'); await flush();
+        assert.deepEqual(SENT, [['/api/rules/add', {list: 'block', d: 'ads*.example.com'}]]);
+        assert.match(text(inside(F, '.msg')), /^ads\*\.example\.com is added\.$/);
+        D.remove();
+        // Too much: said, and the way out is the filled button.
+        [D] = await open('*.example', 'block', some(shops, {more: true}));
+        assert.match(text(D), /Fits at least 30 names .* and 25 more\. That is a lot: 30 of the latest 30 names, so sites may stop working\./);
+        assert.match(button(D, 'Cancel').at.class, /main/); assert.doesNotMatch(button(D, 'Block').at.class || '', /main/); D.remove();
+        [D] = await open('*ads*', 'allow', some([]));
+        assert.match(text(D), /None of the lookups remembered here fits it\. Such a short part is in many names, so ads and trackers may come back\./); D.remove();
+        // Nothing to look at.
+        [D] = await open('ads*', 'block', some([], {level: 'off'})); assert.match(text(D), /Lookups aren’t remembered here/); D.remove();
+        [D] = await open('ads*', 'block', 503); assert.match(text(D), /can’t be read now/); D.remove();
+        // No pattern.
+        [D, F] = await open('*', 'block', 503); assert.equal(dialog(), null); assert.match(text(inside(F, '.msg')), /at least two letters or digits/);
+        assert.deepEqual(SENT, []);
+        """)
+
+    def test_the_reason_names_a_pattern(self):
+        self.run_page(r"""
+        at('activity'); const say = (by, rule) => text(h('p', {}, because({data: {by, rule, outcome: 'blocked'}, r: {n: 'ads1.example.com', o: 'b'}})));
+        assert.equal(say('block', 'ads*'), 'You block ads*, and this name fits.');
+        assert.equal(say('allow', '*ads1*'), 'You always allow *ads1*, and this name fits.');
+        assert.equal(say('block', 'example.com'), 'You block example.com, which covers every name under it.');
         """)
 
     def test_block_and_allow_clicked_together_send_one(self):

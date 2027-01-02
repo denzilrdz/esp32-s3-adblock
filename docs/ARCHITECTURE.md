@@ -825,8 +825,8 @@ that the DNS service wouldn't answer.
   | `rewrite`              | a DNS rewrite (§5.7)                                           | the entry, with `*.`   | yes    |
   | `paused`               | blocking is paused                                             |                        | yes    |
   | `device_pause`         | the list is paused for this device (§5.12), `secondsLeft`      |                        | yes    |
-  | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name in the rule   | yes    |
-  | `block`                | a custom block rule                                            | the name in the rule   | yes    |
+  | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name or pattern    | yes    |
+  | `block`                | a custom block rule                                            | the name or pattern    | yes    |
   | `blocklist`            | the main list (which of its sources had the name isn't known)  | the listed name/parent | null   |
   | `rebind`               | the answer points into the home (§5.13), `leadsTo`             |                        | null   |
   | `no_address`           | the answer is `0.0.0.0` or `::` (§5.13), `leadsTo`             |                        | null   |
@@ -1324,6 +1324,26 @@ itself (§5.5, §5.10).
   Allowing `x.example.com` exempts that name and its subdomains even if a parent
   is listed. This fixes upstream's limitation that `@@` cannot carve out a
   subdomain.
+- **Patterns** (`blocklist/pattern_set.*`): a custom rule can have `*`, which stands for any characters,
+  dots too, or none. `ads*.example.com`, `*doubleclick*`, `*.xyz`. At most 32 per list, apart from the 1000, and
+  100 characters each, two of them letters or digits. They are lines of the same two files and entries of the same lists.
+  - **Meaning:** the end of a pattern is the end of the name. One that starts with a character may begin
+    at the start of any label, so that it covers what is below it, like every rule. `*.example.com` is therefore
+    no pattern but the domain, and `*.ads*.com` is kept as `ads*.com` (`rules::normaliseRule()`).
+  - **Order:** allowed names, allowed patterns, blocked names, blocked patterns, the main list. So a name on
+    the allow list is the exception to a pattern on the block list.
+  - **Time:** every query that no allow rule decides is compared with them under the matcher's mutex, and whoever
+    asks chooses the name. A plain search took more than 25 ms for 64 patterns in the worst case (measured). So
+    the parts between two stars are found with Knuth-Morris-Pratt: the steps per pattern are at most about
+    twice the length of the name, whatever the pattern. No regular expressions for the same reason.
+  - **No pattern** in profiles, in rules with an end and on the help page. A request there is refused if a pattern blocks the site, or
+    if its fixed end lies below it (`rules::goesOver()`).
+  - **Older firmware:** 1.0.0 leaves the lines out when it reads the files, and its next change of that list
+    removes them. Its settings import refuses a whole file for one rule that is no domain, so a file has
+    patterns under keys of their own (§8.1).
+  - **The page** shows before it saves which of the remembered lookups fit, and warns if they are many. It asks
+    `/api/log` for the longest part of the pattern and compares by itself (`starFits()` in `data.js`, the same table
+    of cases as the native test).
 - **Allow rules with an end** (`rules/timed_allow.*`): `POST /api/rules/add` with
   `list=allow` and `s` = 60 to 86400 seconds. At most 32, apart from the 1000; they are in
   `rules.allowUntil` of the stats (`d`, `s` seconds left, `wait`: until the clock is synced),
@@ -1831,7 +1851,12 @@ metadata only and never imported):
   "exported": "2026-11-07 14:02",
   "settings": { "up_pri": "cloudflare", "pad": true, "blk_ttl": 10, "rb_mode": "weekly" },
   "blocklist": { "url": "", "time": "02:00" },
-  "rules": { "block": ["ads.example.com"], "allow": [] },
+  "rules": {
+    "block": ["ads.example.com"],
+    "allow": [],
+    "blockPatterns": ["ads*.example.net"],
+    "allowPatterns": []
+  },
   "bans": ["192.168.1.50"],
   "bansByMac": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "madeFor": "192.168.1.23" }],
   "devices": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "name": "Dana's phone", "type": "phone" }],
@@ -1893,6 +1918,9 @@ metadata only and never imported):
   doesn't count. Both lose the timed rewrites that couldn't be read. `format` and `version` are required; a higher
   `version` is refused (newer firmware), unknown keys are skipped and counted, so a
   file from newer firmware with only new keys still imports.
+- **Patterns** (§6.1) are in `rules.blockPatterns` and `rules.allowPatterns`, which 1.0.0 skips. Each belongs to
+  its list: a file with the patterns alone is refused, and one with the list alone removes the patterns. A second
+  blocker (§8.7) gets them in the same way, so one with 1.0.0 has all rules but these.
 - **Profiles** (§5.11) are one more list: present, it replaces all of them. Pauses are in no file, and
   a profile that is paused stays so if the file has one of its name, or one with another name and one of its devices. Firmware that doesn't know the
   key skips it. A service that this firmware doesn't know is skipped and counted. The answer names a

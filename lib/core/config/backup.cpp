@@ -41,10 +41,11 @@ void hhmm(char (&out)[6], uint8_t h, uint8_t m) {
   snprintf(out, sizeof(out), "%02u:%02u", h % 24u, m % 60u);
 }
 
-void writeRules(util::JsonWriter& w, const rules::RuleListPtr& list) {
+void writeRules(util::JsonWriter& w, const rules::RuleListPtr& list, bool patterns) {
   w.beginArray();
   if (list)
-    for (const rules::Rule r : *list) w.value(r.text, r.len);
+    for (const rules::Rule r : *list)
+      if (rules::isPattern(r.text, r.len) == patterns) w.value(r.text, r.len);
   w.endArray();
 }
 
@@ -243,21 +244,24 @@ class Parser {
     return r_.ok();
   }
 
-  bool ruleList(const char* name, rules::RuleListPtr& out) {
+  bool ruleList(const char* name, bool patterns, rules::RuleListPtr& out) {
     if (!r_.beginArray()) return false;
     auto list = std::make_shared<rules::RuleList>(memory_);
-    rules::UniqueRules unique(*list, kMaxBackupRules);  // the dashboard never stores one twice
+    const size_t max = patterns ? rules::kMaxPatterns : kMaxBackupRules;
+    rules::UniqueRules unique(*list, max);  // the dashboard never stores one twice
     char raw[300], norm[rules::kMaxRuleDomain + 1];
     while (r_.nextElement()) {
       size_t n = 0;
       if (!r_.readString(raw, sizeof(raw), &n)) return false;
-      if (!rules::normaliseRuleDomain(raw, n, norm, sizeof(norm)))
-        return say("rules.%s: invalid domain \"%.60s\"", name, raw);
+      if (!rules::normaliseRule(raw, n, norm, sizeof(norm)) ||
+          rules::isPattern(norm, strlen(norm)) != patterns)
+        return say("rules.%s: invalid %s \"%.60s\"", name, patterns ? "pattern" : "domain", raw);
       switch (unique.add({norm, strlen(norm)})) {
         case rules::UniqueRules::Added::kAdded:
         case rules::UniqueRules::Added::kDuplicate: break;
         case rules::UniqueRules::Added::kFull:
-          return say("rules.%s: more than %u domains", name, static_cast<unsigned>(kMaxBackupRules));
+          return say("rules.%s: more than %u %s", name, static_cast<unsigned>(max),
+                     patterns ? "patterns" : "domains");
         case rules::UniqueRules::Added::kNoMemory:
           noMemory_ = true;
           return say("not enough free memory for the rules");
@@ -271,21 +275,43 @@ class Parser {
   bool rules(Backup& b) {
     if (!r_.beginObject()) return false;
     char key[16];
+    rules::RuleListPtr blockPatterns, allowPatterns;
     while (r_.nextKey(key, sizeof(key))) {
       if (!strcmp(key, "block")) {
         ctx_ = "rules.block";
         b.hasBlockRules = true;
-        if (!ruleList("block", b.blockRules)) return false;
+        if (!ruleList("block", false, b.blockRules)) return false;
       } else if (!strcmp(key, "allow")) {
         ctx_ = "rules.allow";
         b.hasAllowRules = true;
-        if (!ruleList("allow", b.allowRules)) return false;
+        if (!ruleList("allow", false, b.allowRules)) return false;
+      } else if (!strcmp(key, "blockPatterns")) {
+        ctx_ = "rules.blockPatterns";
+        if (!ruleList("blockPatterns", true, blockPatterns)) return false;
+      } else if (!strcmp(key, "allowPatterns")) {
+        ctx_ = "rules.allowPatterns";
+        if (!ruleList("allowPatterns", true, allowPatterns)) return false;
       } else {
         b.ignoredKeys++;
         if (!r_.skipValue()) return false;
       }
     }
-    return r_.ok();
+    return r_.ok() && join("block", b.blockRules, blockPatterns) &&
+           join("allow", b.allowRules, allowPatterns);
+  }
+
+  // One list again. Patterns alone would empty the list of domains without saying so.
+  bool join(const char* name, rules::RuleListPtr& list, const rules::RuleListPtr& patterns) {
+    if (!patterns || !patterns->count()) return true;
+    if (!list) return say("rules.%sPatterns needs rules.%s", name, name);
+    auto both = std::make_shared<rules::RuleList>(memory_);
+    if (!both->reserve(list->bytes() + patterns->bytes()) || !both->addAll(*list) ||
+        !both->addAll(*patterns)) {
+      noMemory_ = true;
+      return say("not enough free memory for the rules");
+    }
+    list = std::move(both);
+    return true;
   }
 
   bool makeList(clients::DeviceListPtr& list) {
@@ -550,9 +576,14 @@ void writeBackup(const Backup& b, const BackupMeta& meta, util::TextBlock& out) 
   w.key("rules");
   w.beginObject();
   w.key("block");
-  writeRules(w, b.blockRules);
+  writeRules(w, b.blockRules, false);
   w.key("allow");
-  writeRules(w, b.allowRules);
+  writeRules(w, b.allowRules, false);
+  // Apart: 1.0.0 refuses the whole file for one rule with "*", and ignores keys it doesn't know.
+  w.key("blockPatterns");
+  writeRules(w, b.blockRules, true);
+  w.key("allowPatterns");
+  writeRules(w, b.allowRules, true);
   w.endObject();
 
   w.key("bans");

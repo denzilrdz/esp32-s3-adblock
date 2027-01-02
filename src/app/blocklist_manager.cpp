@@ -354,7 +354,7 @@ bool BlocklistManager::setTime(uint8_t hour, uint8_t minute) {
 
 bool BlocklistManager::normalise(const String& in, String& out) {
   char buf[rules::kMaxRuleDomain + 1];
-  if (!rules::normaliseRuleDomain(in.c_str(), in.length(), buf, sizeof(buf))) return false;
+  if (!rules::normaliseRule(in.c_str(), in.length(), buf, sizeof(buf))) return false;
   out = buf;
   return true;
 }
@@ -381,7 +381,7 @@ bool BlocklistManager::lastingRule(bool allow, const String& domain) const {
 rules::RuleStatus BlocklistManager::addTimedAllow(const String& domain, uint32_t seconds, bool& thisRunOnly) {
   thisRunOnly = false;
   String d;
-  if (!normalise(domain, d)) return rules::RuleStatus::kInvalidDomain;
+  if (!normalise(domain, d) || d.indexOf('*') >= 0) return rules::RuleStatus::kInvalidDomain;  // no pattern
   platform::LongLockGuard r(rulesLock_);
   return rules_.addTimed({d.c_str(), d.length()}, seconds, thisRunOnly);
 }

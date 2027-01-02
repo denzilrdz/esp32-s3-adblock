@@ -706,6 +706,9 @@ static void test_a_rule_never_opens_the_owners_own_rules() {
   TEST_ASSERT_EQUAL(409, with("a.b.shop.example"));
   TEST_ASSERT_EQUAL(409, with("shop.example"));  // whatever the verdict says
   TEST_ASSERT_EQUAL(409, with("example"));
+  TEST_ASSERT_EQUAL(409, with("casino*.shop.example"));
+  TEST_ASSERT_EQUAL(409, with("sh*"));
+  TEST_ASSERT_EQUAL(200, with("*casino*"));
   TEST_ASSERT_EQUAL(200, with("workshop.example"));
   TEST_ASSERT_EQUAL(200, with("shop.example.org"));
   TEST_ASSERT_EQUAL(200, with("p.example"));

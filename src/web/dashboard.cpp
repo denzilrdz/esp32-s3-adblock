@@ -1018,6 +1018,9 @@ int Dashboard::ruleAnswer(rules::RuleStatus st, bool timed, bool add, String& ms
       msg = "list full (" + String(timed ? rules::TimedAllowTable::kMax : app::BlocklistManager::kMaxRules) +
             " rules): remove one first";
       return 409;
+    case rules::RuleStatus::kPatternsFull:
+      msg = "pattern list full (" + String(rules::kMaxPatterns) + "): remove one first";
+      return 409;
     case rules::RuleStatus::kNotSaved: msg = kNotSaved; return 507;
     case rules::RuleStatus::kNotLoaded: msg = storageOk() ? kNotLoaded : kNoStorage; return 507;
     case rules::RuleStatus::kTimedNotLoaded:

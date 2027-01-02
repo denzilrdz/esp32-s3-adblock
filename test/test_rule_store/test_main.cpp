@@ -328,6 +328,32 @@ static size_t timedCount(Rig& r) {
   return v.size();
 }
 
+static void test_patterns_live_in_the_same_files() {
+  Rig r;
+  r.store.begin(true);
+  expect(RuleStatus::kOk, r.store.add(false, rule("pix*.example")));
+  expect(RuleStatus::kOk, r.store.add(true, rule("*pixel*")));
+  expectText(std::string(kBlockText) + "pix*.example\n", r.file(kBlock));
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("a.pix1.example"));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("pixel.example"));
+  TEST_ASSERT_FALSE(why(r, "pixel.example").timed);
+  // A timed rule doesn't touch them.
+  expect(RuleStatus::kOk, addTimed(r, "pix1.example", 60));
+  TEST_ASSERT_EQUAL_STRING("a", r.verdict("a.pix1.example"));
+  r.clock.advanceSeconds(60);
+  r.store.tickTimed();
+  TEST_ASSERT_EQUAL_STRING("b", r.verdict("a.pix1.example"));
+  // After a restart.
+  blocklist::Matcher matcher(r.index);
+  RuleStore again(r.fs, {}, HeapMemory::get(), matcher, r.lock, r.log, r.clock);
+  again.begin(true);
+  TEST_ASSERT_TRUE(matcher.match("a.pix1.example", 14) == blocklist::MatchResult::kBlocked);
+  TEST_ASSERT_TRUE(matcher.match("pixel.example", 13) == blocklist::MatchResult::kAllowed);
+  expect(RuleStatus::kOk, r.store.remove(false, rule("pix*.example")));
+  TEST_ASSERT_EQUAL_STRING("-", r.verdict("a.pix1.example"));
+  expectText(kBlockText, r.file(kBlock));
+}
+
 static void test_timed_rules_apply_and_end() {
   Rig r;
   r.store.begin(true);
@@ -1056,6 +1082,7 @@ int main(int, char**) {
   RUN_TEST(test_a_damaged_other_list_after_a_skipped_start_is_shown);
   RUN_TEST(test_a_damaged_list_at_a_normal_start);
   RUN_TEST(test_no_memory_while_reading_again_never_loses_a_rule);
+  RUN_TEST(test_patterns_live_in_the_same_files);
   RUN_TEST(test_timed_rules_apply_and_end);
   RUN_TEST(test_a_permanent_allow_rule_wins_over_a_timed_one);
   RUN_TEST(test_a_rule_that_ends_during_a_save_stays_ended);

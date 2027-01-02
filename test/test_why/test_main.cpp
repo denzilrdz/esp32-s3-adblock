@@ -78,12 +78,14 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, dns::IAnswerSources
   }
   void publish() {
     blocklist::DomainSet b(HeapMemory::get()), a(HeapMemory::get());
-    for (const auto& d : block) b.add(d.data(), d.size());
-    for (const auto& d : allow) a.add(d.data(), d.size());
+    blocklist::PatternSet bp(HeapMemory::get()), ap(HeapMemory::get());
+    const auto star = [](const std::string& d) { return d.find('*') != std::string::npos; };
+    for (const auto& d : block) star(d) ? bp.add(d.data(), d.size()) : b.add(d.data(), d.size());
+    for (const auto& d : allow) star(d) ? ap.add(d.data(), d.size()) : a.add(d.data(), d.size());
     timed.forEachActive([&](const char* d, size_t n) { a.add(d, n); });
     b.finalize();
     a.finalize();
-    matcher.setCustom(std::move(b), std::move(a));
+    matcher.setCustom(std::move(b), std::move(a), std::move(bp), std::move(ap));
   }
 
   // Real queries.
@@ -187,7 +189,7 @@ struct Board final : dns::IQueryPolicy, dns::IPolicySources, dns::IAnswerSources
   diag::WhyMatch whyListed(const char* name, size_t len, blocklist::MatchTrace& t) override {
     diag::WhyMatch m;
     m.result = matcher.match(name, len, &t);
-    if (t.source == blocklist::MatchSource::kCustomAllow)
+    if (t.source == blocklist::MatchSource::kCustomAllow && t.offset != blocklist::MatchTrace::kNoRule)
       m.timed = timed.active(name + t.offset, len - t.offset, now, m.secondsLeft);
     return m;
   }
@@ -252,6 +254,28 @@ std::string afterAllow(const diag::WhyReport& r) {
 
 void setUp() {}
 void tearDown() {}
+
+static void test_patterns_are_named_by_their_text() {
+  Board b;
+  b.setList({"ads1.example.com"});
+  b.block = {"ads*.example.com", "*.com"};
+  b.publish();
+  auto r = b.why("x.ads1.example.com");
+  expect(r.now, QueryOutcome::kBlocked, WhyLayer::kBlockRule, "ads*.example.com");
+  TEST_ASSERT_TRUE(r.hasNext);  // without it, the other one
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlockRule, "*.com");
+  b.block = {"ads*.example.com"};
+  b.publish();
+  r = b.why("x.ads1.example.com");
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlocklist, "ads1.example.com");
+  b.allow = {"*ads1*"};
+  b.publish();
+  r = b.why("x.ads1.example.com");
+  expect(r.now, QueryOutcome::kForwarded, WhyLayer::kAllowRule, "*ads1*");
+  TEST_ASSERT_EQUAL_STRING("x.ads1.example.com is always allowed", afterAllow(r).c_str());
+  expect(r.next, QueryOutcome::kBlocked, WhyLayer::kBlockRule, "ads*.example.com");
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, json(r).find("\"rule\":\"*ads1*\""));
+}
 
 static void test_blocklist_names_the_listed_parent() {
   Board b;
@@ -927,6 +951,7 @@ static void test_agrees_with_real_queries() {
 
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_patterns_are_named_by_their_text);
   RUN_TEST(test_blocklist_names_the_listed_parent);
   RUN_TEST(test_nothing_applies);
   RUN_TEST(test_custom_block_rule_with_the_blocklist_behind_it);
