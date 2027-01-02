@@ -75,6 +75,9 @@ adblock_dns_profile_blocked_total 220
 # HELP adblock_dns_cached_total Lookups answered from memory.
 # TYPE adblock_dns_cached_total counter
 adblock_dns_cached_total 26560
+# HELP adblock_dns_stale_total Part of adblock_dns_cached_total: old answers, as no DNS server answered.
+# TYPE adblock_dns_stale_total counter
+adblock_dns_stale_total 75
 # HELP adblock_dns_forwarded_total Lookups sent to a DNS server.
 # TYPE adblock_dns_forwarded_total counter
 adblock_dns_forwarded_total 17913

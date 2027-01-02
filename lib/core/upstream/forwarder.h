@@ -81,6 +81,11 @@ struct ForwarderConfig {
   HealthConfig health;
 };
 
+enum class Failure : uint8_t {
+  kNoAnswer,  // no upstream answered in time, or none can be reached
+  kTooBig,    // one did, but with more than kMaxAnswer
+};
+
 class IForwarderSink {
  public:
   virtual ~IForwarderSink() = default;
@@ -88,8 +93,8 @@ class IForwarderSink {
   // is only valid during the call.
   virtual void onAnswer(uint32_t token, const dns::Query& q, const uint8_t* answer, size_t len,
                         const dns::ResponseInfo& info, bool authenticated) = 0;
-  // No upstream could answer in time: reply SERVFAIL.
-  virtual void onFailure(uint32_t token, const dns::Query& q) = 0;
+  // Nothing to give the client: reply SERVFAIL, or for kNoAnswer an old answer from the cache.
+  virtual void onFailure(uint32_t token, const dns::Query& q, Failure why) = 0;
 };
 
 // Result of the last startProbe() run for one upstream.
@@ -146,6 +151,9 @@ class Forwarder {
   void poll(uint32_t waitMs);
 
   size_t inFlight() const;
+  // No upstream that a query could go to is usable, and one of them has failed in the last
+  // `withinMs`: without queries nobody tries them, and the states say nothing about now.
+  bool unreachable(uint32_t withinMs) const;
   bool plainFallbackActive() const { return plainActive_; }
   void setAllowPlainFallback(bool allow) { cfg_.allowPlainFallback = allow; }
   size_t upstreamCount() const { return count_; }
@@ -197,7 +205,7 @@ class Forwarder {
   void failTransport(int u, ProbeResult probeResult = ProbeResult::kClosed);
   void closeAbandoned(const Slot& s);
   void reroute(Slot& s);
-  void finishFailed(Slot& s);
+  void finishFailed(Slot& s, Failure why = Failure::kNoAnswer);
   void recordSuccess(int u, uint32_t latencyMs);
   void recordFailure(int u, bool confirmed = false);
   // Blames `u` for a query sent at sentMs that is still unanswered, unless it gave trustworthy
@@ -227,7 +235,8 @@ class Forwarder {
   IForwarderSink& sink_;
   Slot slots_[kMaxInFlight + 1];  // +1: a probe never takes a client's slot
   bool plainActive_ = false;
-  bool outage_ = false;  // every upstream went down at once (see outageProbeMs)
+  bool outage_ = false;         // every upstream went down at once (see outageProbeMs)
+  uint64_t lastFailureMs_ = 0;  // recordFailure()
   uint64_t callStartMs_ = 0;
   bool probeActive_ = false;
   size_t probeNext_ = 0;

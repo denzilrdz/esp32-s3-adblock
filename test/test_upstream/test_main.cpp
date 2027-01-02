@@ -39,7 +39,11 @@ class RecordingSink final : public upstream::IForwarderSink {
                 const dns::ResponseInfo&, bool authenticated) override {
     results.push_back({token, true, authenticated, Bytes(answer, answer + len)});
   }
-  void onFailure(uint32_t token, const dns::Query&) override { results.push_back({token, false, false, {}}); }
+  void onFailure(uint32_t token, const dns::Query&, upstream::Failure why) override {
+    results.push_back({token, false, false, {}});
+    lastFailure = why;
+  }
+  upstream::Failure lastFailure = upstream::Failure::kNoAnswer;
   std::vector<Result> results;
 };
 
@@ -1343,6 +1347,35 @@ static void test_outage_keeps_probing_often_so_recovery_is_fast() {
   TEST_ASSERT_TRUE(sink.results[0].authenticated);  // encrypted again, not plain
 }
 
+static void test_unreachable_needs_every_usable_upstream_down_and_a_new_failure() {
+  constexpr uint32_t k30s = 30000;
+  TEST_ASSERT_FALSE(fwd->unreachable(k30s));  // nothing known yet
+  for (FakeTransport* t : {dot1.get(), dot2.get(), doh.get()}) downAll(*t);
+  for (int i = 0; i < 8; i++) {
+    fwd->submit(i, query("a" + std::to_string(i) + ".example"));
+    fwd->poll(0);
+  }
+  TEST_ASSERT_TRUE(fwd->plainFallbackActive());
+  TEST_ASSERT_FALSE(fwd->unreachable(k30s));  // plain DNS answers
+  fwd->setAllowPlainFallback(false);
+  TEST_ASSERT_TRUE(fwd->unreachable(k30s));  // and now may not
+  fwd->setAllowPlainFallback(true);
+  plain->close();
+  takeEverythingDown();
+  TEST_ASSERT_TRUE(fwd->unreachable(k30s));
+  TEST_ASSERT_TRUE(sink.lastFailure == upstream::Failure::kNoAnswer);
+  fakeClock.advanceMs(k30s);  // nobody asked, so nobody tried
+  TEST_ASSERT_FALSE(fwd->unreachable(k30s));
+  fwd->submit(600, query("still-down.example"));
+  TEST_ASSERT_TRUE(fwd->unreachable(k30s));
+  dot1->mode = FakeTransport::Mode::kAnswer;
+  fakeClock.advanceMs(12000);
+  fwd->submit(601, query("back.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.back().ok);
+  TEST_ASSERT_FALSE(fwd->unreachable(k30s));
+}
+
 static void test_recovery_after_outage_resets_the_others_to_unknown() {
   takeEverythingDown();
   for (FakeTransport* t : {dot1.get(), dot2.get(), doh.get(), plain.get()})
@@ -1502,6 +1535,7 @@ static void test_an_answer_too_big_fails_only_that_query_and_blames_nobody() {
   fwd->poll(0);
   TEST_ASSERT_EQUAL(2, sink.results.size());
   for (const Result& r : sink.results) TEST_ASSERT_EQUAL(r.token == 2, r.ok);
+  TEST_ASSERT_TRUE(sink.lastFailure == upstream::Failure::kTooBig);  // an old answer would be wrong
   TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.failed);
   TEST_ASSERT_EQUAL(0, dot2->sent.size());  // not rerouted: no upstream would do better
   TEST_ASSERT_TRUE(dot1->connected());
@@ -1995,6 +2029,7 @@ int main(int, char**) {
   RUN_TEST(test_deadline_blames_an_upstream_that_had_time_to_answer);
   RUN_TEST(test_failed_doh_does_not_reconnect_for_each_queued_query);
   RUN_TEST(test_outage_keeps_probing_often_so_recovery_is_fast);
+  RUN_TEST(test_unreachable_needs_every_usable_upstream_down_and_a_new_failure);
   RUN_TEST(test_recovery_after_outage_resets_the_others_to_unknown);
   RUN_TEST(test_one_dead_provider_still_backs_off_normally);
   RUN_TEST(test_plain_upstream_state_isnt_left_stale_after_encrypted_returns);

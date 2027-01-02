@@ -584,10 +584,10 @@ void Dashboard::handleStats() {
   j << ",\"blocking\":" << b(ctx_.clients->blockingOn())
     << ",\"resumeIn\":" << ctx_.clients->resumeInSeconds();
   j << ",\"dns\":{\"queries\":" << d.queries << ",\"tcp\":" << d.tcpQueries << ",\"blocked\":" << d.blocked
-    << ",\"local\":" << d.local << ",\"cacheHits\":" << d.cacheHits << ",\"forwarded\":" << d.forwarded
-    << ",\"servfail\":" << d.servfail << ",\"rewritten\":" << d.rewritten << ",\"disguised\":" << d.disguised
-    << ",\"rebind\":" << d.rebind << ",\"sendFailed\":" << d.sendFailed << ",\"cacheEntries\":" << cs.entries
-    << "}";
+    << ",\"local\":" << d.local << ",\"cacheHits\":" << d.cacheHits << ",\"stale\":" << d.stale
+    << ",\"forwarded\":" << d.forwarded << ",\"servfail\":" << d.servfail << ",\"rewritten\":" << d.rewritten
+    << ",\"disguised\":" << d.disguised << ",\"rebind\":" << d.rebind << ",\"sendFailed\":" << d.sendFailed
+    << ",\"cacheEntries\":" << cs.entries << "}";
   j << ",\"plainFallback\":" << b(us.plainFallback) << ",\"upstreamTest\":" << b(us.testing)
     << ",\"upstreams\":[";
   for (size_t i = 0; i < us.count; i++) {
@@ -796,7 +796,8 @@ void Dashboard::handleGetConfig() {
   util::CompactJson<String> j(body, 512);
   j << "{\"up_pri\":" << q(config::providerName(c.primary))
     << ",\"up_sec\":" << q(config::providerName(c.secondary));
-  j << ",\"up_doh\":" << b(c.dohFallback) << ",\"up_plain\":" << b(c.plainFallback);
+  j << ",\"up_doh\":" << b(c.dohFallback) << ",\"up_plain\":" << b(c.plainFallback)
+    << ",\"stale\":" << b(c.serveStale);
   j << ",\"up_cip\":" << q(c.customIp) << ",\"up_cip2\":" << q(c.customIp2)
     << ",\"up_cname\":" << q(c.customName) << ",\"up_cdoh\":" << b(c.customDoh);
   j << ",\"pad\":" << b(c.padding) << ",\"ad\":" << b(c.passAd) << ",\"blk_ttl\":" << c.blockedTtl;

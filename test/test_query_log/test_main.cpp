@@ -252,6 +252,13 @@ static void test_a_record_says_where_the_answer_led() {
       strstr(json(f.log, LogQuery{}).c_str(), "\"by\":\"rebind\",\"leadsTo\":\"192.168.1.1\"}"));
 }
 
+static void test_an_old_answer_is_shown_as_one() {
+  Fixture f(4096);
+  f.log.record(kPhone, "shop.example", 12, 1, QueryOutcome::kCached, 0, 3, diag::QueryReason::kStale);
+  TEST_ASSERT_NOT_NULL(strstr(json(f.log, LogQuery{}).c_str(), "\"outcome\":\"cached\""));
+  TEST_ASSERT_NOT_NULL(strstr(json(f.log, LogQuery{}).c_str(), "\"by\":\"stale\"}"));
+}
+
 static void test_duration_saturates_and_time_passes_32_bits() {
   Fixture f(4096);
   fakeClock.advanceMs(1ull << 33);  // ~99 days up: a quiet log can hold old records
@@ -770,6 +777,7 @@ int main(int, char**) {
   RUN_TEST(test_record_keeps_every_field);
   RUN_TEST(test_a_record_says_that_the_profile_of_the_device_decided);
   RUN_TEST(test_a_record_says_where_the_answer_led);
+  RUN_TEST(test_an_old_answer_is_shown_as_one);
   RUN_TEST(test_duration_saturates_and_time_passes_32_bits);
   RUN_TEST(test_longest_and_empty_names);
   RUN_TEST(test_ring_always_holds_the_newest_whole_records);

@@ -95,6 +95,7 @@ void Forwarder::recordFailure(int u, bool confirmed) {
   if (!transports_[u]->authenticated() && !plainActive_) return;
   const uint64_t now = clock_.monotonicMs();
   const HealthState before = health_[u].state();
+  lastFailureMs_ = now;
   dohSilences_[u] = 0;
   health_[u].onFailure(now, random_.next32(), confirmed);
   const bool everythingDown = allDown();
@@ -160,6 +161,17 @@ bool Forwarder::allDown() const {
     if (st != HealthState::kDown && st != HealthState::kProbing) return false;
   }
   return count_ > 0;
+}
+
+bool Forwarder::unreachable(uint32_t withinMs) const {
+  bool any = false;
+  for (size_t i = 0; i < count_; i++) {
+    if (!transports_[i]->authenticated() && !cfg_.allowPlainFallback) continue;
+    any = true;
+    const HealthState st = health_[i].state();
+    if (st != HealthState::kDown && st != HealthState::kProbing) return false;
+  }
+  return any && clock_.monotonicMs() - lastFailureMs_ < withinMs;
 }
 
 bool Forwarder::allEncryptedDown(uint64_t now) const {
@@ -267,11 +279,11 @@ void Forwarder::closeAbandoned(const Slot& s) {
     transports_[s.upstream]->close();
 }
 
-void Forwarder::finishFailed(Slot& s) {
+void Forwarder::finishFailed(Slot& s, Failure why) {
   const uint32_t token = s.token;
   const dns::Query q = s.q;
   s.used = false;
-  sink_.onFailure(token, q);
+  sink_.onFailure(token, q, why);
 }
 
 void Forwarder::reroute(Slot& s) {
@@ -507,7 +519,7 @@ void Forwarder::handleTooBig(int u, const uint8_t* msg, size_t len) {
     if (s.probe)
       finishProbe(s, s.healthProbe ? ProbeResult::kOk : ProbeResult::kBadReply);
     else
-      finishFailed(s);
+      finishFailed(s, Failure::kTooBig);
     return;
   }
 }

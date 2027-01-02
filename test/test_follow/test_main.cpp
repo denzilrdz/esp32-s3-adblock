@@ -452,6 +452,7 @@ void test_every_setting_is_sorted() {
   for (const char* k :
        {"hostname", "ip_mode", "ip_addr", "log", "auth_pw", "ff_key", "fm_key", "btn_pause", "cpu_mhz"})
     TEST_ASSERT_FALSE_MESSAGE(follow::copiedSetting(k), k);
+  TEST_ASSERT_TRUE(follow::copiedSetting("stale"));
   TEST_ASSERT_TRUE(follow::copiedSetting("find_names"));  // off at home means off on both
 }
 

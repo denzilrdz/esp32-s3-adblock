@@ -244,6 +244,7 @@ static Backup sample() {
   config::setField(b.settings, "cname", "0");
   config::setField(b.settings, "rebind", "1");
   config::setField(b.settings, "find_names", "0");
+  config::setField(b.settings, "stale", "0");
   config::setField(b.settings, "rb_mode", "weekly");
   config::setField(b.settings, "rb_day", "0");
   config::setField(b.settings, "rb_time", "04:30");
@@ -275,6 +276,7 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"cname\": false"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"rebind\": true"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"find_names\": false"));
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"stale\": false"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"192.168.1.50\""));
   TEST_ASSERT_NULL(strstr(text.c_str(), "pass"));  // never any password field
   for (size_t i = 0; i < config::kKeyCount; i++) {
@@ -294,6 +296,7 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_EQUAL(in.settings.logLevel, out.settings.logLevel);
   TEST_ASSERT_TRUE(out.settings.helpPage);
   TEST_ASSERT_TRUE(out.settings.buttonPause);
+  TEST_ASSERT_FALSE(out.settings.serveStale);
   TEST_ASSERT_TRUE(out.settings.light == diag::LightMode::kAlways);
   TEST_ASSERT_EQUAL(38, out.settings.lightPin);
   TEST_ASSERT_EQUAL_STRING(in.blocklistUrl.c_str(), out.blocklistUrl.c_str());

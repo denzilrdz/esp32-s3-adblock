@@ -80,7 +80,7 @@ struct Soak : upstream::IForwarderSink {
     checkReply(q, n);
     answers++;
   }
-  void onFailure(uint32_t token, const dns::Query& q) override {
+  void onFailure(uint32_t token, const dns::Query& q, upstream::Failure) override {
     if (!take(token, q)) return;
     checkReply(q, dns::buildErrorReply(q, dns::Rcode::kServFail, reply, kReplyCap));
     failures++;
