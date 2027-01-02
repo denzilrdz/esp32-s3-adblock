@@ -170,15 +170,7 @@
   }
 
   // Settings that an older visit in this tab doesn't have yet.
-  const LATER = {
-    cpu_mhz: 240,
-    btn_pause: false,
-    led: "off",
-    led_pin: 48,
-    cname: true,
-    rebind: false,
-    find_names: true,
-  };
+  const LATER = { cpu_mhz: 240, btn_pause: false, led: "off", led_pin: 48, cname: true, rebind: false, find_names: true };
   function fresh(now) {
     const cfg = {
       hostname: "s3adblock",

@@ -343,44 +343,35 @@ const columns = (N) => (el) => {
 C.bars = columns(24);
 C.days = columns(30);
 function bars() {
-  const can = HI.days && HI.days.length,
-    days30 = can && st.days,
-    L = days30
-      ? month(HI, M).map(([n, x], i) => [
-          i < 29 ? ds.format(n * 864e5) : "Today",
-          x,
-          !x || !!x.part,
-          i < 29 ? dw.format(n * 864e5) : "Today",
-        ])
-      : M.L.map(([i, x]) => [hr(i), x, 0, hr(i)]),
-    T = days30 ? sum(L.map((a) => a[1] && { ...ZERO, q: a[1].q, b: a[1].b })) : M.D,
+  // Without a finished day in the last 30 there is nothing to choose.
+  const can = HI.days && HI.days.some((d) => d[0] > M.now.n - 30),
+    long = can && !!st.days,
+    L = long
+      ? month(HI, M).map(([n, x], i) => [i < 29 ? ds.format(n * 864e5) : "Today", x, !x || !!x.part])
+      : M.L.map(([i, x]) => [hr(i), x]),
+    T = sum(L.map((a) => a[1])),
     // A new blocker: what was before it isn't missing.
     first = L.findIndex((a) => a[1]),
-    holes = days30 ? L.slice(first).filter((a) => a[2]).length : 0,
-    per = days30 ? "Lookups per day" : "Lookups per hour";
+    holes = L.slice(first).filter((a) => a[2]).length,
+    per = "Lookups per " + (long ? "day" : "hour");
   let pk = L.length - 1;
   L.forEach((a, i) => {
     if (a[1] && (!L[pk][1] || a[1].q > L[pk][1].q)) pk = i;
   });
-  const [, P, , o] = L[pk];
+  const [o, P] = L[pk];
   return card(
     "x7",
-    h(
-      "div",
-      { class: "hd rg" },
-      h("h2", {}, days30 ? "Last 30 days" : "Last 24 hours"),
+    head(
+      long ? "Last 30 days" : "Last 24 hours",
       can
         ? seg(
             "Time shown",
             [
-              [0, "24 hours"],
-              [1, "30 days"],
+              [false, "24 hours"],
+              [true, "30 days"],
             ],
-            days30 ? 1 : 0,
-            (v) => {
-              st.days = v;
-              draw();
-            },
+            long,
+            (v) => draw((st.days = v)),
             "rg",
           )
         : null,
@@ -389,15 +380,15 @@ function bars() {
     big(T.q, h("small", {}, T.q === 1 ? "lookup" : "lookups")),
     T.q
       ? say(
-          days30 ? (pk === 29 ? "Today is the busiest day" : "Busiest on ") : "Busiest at ",
-          days30 && pk === 29 ? null : B(o),
+          long ? "Busiest: " : "Busiest at ",
+          B(o),
           `, with ${many(P.q, "lookup", "lookups")}. `,
           !T.b
             ? "None had to be blocked."
             : T.b === T.q
               ? B("All of them were blocked.")
               : [B(f(T.b)), T.b === 1 ? " was blocked in all." : " were blocked in all."],
-          days30
+          long
             ? [
                 first ? ` Counted since ${L[first][0]}.` : null,
                 holes ? ` ${many(holes, "day is", "days are")} not fully known.` : null,
@@ -409,8 +400,8 @@ function bars() {
       : say("Nobody has asked for anything yet."),
     st.tbl.b
       ? table(
-          [days30 ? "Day" : "Hour", "Lookups", "Blocked"],
-          L.map(([, x, , l]) => [
+          [long ? "Day" : "Hour", "Lookups", "Blocked"],
+          L.map(([l, x]) => [
             l + (x && x.part ? `, only ${x.part}` : ""),
             x ? f(x.q) : "no data",
             x ? f(x.b) : "",
@@ -419,25 +410,21 @@ function bars() {
       : [
           fill(),
           comp(
-            days30 ? "days" : "bars",
+            long ? "days" : "bars",
             { L, mx: Math.max(1, ...L.map((a) => (a[1] ? a[1].q : 0))), pk },
             "bars swap",
             {
               role: "img",
-              "aria-label": `${per}. Most ${days30 ? "on" : "at"} ${o}: ${f(P.q)}, ${f(P.b)} blocked.`,
+              "aria-label": `${per}. Most: ${o}, ${f(P.q)}, ${f(P.b)} blocked.`,
             },
           ),
           h(
             "div",
             { class: "bax tn" },
-            (days30 ? [0, 10, 20] : [0, 6, 12, 18]).map((i) => h("span", {}, L[i][0])),
-            h("span", {}, days30 ? "today" : "now"),
+            (long ? [0, 10, 20] : [0, 6, 12, 18]).map((i) => h("span", {}, L[i][0])),
+            h("span", {}, long ? "today" : "now"),
           ),
-          h(
-            "div",
-            { class: "gap" },
-            key([...cmp, ...(days30 && L.some((a) => a[2]) ? [["hatch", "Not fully known"]] : [])]),
-          ),
+          h("div", { class: "gap" }, key(L.some((a) => a[2]) ? [...cmp, ["hatch", "Not fully known"]] : cmp)),
         ],
   );
 }

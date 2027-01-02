@@ -109,16 +109,18 @@ class DashboardLogicTest(unittest.TestCase):
         // Without a finished day there is nothing to choose.
         assert.ok(!button(show([]), '30 days')); assert.ok(!button(show(undefined), '30 days'));
         let c = show([day(1, 500, 100)]); assert.match(text(c), /^Last 24 hours/); assert.equal(button(c, '24 hours').at['aria-pressed'], 'true');
-        press(c, '30 days'); assert.equal(st.days, 1);
+        press(c, '30 days'); assert.equal(st.days, true);
+        // Only a day that is no longer shown: no choice either.
+        assert.ok(!button(show([day(30, 9)]), '30 days')); assert.ok(button(show([day(29, 9)]), '30 days'));
         // Every number in words; today is in it.
         const all = Array.from({length: 30}, (_, i) => day(30 - i, 100 + i, 10)); c = show(all);
         assert.match(text(c), /^Last 30 days/); assert.equal(button(c, '30 days').at['aria-pressed'], 'true');
         const q = all.slice(1).reduce((s, d) => s + d[1], 60);
         assert.equal(text(c.querySelector('.big')), f(q) + 'lookups');
-        assert.match(text(c), /Busiest on [^,]+(, [^,]+)?, with 129 lookups\. 305 were blocked in all\./);
+        assert.match(text(c), /Busiest: [^,]+, with 129 lookups\. 305 were blocked in all\./);
         assert.doesNotMatch(text(c), /a minute|known|Counted since/);
         assert.equal(c.querySelector('.bars')._c.d.L.length, 30);
-        assert.match(c.querySelector('.bars').at['aria-label'], /^Lookups per day\. Most on .*: 129, 10 blocked\.$/);
+        assert.match(c.querySelector('.bars').at['aria-label'], /^Lookups per day\. Most: [^,]+, 129, 10 blocked\.$/);
         // A gap and a day known in part look and read unlike a quiet day.
         c = show(all.filter((_, i) => i !== 9).map((d, i) => i === 19 ? [d[0], 3, 1, 13, 24] : i === 21 ? [d[0], 0, 0, 24, 24] : d));
         assert.match(text(c), /2 days are not fully known\./); assert.match(text(c), /Not fully known$/);
@@ -126,10 +128,15 @@ class DashboardLogicTest(unittest.TestCase):
         st.tbl.b = 1; c = bars(); const rows = inside(c, 'tr').map(text); assert.equal(rows.length, 31); assert.match(rows[0], /^DayLookupsBlocked$/);
         assert.match(rows[9], /no data$/); assert.match(rows[20], /, only 13 of 24 hours31$/); assert.match(rows[22], /00$/); assert.match(rows[30], /^Today6015$/); st.tbl.b = 0;
         // A new blocker: the days before it are not called missing in words.
-        c = show([day(2, 30, 3, 9), day(1, 50, 5)]); assert.match(text(c), /Today is the busiest day, with 60 lookups.*Counted since .*1 day is not fully known\./);
+        c = show([day(2, 30, 3, 9), day(1, 50, 5)]); assert.match(text(c), /Busiest: Today, with 60 lookups.*Counted since .*1 day is not fully known\./);
         press(c, '24 hours'); assert.match(text(bars()), /^Last 24 hours/);
+        // Just after midnight yesterday comes from its hours.
+        st.days = true; c = show([day(2, 9, 1)], {hours: aHist([[0, 1, 0], [20, 40, 4], [21, 30, 3]]).hours}); let L1 = c.querySelector('.bars')._c.d.L; assert.deepEqual([L1[28][1].q, L1[28][1].b, L1[28][2]], [70, 7, false]);
+        assert.doesNotMatch(text(c), /not fully known\./);
+        // The busiest day can be one that is known in part: its column is hatched all the same.
+        c = show([day(2, 900, 90, 22), day(1, 50, 5)]); const e0 = c.querySelector('.bars'); C.days(e0)(e0._c.d); assert.deepEqual(inside(e0, 'i').map(x => x.className).filter(x => /^at/.test(x)), ['at hatch']);
         // The pointer.
-        st.days = 1; c = show([day(2, 1200, 100, 9), day(1, 50, 5)]); const e = c.querySelector('.bars'); const up = C.days(e); up(e._c.d);
+        c = show([day(2, 1200, 100, 9), day(1, 50, 5)]); const e = c.querySelector('.bars'); const up = C.days(e); up(e._c.d);
         const at1 = i => { e.onpointermove({clientX: (i + 0.5) * 100 / 30}); return text(e.querySelector('.bub')) };
         assert.match(at1(0), /no data$/); assert.match(at1(27), /1.2k asked in 9 of 24 hours$/); assert.match(at1(28), /50 asked, 5 blocked$/); assert.equal(at1(29), 'Today  60 asked, 15 blocked');
         """)

@@ -455,12 +455,21 @@ function days(hi, zone) {
 }
 // The last 30 days, oldest first, today last: [day number, totals]. The blocker adds up the finished ones.
 // null = no data. `part`: the hours of the day that are known, if some are missing.
-function month({ days }, { now, T }) {
+function month({ days }, { now, T, H }) {
   const by = new Map(days.map((d) => [d[0], d]));
   return Array.from({ length: 30 }, (_, i) => {
     const n = now.n - 29 + i,
       [, q, b, had, of] = by.get(n) || [];
-    return [n, i === 29 ? T : of ? { ...ZERO, q, b, part: had < of ? `${had} of ${of} hours` : "" } : null];
+    return [
+      n,
+      i === 29
+        ? T
+        : of
+          ? { ...ZERO, q, b, part: had < of ? `${had} of ${of} hours` : "" }
+          : i === 28 && H[5].some(Boolean)
+            ? sum(H[5]) // just after midnight the blocker hasn't added it up yet
+            : null,
+    ];
   });
 }
 // Yesterday's blocked lookups up to this minute, or null if too many of those hours are missing.

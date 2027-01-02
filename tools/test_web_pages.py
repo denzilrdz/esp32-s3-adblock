@@ -295,6 +295,12 @@ class DashboardPageTest(unittest.TestCase):
         self.app = app_script()
         self.all = self.html + self.app
 
+    def test_the_hatch_of_a_day_lies_over_its_column(self):
+        # Behind it, it can't be seen on the tallest day.
+        rule = re.search(r"\.bars \.hatch::?before\{([^}]*)\}", self.html).group(1)
+        self.assertRegex(rule, r"z-index:1(;|$)")
+        self.assertIn("repeating-linear-gradient", rule)
+
     def test_fits_budgets(self):
         page, script = self.html.encode(), self.app.encode()
         self.assertLessEqual(len(page) + len(script), RAW_BUDGET)
