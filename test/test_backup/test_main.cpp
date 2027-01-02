@@ -152,6 +152,19 @@ static void test_hostname_is_not_restored_from_backup() {
   TEST_ASSERT_EQUAL_UINT32(42, imported.settings.blockedTtl);
 }
 
+static void test_cpu_speed_backup() {
+  Backup exported, imported;
+  exported.settings.cpuMhz = 160;
+  config::BackupMeta meta;
+  const std::string json = write(exported, meta);
+  TEST_ASSERT_TRUE(json.find("\"cpu_mhz\": 160") != std::string::npos);
+  TEST_ASSERT_TRUE(parse(json, imported));
+  TEST_ASSERT_EQUAL(160, imported.settings.cpuMhz);
+  TEST_ASSERT_FALSE(parse(wrap("\"settings\":{\"cpu_mhz\":120}"), imported));
+  TEST_ASSERT_TRUE(parse(wrap("\"settings\":{\"blk_ttl\":42}"), imported, nullptr, 0, exported.settings));
+  TEST_ASSERT_EQUAL(160, imported.settings.cpuMhz);
+}
+
 static void test_every_key_is_settable() {
   for (size_t i = 0; i < config::kKeyCount; i++) {
     AppConfig c;
@@ -1142,6 +1155,7 @@ int main(int, char**) {
   RUN_TEST(test_blocklist_url_rules_are_shared_with_the_dashboard);
   RUN_TEST(test_reboot_settings_survive_nvs_round_trip);
   RUN_TEST(test_every_key_is_settable);
+  RUN_TEST(test_cpu_speed_backup);
   RUN_TEST(test_a_file_without_the_help_page_leaves_the_setting);
   RUN_TEST(test_static_ip_is_neither_exported_nor_restored);
   RUN_TEST(test_hostname_is_not_restored_from_backup);

@@ -85,11 +85,11 @@ static void test_every_setting_has_a_plain_error_text() {
   TEST_ASSERT_EQUAL_STRING("Custom DNS address: enter numbers like 9.9.9.9.", config::fieldError("up_cip"));
   TEST_ASSERT_EQUAL_STRING("Time zone: that isn't a valid setting. Pick a city from the list.",
                            config::fieldError("tz"));
-  const char* keys[] = {"hostname", "ip_mode",  "ip_addr",   "ip_mask",   "ip_gw",    "up_pri",    "up_sec",
-                        "up_doh",   "up_plain", "up_cip",    "up_cip2",   "up_cname", "up_cdoh",   "pad",
-                        "ad",       "blk_ttl",  "ff_canary", "icloud",    "priv_rev", "tz",        "log",
-                        "rb_mode",  "rb_day",   "rb_time",   "qlog",      "help",     "btn_pause", "led",
-                        "led_pin",  "cname",    "rebind",    "find_names"};
+  const char* keys[] = {"hostname", "ip_mode",  "ip_addr",   "ip_mask",    "ip_gw",    "up_pri",    "up_sec",
+                        "up_doh",   "up_plain", "up_cip",    "up_cip2",    "up_cname", "up_cdoh",   "pad",
+                        "ad",       "blk_ttl",  "ff_canary", "icloud",     "priv_rev", "tz",        "log",
+                        "rb_mode",  "rb_day",   "rb_time",   "qlog",       "help",     "btn_pause", "led",
+                        "led_pin",  "cname",    "rebind",    "find_names", "cpu_mhz"};
   const std::string tooLong(200, 'x');  // no setting takes this
   for (const char* k : keys) {
     AppConfig c;
@@ -236,6 +236,35 @@ static void test_restart_needed_only_for_dns_settings() {
   TEST_ASSERT_FALSE(config::requiresRestart(a, b));
   b.plainFallback = false;
   TEST_ASSERT_TRUE(config::requiresRestart(a, b));
+}
+
+static void test_cpu_speed() {
+  AppConfig c, defaults;
+  TEST_ASSERT_EQUAL(240, c.cpuMhz);
+  for (const char* bad : {"80", "120", "0", "161", "160.0", "160MHz", "-160", "65536", ""}) {
+    assertSet(SetResult::kInvalid, c, "cpu_mhz", bad);
+    TEST_ASSERT_EQUAL(240, c.cpuMhz);
+  }
+  assertSet(SetResult::kOk, c, "cpu_mhz", "160");
+  TEST_ASSERT_TRUE(config::requiresRestart(defaults, c));
+  TEST_ASSERT_FALSE(config::requiresRestart(c, c));
+  MemKvStore kv;
+  TEST_ASSERT_TRUE(config::save(kv, c));
+  AppConfig loaded;
+  TEST_ASSERT_TRUE(config::load(kv, loaded));
+  TEST_ASSERT_EQUAL(160, loaded.cpuMhz);
+  assertSet(SetResult::kOk, loaded, "cpu_mhz", "240");
+  TEST_ASSERT_TRUE(config::requiresRestart(c, loaded));
+  kv.setU32("cpu_mhz", 120);
+  AppConfig corrupt;
+  TEST_ASSERT_TRUE(config::load(kv, corrupt));
+  TEST_ASSERT_EQUAL(240, corrupt.cpuMhz);
+  MemKvStore old;
+  old.setU32("cfg_ver", 1);
+  TEST_ASSERT_TRUE(config::load(old, defaults));
+  TEST_ASSERT_EQUAL(240, defaults.cpuMhz);
+  c.cpuMhz = 80;
+  TEST_ASSERT_FALSE(config::validate(c, nullptr));
 }
 
 static void test_device_hostname() {
@@ -671,6 +700,7 @@ int main(int, char**) {
   RUN_TEST(test_bad_upstreams_reset_nothing_else);
   RUN_TEST(test_restart_needed_only_for_dns_settings);
   RUN_TEST(test_device_hostname);
+  RUN_TEST(test_cpu_speed);
   RUN_TEST(test_default_chain_order);
   RUN_TEST(test_chain_respects_fallback_switches_and_custom_provider);
   RUN_TEST(test_static_ip_validation);

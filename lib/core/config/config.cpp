@@ -194,6 +194,9 @@ SetResult setField(AppConfig& c, const char* key, const char* raw) {
   else if (!strcmp(key, "log")) {
     ok = parseU32(v, 0, 3, n);
     if (ok) c.logLevel = static_cast<uint8_t>(n);
+  } else if (!strcmp(key, "cpu_mhz")) {
+    ok = !strcmp(v, "160") || !strcmp(v, "240");
+    if (ok) c.cpuMhz = !strcmp(v, "160") ? 160 : 240;
   } else if (!strcmp(key, "rb_mode")) {
     ok = sched::parseRebootMode(v, c.reboot.mode);
   } else if (!strcmp(key, "rb_day")) {
@@ -227,6 +230,7 @@ const char* fieldError(const char* key) {
       {"blk_ttl", "How long devices remember a blocked name: enter 0 to 3600 seconds."},
       {"tz", "Time zone: that isn't a valid setting. Pick a city from the list."},
       {"log", "Log detail: enter a number from 0 to 3."},
+      {"cpu_mhz", "CPU speed: choose 160 or 240 MHz."},
       {"rb_mode", "Restart schedule: choose off, daily or weekly."},
       {"rb_day", "Restart day: pick a day of the week."},
       {"rb_time", "Restart time: enter a time like 04:30."},
@@ -247,6 +251,8 @@ bool validate(const AppConfig& c, const char** why) {
   const char* reason = nullptr;
   if (!validDeviceHostname(c.hostname))
     reason = fieldError("hostname");
+  else if (c.cpuMhz != 160 && c.cpuMhz != 240)
+    reason = fieldError("cpu_mhz");
   else if (c.primary == Provider::kNone)
     reason = "Choose a main DNS provider.";
   else if (c.primary == c.secondary)
@@ -270,9 +276,9 @@ bool load(const hal::IKeyValueStore& kv, AppConfig& c) {
                             "ip_addr", "ip_mask", "ip_gw",   "qlog",     "led"};
   for (const char* k : textKeys)
     if (kv.getString(k, buf, sizeof(buf))) setField(c, k, buf);
-  const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad",    "ad",        "blk_ttl",
-                           "ff_canary", "icloud",   "priv_rev", "log",    "rb_day",    "help",
-                           "btn_pause", "led_pin",  "cname",    "rebind", "find_names"};
+  const char* u32Keys[] = {"up_doh",    "up_plain", "up_cdoh",  "pad",    "ad",         "blk_ttl",
+                           "ff_canary", "icloud",   "priv_rev", "log",    "rb_day",     "help",
+                           "btn_pause", "led_pin",  "cname",    "rebind", "find_names", "cpu_mhz"};
   for (const char* k : u32Keys) {
     uint32_t v;
     if (kv.getU32(k, v)) {
@@ -297,7 +303,7 @@ bool save(hal::IKeyValueStore& kv, const AppConfig& c) {
             kv.setU32("help", c.helpPage) && kv.setU32("btn_pause", c.buttonPause) &&
             kv.setString("led", diag::lightModeName(c.light)) && kv.setU32("led_pin", c.lightPin) &&
             kv.setU32("cname", c.checks.cname) && kv.setU32("rebind", c.checks.rebind) &&
-            kv.setU32("find_names", c.findNames);
+            kv.setU32("find_names", c.findNames) && kv.setU32("cpu_mhz", c.cpuMhz);
   char hhmm[6];
   snprintf(hhmm, sizeof(hhmm), "%02u:%02u", c.reboot.hour % 24u, c.reboot.minute % 60u);
   ok = ok && kv.setString("rb_mode", sched::rebootModeName(c.reboot.mode)) &&
@@ -308,19 +314,20 @@ bool save(hal::IKeyValueStore& kv, const AppConfig& c) {
   return ok && kv.setString("hostname", c.hostname) && kv.setU32("cfg_ver", kSchemaVersion);
 }
 
-const char* const kKeys[] = {"up_pri",   "up_sec",   "up_doh",    "up_plain",  "up_cip",  "up_cip2",
-                             "up_cname", "up_cdoh",  "pad",       "ad",        "blk_ttl", "ff_canary",
-                             "icloud",   "priv_rev", "tz",        "log",       "rb_mode", "rb_day",
-                             "rb_time",  "qlog",     "help",      "btn_pause", "led",     "led_pin",
-                             "cname",    "rebind",   "find_names"};
+const char* const kKeys[] = {"up_pri",   "up_sec",   "up_doh",     "up_plain",  "up_cip",  "up_cip2",
+                             "up_cname", "up_cdoh",  "pad",        "ad",        "blk_ttl", "ff_canary",
+                             "icloud",   "priv_rev", "tz",         "log",       "rb_mode", "rb_day",
+                             "rb_time",  "qlog",     "help",       "btn_pause", "led",     "led_pin",
+                             "cname",    "rebind",   "find_names", "cpu_mhz"};
 const size_t kKeyCount = sizeof(kKeys) / sizeof(kKeys[0]);
 
 bool requiresRestart(const AppConfig& a, const AppConfig& b) {
-  return strcmp(a.hostname, b.hostname) != 0 || !sameAddressing(a.ip, b.ip) || a.primary != b.primary ||
-         a.secondary != b.secondary || a.dohFallback != b.dohFallback || a.plainFallback != b.plainFallback ||
-         strcmp(a.customIp, b.customIp) != 0 || strcmp(a.customIp2, b.customIp2) != 0 ||
-         strcmp(a.customName, b.customName) != 0 || a.customDoh != b.customDoh || a.padding != b.padding ||
-         a.passAd != b.passAd || a.blockedTtl != b.blockedTtl || a.firefoxCanary != b.firefoxCanary ||
+  return a.cpuMhz != b.cpuMhz || strcmp(a.hostname, b.hostname) != 0 || !sameAddressing(a.ip, b.ip) ||
+         a.primary != b.primary || a.secondary != b.secondary || a.dohFallback != b.dohFallback ||
+         a.plainFallback != b.plainFallback || strcmp(a.customIp, b.customIp) != 0 ||
+         strcmp(a.customIp2, b.customIp2) != 0 || strcmp(a.customName, b.customName) != 0 ||
+         a.customDoh != b.customDoh || a.padding != b.padding || a.passAd != b.passAd ||
+         a.blockedTtl != b.blockedTtl || a.firefoxCanary != b.firefoxCanary ||
          a.icloudRelay != b.icloudRelay || a.privateReverse != b.privateReverse;
 }
 

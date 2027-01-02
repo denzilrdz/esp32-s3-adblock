@@ -548,7 +548,7 @@ function edit(k, v) {
 }
 const dirty = () => Object.keys(ED).length > 0;
 // The blocker restarts for these.
-const RESTARTS = /^(hostname|ip_|up_|pad$|ad$|blk_ttl|ff_canary|icloud|priv_rev)/;
+const RESTARTS = /^(hostname|ip_|up_|pad$|ad$|blk_ttl|ff_canary|icloud|priv_rev|cpu_mhz$)/;
 function unsaved() {
   if (!dirty()) return null;
   return h(

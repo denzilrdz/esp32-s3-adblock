@@ -449,7 +449,8 @@ void test_every_setting_is_sorted() {
   // Never a password, a key or anything else secret.
   for (size_t i = 0; i < config::kKeyCount; i++)
     TEST_ASSERT_TRUE_MESSAGE(follow::knownSetting(config::kKeys[i]), config::kKeys[i]);
-  for (const char* k : {"hostname", "ip_mode", "ip_addr", "log", "auth_pw", "ff_key", "fm_key", "btn_pause"})
+  for (const char* k :
+       {"hostname", "ip_mode", "ip_addr", "log", "auth_pw", "ff_key", "fm_key", "btn_pause", "cpu_mhz"})
     TEST_ASSERT_FALSE_MESSAGE(follow::copiedSetting(k), k);
   TEST_ASSERT_TRUE(follow::copiedSetting("find_names"));  // off at home means off on both
 }
@@ -476,8 +477,14 @@ void test_shifted_times() {
   in.settings.reboot = {sched::RebootMode::kWeekly, 6, 23, 0};
   strcpy(in.settings.hostname, "other");
   in.settings.logLevel = 3;
+  in.settings.cpuMhz = 240;
   in.settings.blockedTtl = 99;
   config::AppConfig own;
+  own.cpuMhz = 160;
+  TEST_ASSERT_FALSE(follow::sameCopied(in.settings, own));
+  config::AppConfig onlyCpu = own;
+  onlyCpu.cpuMhz = 240;
+  TEST_ASSERT_TRUE(follow::sameCopied(onlyCpu, own));
   follow::adapt(in, own);
   const uint32_t s = follow::shiftMinutes(23 * 60 + 10, 23 * 60, true);
   TEST_ASSERT_EQUAL((23 * 60 + 10 + s) % 1440, in.blocklistHour * 60 + in.blocklistMinute);
@@ -485,11 +492,14 @@ void test_shifted_times() {
   TEST_ASSERT_EQUAL(0, in.settings.reboot.weekday);  // Saturday night becomes Sunday
   TEST_ASSERT_EQUAL_STRING("s3adblock", in.settings.hostname);
   TEST_ASSERT_EQUAL(2, in.settings.logLevel);
+  TEST_ASSERT_EQUAL(160, in.settings.cpuMhz);
   TEST_ASSERT_EQUAL(99, in.settings.blockedTtl);
 }
 
 void test_everything_is_copied() {
   Pair p;
+  p.main.set("cpu_mhz", "160");
+  TEST_ASSERT_TRUE(p.main.text().find("cpu_mhz") == std::string::npos);
   p.main.rule("blocked.example");
   p.main.rule("allowed.example", true);
   p.main.name(ip(20), "Tablet");
@@ -528,6 +538,7 @@ void test_everything_is_copied() {
   TEST_ASSERT_TRUE(b.devices.profileOf(ip(20)) != 0);
   TEST_ASSERT_TRUE(b.config.helpPage);
   TEST_ASSERT_EQUAL(2, b.config.logLevel);
+  TEST_ASSERT_EQUAL(240, b.config.cpuMhz);
   TEST_ASSERT_EQUAL_STRING("https://lists.example/mine.bin", b.url.c_str());
   TEST_ASSERT_EQUAL(5 * 60 + 30, b.hour * 60 + b.minute);
   TEST_ASSERT_TRUE(b.follower.status().mainUploaded);

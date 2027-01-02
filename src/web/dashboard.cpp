@@ -566,7 +566,8 @@ void Dashboard::handleStats() {
     << ",\"weak\":" << b(ctx_.health && ctx_.health->wifiWeak.load()) << "}";
   j << ",\"uptime\":" << q(uptime) << ",\"uptimeSec\":" << up << ",\"heap\":" << ESP.getFreeHeap()
     << ",\"heapMin\":" << ESP.getMinFreeHeap() << ",\"heapBlock\":" << ESP.getMaxAllocHeap()
-    << ",\"psram\":" << ESP.getFreePsram() << ",\"temp\":" << static_cast<double>(temperatureRead());
+    << ",\"psram\":" << ESP.getFreePsram() << ",\"temp\":" << static_cast<double>(temperatureRead())
+    << ",\"cpuMhz\":" << getCpuFrequencyMhz();
   j << ",\"setupRequired\":" << b(ctx_.passwords->mustChange());
   if (!live) writeRestart(j, ctx_.restart);
   j << ",\"timeSynced\":" << b(bl.timeSynced) << ",\"now\":" << q(formatTime(time(nullptr)));
@@ -811,7 +812,7 @@ void Dashboard::handleGetConfig() {
     << ",\"ip_addr\":" << q(fixed ? String(c.ip.address) : WiFi.localIP().toString())
     << ",\"ip_mask\":" << q(fixed ? String(c.ip.mask) : WiFi.subnetMask().toString())
     << ",\"ip_gw\":" << q(fixed ? String(c.ip.gateway) : WiFi.gatewayIP().toString());
-  j << ",\"tz\":" << q(c.timezone) << ",\"log\":" << c.logLevel;
+  j << ",\"tz\":" << q(c.timezone) << ",\"log\":" << c.logLevel << ",\"cpu_mhz\":" << c.cpuMhz;
   j << ",\"rb_mode\":" << q(sched::rebootModeName(c.reboot.mode)) << ",\"rb_day\":" << c.reboot.weekday
     << ",\"help\":" << b(c.helpPage) << ",\"btn_pause\":" << b(c.buttonPause)
     << ",\"led\":" << q(diag::lightModeName(c.light)) << ",\"led_pin\":" << c.lightPin
@@ -873,6 +874,7 @@ void Dashboard::handleSetConfig() {
     return;
   }
   const bool renamed = strcmp(ctx_.config->hostname, next.hostname) != 0;
+  const bool cpuChanged = ctx_.config->cpuMhz != next.cpuMhz;
   *ctx_.config = next;
   if (ctx_.applyLive) ctx_.applyLive(next);  // also before a restart: a stricter qlog erases now
   ctx_.log->log(LogLevel::kInfo, kTag, "settings saved%s", restart ? "; restarting" : "");
@@ -884,11 +886,14 @@ void Dashboard::handleSetConfig() {
       sendText(200, String("saved; restarting with DHCP. Open http://") + next.hostname + ".local");
     else if (renamed)
       sendText(200, String("saved; restarting. Open http://") + next.hostname + ".local or the device IP");
+    else if (cpuChanged)
+      sendText(200, "saved; restarting to apply CPU speed");
     else
       sendText(200, "saved; restarting to apply DNS settings");
-    saveAndRestart(newIp     ? "IP address changed (dashboard)"
-                   : renamed ? "hostname changed (dashboard)"
-                             : "DNS settings changed");
+    saveAndRestart(newIp        ? "IP address changed (dashboard)"
+                   : renamed    ? "hostname changed (dashboard)"
+                   : cpuChanged ? "CPU speed changed (dashboard)"
+                                : "DNS settings changed");
   }
   sendText(200, "saved");
 }
@@ -1863,10 +1868,12 @@ void Dashboard::handleImportDone() {
     sendText(failed.length() && !done.length() ? 507 : 200, msg);
     return;
   }
+  const bool cpuChanged = ctx_.config->cpuMhz != b.settings.cpuMhz;
   *ctx_.config = b.settings;
   if (ctx_.applyLive) ctx_.applyLive(b.settings);  // also before a restart, as above
   if (restart) {
-    sendText(200, msg + "; restarting to apply DNS settings");
+    sendText(200,
+             msg + (cpuChanged ? "; restarting to apply CPU speed" : "; restarting to apply DNS settings"));
     saveAndRestart("settings imported (dashboard)");
   }
   sendText(200, msg);

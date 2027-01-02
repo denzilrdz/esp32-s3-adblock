@@ -157,7 +157,7 @@
   }
 
   // Settings that an older visit in this tab doesn't have yet.
-  const LATER = { btn_pause: false, led: "off", led_pin: 48, cname: true, rebind: false, find_names: true };
+  const LATER = { cpu_mhz: 240, btn_pause: false, led: "off", led_pin: 48, cname: true, rebind: false, find_names: true };
   function fresh(now) {
     const cfg = {
       hostname: "s3adblock",
@@ -955,6 +955,7 @@
       heapMin: 97312,
       heapBlock: 69620,
       psram: 4392960 - f(st.cacheEntries) * 96,
+      cpuMhz: st.cfg.cpu_mhz,
       temp: Math.round(10 * (40.8 + 1.4 * hash(f(now / 60000)))) / 10,
       setupRequired: false,
       restart: {
@@ -1665,6 +1666,11 @@
           msg = "Status light: its pin can only be 48 or 38.";
           break;
         }
+        if (![160, 240].includes(next.cpu_mhz)) {
+          code = 400;
+          msg = "CPU speed: choose 160 or 240 MHz.";
+          break;
+        }
         if (!LEVELS.includes(next.qlog)) {
           code = 400;
           msg = "Query log: choose full, anon or off.";
@@ -1675,6 +1681,7 @@
           break;
         }
         const renamed = next.hostname !== st.cfg.hostname;
+        const cpuChanged = next.cpu_mhz !== st.cfg.cpu_mhz;
         const upChanged = ["up_pri", "up_sec", "up_doh", "up_plain"].some((k) => next[k] !== st.cfg[k]);
         const stricter = LEVELS.indexOf(next.qlog) > LEVELS.indexOf(st.cfg.qlog),
           looser = LEVELS.indexOf(next.qlog) < LEVELS.indexOf(st.cfg.qlog);
@@ -1685,6 +1692,9 @@
         if (renamed) {
           restart("hostname changed (dashboard)", now);
           msg = "saved; restarting to apply hostname";
+        } else if (cpuChanged) {
+          restart("CPU speed changed (dashboard)", now);
+          msg = "saved; restarting to apply CPU speed";
         } else if (upChanged) {
           restart("DNS settings changed", now);
           msg = "saved; restarting to apply DNS settings";
@@ -1692,11 +1702,14 @@
         break;
       }
       case "/api/settings/import": {
+        const oldCpu = st.cfg.cpu_mhz;
         let ok = false;
         try {
           const file = body instanceof FormData ? body.get("f") : null,
             j = file ? JSON.parse(await file.text()) : null;
           if (j && j.format === "esp32-s3-adblock-settings" && j.version === 1) {
+            if (j.settings && "cpu_mhz" in j.settings && ![160, 240].includes(j.settings.cpu_mhz))
+              throw new Error("invalid CPU speed");
             const old = LEVELS.indexOf(st.cfg.qlog);
             if (j.settings)
               for (const k in j.settings)
@@ -1742,6 +1755,10 @@
         } catch (e) {}
         code = ok ? 200 : 400;
         msg = ok ? "settings imported" : "not a settings file from this ad blocker";
+        if (ok && oldCpu !== st.cfg.cpu_mhz) {
+          restart("settings imported (dashboard)", now);
+          msg += "; restarting to apply CPU speed";
+        }
         break;
       }
       case "/api/password":

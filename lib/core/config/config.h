@@ -45,6 +45,7 @@ struct AppConfig {
   bool findNames = true;     // "find_names": names of devices from the network (§5.9), applied live
   bool helpPage = false;     // "help": /help, without a login (lib/core/help), applied live
   char timezone[48] = "UTC0";
+  uint16_t cpuMhz = 240;                                      // fixed CPU clock, applied at boot
   uint8_t logLevel = 2;                                       // 0 error .. 3 debug
   sched::RebootPlan reboot;                                   // scheduled reboot, off by default
   diag::QueryLogLevel queryLog = diag::QueryLogLevel::kFull;  // qlog (full|anon|off), applied live

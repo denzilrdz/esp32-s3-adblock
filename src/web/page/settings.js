@@ -1233,6 +1233,7 @@ const facts = () => [
     `${f(S.heap)} B free, lowest ${f(S.heapMin)} B, largest block ${f(S.heapBlock)} B, PSRAM ${mb(S.psram)} free`,
   ],
   ["Temperature", S.temp + " °C"],
+  S.cpuMhz == null ? null : ["CPU speed", S.cpuMhz + " MHz"],
   ["Wi-Fi signal", S.rssi + " dBm"],
   HL && [
     "Restarts",
@@ -1398,6 +1399,12 @@ function detailsCard() {
             : pick("led_pin", "Pin of the status light", "Try the other one if the light stays dark", [
                 [48, "48"],
                 [38, "38"],
+              ]),
+          CF.cpu_mhz == null
+            ? null
+            : pick("cpu_mhz", "CPU speed", "Changing the speed restarts the blocker.", [
+                ["240", "240 MHz"],
+                ["160", "160 MHz"],
               ]),
           row(
             "Remembered answers",
