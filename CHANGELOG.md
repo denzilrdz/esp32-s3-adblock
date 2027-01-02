@@ -6,25 +6,40 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Your internet may fail, your sites less often: the blocker now helps out with what it remembers. You can also block by
+pattern, see 30 days, and pause blocking from Home Assistant.
+
+Update from the dashboard (_Settings → Update_). Password, Wi-Fi, settings, rules and devices stay.
+**With two blockers, update both:** an older second one may stop copying until you do.
+
+What is different after the update, without you doing anything:
+
+- **Old answers when no DNS provider answers.** The blocker then gives the last answer it knew, up to a day after it
+  ran out, instead of an error. What you block stays blocked. _Activity_ shows _Old answer_. Switch it off under
+  _Settings → DNS provider → If no provider answers_.
+- **The last 30 days on _Home_:** tap _30 days_ above the columns. Only totals are kept, no names or devices. The first
+  days are there at once. A hatched day is not fully known.
+
 ### Added
 
-- **Patterns in your own rules:** `*` stands for anything, as in `ads*.example.com`, `*doubleclick*` or `*.xyz`, in the
-  same field for allowed and blocked sites. Before it saves, the page shows which of the latest lookups fit.
-  Up to 32 per list. A site that you allow stays allowed. They are in backups and copied to a second blocker: update that one too, or it stops copying. Version 1.0.0 doesn't know them:
-  it ignores them, and its next change of the same list removes them.
-- **Pause blocking from Home Assistant:** a second key, the pause key, can pause blocking for 1 minute to 24 hours, turn it on
-  again and see whether it is on (`/api/pause`), nothing else. Off until you make one under _Settings → Access and setup_. [The
-  guide](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md#4-pause-blocking) has a switch to
-  copy. With two blockers, a pause counts only for the one that is asked. Version 1.0.0 ignores the key, and there holding **BOOT** doesn't remove
-  it: if you go back, remove the key first.
-- _Home_ shows the lookups and blocked ones of the last 30 days: tap _30 days_ above the columns. The blocker keeps
-  these totals through a restart, without names or devices. After the update the first days are there already,
-  as far as the 8 days of hours reach. A day with hours missing is hatched; a gap under about 2 hours may not show. Scripts find them as `days` in `/api/history`.
-- Choose 240 or 160 MHz under _Settings → Technical details_ and see the current CPU speed under _State_.
-- **Old answers during an outage:** if no DNS provider can be reached, the blocker answers from memory with what it last
-  knew, for up to a day, and never instead of a fresh answer. _Activity_ shows them as _Old answer_. This is on;
-  switch it off under _Settings → DNS provider → If no provider answers_. For scripts: the setting `stale`, `dns.stale` in
-  `/api/stats`, `"by":"stale"` in `/api/log` and `adblock_dns_stale_total` in `/metrics`.
+- **Patterns:** `*` stands for anything in your allowed and blocked sites, as in `ads*.example.com` or `*.xyz`. Before it
+  saves, the page shows which of the latest lookups fit. Up to 32 to block and 32 to allow; allow is stronger.
+- **Pause blocking from Home Assistant** and similar programs, for up to 24 hours, with a key of its own: _Settings →
+  Access and setup → Pause key_. [How to set it
+  up](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md#4-pause-blocking). It counts only for
+  the blocker that is asked.
+- **CPU speed:** 240 MHz as before, or 160 MHz, under _Settings → Technical details_. Thanks to koralatov (#40).
+
+### For scripts
+
+- `days` in `/api/history`, `/api/pause`, the settings `stale` and `cpu_mhz`, `dns.stale` and `cpuMhz` in `/api/stats`,
+  `"by":"stale"` in `/api/log`, `adblock_dns_stale_total` in `/metrics`.
+
+### Two blockers, or going back to 1.0.0
+
+- A second blocker with 1.0.0 copies nothing while the main one has a pattern or old answers switched off.
+- 1.0.0 ignores patterns, and its next change of the same list removes them. It also ignores the pause key, and holding
+  **BOOT** there doesn't remove it: remove the key before you go back.
 
 ## [1.0.0] - 2027-01-01
 

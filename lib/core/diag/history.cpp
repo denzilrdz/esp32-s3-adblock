@@ -223,7 +223,8 @@ void History::record(uint32_t clientIpv4, const char* name, size_t nameLen, Quer
     h.bUs += us;
   } else if (outcome == QueryOutcome::kCached) {
     h.m++;
-    h.mUs += us;
+    // An old answer can come after seconds of failed tries: that says nothing about the memory's speed.
+    if (reason != QueryReason::kStale) h.mUs += us;
   } else if (outcome == QueryOutcome::kForwarded) {
     h.f++;
     h.fUs += us;

@@ -597,6 +597,24 @@ static void test_abandoned_doh_request_closes_stream() {
   TEST_ASSERT_EQUAL(2, doh->connects);
 }
 
+// At 160 MHz a full handshake takes up to 2.3 s, and a slow line adds to it.
+static void test_a_slow_cpu_gets_more_time() {
+  for (const bool slow : {false, true}) {
+    setUp();
+    upstream::ForwarderConfig cfg;
+    if (slow) upstream::giveTimeForSlowCpu(cfg);
+    TEST_ASSERT_LESS_THAN(cfg.maxBlockingMs, cfg.connectTimeoutMs);  // or no connect ever starts
+    TEST_ASSERT_LESS_THAN(cfg.maxAgeMs, cfg.totalDeadlineMs);
+    build(cfg);
+    dot1->onConnect = [] { fakeClock.advanceMs(2900); };
+    fwd->submit(1, query("first.example"));
+    fwd->poll(0);
+    TEST_ASSERT_EQUAL(1, sink.results.size());
+    TEST_ASSERT_EQUAL(slow, sink.results[0].ok);
+    TEST_ASSERT_EQUAL(1, dot1->connects);
+  }
+}
+
 static void test_consecutive_slow_doh_queries_do_not_enable_plain_fallback() {
   const upstream::ForwarderConfig cfg;
   upstream::ITransport* chain[] = {doh.get(), plain.get()};
@@ -2174,6 +2192,7 @@ int main(int, char**) {
   RUN_TEST(test_no_renewal_without_a_ticket);
   RUN_TEST(test_failed_ticket_renewal_blames_nobody_and_waits);
   RUN_TEST(test_ticket_renewal_never_evicts_an_open_connection);
+  RUN_TEST(test_a_slow_cpu_gets_more_time);
   RUN_TEST(test_ticket_renewal_waits_while_a_query_is_in_flight_elsewhere);
   return UNITY_END();
 }

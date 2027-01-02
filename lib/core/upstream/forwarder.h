@@ -105,6 +105,14 @@ class IForwarderSink {
 };
 
 // Result of the last startProbe() run for one upstream.
+// A full handshake is arithmetic: 1.4 to 1.6 s at 240 MHz, 1.9 to 2.3 s at 160 MHz (measured 2027-01-02,
+// without the network). The usual limits would leave a slow line too little of them. Still one connect per
+// call (maxBlockingMs), with something left for the call itself.
+inline void giveTimeForSlowCpu(ForwarderConfig& c) {
+  c.totalDeadlineMs = 3300;
+  c.connectTimeoutMs = 3800;
+}
+
 enum class ProbeResult : uint8_t {
   kNone,           // never tested
   kPending,        // waiting for its turn, or in flight

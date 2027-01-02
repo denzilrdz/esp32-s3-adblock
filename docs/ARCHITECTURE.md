@@ -1669,7 +1669,8 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
   (`TlsStream` drives mbedTLS directly on an lwIP socket and keeps the session with
   `mbedtls_ssl_get_session`/`set_session`, because `esp_tls`'s ticket API is not
   compiled into the prebuilt library). A full handshake (ECDHE + certificate chain)
-  measured **~1.5 s** on the DevKitC-1 (9.9.9.9, 2026-10-15); a resumed one skips the
+  measured **~1.5 s** on the DevKitC-1 (9.9.9.9, 2026-10-15), and up to 2.3 s at 160 MHz (`cpu_mhz`), where a
+  query has 3.3 s and a connect 3.8 s (`giveTimeForSlowCpu()`) instead of 2.5 s and 3 s; a resumed one skips the
   ECDHE and certificate cost _(verify on hardware: resumed handshake time)_.
 - **Deadlines:** a query has 2.5 s from `submit()`, but at most 5 s from its arrival
   (`maxAgeMs`), and no connect is started for it once it is 4 s old (`maxConnectAgeMs`).
@@ -1929,8 +1930,7 @@ metadata only and never imported):
   "rules": {
     "block": ["ads.example.com"],
     "allow": [],
-    "blockPatterns": ["ads*.example.net"],
-    "allowPatterns": []
+    "blockPatterns": ["ads*.example.net"]
   },
   "bans": ["192.168.1.50"],
   "bansByMac": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "madeFor": "192.168.1.23" }],

@@ -368,6 +368,7 @@ void startDnsService() {
   cfg.local.icloudPrivateRelay = gConfig.icloudRelay;
   cfg.local.privateReverse = gConfig.privateReverse;
   cfg.forwarder.allowPlainFallback = gConfig.plainFallback;
+  if (getCpuFrequencyMhz() < 240) upstream::giveTimeForSlowCpu(cfg.forwarder);
   cfg.forwarder.query.padding = gConfig.padding;
   cfg.forwarder.query.requestAd = gConfig.passAd;
   cfg.queryLog = gQueryLog;

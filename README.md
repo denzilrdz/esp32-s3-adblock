@@ -468,6 +468,7 @@ The page needs Safari 16.4, Chrome 111, Firefox 113 or newer.
 | Blocklist URL and daily update time                                             | this repo's daily list, 02:00                              |
 | Time zone                                                                       | UTC (50 zones in a dropdown, or any POSIX TZ string)       |
 | Scheduled reboot                                                                | never (or every day / every week at a set time)            |
+| CPU speed                                                                       | 240 MHz (or 160 MHz)                                       |
 | Query log: full, without client addresses, or off                               | full (memory only, gone after a restart)                   |
 | Custom block / allow rules, banned clients, pause                               |                                                            |
 | Allow rules for 1 hour, or 1 min to 24 h by script (up to 32)                   | none                                                       |
@@ -505,7 +506,7 @@ file back, on the same board after an erase or on a second board:
   address, which is loaded at once and replaces a list you uploaded. The dashboard names all of them and asks
   first; a script gets no question.
 - If the power goes during a restore, a part may be restored and a part not. Restore the same file again.
-- Changing the upstream DNS restarts the device; everything else applies at once.
+- Changing the upstream DNS or the CPU speed restarts the device; everything else applies at once.
 - Scripts: `curl -u admin:<password> http://s3adblock.local/api/settings/export -o settings.json`
   and `curl -u admin:<password> -H 'X-Requested-With: adblock' -F f=@settings.json http://s3adblock.local/api/settings/import`.
 
@@ -532,7 +533,7 @@ first), and it copies the first, so you change things in one place. You set it u
 - **Each blocker shows only the lookups it got itself.** Look on both if a site is blocked or a device seems to be
   missing. _Check this device_ may say that some or all lookups went to the other blocker: with two that is normal. If
   all did, check there too.
-- **Not copied:** Wi-Fi, passwords, keys, name and address of the blocker, the button and the light, pauses of profiles or
+- **Not copied:** Wi-Fi, passwords, keys, name and address of the blocker, the button and the light, the CPU speed, pauses of profiles or
   of all blocking, rules that end by themselves, the log, and a list file you uploaded (upload it there too).
 - **Keep the key to yourself.** Whoever has it can read your rules, device names and profiles, and can change the
   settings of every blocker that follows, also its DNS server. The copies are encrypted; the key itself crosses your

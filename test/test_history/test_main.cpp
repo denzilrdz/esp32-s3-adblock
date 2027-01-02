@@ -159,13 +159,16 @@ void test_outcomes_and_answer_times() {
        {QueryOutcome::kBanned, QueryOutcome::kLocal, QueryOutcome::kRewritten, QueryOutcome::kFailed})
     b.ask(1, o, 7000);
   b.h.record(ip(127, 0, 0, 1), "own.example", 11, QueryOutcome::kForwarded, 5);  // the board's own
+  // An old answer after 2.5 s of failed tries counts, but not its time.
+  b.h.record(ip(192, 168, 1, 9), "old.example", 11, QueryOutcome::kCached, 2500000,
+             diag::QueryReason::kStale);
   const HistorySnapshot& s = b.shot();
   TEST_ASSERT_EQUAL_UINT(1, s.hours);
   TEST_ASSERT_EQUAL_UINT32(local(2026, 12, 31, 10), s.hour[0].start);  // UTC+05:30: not a UTC hour
   const diag::HourTotals& t = s.hour[0].t;
-  TEST_ASSERT_EQUAL_UINT32(16, t.n);
+  TEST_ASSERT_EQUAL_UINT32(17, t.n);
   TEST_ASSERT_EQUAL_UINT32(5, t.b);
-  TEST_ASSERT_EQUAL_UINT32(4, t.m);
+  TEST_ASSERT_EQUAL_UINT32(5, t.m);
   TEST_ASSERT_EQUAL_UINT32(3, t.f);
   TEST_ASSERT_TRUE(t.bUs == 450 && t.mUs == 480 && t.fUs == 60000);
 }
