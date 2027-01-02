@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- _Home_ shows the lookups and blocked ones of the last 30 days: tap _30 days_ above the columns. The blocker keeps
+  these totals through a restart, without names or devices. After the update the first days are there already,
+  as far as the 8 days of hours reach. A day that isn't fully known is hatched. Scripts find them as `days` in `/api/history`.
 - Choose 240 or 160 MHz under _Settings → Technical details_ and see the current CPU speed under _State_.
 
 ## [1.0.0] - 2027-01-01

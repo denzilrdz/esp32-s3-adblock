@@ -335,6 +335,7 @@ const aHist = (hours, o = {}) => ({
   you: "192.168.1.31",
   _at: NOW,
   hours: hours.map(([ago, q, b]) => [Math.floor(NOW / 36e5) * 3600 - ago * 3600, q, b, 0, q - b, 0, 0, 0]),
+  days: [],
   today: { since: Math.floor(NOW / 864e5) * 86400, names: true, devicesOn: true, top: [], devices: [] },
   ...o,
 });

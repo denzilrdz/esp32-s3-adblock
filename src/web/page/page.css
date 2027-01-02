@@ -759,6 +759,18 @@ dialog h2 {
   color: var(--sub);
   line-height: 1.2;
 }
+.rg h2 {
+  margin-right: auto;
+}
+@media (max-width: 480px) {
+  .rg {
+    flex-wrap: wrap;
+  }
+  .rg .seg {
+    order: 1;
+    flex: 1 0 100%;
+  }
+}
 .big {
   font-size: 54px;
   line-height: 1.02;
@@ -1018,6 +1030,10 @@ dialog h2 {
 }
 .bars i.at::after {
   opacity: 1;
+}
+.bars .hatch,
+.sw.hatch {
+  background: repeating-linear-gradient(-55deg, var(--sub) 0 1.5px, transparent 1.5px 6px);
 }
 .bax {
   display: flex;

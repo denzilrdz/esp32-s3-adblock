@@ -40,10 +40,23 @@
       dx = (t - c) / (1.2 * MIN);
     return (1.2 + 2.2 * hash(w + 0.25)) * Math.exp(-dx * dx);
   }
+  // No two days are alike, and at the weekend people are at home.
+  const dayStart = (t) => new Date(t).setHours(0, 0, 0, 0),
+    dayNo = (t) => Math.round((dayStart(t) - new Date(t).getTimezoneOffset() * MIN) / 864e5);
+  let mood = [0, 0, 1]; // from, to, factor of the day asked for last
+  function busy(t) {
+    if (t < mood[0] || t >= mood[1]) {
+      const from = dayStart(t),
+        d = new Date(from);
+      const home = d.getDay() % 6 ? 0.92 : 1.16;
+      mood = [from, d.setDate(d.getDate() + 1), home * (0.88 + 0.24 * hash(dayNo(from)))];
+    }
+    return mood[2];
+  }
   function rate(t) {
     const s = t / MIN,
       wobble = 1 + 0.18 * Math.sin(s / 7.3) + 0.12 * Math.sin(s / 2.1 + 1) + 0.08 * Math.sin(s * 1.37 + 2);
-    return Math.max(0.5, hourly(t) * (wobble + burst(t)));
+    return Math.max(0.5, busy(t) * hourly(t) * (wobble + burst(t)));
   }
   function blockShare(t) {
     const s = t / MIN;
@@ -157,7 +170,15 @@
   }
 
   // Settings that an older visit in this tab doesn't have yet.
-  const LATER = { cpu_mhz: 240, btn_pause: false, led: "off", led_pin: 48, cname: true, rebind: false, find_names: true };
+  const LATER = {
+    cpu_mhz: 240,
+    btn_pause: false,
+    led: "off",
+    led_pin: 48,
+    cname: true,
+    rebind: false,
+    find_names: true,
+  };
   function fresh(now) {
     const cfg = {
       hostname: "s3adblock",
@@ -668,6 +689,21 @@
     }
     return { n, b };
   }
+  // The finished days. On one of them the board had no power for a while.
+  const DAYS = {};
+  function finishedDays(now) {
+    const l = [];
+    for (let back = 30; back; back--) {
+      const at = new Date(dayStart(now)),
+        from = at.setDate(at.getDate() - back),
+        to = at.setDate(at.getDate() + 1),
+        of = f((to - from) / 36e5),
+        off = back === 17 ? 9 : 0,
+        { n, b } = (DAYS[from + "-" + off] ||= lookups(from + off * 36e5, to));
+      l.push([dayNo(from), f(n), f(b), of - off, of]);
+    }
+    return l;
+  }
   function historyAnswer(now) {
     const hours = [],
       sec = (t) => f(t / 1000),
@@ -719,6 +755,7 @@
       now: sec(now),
       you: "192.168.1.23",
       hours,
+      days: finishedDays(now),
       today: {
         since: sec(since),
         names,

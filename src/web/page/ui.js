@@ -31,6 +31,13 @@ const nf = new Intl.NumberFormat(),
   n1 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }),
   tf = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }),
   df = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" }),
+  dw = new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }),
+  ds = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", timeZone: "UTC" }),
   H12 = tf.resolvedOptions().hour12;
 const f = (n) => nf.format(Math.round(n)),
   many = (n, one, more) => f(n) + " " + (n === 1 ? one : more),

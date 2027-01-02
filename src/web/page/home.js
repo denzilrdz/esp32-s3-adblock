@@ -293,11 +293,14 @@ C.line = (el) => {
 
 // Full-size pills pushed out of their track: only transform moves.
 const out = (v, min) => (v > 0 ? `min(100% - ${min}px,${(100 * (1 - Math.min(1, v))).toFixed(2)}%)` : "100%");
-C.bars = (el) => {
+// Columns for 24 hours or 30 days. L: [name, totals, known only in part]. A day has large numbers: shortened, or
+// they don't fit on a small phone.
+const columns = (N) => (el) => {
   let D,
     at = null;
-  const bub = h("span", { class: "bub w tn" }),
-    bs = Array.from({ length: 24 }, (_, n) => {
+  const n = N > 24 ? cx : f,
+    bub = h("span", { class: "bub w tn" }),
+    bs = Array.from({ length: N }, (_, n) => {
       const y = h("u", { class: "s-ye" }),
         o = h("u", { class: "s-or" });
       return [h("i", { style: "--n:" + n }, y, o), y, o];
@@ -305,16 +308,19 @@ C.bars = (el) => {
   el.append(...bs.map((b) => b[0]), bub);
   const show = () => {
     const i = at ?? D.pk,
-      [o, x] = D.L[i],
+      [o, x, hole] = D.L[i],
       W = el.clientWidth;
-    bs.forEach((b, j) => (b[0].className = j === i ? "at" : ""));
-    bub.textContent = hr(o) + "  " + (x ? `${f(x.q)} asked, ${f(x.b)} blocked` : "no data");
+    bs.forEach((b, j) => (b[0].className = (j === i ? "at" : "") + (D.L[j][2] ? " hatch" : "")));
+    bub.textContent =
+      o +
+      "  " +
+      (!x ? "no data" : hole ? `${n(x.q)} asked in ${x.part}` : `${n(x.q)} asked, ${n(x.b)} blocked`);
     const w = bub.offsetWidth;
-    bub.style.transform = `translate(${Math.max(0, Math.min(W - w, ((i + 0.5) / 24) * W - w / 2))}px,-40px)`;
+    bub.style.transform = `translate(${Math.max(0, Math.min(W - w, ((i + 0.5) / N) * W - w / 2))}px,-40px)`;
   };
   el.onpointermove = el.onpointerdown = (e) => {
     const r = el.getBoundingClientRect();
-    at = Math.max(0, Math.min(23, Math.floor(((e.clientX - r.left) / r.width) * 24)));
+    at = Math.max(0, Math.min(N - 1, Math.floor(((e.clientX - r.left) / r.width) * N)));
     show();
   };
   el.onpointerleave = () => {
@@ -334,48 +340,104 @@ C.bars = (el) => {
     show();
   };
 };
+C.bars = columns(24);
+C.days = columns(30);
 function bars() {
-  const { L, D: T } = M;
-  let pk = 23;
+  const can = HI.days && HI.days.length,
+    days30 = can && st.days,
+    L = days30
+      ? month(HI, M).map(([n, x], i) => [
+          i < 29 ? ds.format(n * 864e5) : "Today",
+          x,
+          !x || !!x.part,
+          i < 29 ? dw.format(n * 864e5) : "Today",
+        ])
+      : M.L.map(([i, x]) => [hr(i), x, 0, hr(i)]),
+    T = days30 ? sum(L.map((a) => a[1] && { ...ZERO, q: a[1].q, b: a[1].b })) : M.D,
+    // A new blocker: what was before it isn't missing.
+    first = L.findIndex((a) => a[1]),
+    holes = days30 ? L.slice(first).filter((a) => a[2]).length : 0,
+    per = days30 ? "Lookups per day" : "Lookups per hour";
+  let pk = L.length - 1;
   L.forEach((a, i) => {
     if (a[1] && (!L[pk][1] || a[1].q > L[pk][1].q)) pk = i;
   });
-  const [o, P] = L[pk];
+  const [, P, , o] = L[pk];
   return card(
     "x7",
-    head("Last 24 hours", tb("b", "lookups per hour")),
+    h(
+      "div",
+      { class: "hd rg" },
+      h("h2", {}, days30 ? "Last 30 days" : "Last 24 hours"),
+      can
+        ? seg(
+            "Time shown",
+            [
+              [0, "24 hours"],
+              [1, "30 days"],
+            ],
+            days30 ? 1 : 0,
+            (v) => {
+              st.days = v;
+              draw();
+            },
+            "rg",
+          )
+        : null,
+      tb("b", per.toLowerCase()),
+    ),
     big(T.q, h("small", {}, T.q === 1 ? "lookup" : "lookups")),
     T.q
       ? say(
-          "Busiest at ",
-          B(hr(o)),
+          days30 ? (pk === 29 ? "Today is the busiest day" : "Busiest on ") : "Busiest at ",
+          days30 && pk === 29 ? null : B(o),
           `, with ${many(P.q, "lookup", "lookups")}. `,
           !T.b
             ? "None had to be blocked."
             : T.b === T.q
               ? B("All of them were blocked.")
               : [B(f(T.b)), T.b === 1 ? " was blocked in all." : " were blocked in all."],
-          RATE == null ? null : ` Right now ${RATE < 1 && RATE ? "less than one" : f(RATE)} a minute.`,
+          days30
+            ? [
+                first ? ` Counted since ${L[first][0]}.` : null,
+                holes ? ` ${many(holes, "day is", "days are")} not fully known.` : null,
+              ]
+            : RATE == null
+              ? null
+              : ` Right now ${RATE < 1 && RATE ? "less than one" : f(RATE)} a minute.`,
         )
       : say("Nobody has asked for anything yet."),
     st.tbl.b
       ? table(
-          ["Hour", "Lookups", "Blocked"],
-          L.map(([i, x]) => [hr(i), x ? f(x.q) : "no data", x ? f(x.b) : ""]),
+          [days30 ? "Day" : "Hour", "Lookups", "Blocked"],
+          L.map(([, x, , l]) => [
+            l + (x && x.part ? `, only ${x.part}` : ""),
+            x ? f(x.q) : "no data",
+            x ? f(x.b) : "",
+          ]),
         )
       : [
           fill(),
-          comp("bars", { L, mx: Math.max(1, ...L.map((a) => (a[1] ? a[1].q : 0))), pk }, "bars swap", {
-            role: "img",
-            "aria-label": `Lookups per hour. Most at ${hr(o)}: ${f(P.q)}, ${f(P.b)} blocked.`,
-          }),
+          comp(
+            days30 ? "days" : "bars",
+            { L, mx: Math.max(1, ...L.map((a) => (a[1] ? a[1].q : 0))), pk },
+            "bars swap",
+            {
+              role: "img",
+              "aria-label": `${per}. Most ${days30 ? "on" : "at"} ${o}: ${f(P.q)}, ${f(P.b)} blocked.`,
+            },
+          ),
           h(
             "div",
             { class: "bax tn" },
-            [0, 6, 12, 18].map((i) => h("span", {}, hr(L[i][0]))),
-            h("span", {}, "now"),
+            (days30 ? [0, 10, 20] : [0, 6, 12, 18]).map((i) => h("span", {}, L[i][0])),
+            h("span", {}, days30 ? "today" : "now"),
           ),
-          h("div", { class: "gap" }, key(cmp)),
+          h(
+            "div",
+            { class: "gap" },
+            key([...cmp, ...(days30 && L.some((a) => a[2]) ? [["hatch", "Not fully known"]] : [])]),
+          ),
         ],
   );
 }
