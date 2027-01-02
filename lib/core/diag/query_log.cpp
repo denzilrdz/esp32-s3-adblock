@@ -55,6 +55,7 @@ const char* reasonName(QueryReason r) {
     case QueryReason::kCname: return "cname";
     case QueryReason::kRebind: return "rebind";
     case QueryReason::kNoAddress: return "no_address";
+    case QueryReason::kStale: return "stale";
   }
   return "";
 }

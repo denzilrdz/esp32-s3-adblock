@@ -86,6 +86,10 @@ class ClientTable {
     platform::LockGuard g(pauseLock_);
     return pause_.resumeInSeconds(nowMs());
   }
+  clients::PauseTimer::State pauseState() {
+    platform::LockGuard g(pauseLock_);
+    return pause_.state(nowMs());
+  }
   uint32_t totalBlocked() const { return store_.totalBlocked(); }
   uint32_t totalAllowed() const { return store_.totalAllowed(); }
 

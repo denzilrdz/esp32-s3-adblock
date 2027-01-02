@@ -1,5 +1,5 @@
-// GET /metrics, GET /api/summary and the read-only key that opens them (ARCHITECTURE.md §4.6, §9):
-// HTTP only; the texts are in lib/core/diag/metrics, the key in lib/core/auth/read_key.
+// GET /metrics and GET /api/summary (ARCHITECTURE.md §4.6): HTTP only; the texts are in
+// lib/core/diag/metrics, the read-only key that opens them is made in dashboard_keys.cpp.
 
 #include "diag/metrics.h"
 #include "web/dashboard.h"
@@ -30,6 +30,7 @@ void Dashboard::handleMetrics() {
     in.rewritten = d.rewritten;
     in.byProfile = d.limited;
     in.invalid = d.errors;
+    in.stale = d.stale;
     in.sendFailed = d.sendFailed;
     in.upstreams = us.status;
     in.upstreamCount = us.count;
@@ -50,33 +51,6 @@ void Dashboard::handleSummary() {
                                  reinterpret_cast<char*>(text.get()), diag::kSummaryCap);
   }
   sendTotals(text, len, "application/json");
-}
-
-// Shown in this answer and never again. A key that is in use is only replaced if the owner said so.
-void Dashboard::handleKeyNew() {
-  if (!guard(Access::kAuth)) return;
-  if (ctx_.readKey->exists() && ctx_.server->arg("replace") != "1") {
-    sendText(409, "there is a key already; a new one replaces it");
-    return;
-  }
-  char key[auth::ReadKey::kLength + 1];
-  if (!ctx_.readKey->make(*ctx_.random, key)) {
-    sendText(507, "not saved: storage is full or failing");
-    return;
-  }
-  ctx_.log->log(hal::LogLevel::kInfo, "web", "read-only key made");
-  ctx_.server->sendHeader("Cache-Control", "no-store");
-  ctx_.server->send(200, "application/json", String("{\"key\":\"") + key + "\"}");
-}
-
-void Dashboard::handleKeyRemove() {
-  if (!guard(Access::kAuth)) return;
-  if (!ctx_.readKey->remove()) {
-    sendText(507, "not removed: storage is full or failing; the key still works");
-    return;
-  }
-  ctx_.log->log(hal::LogLevel::kInfo, "web", "read-only key removed");
-  sendText(200, "key removed");
 }
 
 }  // namespace web

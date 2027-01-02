@@ -464,6 +464,15 @@ function providerCard() {
           ["cloudflare", "quad9", "custom", "none"].filter((k) => k !== p).map((k) => [k, PRO[k]]),
         ),
         sw("up_plain", "If encryption fails", "Keep the internet working, not encrypted"),
+        CF.stale === undefined
+          ? null
+          : now2(
+              "stale",
+              "If no provider answers",
+              "Give the last known answer, up to a day after it ran out",
+              null,
+              "Old answers help out when no provider answers",
+            ),
       ),
     ),
     h(
@@ -872,7 +881,9 @@ const password = (k) =>
     "Change the password",
     [
       "You need it to open this page. Every other device is logged out.",
-      CF.key ? " The read-only key stays valid. If somebody else knows it, replace it too." : null,
+      CF.key || CF.pause_key
+        ? " Keys for other programs stay valid. If somebody else knows one, replace it too."
+        : null,
     ],
     (x) =>
       form(
@@ -929,53 +940,78 @@ async function logOut() {
   signedOut("left");
   location.reload(); // nothing of it stays in memory
 }
-// ---- the read-only key. It is only ever in the open dialog: not in a variable that stays, not in the address,
-// not in what the browser stores, and not in a message.
+// ---- the keys for other programs: read-only and pause. A key is only ever in the open dialog: not in a
+// variable that stays, not in the address, not in what the browser stores, and not in a message.
 const guide = () =>
+  h(
+    "p",
+    { class: "gap" },
     h(
-      "p",
-      { class: "gap" },
-      h(
-        "a",
-        {
-          class: "lk",
-          href: "https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md",
-          target: "_blank",
-          rel: "noopener noreferrer",
-        },
-        "How to set it up",
-      ),
+      "a",
+      {
+        class: "lk",
+        href: "https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md",
+        target: "_blank",
+        rel: "noopener noreferrer",
+      },
+      "How to set it up",
     ),
-  NOMORE = "Programs with the old key get no more numbers";
-const keyRow = () =>
-  CF.key === undefined
+  );
+// cf: its field in the settings, k: the button that gets the focus back.
+const READKEY = {
+    cf: "key",
+    path: "/api/key/",
+    k: "ky",
+    name: "read-only key",
+    title: "Read-only key",
+    row: "Shows the numbers in Home Assistant and similar programs",
+    about: () =>
+      "Home Assistant, Prometheus and similar programs can show the blocker’s numbers with it. They get totals only, no devices or websites. They can’t change anything and can’t pause blocking.",
+    copy: " Copy it into the program that shows the numbers.",
+    gone: "Programs with the old key get no more numbers",
+  },
+  PAUSEKEY = {
+    cf: "pause_key",
+    path: "/api/key/pause/",
+    k: "kp",
+    name: "pause key",
+    title: "Pause key",
+    row: "Pauses blocking from Home Assistant and similar programs",
+    about: () => [
+      "Home Assistant and similar programs can pause blocking with it, for 24 hours at most, turn it on again and see whether it is on. They see and change nothing else. Bedtimes and limits of profiles stay on.",
+      onBoth("It counts for this blocker only. The other one needs a key of its own."),
+    ],
+    copy: " Copy it into the program that pauses blocking.",
+    gone: "Programs with the old key can’t pause blocking any more",
+    runs: " A running pause goes on: end it on Home.",
+  };
+const keyRow = (K) =>
+  CF[K.cf] === undefined
     ? null
     : row(
-        "Read-only key",
-        CF.key
-          ? CF.key_used < 0
+        K.title,
+        CF[K.cf]
+          ? CF[K.cf + "_used"] < 0
             ? "Not used since the last start"
-            : "Last used " + agoW(CF.key_used)
-          : "Shows the numbers in Home Assistant and similar programs",
-        CF.key
-          ? sm("Manage", () => manageKey("ky"), { k: "ky", l: "Manage the read-only key" })
-          : sm("Create", () => createKey("ky"), { k: "ky", l: "Create a read-only key" }),
+            : "Last used " + agoW(CF[K.cf + "_used"])
+          : K.row,
+        CF[K.cf]
+          ? sm("Manage", () => manageKey(K), { k: K.k, l: "Manage the " + K.name })
+          : sm("Create", () => createKey(K), { k: K.k, l: "Create a " + K.name }),
       );
-const KEYFOR =
-  "Home Assistant, Prometheus and similar programs can show the blocker’s numbers with it. They get totals only, no devices or websites. They can’t change anything and can’t pause blocking.";
-const createKey = (k) =>
+const createKey = (K) =>
   sheet(
-    "Read-only key",
-    KEYFOR,
+    K.title,
+    K.about(),
     (x) => [
       guide(),
       two(
         "Cancel",
-        btn("Create key", (e) => busy(e.currentTarget, "Working", () => newKey({}, x, k)), { cls: "main" }),
+        btn("Create key", (e) => busy(e.currentTarget, "Working", () => newKey(K, {}, x)), { cls: "main" }),
         x,
       ),
     ],
-    k,
+    K.k,
   );
 // A key that the blocker says only once. then(key) shows it. kind: what has to be read again.
 async function newSecret(path, data, kind, then) {
@@ -999,12 +1035,12 @@ async function newSecret(path, data, kind, then) {
   // 409: there is one by now, so this question is over.
   return r.status === 409;
 }
-const newKey = async (data, x, k) => {
-  const ok = await newSecret("/api/key/new", data, "conf", (v) => {
+const newKey = async (K, data, x) => {
+  const ok = await newSecret(K.path + "new", data, "conf", (v) => {
     x();
-    CF.key = true;
+    CF[K.cf] = true;
     draw();
-    showKey(v, k, "Your read-only key", " Copy it into the program that shows the numbers.", guide());
+    showKey(v, K.k, "Your " + K.name, K.copy, guide());
   });
   if (ok) x();
   return ok;
@@ -1062,10 +1098,10 @@ function showKey(key, k, title, text, more) {
       },
   );
 }
-const manageKey = (k) =>
+const manageKey = (K) =>
   sheet(
-    "Read-only key",
-    KEYFOR,
+    K.title,
+    K.about(),
     (x) => [
       sub(
         "It stays when you change the password or the Wi-Fi. It goes when you hold BOOT for 10 seconds, and it isn’t in a backup.",
@@ -1079,10 +1115,10 @@ const manageKey = (k) =>
           () =>
             ask(
               "Remove the key?",
-              NOMORE + ".",
+              K.gone + "." + (K.runs || ""),
               "Remove key",
               async () => {
-                const r = await act("/api/key/remove", {}, "The key is removed");
+                const r = await act(K.path + "remove", {}, "The key is removed");
                 await fresh("conf");
                 if (!r.ok || r.bad) return false;
                 x();
@@ -1097,9 +1133,9 @@ const manageKey = (k) =>
           () =>
             ask(
               "Replace the key?",
-              NOMORE + " until they have the new one.",
+              K.gone + " until they have the new one." + (K.runs || ""),
               "Replace key",
-              () => newKey({ replace: 1 }, x, k),
+              () => newKey(K, { replace: 1 }, x),
               "kn",
               1,
             ),
@@ -1108,7 +1144,7 @@ const manageKey = (k) =>
       ),
       btn("Close", x, { cls: "main wd" }),
     ],
-    k,
+    K.k,
   );
 const accessCard = () =>
   card(
@@ -1123,7 +1159,8 @@ const accessCard = () =>
         sm("Change", () => password("pw"), { k: "pw", l: "Change password" }),
       ),
       helpRow(),
-      keyRow(),
+      keyRow(READKEY),
+      keyRow(PAUSEKEY),
       row(
         "Finish setup",
         "Router and test, step by step",
@@ -1242,7 +1279,7 @@ const facts = () => [
   HL && HL.sockets && ["Connections", `${HL.sockets.used} of ${HL.sockets.max}`],
   [
     "Lookups",
-    `${f(S.dns.queries)} since the last start: ${f(S.dns.blocked)} blocked, ${f(S.dns.cacheHits)} from memory, ${f(S.dns.forwarded)} sent on, ${f(S.dns.local)} answered here, ${f(S.dns.rewritten)} redirected, ${f(S.dns.servfail)} without an answer, ${f(S.dns.tcp)} over TCP`,
+    `${f(S.dns.queries)} since the last start: ${f(S.dns.blocked)} blocked, ${f(S.dns.cacheHits)} from memory, ${f(S.dns.forwarded)} sent on, ${f(S.dns.local)} answered here, ${f(S.dns.rewritten)} redirected, ${f(S.dns.servfail)} without an answer, ${f(S.dns.tcp)} over TCP${S.dns.stale ? `, ${f(S.dns.stale)} old answers` : ""}`,
   ],
 ];
 function support() {

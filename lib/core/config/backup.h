@@ -30,7 +30,7 @@ namespace config {
 constexpr const char* kBackupFormat = "esp32-s3-adblock-settings";
 constexpr uint32_t kBackupVersion = 1;
 constexpr size_t kMaxBackupBytes = 640 * 1024;  // 2 x 1000 rules of up to 253 characters, the rest
-constexpr size_t kMaxBackupRules = 1000;        // per list (BlocklistManager::kMaxRules)
+constexpr size_t kMaxBackupRules = 1000;        // domains per list (BlocklistManager::kMaxRules)
 constexpr size_t kMaxBlocklistUrl = 199;        // BlocklistManager keeps it in a 200-byte buffer
 
 constexpr size_t kMaxWhy = 240;  // room for the longest reason of parseBackup()
@@ -68,8 +68,9 @@ struct BackupMeta {
   const char* firmware = "";
   const char* hostname = "";
   const char* exported = "";  // local time, e.g. "2026-11-07 14:02"
-  // Which settings go into the file; null: all. For a second blocker (follow/copy.h).
-  bool (*keep)(const char* key) = nullptr;
+  // Which settings go into the file, by key and value (fieldText()); null: all. For a second blocker
+  // (follow/copy.h).
+  bool (*keep)(const char* key, const char* value) = nullptr;
 };
 
 // Current value of one of config::kKeys as text, in the form that setField() takes.

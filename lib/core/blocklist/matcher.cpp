@@ -1,6 +1,7 @@
 #include "blocklist/matcher.h"
 
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 #include "dns/name.h"
@@ -34,11 +35,14 @@ void Matcher::dropAllow(uint64_t hash48) {
   customAllow_.remove(hash48);
 }
 
-void Matcher::setCustom(DomainSet block, DomainSet allow) {
+void Matcher::setCustom(DomainSet block, DomainSet allow, PatternSet blockPatterns,
+                        PatternSet allowPatterns) {
   // The old sets are freed after the lock: every lookup takes it.
   std::lock_guard<std::mutex> lock(customMutex_);
   std::swap(customBlock_, block);
   std::swap(customAllow_, allow);
+  std::swap(blockPatterns_, blockPatterns);
+  std::swap(allowPatterns_, allowPatterns);
 }
 
 MatchResult Matcher::match(const char* name, size_t len, MatchTrace* trace) const {
@@ -48,6 +52,13 @@ MatchResult Matcher::match(const char* name, size_t len, MatchTrace* trace) cons
       trace->offset = offset;
     }
     return source == MatchSource::kCustomAllow ? MatchResult::kAllowed : MatchResult::kBlocked;
+  };
+  const auto byPattern = [&](MatchSource source, const Pattern& p) {
+    if (trace && trace->pattern) {
+      memcpy(trace->pattern, p.text(), p.size());
+      trace->pattern[p.size()] = 0;
+    }
+    return decided(source, MatchTrace::kNoRule);
   };
   if (len == 0) return MatchResult::kNone;
   // At most 127 labels fit in a valid DNS name (one character and a dot
@@ -61,10 +72,10 @@ MatchResult Matcher::match(const char* name, size_t len, MatchTrace* trace) cons
     std::lock_guard<std::mutex> lock(customMutex_);
     const bool hasAllow = customAllow_.size() != 0;
     const bool hasBlock = customBlock_.size() != 0;
+    bool blocked = false;
+    bool allowed = false;
+    size_t at = 0;  // the rule's offset in the name
     if (hasAllow || hasBlock) {
-      bool blocked = false;
-      bool allowed = false;
-      size_t at = 0;  // the rule's offset in the name
       forEachCandidate(name, len, [&](uint64_t h, size_t offset) {
         if (count < kMaxCandidates)
           hashes[count++] = h;
@@ -81,9 +92,13 @@ MatchResult Matcher::match(const char* name, size_t len, MatchTrace* trace) cons
         }
         return blocked && !hasAllow;
       });
-      if (allowed) return decided(MatchSource::kCustomAllow, at);
-      if (blocked) return decided(MatchSource::kCustomBlock, at);
     }
+    if (allowed) return decided(MatchSource::kCustomAllow, at);
+    if (const Pattern* p = allowPatterns_.match(name, len, trace ? trace->skipAllowPattern : nullptr))
+      return byPattern(MatchSource::kCustomAllow, *p);
+    if (blocked) return decided(MatchSource::kCustomBlock, at);
+    if (const Pattern* p = blockPatterns_.match(name, len, trace ? trace->skipBlockPattern : nullptr))
+      return byPattern(MatchSource::kCustomBlock, *p);
   }
   IndexHolder::ReadGuard g = index_.acquire();
   const IIndex* idx = g.get();

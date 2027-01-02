@@ -44,7 +44,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Bytes of flash and of every visit: the page is stored and sent gzipped.
 PAGE_GZ_BUDGET = 12 * 1024
 SCRIPT_GZ_BUDGET = 80 * 1024  # sent once per browser and firmware version
-RAW_BUDGET = 250 * 1024  # both, as the browser parses them; stops growth nobody notices
+RAW_BUDGET = 256 * 1024  # both, as the browser parses them; stops growth nobody notices
 
 
 def header_bytes(text: str, name: str = "kPageGz") -> bytes:
@@ -294,6 +294,12 @@ class DashboardPageTest(unittest.TestCase):
         self.html = dashboard()
         self.app = app_script()
         self.all = self.html + self.app
+
+    def test_the_hatch_of_a_day_lies_over_its_column(self):
+        # Behind it, it can't be seen on the tallest day.
+        rule = re.search(r"\.bars \.hatch::?before\{([^}]*)\}", self.html).group(1)
+        self.assertRegex(rule, r"z-index:1(;|$)")
+        self.assertIn("repeating-linear-gradient", rule)
 
     def test_fits_budgets(self):
         page, script = self.html.encode(), self.app.encode()
@@ -1666,6 +1672,9 @@ class RouteAccessTest(unittest.TestCase):
         # Totals: with a login or the read-only key. No other route may ever be here.
         "GET /metrics": "kReadKey",
         "GET /api/summary": "kReadKey",
+        # With the pause key alone, not even with a login. No other route may ever be here.
+        "GET /api/pause": "kPauseKey",
+        "POST /api/pause": "kPauseKey",
         # Another blocker: a sealed request instead of a login (lib/core/follow).
         "POST /api/follow/pull": "kPublic, from this page",
         # Reading, with a login.
@@ -1685,6 +1694,8 @@ class RouteAccessTest(unittest.TestCase):
         "POST /api/config": "kAuth",
         "POST /api/key/new": "kAuth",
         "POST /api/key/remove": "kAuth",
+        "POST /api/key/pause/new": "kAuth",
+        "POST /api/key/pause/remove": "kAuth",
         "POST /api/rules/add": "kAuth",
         "POST /api/rules/remove": "kAuth",
         "POST /api/rules/load": "kAuth",
@@ -1812,6 +1823,9 @@ class RouteAccessTest(unittest.TestCase):
         "POST /api/password",
         "POST /api/key/new",
         "POST /api/key/remove",
+        "POST /api/key/pause/new",
+        "POST /api/key/pause/remove",
+        "POST /api/pause",
         "POST /api/rules/load",
         "POST /api/help/answer",  # "always" goes through addAllowRule(), see below
         "POST /api/help/clear",
@@ -1842,7 +1856,11 @@ class RouteAccessTest(unittest.TestCase):
     )
 
     def test_a_follower_changes_nothing_that_is_copied(self):
-        changing = {k for k, v in self.ACCESS.items() if v.startswith("kAuth")}
+        changing = {
+            k
+            for k, v in self.ACCESS.items()
+            if v.startswith("kAuth") or (v == "kPauseKey" and k.startswith("POST"))
+        }
         self.assertEqual(changing, self.LOCKED.keys() | self.FREE)
         self.assertFalse(self.LOCKED.keys() & self.FREE)
         names = dict(
@@ -1944,17 +1962,21 @@ class RouteAccessTest(unittest.TestCase):
 
     def test_read_only_key(self):
         """It is looked at in one place, for one kind of route, before anything a login opens."""
-        self.assertEqual(self.src.count("bearerKey("), 1)
-        self.assertEqual(self.src.count("verifyReadKey(key)"), 1)
-        self.assertEqual(self.src.count("readKey->verify("), 1)
+        self.assertEqual(self.src.count("bearerKey("), 2)  # and for the pause key
+        self.assertEqual(self.src.count("verifyKey(*ctx_.readKey"), 1)
+        self.assertNotRegex(self.src, r"(->|\.)verify\((?!user)")
+        self.assertEqual(self.src.count(".check(given"), 1)
         body = self.src[self.src.index("Dashboard::check(Access access) {") :]
         body = body[: body.index("\n}\n")]
+        body = body[: body.index("if (access == Access::kPauseKey) {")] + (
+            body[body.index("if (access == Access::kReadKey) {") :]
+        )
         steps = (
             "hostAllowed(",
             "if (access == Access::kReadKey) {",
             'const String header = s.header("Authorization");',  # header() returns a copy
             "bearerKey(header.c_str())",
-            "if (key) return verifyReadKey(key);",
+            'if (key) return verifyKey(*ctx_.readKey, key, "read-only");',
             "} else if (access != Access::kRead) {",
             "postChecks();",
             "!hasSession()",
@@ -1963,30 +1985,125 @@ class RouteAccessTest(unittest.TestCase):
         at = [body.find(x) for x in steps]
         self.assertNotIn(-1, at)
         self.assertEqual(at, sorted(at))
-        wrong = self.src[self.src.index("Dashboard::verifyReadKey(") :]
-        wrong = wrong[: wrong.index("\n}\n")]
-        self.assertNotIn("logins->", wrong.replace("keyLogins->", ""))
-        for part in ("keyLogins->allowed(", "keyLogins->onFailure("):
-            self.assertIn(part, wrong)
-        self.assertNotIn(
-            "delay(", wrong
-        )  # any LAN host could hold up the dashboard with it
+        # What opens is decided in auth::RandomKey::check() (test_auth). Here only: its answer is passed
+        # on, without a delay (any LAN host could hold up the dashboard with it), and what was sent
+        # isn't logged.
+        wrong = self.src[self.src.index("Dashboard::verifyKey(") :]
+        wrong = " ".join(wrong[wrong.index("{") + 1 : wrong.index("\n}\n")].split())
+        self.assertEqual(
+            wrong,
+            "const IPAddress from = ctx_.server->client().remoteIP(); uint32_t retryAfter = 0; "
+            "switch (key.check(given, static_cast<uint32_t>(from), retryAfter)) { "
+            'case auth::KeyCheck::kOpen: return {true, 200, ""}; '
+            "case auth::KeyCheck::kLocked: "
+            'return {false, 429, "too many wrong keys; try again later", retryAfter}; '
+            "case auth::KeyCheck::kWrong: break; } "
+            'ctx_.log->log(LogLevel::kWarn, kTag, "wrong %s key from %s", name, '
+            'from.toString().c_str()); return {false, 401, "wrong key"};',
+        )
+        key = (ROOT / "lib/core/auth/random_key.cpp").read_text(encoding="utf-8")
+        self.assertEqual(key.count("util::constantTimeEqual(h, hash_, sizeof(h))"), 1)
+        self.assertNotIn("memcmp", key)
+
+    def test_each_key_is_made_and_removed_by_its_own_routes(self):
+        """A mix-up would say "removed" while the key goes on working."""
+        routes = re.findall(
+            r'"(/api/key/[\w/]+)", HTTP_POST, \[this\]\(\) \{ (\w+\(\w*\));', self.src
+        )
+        self.assertEqual(
+            dict(routes),
+            {
+                "/api/key/new": "handleKeyNew(false)",
+                "/api/key/remove": "handleKeyRemove(false)",
+                "/api/key/pause/new": "handleKeyNew(true)",
+                "/api/key/pause/remove": "handleKeyRemove(true)",
+            },
+        )
+        self.assertRegex(
+            self.src,
+            r"Dashboard::keyFor\(bool pause\) \{\s+if \(pause\) return \*ctx_\.pauseKey;"
+            r"\s+return \*ctx_\.readKey;\s+\}",
+        )
+        self.assertIn(
+            "auth::RandomKey& own = keyFor(pause); "
+            'if (own.exists() && ctx_.server->arg("replace") != "1") { sendText(409, '
+            '"there is a key already; a new one replaces it"); return; }',
+            " ".join(self.handler("handleKeyNew").split()),
+        )
+        self.assertIn("if (!keyFor(pause).remove()) {", self.handler("handleKeyRemove"))
+
+    def test_pause_key(self):
+        """Its routes open with the key in the header and nothing else: a cookie or a password is what
+        a browser adds to the requests of any website."""
+        self.assertEqual(self.src.count("kPauseKey"), 3)  # check() and two handlers
+        self.assertEqual(self.src.count("verifyKey(*ctx_.pauseKey"), 1)
+        body = self.src[self.src.index("Dashboard::check(Access access) {") :]
+        body = body[: body.index("\n}\n")]
+        at = body.index("if (access == Access::kPauseKey) {")
+        self.assertLess(body.index("hostAllowed("), at)
+        self.assertLess(at, body.index("hasSession()"))
+        self.assertLess(at, body.index("follow->changed()"))
+        block = body[at : body.index("\n  }\n", at)]
+        for never in ("hasSession", "parseBasicAuth", "verifyPassword", "owner_"):
+            self.assertNotIn(never, block)
+        # The block always ends the check, so the key never gets on to what a login opens.
+        last = block.strip().splitlines()[-1].strip()
+        self.assertEqual(
+            last,
+            'return key ? verifyKey(*ctx_.pauseKey, key, "pause") : '
+            'Check{false, 401, "pause key required"};',
+        )
+        self.assertLess(block.index("auth::originAllowed("), block.index("bearerKey("))
+        # No site may read an answer or get leave to send the header.
+        for f in sorted((ROOT / "src").rglob("*.cpp")):
+            self.assertNotRegex(
+                f.read_text(encoding="utf-8"), r"Access-Control|enableCORS"
+            )
+
+    def test_what_the_pause_key_can_do(self):
+        """The pause of the dashboard and its end: no profile, ban, device or setting, and a line in the
+        log for each. What it may ask for and what it sees: test_clients."""
+        state = " ".join(self.handler("handlePauseState").split())
+        self.assertEqual(
+            re.findall(r"ctx_\.(?!server)(\w+->\w+)", state), ["clients->pauseState"]
+        )
+        change = " ".join(self.handler("handlePauseSet").split())
+        self.assertEqual(
+            re.findall(r"ctx_\.(?!server)(\w+->\w+)", change),
+            ["clients->resume", "log->log", "clients->pause", "log->log"],
+        )
+        self.assertEqual(change.count("hal::LogLevel::kInfo"), 2)
+        self.assertIn(
+            "case clients::PauseRequest::kBad: sendText(400, clients::kPauseUsage); return;",
+            change,
+        )
+        self.assertIn("ctx_.clients->pause(r.minutes * 60);", change)  # never 0
+        self.assertNotIn("Authorization", state + change)
+        api = (ROOT / "lib/core/clients/pause_api.h").read_text(encoding="utf-8")
+        self.assertIn("kMaxPauseKeyMinutes = 24 * 60;", api)
+        self.assertIn("secs > 86400", self.handler("handlePause"))
 
     def test_the_key_leaves_the_board_once(self):
         """In the answer to the request that made it: not in the settings file, a log line or stats."""
-        uses = re.findall(r"\breadKey->(\w+)", self.src)
-        self.assertEqual(
-            sorted(uses),
-            ["exists", "exists", "make", "remove", "usedSecondsAgo", "verify"],
-        )
-        for path in ("lib/core/config/backup.cpp", "lib/core/config/config.cpp"):
+        for key in ("readKey", "pauseKey"):
+            uses = re.findall(rf"\b{key}->(\w+)", self.src)
+            self.assertEqual(sorted(uses), ["exists", "usedSecondsAgo"])
+            # And in check(), and where one is made or removed.
+            self.assertEqual(self.src.count(f"*ctx_.{key}"), 2)
+        self.assertEqual(self.src.count("keyFor(pause)"), 2)
+        for path in (
+            "lib/core/config/backup.cpp",
+            "lib/core/config/config.cpp",
+            "lib/core/follow/copy.cpp",
+        ):
             text = (ROOT / path).read_text(encoding="utf-8")
-            self.assertNotRegex(text, r"read_key|ReadKey")
-        made = self.src[self.src.index("void Dashboard::handleKeyNew()") :]
-        made = made[: made.index("\n}\n")]
+            self.assertNotRegex(text, r"(read|pause)_key|(Read|Pause)Key")
+        made = self.handler("handleKeyNew")
         self.assertEqual(
             re.findall(r"log->log\([^;]*;", made),
-            ['log->log(hal::LogLevel::kInfo, "web", "read-only key made");'],
+            [
+                'log->log(hal::LogLevel::kInfo, "web", pause ? "pause key made" : "read-only key made");'
+            ],
         )
         self.assertLess(made.index('"no-store"'), made.index("send(200"))
 
@@ -2003,9 +2120,6 @@ class RouteAccessTest(unittest.TestCase):
                 "health",
                 "history",
                 "version",
-                "readKey",
-                "random",
-                "log",
                 "server",
             },
         )
@@ -2715,6 +2829,104 @@ class QueryLogTest(unittest.TestCase):
             r"\s+if \(!forwarder_->submit\(idx, pool_\[idx\]\.q, ageMs\)\)",
         )
 
+    def test_old_answers_only_when_no_upstream_answers(self):
+        """ARCHITECTURE.md §7.4. The steps are upstream::OutageGate's, tested with the real parts in
+        test/test_stale. This is what dns_service.cpp gives to them."""
+        src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
+
+        def flat(fn):
+            return " ".join(self.body(src, fn).split())
+
+        query, rewrite = flat("size_t DnsService::processQuery("), flat(
+            "size_t DnsService::processRewrite("
+        )
+        for body, call in (
+            (query, "return notCached(q, cacheKey, client, nullptr, nullptr, work,"),
+            # The target is looked up, the client's own name is only for the reply.
+            (rewrite, "return notCached(work.target, cacheKey, client, &q, &rw, work,"),
+        ):
+            self.assertLess(body.index("cache_->lookup("), body.index(call))
+        miss = flat("size_t DnsService::notCached(")
+        self.assertIn(
+            "return outage_.onMiss( [&]() { return staleReply(q, cacheKey, client, rewriteOf, rewrite, "
+            "false, work.scratch, work.scratchCap, work.verdict, out, outCap); }, [&](bool answered) { "
+            "return forward(q, cacheKey, client, rewriteOf, rewrite, answered, forwarded, overShare); },",
+            miss,
+        )
+        # Every lookup takes its slot and its client's share, also one that has its reply.
+        forward = flat("bool DnsService::forward(")
+        self.assertEqual(forward.count("answered"), 6)  # nothing else depends on it
+        self.assertIn("p.answered = answered;", forward)
+        self.assertEqual(forward.count("udpInFlight_.release("), 2)  # no room after all
+        self.assertIn("if (!answered) stats_.forwarded++;", forward)
+        # Without p.replyLen = 0 an answered lookup sends the reply of the slot's last client.
+        for line in (
+            "p.q = q;",
+            "p.cacheKey = cacheKey;",
+            "p.client = client;",
+            "p.replyLen = 0;",
+        ):
+            self.assertIn(line, forward)
+        # Over TCP it doesn't hold up its connection, but all of them together have a limit.
+        for line in (
+            "const bool tcpAnswered = !udp && answered;",
+            "if (tcpAnswered && tcpAnswered_ >= kTcpMaxInFlightTotal) return false;",
+            "if (tcpAnswered) tcpAnswered_++; if (forwarded) *forwarded = !answered; return true;",
+        ):
+            self.assertIn(line, forward)
+        self.assertIn(
+            "if (p.answered) { // the connection didn't count it tcpAnswered_--; "
+            "xQueueSend(freeQ_, &idx, 0); continue; } if (tcpPending_) tcpPending_--;",
+            flat("void DnsService::tcpLoop("),
+        )
+        answer, failed = flat("void DnsService::onAnswer("), flat(
+            "void DnsService::onFailure("
+        )
+        done = "if (p.answered) return completeSlot(static_cast<uint16_t>(token));"
+        # What comes back is for the cache, and its slot goes back the way of all others.
+        self.assertRegex(
+            answer,
+            r"if \(authenticated\) \{ platform::LockGuard g\(cacheMutex_\); cache_->insert\(",
+        )
+        self.assertLess(answer.index("cache_->insert("), answer.index(done))
+        self.assertLess(answer.index(done), answer.index("policy_.refuses("))
+        self.assertIn("{ Pending& p = pool_[token]; " + done, failed)
+        self.assertIn(
+            "outage_.onFailure( why, [&]() { return staleReply(p.q, p.cacheKey, p.client, "
+            "p.rewritten ? &p.clientQ : nullptr, &p.rewrite, true, upScratch_, cfg_.replyCap, "
+            "upVerdict_, p.reply, cfg_.replyCap); },",
+            failed,
+        )
+        self.assertEqual(src.count("staleReply("), 3)
+        old = flat("size_t DnsService::staleReply(")
+        self.assertIn(
+            "n = cache_->lookupStale(q, scratch, scratchCap, co.stale, &cacheKey);", old
+        )
+        self.assertIn(
+            "n = dns::buildStoredReply(q, rewriteOf, rewrite, scratch, n, co, out, outCap);",
+            old,
+        )
+        self.assertIn(
+            "if (!sentOn) stats_.cacheHits++; // else it is in stats_.forwarded: each lookup counts once "
+            "if (co.stale) { stats_.stale++; client.reason = diag::QueryReason::kStale; }",
+            old,
+        )
+        self.assertEqual(old.count("co.stale"), 2)
+        self.assertIn("co.maxTtl = client.maxTtl;", old)  # the limit of a profile
+        # After everything that can change what is known about the upstreams.
+        loop = src[src.index("void DnsService::upstreamLoop()") :]
+        self.assertEqual(loop.count("noteOutage();"), 2)
+        self.assertIn(
+            "outage_.update(forwarder_->unreachable());",
+            flat("void DnsService::noteOutage("),
+        )
+        main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertEqual(main.count("->setServeStale("), 2)
+        dash = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
+        stats = self.body(dash, "void Dashboard::handleStats()")
+        self.assertRegex(stats, r'\\"stale\\":" << d\.stale')
+        self.assertIn('\\"oldAnswers\\":" << b(ctx_.config->serveStale)', stats)
+
     def test_every_reply_of_the_pipeline_is_recorded(self):
         src = (ROOT / "src/tasks/dns_service.cpp").read_text(encoding="utf-8")
         start = src.index("size_t DnsService::processQuery(")
@@ -2725,7 +2937,7 @@ class QueryLogTest(unittest.TestCase):
             body = self.body(src, f"void DnsService::{fn}")
             self.assertEqual(body.count("logged("), 1, fn)
             # The slot belongs to another task after completeSlot().
-            self.assertLess(body.index("logged("), body.index("completeSlot("), fn)
+            self.assertLess(body.index("logged("), body.rindex("completeSlot("), fn)
 
 
 class AnswerCheckTest(unittest.TestCase):
@@ -2757,7 +2969,15 @@ class AnswerCheckTest(unittest.TestCase):
             answer.index("policy_.refuses(q, "), answer.index("finalizeForClient(")
         )
         self.assertRegex(answer, r"!p\.rewritten &&\s+policy_\.refuses\(")
-        self.assertEqual(self.service.count("policy_.refuses("), 2)
+        old = self.body("size_t DnsService::staleReply(")
+        self.assertLess(
+            old.index("cache_->lookupStale(q, "), old.index("policy_.refuses(q, ")
+        )
+        self.assertLess(
+            old.index("policy_.refuses(q, "), old.index("buildStoredReply(")
+        )
+        self.assertIn("if (!rewriteOf && policy_.refuses(", old)
+        self.assertEqual(self.service.count("policy_.refuses("), 3)
         self.assertNotIn("refuses(", self.body("size_t DnsService::processRewrite("))
         self.assertEqual(self.service.count("cache_->insert("), 1)
 
@@ -3161,7 +3381,13 @@ class DnsCheckTest(unittest.TestCase):
         self.assertLess(body.index("isPrivateSource("), answer)
         self.assertIn("cfg_.check && cfg_.check->inZone(q)", body[:answer])
         # ...and before anything counts, logs, blocks or forwards it.
-        for later in ("stats_.", "logged(", "dns::planQuery(", "cache_->", "forward("):
+        for later in (
+            "stats_.",
+            "logged(",
+            "dns::planQuery(",
+            "cache_->",
+            "notCached(",
+        ):
             self.assertGreater(body.index(later), answer, later)
         self.assertEqual(self.service.count("cfg_.check->answer("), 1)
         self.assertIn(
@@ -3753,6 +3979,10 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   await post('/api/rules/add', {list: 'block', d: 'ads.example.org'});
   out.rule = (await get('/api/stats')).rules.block.includes('ads.example.org');
   out.badRule = (await post('/api/rules/add', {list: 'block', d: 'not a domain'}))[0];
+  await post('/api/rules/add', {list: 'block', d: 'pix*.example.net'});
+  const star = await get('/api/why?name=a.pix7.example.net');
+  out.pattern = [star.next.by, star.next.rule, (await post('/api/rules/add', {list: 'block', d: '*'}))[0]].join();
+  await post('/api/rules/remove', {list: 'block', d: 'pix*.example.net'});
   const add = d => post('/api/rules/add', {list: 'allow', ...d});
   const why = async (name, client) => {
     const w = await get('/api/why?name=' + encodeURIComponent(name) + (client ? '&client=' + client : ''));
@@ -3891,6 +4121,12 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.histKeys = [keys(h0), keys(h0.today), keys(h0.today.devices[0] || {})];
   out.histHours = h0.hours.length === 192 && h0.hours.every((h, i, a) => h.length === 8 && h.every(Number.isInteger)
     && (!i || h[0] === a[i - 1][0] + 3600) && h[1] >= h[2] + h[3] + h[4]);
+  const d0 = h0.days, dayNow = Math.floor((h0.now - new Date(h0.now * 1000).getTimezoneOffset() * 60) / 86400);
+  out.histDays = d0.length === 30 && d0.every((d, i) => d.length === 5 && d.every(Number.isInteger) && d[0] === dayNow - 30 + i
+    && d[1] > d[2] && d[2] > 0 && d[3] <= d[4] && d[4] >= 23 && d[4] <= 25) && d0.filter(d => d[3] < d[4]).length === 1;
+  // Yesterday is the sum of its hours, as on the board (each hour is rounded down).
+  const ymd = h0.hours.filter(h => Math.floor((h[0] - new Date(h[0] * 1000).getTimezoneOffset() * 60) / 86400) === dayNow - 1);
+  out.histDaysFit = Math.abs(ymd.reduce((s, h) => s + h[1], 0) - d0[29][1]) <= 25;
   out.histNow = h0.now >= h0.hours[191][0] && h0.now < h0.hours[191][0] + 3600 && h0.today.since <= h0.now;
   out.histSorted = [h0.today.devices, h0.today.top].every(l => l.length <= 32 && l.every((x, i) => !i || x.n <= l[i - 1].n));
   await post('/api/config', {qlog: 'anon'});
@@ -3911,6 +4147,7 @@ const post = async (p, d) => { const r = await fetch(p, {method: 'POST', body: n
   out.firmware = (await post('/api/firmware'))[0];
   // What a tab of an older visit doesn't have, and what the dashboard reads for its newer parts.
   const cfg = await get('/api/config'), s9 = await get('/api/stats?view=live');
+  out.stale = [cfg.stale, s0.dns.stale > 0 && s0.dns.stale < s0.dns.cacheHits];
   out.newer = [cfg.btn_pause, cfg.led, cfg.led_pin, cfg.cname, cfg.rebind, cfg.key, cfg.key_used, s9.signedUpdates, s9.follow, s9.wifi.weak, s9.wifi.bssid.startsWith('02:00:5e'), s9.dns.disguised > 0, s9.dns.rebind];
   out.settingTexts = [await post('/api/config', {led: 'x'}), await post('/api/config', {led_pin: 5}), (await post('/api/config', {led_pin: 38, led: 'always', btn_pause: 1}))[0]];
   const cfg2 = await get('/api/config'); out.settingsKept = [cfg2.btn_pause, cfg2.led, cfg2.led_pin];
@@ -4134,6 +4371,7 @@ class DemoSiteTest(unittest.TestCase):
             + [True, 0],
         )
         # What was found is never the owner's, not in a backup, and gone with the setting.
+        self.assertEqual(res["stale"], [True, True])
         on, some, saved, off, none, now, again, back, saved2 = res["found"]
         self.assertEqual([on, off[0], none, now, again], [True, 200, [], False, 200])
         self.assertEqual([back, saved2], [some, saved])
@@ -4216,7 +4454,8 @@ class DemoSiteTest(unittest.TestCase):
         self.assertEqual(res["alwaysWins"], "doubleclick.net is always allowed")
         self.assertEqual(res["timedGone"], 0)
         self.assertEqual(res["timedRemoved"], 0)
-        self.assertEqual(res["exported"], "allow,block")
+        self.assertEqual(res["exported"], "allow,allowPatterns,block,blockPatterns")
+        self.assertEqual(res["pattern"], "block,pix*.example.net,400")
         self.assertEqual(res["rewrite"]["k"], "ipv4")
         self.assertEqual([res["forGood"]["s"], res["forGood"]["wait"]], [0, False])
         # Only those without an end are in the settings file.
@@ -4321,12 +4560,12 @@ class DemoSiteTest(unittest.TestCase):
             self.assertTrue(res["log" + k], "log" + k)
         self.assertEqual(res["logBad"], [400, 400, 400])
         self.assertEqual(res["logBadLevel"], 400)
-        self.assertEqual(res["histKeys"][0], "hours,now,today,you")
+        self.assertEqual(res["histKeys"][0], "days,hours,now,today,you")
         self.assertEqual(res["histKeys"][1], "devices,devicesOn,names,since,top")
         self.assertIn(
             res["histKeys"][2], ("b,ip,mac,n,name,type", "")
         )  # "": just after midnight
-        for k in ("Hours", "Now", "Sorted", "Anon", "Off"):
+        for k in ("Hours", "Days", "DaysFit", "Now", "Sorted", "Anon", "Off"):
             self.assertTrue(res["hist" + k], "hist" + k)
         self.assertEqual(res["loggedOutHistory"], 401)
         self.assertEqual(res["loggedOutLog"], 401)

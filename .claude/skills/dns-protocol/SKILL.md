@@ -41,7 +41,8 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
   using DNS 0x20 (Unbound `use-caps-for-id`) drop a reply whose question differs in
   case. Any new reply builder must use it; never `memcpy(q.qnameWire)` into a reply.
 - If the query had OPT: add OPT (UDP size 1232, DO echoed) + EDE option 15 with
-  info-code 15 "Blocked" (17 "Filtered" for a banned client).
+  info-code 15 "Blocked" (17 "Filtered" for a banned client). Old answers (ARCHITECTURE.md §7.4): 3, or 19 for
+  NXDOMAIN, through `ClientReplyOptions::stale`.
 - **Local:** `localhost`/`*.localhost` → 127.0.0.1 / ::1; RFC 6303 private reverse
   zones → NXDOMAIN; `use-application-dns.net` → NXDOMAIN; iCloud Private Relay
   canaries → NXDOMAIN only if enabled; `resolver.arpa` and below → NODATA for every
@@ -69,7 +70,7 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
 - **Cache:** only answers from authenticated upstreams, never answers to CD=1 queries
   (unvalidated: RFC 6840 §5.9). The key is lowercase name, type, class, DO.
 - **Answer check** (`dns::refuseAnswer()`, ARCHITECTURE.md §5.13): runs for every reply with an answer to a
-  forwarded query, from the cache and in `onAnswer()`, for the client that gets it. Never cache
+  forwarded query, from the cache (old answers too) and in `onAnswer()`, for the client that gets it. Never cache
   its result, and give the cache the upstream's answer. A new path that serves an answer must call
   `policy_.refuses()`; rewrites and safe search don't. For `rebind` reply NODATA, never `0.0.0.0`.
 - An answer over `Forwarder::kMaxAnswer` (4 KB) never arrives: the transport reports
@@ -131,4 +132,4 @@ Design: [ARCHITECTURE.md §5](../../../docs/ARCHITECTURE.md).
 
 1035 (core), 2181 §9 (TC), 2308 (negative caching), 6303 (local zones),
 6840 §5.7–5.8 (AD), 6891 (EDNS0), 7766 (TCP), 7830/8467 (padding), 8020 (NXDOMAIN
-cut), 8375 (home.arpa), 8482 (ANY), 8914 (EDE), 9460 (SVCB/HTTPS), 9462 (resolver.arpa).
+cut), 8375 (home.arpa), 8482 (ANY), 8767 (old answers), 8914 (EDE), 9460 (SVCB/HTTPS), 9462 (resolver.arpa).

@@ -255,8 +255,8 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   `OTA_PASS` is real (10+ chars).
 - **Dashboard login:** every `/api` route needs the session cookie from `POST /api/login`,
   or Basic Auth, except `GET /api/health` (fixed fields, `diag::writeHealthJson()`), login and
-  logout. Two keys open nothing else, both off by default: the read-only key `/api/summary` and
-  `/metrics`, the pairing key `/api/follow/pull`. `/` (the page shell), its script, its font and `/help` (off
+  logout. Three keys open nothing else, all off by default: the read-only key `/api/summary` and
+  `/metrics`, the pause key `/api/pause`, the pairing key `/api/follow/pull`. `/` (the page shell), its script, its font and `/help` (off
   by default) are public. `RouteAccessTest` lists every route. Never send
   `WWW-Authenticate` (the browser pop-up would cover the page's login form).
 - **No namespace `setup`:** Arduino.h declares `void setup()`, so code that includes it can't use
@@ -264,6 +264,8 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **Read-only key** (`Access::kReadKey`): opens `GET /metrics` and `GET /api/summary`, never another
   route, and those never hold a device, name, address or setting (ARCHITECTURE.md §4.6). A changed
   metric or field needs `test/test_metrics/*.inc` and docs/HOME_ASSISTANT.md changed too.
+- **Pause key** (`Access::kPauseKey`): opens `/api/pause` and nothing else, and nothing else opens that, not even a
+  login (ARCHITECTURE.md §9). What it may ask for is in `lib/core/clients/pause_api.h`.
 - **`WebServer::header()` and `arg()` return a `String` by value:** keep it in a variable before you
   hold a `const char*` into it. The compiler doesn't warn.
 - **Restarts:** call `platform::restart("why")` (`src/platform/restart_info.h`), never
@@ -291,13 +293,16 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **Answer check** (ARCHITECTURE.md §5.13): the cache holds the upstream's answer for everybody, and
   `policy_.refuses()` decides for each reply. Never cache or flush because of a decision. Test
   `rebind` from a LAN host (`dig @<board-ip> 10.0.0.1.nip.io`): the board's own lookups skip it.
-- **A second blocker copies settings** (ARCHITECTURE.md §8.7): sort a new settings key into `kCopied` or
-  `kOwn` (`lib/core/follow/copy.cpp`), and a new route that changes something into `LOCKED` (with
+- **A second blocker copies settings** (ARCHITECTURE.md §8.7): sort a new settings key into `kCopied` (then
+  also into `kLater`, or followers with an older firmware refuse the whole copy) or `kOwn` (`lib/core/follow/copy.cpp`), and a new route that changes something into `LOCKED` (with
   `mayEdit()`) or `FREE` (`tools/test_web_pages.py`); tests fail until then. Keys, passwords and what makes
   a board itself (name, address, button, light) are never copied.
 - **DNS rewrites** (ARCHITECTURE.md §5.7) run before the blocklist and skip the
   device's own lookups (127.0.0.1): test them from another LAN host. Replies they build must
   keep AD clear and answer the client's question, not the alias target's.
+- **Rules with `*`** (`blocklist::Pattern`, ARCHITECTURE.md §6.1): every lookup passes them and strangers choose the
+  names, so their work must stay linear in the name: no regular expressions, no search that tries each place again.
+  The page (`starFits()`) and the demo have a copy each, tested with the tables of `test_patterns`.
 - **Profiles** (`lib/core/family`, ARCHITECTURE.md §5.11): a limit never opens a name that is blocked for
   everyone, and `/profiles.txt` that can't be read means "limits may be missing", never "no limits".
   Service names are checked by hand: change `kServicesChecked` with them, and the ids and names in

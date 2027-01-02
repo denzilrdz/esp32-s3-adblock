@@ -69,6 +69,7 @@ struct Example {
     in.rewritten = 30;
     in.byProfile = 220;
     in.invalid = 4;
+    in.stale = 75;
     in.sendFailed = 1;
     up[0].name = "cloudflare-dot";
     up[0].authenticated = true;
@@ -194,7 +195,8 @@ void test_the_longest_answers_fit() {
   h.uptimeS = h.entries = h.heapMin = h.heapFree = h.psramFree = h.queries = h.blocked = UINT32_MAX;
   h.forwarded = h.cached = h.servfail = h.udpDropped = h.rateLimited = h.cacheEntries = UINT32_MAX;
   h.wifiReconnects = h.bootCount = h.crashCount = h.socketsUsed = h.droppedRise = UINT32_MAX;
-  e.in.tcp = e.in.local = e.in.rewritten = e.in.byProfile = e.in.invalid = e.in.sendFailed = UINT32_MAX;
+  e.in.stale = e.in.tcp = e.in.local = e.in.rewritten = e.in.byProfile = e.in.invalid = e.in.sendFailed =
+      UINT32_MAX;
   h.heapBlock = 1;
   h.rssi = INT32_MIN;
   h.wifiWeak = true;

@@ -34,6 +34,8 @@ constexpr uint16_t kClassIn = 1;
 constexpr uint16_t kOptPadding = 12;
 constexpr uint16_t kOptEde = 15;
 constexpr uint16_t kEdeNone = 0xFFFF;
+constexpr uint16_t kEdeStale = 3;           // an old answer: no upstream could be reached
+constexpr uint16_t kEdeStaleNxDomain = 19;  // the same when it says that the name doesn't exist
 constexpr uint16_t kEdeBlocked = 15;
 constexpr uint16_t kEdeFiltered = 17;
 
@@ -236,10 +238,14 @@ bool ageTtls(uint8_t* msg, size_t len, uint32_t elapsed);
 // Lowers every non-OPT RR TTL to `max`. False if the message is malformed.
 bool capTtls(uint8_t* msg, size_t len, uint32_t max);
 
+// Gives every non-OPT RR this TTL. False if the message is malformed.
+bool setTtls(uint8_t* msg, size_t len, uint32_t ttl);
+
 struct ClientReplyOptions {
   bool authenticatedUpstream = true;  // DoT/DoH with a verified certificate
   uint32_t maxTtl = UINT32_MAX;       // for this client only (dns::kProfileTtl)
   size_t sizeLimit = kMinUdpPayload;  // q.udpReplyLimit() for UDP, 65535 for TCP
+  bool stale = false;                 // an expired answer: never AD, and our OPT says so (RFC 8914)
 };
 
 // Turns an upstream/cached answer (without OPT) into the reply for this client:

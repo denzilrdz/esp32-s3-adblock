@@ -41,10 +41,11 @@ enum class QueryReason : uint8_t {
   kCname,      // the name leads to a blocked one
   kRebind,     // a public name with an address of the home
   kNoAddress,  // 0.0.0.0 or ::, mostly since the upstream blocks it
+  kStale,      // an old answer, as no upstream answered (ARCHITECTURE.md §7.4)
 };
 
 const char* outcomeName(QueryOutcome o);
-const char* reasonName(QueryReason r);  // "", "profile", "closed", "cname", "rebind", "no_address"
+const char* reasonName(QueryReason r);  // "", "profile", "closed", "cname", "rebind", "no_address", "stale"
 bool parseOutcome(const char* s, size_t len, QueryOutcome& out);
 
 // Setting "qlog", from least to most private.

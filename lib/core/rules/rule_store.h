@@ -98,6 +98,7 @@ class RuleStore {
  private:
   struct Sets {
     blocklist::DomainSet block, allow;
+    blocklist::PatternSet blockPatterns, allowPatterns;
   };
   struct TimedText {
     char* data = nullptr;

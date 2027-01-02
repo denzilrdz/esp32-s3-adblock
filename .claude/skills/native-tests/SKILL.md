@@ -28,6 +28,8 @@ test/
   test_blocklist/test_main.cpp   hash, index, parent matching, collisions, format
   test_cache/test_main.cpp       TTL decrement/expiry, LRU eviction, negative caching,
                                  CD=1 answers never cached
+  test_stale/test_main.cpp       old answers during an outage: forwarder, cache, outage gate and answer
+                                 check together, with providers that go away and come back
   test_scheduler/test_main.cpp   02:00 local trigger, dedupe, retry, no-sync gating
   test_upstream/test_main.cpp    fallback chain, health FSM, pipelining, timeouts, blame
                                  windows (stuck bursts), kTooBig, plain-UDP socket rotation
@@ -37,7 +39,7 @@ test/
                                  between NVS writes
   test_config/test_main.cpp      settings validation, NVS round trip, upstream chain
   test_auth/test_main.cpp        password hashing, setup code, lockout, Host/Origin, sessions,
-                                 the read-only key
+                                 the read-only key and the pause key
   test_diag/test_main.cpp        restart cause names, crash summary, backtrace text,
                                  software watchdog (LivenessMonitor), OTA rollback verdict,
                                  a start that hangs before Wi-Fi
@@ -51,7 +53,7 @@ test/
   test_query_log/test_main.cpp   query log: ring vs a model, wrap, privacy levels, paging,
                                  filters, writers and a reader in threads
   test_history/test_main.cpp     chart counters: hours against unset, stepped and changing
-                                 clocks, today's lists, levels, the file, JSON; TopNames
+                                 clocks, finished days, today's lists, levels, both files, JSON; TopNames
                                  against exact counts
   test_clients/test_main.cpp     pause timer, per-client in-flight limiter
   test_devices/test_main.cpp     names and bans on a simulated network: new addresses, take-over,
@@ -75,6 +77,8 @@ test/
   test_rewrite_store/test_main.cpp DNS rewrites with their file: no clock, damaged, no memory
   test_safe_file/test_main.cpp   rules/bans/rewrites on flash: failed writes, a power cut at
                                  every step, failed loads never saved over
+  test_patterns/test_main.cpp    rules with "*": normal form, matching against the definition; its tables are also
+                                 what test_dashboard_logic.py asks the page and the demo
   test_rule_list/test_main.cpp   util::Block and rule lists: edits, full lists of the longest
                                  names, duplicates, no memory at every step (HeapMemory fake)
   test_rule_store/test_main.cpp  both rule lists with their files: saves first, a start without

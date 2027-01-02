@@ -7,7 +7,7 @@
 #include <string>
 
 #include "auth/auth.h"
-#include "auth/read_key.h"
+#include "auth/random_key.h"
 #include "config/static_ip.h"
 #include "fakes/fake_clock.h"
 #include "fakes/fake_random.h"
@@ -337,38 +337,39 @@ static void test_passwords_from_the_firmware() {
   TEST_ASSERT_TRUE(portal::loadWifi(kv, "Built in", "wifi password").inFirmware);
 }
 
-static bool keyStored() {
+static bool anyKeyStored() {
   static FakeClock clock;
-  return auth::ReadKey(kv, clock).exists();
+  return auth::ReadKey(kv, clock).exists() || auth::PauseKey(kv, clock).exists();
 }
 
-static void makeKey() {
+static void makeKeys() {
   static FakeClock clock;
-  char key[auth::ReadKey::kLength + 1];
+  char key[auth::RandomKey::kLength + 1];
   TEST_ASSERT_TRUE(auth::ReadKey(kv, clock).make(fakeRandom, key));
+  TEST_ASSERT_TRUE(auth::PauseKey(kv, clock).make(fakeRandom, key));
 }
 
-// Whatever fails or is cut off: no setup network opens, and no password is gone, with the old key left.
-static void test_the_read_only_key_goes_before_the_password() {
-  makeKey();
+// Whatever fails or is cut off: no setup network opens, and no password is gone, with an old key left.
+static void test_the_keys_go_before_the_password() {
+  makeKeys();
   TEST_ASSERT_EQUAL(ResetResult::kDone, portal::resetAccess(kv, kv));
-  TEST_ASSERT_FALSE(keyStored());
+  TEST_ASSERT_FALSE(anyKeyStored());
   assertReset();
   for (const bool cut : {true, false}) {
-    for (size_t at = 0; at < 12; at++) {
+    for (size_t at = 0; at < 14; at++) {
       configure();
-      makeKey();
+      makeKeys();
       (cut ? kv.failAfter : kv.failOnce) = kv.writes + at;
       const ResetResult r = portal::resetAccess(kv, kv);
       kv.restart();
-      if (!wifiSaved() || !passwords().verify("admin", kOld)) TEST_ASSERT_FALSE(keyStored());
+      if (!wifiSaved() || !passwords().verify("admin", kOld)) TEST_ASSERT_FALSE(anyKeyStored());
       powerBack();
       if (r == ResetResult::kFailed && !cut) {
         assertUntouched();
         continue;
       }
       if (portal::finishReset(kv, kv) == ResetResult::kNone && passwords().verify("admin", kOld)) continue;
-      TEST_ASSERT_FALSE(keyStored());
+      TEST_ASSERT_FALSE(anyKeyStored());
       assertReset();
     }
   }
@@ -393,6 +394,6 @@ int main() {
   RUN_TEST(test_a_board_without_a_password_is_reset_too);
   RUN_TEST(test_mistyped_first_password_is_reset_before_wifi_joined);
   RUN_TEST(test_passwords_from_the_firmware);
-  RUN_TEST(test_the_read_only_key_goes_before_the_password);
+  RUN_TEST(test_the_keys_go_before_the_password);
   return UNITY_END();
 }

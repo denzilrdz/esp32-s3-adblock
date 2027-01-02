@@ -1,6 +1,6 @@
 #pragma once
 // One custom rule list (/custom.txt, /allow.txt) in memory: a single block of text, exactly
-// what the file holds, one domain per line. A thousand rules as a thousand strings used up
+// what the file holds, one rule per line. A thousand rules as a thousand strings used up
 // the internal RAM, and the next boot hung before Wi-Fi started (2026-12).
 //
 // A list that is in use never changes. An edit makes a new one, which is saved and then
@@ -23,6 +23,7 @@ enum class RuleStatus {
   kOk,
   kInvalidDomain,
   kListFull,
+  kPatternsFull,
   kNotFound,
   kNotSaved,
   kNotLoaded,
@@ -30,7 +31,7 @@ enum class RuleStatus {
   kNoMemory
 };
 
-// A domain in normal form (rule_domain.h). Not NUL-terminated.
+// A domain or a pattern in normal form (rule_domain.h). Not NUL-terminated.
 struct Rule {
   const char* text;
   size_t len;
@@ -43,13 +44,16 @@ class RuleList {
   const char* text() const { return text_.data(); }  // each rule followed by '\n'
   size_t bytes() const { return text_.size(); }
   size_t count() const { return count_; }
+  size_t patterns() const { return patterns_; }  // of these, those with "*"
+  // Whether there is room for one more like `r`: domains and patterns have a limit each.
+  RuleStatus room(Rule r, size_t maxDomains) const;
   bool contains(Rule r) const;
   util::Memory memory() const { return text_.memory(); }
 
   // For building a list. False: no memory, nothing added.
   bool reserve(size_t bytes) { return text_.reserve(bytes); }
   bool add(Rule r);
-  bool addLines(const char* lines, size_t bytes, size_t count);  // whole lines, as in text()
+  bool addAll(const RuleList& other);
   void trim() { text_.trim(); }
 
   class Iterator {
@@ -71,18 +75,23 @@ class RuleList {
  private:
   util::TextBlock text_;
   size_t count_ = 0;
+  size_t patterns_ = 0;
 };
 
 using RuleListPtr = std::shared_ptr<const RuleList>;
 
 // The list after an edit, in the same kind of memory. `next` stays null if nothing changes
 // (kOk: the rule is already there) or on an error.
-RuleStatus withRule(const RuleList& list, Rule r, size_t maxRules, RuleListPtr& next);
+RuleStatus withRule(const RuleList& list, Rule r, size_t maxDomains, RuleListPtr& next);
 RuleStatus withoutRule(const RuleList& list, Rule r, RuleListPtr& next);
 
 // Whether an allow rule for `name` (normal form) goes over one of these block rules: one for the
-// name itself, above it or below it. `which`: the first, valid as long as the list.
+// name itself, above it or below it, or a pattern that matches it or has its fixed end below it
+// (other patterns can match something below it too). `name` can also be a pattern: then one that
+// matches a block rule. `which`: the first, valid as long as the list.
 bool goesOver(const RuleList& blocks, const char* name, Rule& which);
+// For the rule that goesOver() found: is it for the name itself, and not only for something below it?
+bool blocksItself(Rule r, const char* name);
 
 // Fills an empty list without duplicates (settings import). A hash table finds them: going
 // through the text for each new rule read ~127 MB for a full list of long names.
@@ -101,10 +110,10 @@ class UniqueRules {
 };
 
 // Reads the file's text, in pieces of any size, into a list. Lines that are no valid
-// domain are dropped, and so is what exceeds `maxRules`.
+// rule are dropped, and so is what exceeds `maxDomains` or kMaxPatterns.
 class RuleReader {
  public:
-  RuleReader(RuleList& list, size_t maxRules) : list_(list), max_(maxRules) {}
+  RuleReader(RuleList& list, size_t maxDomains) : list_(list), max_(maxDomains) {}
 
   // False: out of memory, the list lacks rules.
   bool add(const char* p, size_t n);

@@ -81,7 +81,12 @@ const KNOWN = "Only allow it if you know this name, such as your own server.";
 // What decides about this name now, in words, by the layer that /api/why names.
 function because({ data: y, r }) {
   const rule = B(y.rule || r.n),
-    covers = y.rule && y.rule !== r.n ? ", which covers every name under it" : "",
+    covers =
+      !y.rule || y.rule === r.n
+        ? ""
+        : y.rule.includes("*")
+          ? ", and this name fits"
+          : ", which covers every name under it",
     own = "The blocker answers this name itself.";
   if (noStore() && (y.rulesOff || y.by === "none"))
     return "Nothing is blocked right now, because the blocker can’t read its storage.";
@@ -179,7 +184,9 @@ const then1 = ({ data: y, r }) =>
 const reason = (w) => {
   const led = ledTo(w);
   if (led) return led;
-  const t = then1(w);
+  const t =
+    then1(w) ||
+    (w.r.o === "o" ? "No DNS provider answered then, so the blocker gave the last answer it knew." : "");
   return !t
     ? because(w)
     : [t, w.data.by === "none" && !noStore() ? "" : [w.data.by === "paused" ? " " : " Now: ", because(w)]];

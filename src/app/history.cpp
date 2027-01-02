@@ -28,12 +28,12 @@ void HistoryManager::load() {
     return;
   }
   if (file_.load() == diag::HistoryFile::Load::kDropped)
-    log_.log(LogLevel::kWarn, kTag, "saved hourly totals unreadable: starting from zero");
+    log_.log(LogLevel::kWarn, kTag, "saved totals of hours or days unreadable: starting without them");
 }
 
 void HistoryManager::report(diag::HistoryFile::Save result) {
   if (result == diag::HistoryFile::Save::kFailed)
-    log_.log(LogLevel::kWarn, kTag, "hourly totals not saved: storage is full or failing");
+    log_.log(LogLevel::kWarn, kTag, "totals of hours and days not saved: storage is full or failing");
 }
 
 void HistoryManager::tick() {

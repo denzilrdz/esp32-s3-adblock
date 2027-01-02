@@ -239,6 +239,12 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
     blocklist::MatchTrace trace;
     trace.skipAllow = skipped(skip_ == WhyLayer::kAllowRule || skip_ == WhyLayer::kTimedAllow, name, len);
     trace.skipBlock = skipped(skip_ == WhyLayer::kBlockRule, name, len);
+    // A pattern isn't a part of the name: known by its text.
+    const bool pattern = strchr(skipRule_, '*') != nullptr;
+    if (pattern && skip_ == WhyLayer::kAllowRule) trace.skipAllowPattern = skipRule_;
+    if (pattern && skip_ == WhyLayer::kBlockRule) trace.skipBlockPattern = skipRule_;
+    static_assert(kWhyRuleText > blocklist::kMaxPatternText);
+    trace.pattern = v_->rule;
     const WhyMatch m = src_.whyListed(name, len, trace);
     switch (trace.source) {
       case blocklist::MatchSource::kNone: return trace.source;
@@ -249,7 +255,8 @@ class Probe final : public dns::IQueryPolicy, private dns::IPolicySources, priva
       case blocklist::MatchSource::kCustomBlock: v_->layer = WhyLayer::kBlockRule; break;
       case blocklist::MatchSource::kMainList: v_->layer = WhyLayer::kBlocklist; break;
     }
-    snprintf(v_->rule, sizeof(v_->rule), "%s", name + trace.offset);
+    if (trace.offset != blocklist::MatchTrace::kNoRule)
+      snprintf(v_->rule, sizeof(v_->rule), "%s", name + trace.offset);
     return trace.source;
   }
   void record(uint32_t, bool) override {}

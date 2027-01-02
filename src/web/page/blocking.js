@@ -1,5 +1,6 @@
 // Blocking: the list, what was turned away, own sites, redirects.
 const HINT = "A name or a pasted web address.",
+  STARS = "A name, a pasted web address, or a pattern like ads*.example.com.",
   covers = (v) => ["Covers ", B(v), " and everything under it."];
 
 // ---- own sites
@@ -7,7 +8,7 @@ const rule = (add, list, d, x) => act("/api/rules/" + (add ? "add" : "remove"), 
 async function addSite(F, list) {
   const i = F.elements.nr,
     box = i.closest(".fld"),
-    v = site(i.value),
+    v = site(i.value) || starred(i.value),
     verb = list === "block" ? "blocked" : "allowed",
     put = async (n) => {
       if ((S.rules[list] || []).includes(n)) return bad(i, `${n} is already ${verb}.`);
@@ -28,13 +29,21 @@ async function addSite(F, list) {
           odd(r) ? "err" : "ok",
           odd(r) || `${n} is allowed now. If the site still fails, close and reopen the page.`,
         );
+      if (n.includes("*")) return msg(box, "ok", n + " is added.");
       // A site above it that is always allowed, a redirect or a pause is stronger.
       const y = await get("/api/why?name=" + n).catch(() => null);
       if (!y) msg(box, "ok", n + " is added.");
       else if (y.outcome === "blocked") msg(box, "ok", n + " is blocked now.");
       else msg(box, "err", n + " is added, but not blocked now. ", because({ data: y, r: { n } }));
     };
-  if (!v) return bad(i, plain("invalid domain"));
+  if (!v)
+    return bad(
+      i,
+      i.value.includes("*")
+        ? "That pattern can’t work. Use letters, digits, dots and *, with at least two letters or digits, like ads*.example.com."
+        : plain("invalid domain"),
+    );
+  if (v.includes("*") && !(S.rules[list] || []).includes(v)) return askPattern(v, list, () => put(v));
   const w = v.replace(/^www\./, "");
   if (w === v || !site(w)) return put(v);
   sheet(
@@ -52,6 +61,74 @@ async function addSite(F, list) {
         ),
       ),
     "nr",
+  );
+}
+// What a pattern would do is shown before it is saved, by the lookups the blocker remembers.
+async function askPattern(p, list, job) {
+  // The blocker looks for one piece, the one with the most letters: of two the first, as the last is often ".com".
+  const len = (x) => x.replace(/[^a-z0-9]/g, "").length,
+    part = p.split("*").sort((a, b) => len(b) - len(a))[0],
+    names = (j) => [...new Set(j.records.map((r) => r.name))];
+  let text = "The latest lookups can’t be read now, so it isn’t known what this fits.",
+    short = len(part) < 4,
+    wide = short && /^\*.*\*$/.test(p);
+  if (/^\*\.[^.*]+$/.test(p)) short = 1; // a whole ending, as *.info
+  try {
+    const all = await get("/api/log?limit=100"),
+      few = names(all),
+      hit = new Set(few.filter((x) => starFits(p, x)));
+    if (few.length > 19) {
+      const n = hit.size;
+      short = 0;
+      if (n * 10 >= few.length) wide = `${f(n)} of the latest ${f(few.length)} names`;
+    }
+    if (all.level === "off" || !all.available)
+      text = "Lookups aren’t remembered here, so it isn’t known what this fits.";
+    else {
+      // Some hundred that only have the piece may come before one that fits.
+      let j = { more: 1 };
+      for (let i = 0; i < 8 && j.more && hit.size < 6; i++) {
+        const q = new URLSearchParams({ limit: 100, q: part });
+        if (i) q.set("before", j.records[j.records.length - 1].seq);
+        try {
+          j = await get("/api/log?" + q);
+        } catch (e) {
+          if (e.status === 401 || !hit.size) throw e;
+          break; // what was found before still counts
+        }
+        for (const n of names(j)) if (starFits(p, n)) hit.add(n);
+      }
+      const some = [...hit];
+      text = some.length
+        ? [
+            `Fits ${j.more ? "at least " : ""}${many(some.length, "name", "names")} that your devices asked for: `,
+            B(some.slice(0, 5).join(", ")),
+            some.length > 5 ? ` and ${f(some.length - 5)} more.` : ".",
+          ]
+        : j.more
+          ? "None of the latest lookups fits it."
+          : "None of the lookups remembered here fits it.";
+    }
+  } catch (e) {
+    if (e.status === 401) return signedOut();
+  }
+  if (st.v !== "blocking") return; // gone on to another page meanwhile
+  wide = wide || !!short;
+  const block = list === "block";
+  ask(
+    `${block ? "Block" : "Allow"} everything that fits ${p}?`,
+    [
+      text,
+      wide &&
+        ` ${
+          wide === true ? "Such a short part is in many names" : `That is a lot: ${wide}`
+        }, so ${block ? "sites may stop working" : "ads and trackers may come back"}.`,
+      block ? " What you allow stays allowed." : "",
+    ],
+    block ? "Block" : "Allow",
+    job,
+    "nr",
+    !!wide,
   );
 }
 // A row that goes takes the focus with it: on to its neighbour, or to `back` after the last one.
@@ -130,8 +207,8 @@ function rulesCard() {
         x.wait ? "Allowed for a while, waiting for the clock" : `Allowed until ${clk(S._at + x.s * 1000)}`,
         x.s,
       ]),
-      ...R.block.map((d) => [d, "block", "Blocked"]),
-      ...R.allow.map((d) => [d, "allow", "Allowed"]),
+      ...R.block.map((d) => [d, "block", d.includes("*") ? "Everything that fits is blocked" : "Blocked"]),
+      ...R.allow.map((d) => [d, "allow", d.includes("*") ? "Everything that fits is allowed" : "Allowed"]),
     ],
     q = st.rq || "",
     hit = all.filter(([d]) => d.includes(q)),
@@ -194,7 +271,7 @@ function rulesCard() {
               if (F._busy) return;
               F._busy = 1;
               try {
-                await (site(F.elements.nr.value)
+                await (site(F.elements.nr.value) || starred(F.elements.nr.value)
                   ? busy(b, "", () => addSite(F, b.value))
                   : addSite(F, b.value));
               } finally {
@@ -207,11 +284,20 @@ function rulesCard() {
             label: "Add a site",
             ph: "shop.example",
             clear: 1,
-            hint: HINT,
+            hint: STARS,
             max: 2000,
             oninput: (e) => {
-              const v = site(e.target.value);
-              msg(e.target.closest(".fld"), "", v ? covers(v) : HINT);
+              const v = site(e.target.value),
+                p = v ? "" : starred(e.target.value);
+              msg(
+                e.target.closest(".fld"),
+                "",
+                ...(v
+                  ? covers(v)
+                  : p
+                    ? ["Every name that fits ", B(p), ". A * stands for anything."]
+                    : [STARS]),
+              );
             },
           }),
           h(

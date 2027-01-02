@@ -244,6 +244,7 @@ static Backup sample() {
   config::setField(b.settings, "cname", "0");
   config::setField(b.settings, "rebind", "1");
   config::setField(b.settings, "find_names", "0");
+  config::setField(b.settings, "stale", "0");
   config::setField(b.settings, "rb_mode", "weekly");
   config::setField(b.settings, "rb_day", "0");
   config::setField(b.settings, "rb_time", "04:30");
@@ -275,6 +276,8 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"cname\": false"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"rebind\": true"));
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"find_names\": false"));
+  TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"stale\": false"));
+  TEST_ASSERT_NOT_NULL(strstr(write(Backup{}, meta).c_str(), "\"stale\": true"));  // at its default too
   TEST_ASSERT_NOT_NULL(strstr(text.c_str(), "\"192.168.1.50\""));
   TEST_ASSERT_NULL(strstr(text.c_str(), "pass"));  // never any password field
   for (size_t i = 0; i < config::kKeyCount; i++) {
@@ -294,6 +297,7 @@ static void test_export_import_round_trip() {
   TEST_ASSERT_EQUAL(in.settings.logLevel, out.settings.logLevel);
   TEST_ASSERT_TRUE(out.settings.helpPage);
   TEST_ASSERT_TRUE(out.settings.buttonPause);
+  TEST_ASSERT_FALSE(out.settings.serveStale);
   TEST_ASSERT_TRUE(out.settings.light == diag::LightMode::kAlways);
   TEST_ASSERT_EQUAL(38, out.settings.lightPin);
   TEST_ASSERT_EQUAL_STRING(in.blocklistUrl.c_str(), out.blocklistUrl.c_str());
@@ -546,6 +550,41 @@ static void test_rules_are_normalised_and_deduplicated() {
       why);
   TEST_ASSERT_EQUAL_STRING("ads.example.com\nx.io\n", textOf(b.blockRules).c_str());
   TEST_ASSERT_EQUAL(2u, countOf(b.blockRules));
+}
+
+static void test_patterns_have_keys_of_their_own() {
+  Backup b;
+  b.blockRules = ruleList({"a.example", "ads*", "b.example", "*.xyz"});
+  b.allowRules = ruleList({"*good*"});
+  const std::string text = write(b);
+  // 1.0.0 refuses the file for one rule with "*" in these two.
+  Backup in;
+  TEST_ASSERT_TRUE(parse(text, in));
+  TEST_ASSERT_EQUAL(0, in.ignoredKeys);
+  TEST_ASSERT_EQUAL_STRING("a.example\nb.example\nads*\n*.xyz\n", textOf(in.blockRules).c_str());
+  TEST_ASSERT_EQUAL_STRING("*good*\n", textOf(in.allowRules).c_str());
+  TEST_ASSERT_EQUAL(2, in.blockRules->patterns());
+  // Without patterns no key that 1.0.0 doesn't know: as a second blocker it would take no copy.
+  b.allowRules = ruleList({"good.example"});
+  TEST_ASSERT_EQUAL(std::string::npos, write(b).find("allowPatterns"));
+  b.blockRules = ruleList({"a.example"});
+  TEST_ASSERT_EQUAL(std::string::npos, write(b).find("Patterns"));
+  expectError(wrap("\"rules\":{\"block\":[\"ads*\"]}"), "invalid domain \"ads*\"");
+  expectError(wrap("\"rules\":{\"block\":[],\"blockPatterns\":[\"a.example\"]}"), "invalid pattern");
+  expectError(wrap("\"rules\":{\"block\":[],\"blockPatterns\":[\"*\"]}"), "invalid pattern");
+  expectError(wrap("\"rules\":{\"blockPatterns\":[\"ads*\"]}"), "rules.blockPatterns needs rules.block");
+  // In any order, twice the same, and none at all, as from 1.0.0.
+  TEST_ASSERT_TRUE(parse(
+      wrap("\"rules\":{\"allowPatterns\":[\"AD*\",\"ad**\"],\"blockPatterns\":[],\"allow\":[\"a.example\"]}"),
+      in));
+  TEST_ASSERT_EQUAL_STRING("a.example\nad*\n", textOf(in.allowRules).c_str());
+  TEST_ASSERT_FALSE(in.hasBlockRules);
+  TEST_ASSERT_TRUE(parse(wrap("\"rules\":{\"block\":[\"a.example\"]}"), in));
+  TEST_ASSERT_EQUAL_STRING("a.example\n", textOf(in.blockRules).c_str());
+  std::string many;
+  for (size_t i = 0; i <= rules::kMaxPatterns; i++)
+    many += (i ? ",\"ad" : "\"ad") + std::to_string(i) + "*\"";
+  expectError(wrap("\"rules\":{\"block\":[],\"blockPatterns\":[" + many + "]}"), "more than 32 patterns");
 }
 
 static void test_rule_and_ban_limits() {
@@ -1172,6 +1211,7 @@ int main(int, char**) {
   RUN_TEST(test_missing_sections_leave_the_device_unchanged);
   RUN_TEST(test_settings_values_accept_text_too);
   RUN_TEST(test_rules_are_normalised_and_deduplicated);
+  RUN_TEST(test_patterns_have_keys_of_their_own);
   RUN_TEST(test_rule_and_ban_limits);
   RUN_TEST(test_rejects_wrong_files_with_a_reason);
   RUN_TEST(test_rejects_invalid_values_with_the_field_name);

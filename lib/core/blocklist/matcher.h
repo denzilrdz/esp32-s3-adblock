@@ -1,13 +1,15 @@
 #pragma once
 // Decides whether a name is blocked: custom allowlist first, then custom blocklist,
 // then the main list. A rule for a domain also covers its subdomains, so for
-// "a.b.example.com" we check the name and each parent down to two labels.
+// "a.b.example.com" we check the name and each parent down to two labels. Custom rules can
+// also be patterns (pattern_set.h), which are asked after the domains of their list.
 
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 
 #include "blocklist/index.h"
+#include "blocklist/pattern_set.h"
 #include "dns/answer_check.h"
 #include "util/block.h"
 
@@ -39,7 +41,12 @@ struct MatchTrace {
   // In: the custom rule for the parent at this offset in the name doesn't count.
   size_t skipAllow = kNoRule;
   size_t skipBlock = kNoRule;
-  // Out: the rule is for the parent at `offset` (0 = the name itself).
+  // In: the same for a custom rule that is a pattern, by its text.
+  const char* skipAllowPattern = nullptr;
+  const char* skipBlockPattern = nullptr;
+  // In: where to write the pattern that matched, kMaxPatternText + 1 bytes, or null.
+  char* pattern = nullptr;
+  // Out: the rule is for the parent at `offset` (0 = the name itself). kNoRule: it is `pattern`.
   MatchSource source = MatchSource::kNone;
   size_t offset = 0;
 };
@@ -48,8 +55,9 @@ class Matcher {
  public:
   explicit Matcher(const IndexHolder& index) : index_(index) {}
 
-  // Replaces both custom sets at once. Lookups never see a half-update.
-  void setCustom(DomainSet block, DomainSet allow);
+  // Replaces all custom sets at once. Lookups never see a half-update.
+  void setCustom(DomainSet block, DomainSet allow, PatternSet blockPatterns = {},
+                 PatternSet allowPatterns = {});
   // Takes one custom allow rule away, in place: works without memory. Lookups wait while up
   // to 8 KB are moved.
   void dropAllow(uint64_t hash48);
@@ -79,6 +87,8 @@ class Matcher {
   mutable std::mutex customMutex_;
   DomainSet customBlock_;
   DomainSet customAllow_;
+  PatternSet blockPatterns_;
+  PatternSet allowPatterns_;
 };
 
 // Calls fn(hash, offset) for the name and each parent with at least two labels; stops early

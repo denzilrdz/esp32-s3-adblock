@@ -40,10 +40,23 @@
       dx = (t - c) / (1.2 * MIN);
     return (1.2 + 2.2 * hash(w + 0.25)) * Math.exp(-dx * dx);
   }
+  // No two days are alike, and at the weekend people are at home.
+  const dayStart = (t) => new Date(t).setHours(0, 0, 0, 0),
+    dayNo = (t) => Math.round((dayStart(t) - new Date(t).getTimezoneOffset() * MIN) / 864e5);
+  let mood = [0, 0, 1]; // from, to, factor of the day asked for last
+  function busy(t) {
+    if (t < mood[0] || t >= mood[1]) {
+      const from = dayStart(t),
+        d = new Date(from);
+      const home = d.getDay() % 6 ? 0.92 : 1.16;
+      mood = [from, d.setDate(d.getDate() + 1), home * (0.88 + 0.24 * hash(dayNo(from)))];
+    }
+    return mood[2];
+  }
   function rate(t) {
     const s = t / MIN,
       wobble = 1 + 0.18 * Math.sin(s / 7.3) + 0.12 * Math.sin(s / 2.1 + 1) + 0.08 * Math.sin(s * 1.37 + 2);
-    return Math.max(0.5, hourly(t) * (wobble + burst(t)));
+    return Math.max(0.5, busy(t) * hourly(t) * (wobble + burst(t)));
   }
   function blockShare(t) {
     const s = t / MIN;
@@ -157,7 +170,16 @@
   }
 
   // Settings that an older visit in this tab doesn't have yet.
-  const LATER = { cpu_mhz: 240, btn_pause: false, led: "off", led_pin: 48, cname: true, rebind: false, find_names: true };
+  const LATER = {
+    cpu_mhz: 240,
+    btn_pause: false,
+    led: "off",
+    led_pin: 48,
+    cname: true,
+    rebind: false,
+    find_names: true,
+    stale: true,
+  };
   function fresh(now) {
     const cfg = {
       hostname: "s3adblock",
@@ -317,7 +339,27 @@
     }
   }
 
-  const inZone = (name, zones) => zones.find((z) => name === z || name.endsWith("." + z));
+  // A rule with "*" fits like blocklist::Pattern: "*" is anything, from the start of any label.
+  // The same as starFits() of the page.
+  const fits = (p, name) => {
+    const s = p.split("*"),
+      a = s.shift(),
+      z = s.pop();
+    let at = 0;
+    if (a) {
+      at = ("." + name).indexOf("." + a);
+      if (at < 0) return false;
+      at += a.length;
+    }
+    for (const x of s) {
+      at = name.indexOf(x, at);
+      if (at < 0) return false;
+      at += x.length;
+    }
+    return at + z.length <= name.length && name.endsWith(z);
+  };
+  const inZone = (name, zones) =>
+    zones.find((z) => name === z || (z.includes("*") ? fits(z, name) : name.endsWith("." + z)));
   const timeOk = (t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t);
   // demo/?state=noclock: the blocker doesn't know the time. demo/?state=damaged: some profiles can't be read.
   const STATE = new URL(location.href).searchParams.get("state"),
@@ -536,10 +578,13 @@
     for (const x of live) if ((pick -= x.w) <= 0 && (c = x)) break;
     const [name, listed] = NAMES[f(hash(seq * 2.3 + 0.7) * NAMES.length)],
       x = hash(seq * 3.1 + 0.3),
-      has = (list) => list.some((d) => name === d || name.endsWith("." + d)),
+      has = (list) => !!inZone(name, list),
       ptr = name.endsWith(".arpa");
     let by = "";
     let outcome = x < 0.6 ? "cached" : x < 0.995 ? "forwarded" : "failed";
+    // Now and then no provider answers in time. For some of these names there is an old answer.
+    const old = st.cfg.stale && x >= 0.9975;
+    if (old) outcome = "cached";
     const fam = c.banned || ptr ? null : familyVerdict(name, profileOf(c), at);
     const lead = leading(name);
     let leadsTo = "";
@@ -560,8 +605,15 @@
         leadsTo = lead.leadsTo;
       }
     }
+    if (old && outcome === "cached") by = "stale";
     const ms =
-      outcome === "forwarded" ? 14 + f(40 * hash(seq * 5.9)) : outcome === "failed" ? 2500 : f(1.2 * x);
+      by === "stale"
+        ? 2500
+        : outcome === "forwarded"
+          ? 14 + f(40 * hash(seq * 5.9))
+          : outcome === "failed"
+            ? 2500
+            : f(1.2 * x);
     return {
       seq,
       at,
@@ -668,6 +720,21 @@
     }
     return { n, b };
   }
+  // The finished days. On one of them the board had no power for a while.
+  const DAYS = {};
+  function finishedDays(now) {
+    const l = [];
+    for (let back = 30; back; back--) {
+      const at = new Date(dayStart(now)),
+        from = at.setDate(at.getDate() - back),
+        to = at.setDate(at.getDate() + 1),
+        of = f((to - from) / 36e5),
+        off = back === 17 ? 9 : 0,
+        { n, b } = (DAYS[from + "-" + off] ||= lookups(from + off * 36e5, to));
+      l.push([dayNo(from), f(n), f(b), of - off, of]);
+    }
+    return l;
+  }
   function historyAnswer(now) {
     const hours = [],
       sec = (t) => f(t / 1000),
@@ -719,6 +786,7 @@
       now: sec(now),
       you: "192.168.1.23",
       hours,
+      days: finishedDays(now),
       today: {
         since: sec(since),
         names,
@@ -763,7 +831,7 @@
     ) =>
       list
         .filter((d) => inZone(name, [d]) && !(skip && skip.rule === d))
-        .sort((a, b) => b.length - a.length)[0];
+        .sort((a, b) => a.includes("*") - b.includes("*") || b.length - a.length)[0];
     const off = (by) => skip && skip.by === by;
     // A limit never opens what is blocked for everyone.
     const blockedForAll = () =>
@@ -974,6 +1042,7 @@
         blocked: f(n.b),
         local: f(n.local),
         cacheHits: f(n.cache),
+        stale: st.cfg.stale ? f(n.cache * 0.004) : 0,
         forwarded: f(n.fwd),
         servfail: f(n.fail),
         rewritten: f(n.rw),
@@ -983,6 +1052,7 @@
         cacheEntries: f(st.cacheEntries),
       },
       plainFallback: false,
+      oldAnswers: st.cfg.stale,
       upstreamTest: !!st.testUntil,
       upstreams: st.ups.map((u) => {
         const o = {
@@ -1247,7 +1317,8 @@
       }
       if (path === "/api/profiles") return json(profilesAnswer(now));
       if (path === "/api/help") return json(helpAnswer(now));
-      if (path === "/api/config") return json({ ...st.cfg, key: !!st.key, key_used: -1 });
+      if (path === "/api/config")
+        return json({ ...st.cfg, key: !!st.key, key_used: -1, pause_key: !!st.pauseKey, pause_key_used: -1 });
       if (path === "/api/follow") return json(pairing(now));
       if (path === "/api/settings/export") {
         const { hostname, ...settings } = st.cfg;
@@ -1257,7 +1328,12 @@
           version: 1,
           settings,
           blocklist: { url: st.bl.url, time: st.bl.time },
-          rules: st.rules,
+          rules: {
+            block: st.rules.block.filter((d) => !d.includes("*")),
+            allow: st.rules.allow.filter((d) => !d.includes("*")),
+            blockPatterns: st.rules.block.filter((d) => d.includes("*")),
+            allowPatterns: st.rules.allow.filter((d) => d.includes("*")),
+          },
           bans: st.clients.filter((c) => c.banned && c.ip).map((c) => c.ip),
           bansByMac: st.clients.filter((c) => c.banned).map(entry),
           devices: st.clients
@@ -1317,6 +1393,7 @@
       case "/api/rules/remove": {
         const list = st.rules[a.get("list")],
           d = (a.get("d") || "").trim().toLowerCase().replace(/\.$/, ""),
+          star = /^[a-z0-9_.*-]{2,100}$/.test(d) && d.includes("*") && /[a-z0-9].*[a-z0-9]/.test(d),
           allow = a.get("list") === "allow",
           s = path.endsWith("add") && a.has("s") ? a.get("s") : null;
         endAllowances(now);
@@ -1329,9 +1406,17 @@
         } else if (a.has("client") && !lanIp(a.get("client"))) {
           code = 400;
           msg = "client must be an IPv4 address of your network";
-        } else if (!list || !domainOk(d) || d.startsWith("*.")) {
+        } else if (!list || !(star ? s === null : domainOk(d))) {
           code = 400;
           msg = "invalid domain";
+        } else if (
+          star &&
+          path.endsWith("add") &&
+          !list.includes(d) &&
+          list.filter((x) => x.includes("*")).length >= 32
+        ) {
+          code = 409;
+          msg = "pattern list full (32): remove one first";
         } else if (path.endsWith("add")) {
           if (s !== null && !list.includes(d)) {
             const rest = st.allowUntil.filter((r) => r.d !== d);
@@ -1342,7 +1427,7 @@
             }
             st.allowUntil = rest.concat({ d, end: now + Number(s) * 1000 });
           } else if (!list.includes(d)) list.push(d);
-          msg = allow ? afterAllow(why(d, a.get("client") || "", now)) : "ok";
+          msg = allow && !star ? afterAllow(why(d, a.get("client") || "", now)) : "ok";
         } else {
           const i = list.indexOf(d),
             had = st.allowUntil.length;
@@ -1587,18 +1672,26 @@
         code = 400;
         msg = "demo: firmware installs are off here. Get the real thing from the installer page.";
         break;
-      // The keys are invented: the first one is that of docs/HOME_ASSISTANT.md.
+      // The keys are invented: the first two are those of docs/HOME_ASSISTANT.md.
       case "/api/key/new":
-        if (st.key && a.get("replace") !== "1") {
+      case "/api/key/pause/new": {
+        const pause = path === "/api/key/pause/new",
+          own = pause ? "pauseKey" : "key";
+        if (st[own] && a.get("replace") !== "1") {
           code = 409;
           msg = "there is a key already; a new one replaces it";
           break;
         }
-        st.key = true;
-        msg = JSON.stringify({ key: "ab_0123456789abcdef0123456789abcdef01234567" });
+        st[own] = true;
+        msg = JSON.stringify({ key: (pause ? "ap_" : "ab_") + "0123456789abcdef0123456789abcdef01234567" });
         break;
+      }
       case "/api/key/remove":
         st.key = false;
+        msg = "key removed";
+        break;
+      case "/api/key/pause/remove":
+        st.pauseKey = false;
         msg = "key removed";
         break;
       case "/api/follow/key":
@@ -1718,7 +1811,10 @@
             if (LEVELS.indexOf(st.cfg.qlog) > old) eraseLog();
             else if (LEVELS.indexOf(st.cfg.qlog) < old) st.listsFrom = now;
             if (j.rules && Array.isArray(j.rules.block) && Array.isArray(j.rules.allow))
-              st.rules = { block: j.rules.block, allow: j.rules.allow };
+              st.rules = {
+                block: j.rules.block.concat(j.rules.blockPatterns || []),
+                allow: j.rules.allow.concat(j.rules.allowPatterns || []),
+              };
             if (Array.isArray(j.rewrites))
               st.rewrites = st.rewrites
                 .filter((r) => r.end && !j.rewrites.some((n) => n.name === r.d))

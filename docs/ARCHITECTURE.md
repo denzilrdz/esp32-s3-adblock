@@ -100,6 +100,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               format.{h,cpp}      v2 header, streaming + full-file validation, CRC
               index.{h,cpp}       MemoryIndex, FileIndex, IndexHolder (lock-free swap)
               matcher.{h,cpp}     custom allow/block sets + parent-domain matching
+              pattern_set.{h,cpp} rules with *: linear matching (§6.1)
   rules/      rewrites.{h,cpp}    DNS rewrites: input validation, exact/wildcard
                                   matching, alias chains, loop checks, /rewrites.txt
               rewrite_store.{h,cpp} the table with its file: saves, damaged file
@@ -127,7 +128,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
                                   this one's rules and settings (§8.7)
   auth/       auth.{h,cpp}        password hashing, setup code, lockout, Host/Origin,
                                   login sessions
-              read_key.{h,cpp}    the read-only key for /metrics and /api/summary (§9)
+              random_key.{h,cpp}  keys for other programs: read-only key, pause key (§9)
   diag/       hung_start.h        one restart without the custom rules (§4.3)
               restart.{h,cpp}     restart cause names, crash-record summary and
                                   backtrace text (filled by platform/restart_info)
@@ -136,7 +137,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               why.{h,cpp}         GET /api/why: what decides about a name (§5.8)
               dns_check.{h,cpp}   "Is it working?": one-time names, who asked for them (§5.10)
               history.{h,cpp}     counters behind the charts: hours, today's lists (§4.5)
-              history_file.{h,cpp}  the hourly totals on flash
+              history_file.{h,cpp}  the totals of hours and days on flash
               history_api.h       GET /api/history: the JSON
               top_names.{h,cpp}   the names seen most often in fixed memory
               metrics.{h,cpp}     GET /metrics and GET /api/summary (§4.6)
@@ -148,6 +149,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               found_devices.*     the table of them and its file; device_finder.* when to
                                   listen, ask and save; packet_queue.h packets from lwIP
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
+              pause_api.{h,cpp}   what the pause key can ask for and sees (§9)
   help/       help_desk.{h,cpp}   pauses and requests of the help page; help_page.* its rules,
                                   words and JSON; help_service.* the two together with devices,
                                   profiles and rules; list_pause.h for the DNS path (§5.12)
@@ -195,7 +197,8 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               dashboard_why.cpp   GET /api/why
               dashboard_check.cpp POST /api/check/start, GET /api/check
               dashboard_history.cpp  GET /api/history
-              dashboard_metrics.cpp  GET /metrics, GET /api/summary, the read-only key
+              dashboard_metrics.cpp  GET /metrics, GET /api/summary
+              dashboard_keys.cpp  the read-only key and the pause key, /api/pause (§9)
               dashboard_follow.cpp  /api/follow and what is copied (§8.7)
               page/               dashboard page, its script and font (design rules: skill
                                   web-ui); the build joins and gzips them
@@ -262,7 +265,7 @@ flowchart LR
 5. Allowed names are looked up in the **response cache**. Hits are served
    immediately with the client's id, decremented TTLs and fresh EDNS, unless the **answer check**
    (§5.13) refuses the answer to this client. It looks at an upstream's answer too, in step 7, after the
-   cache has got it.
+   cache has got it. During an outage a miss can get an old answer (§7.4).
 6. Misses are copied into a fixed slot of the **query pool** and the slot index is
    posted to the **upstream queue**. `dns_io` returns to `select()` at once.
 7. `dns_up` drains the queue, sends queries through the active transport
@@ -448,11 +451,11 @@ The oldest are dropped whole. Without the buffer DNS runs as usual and the API s
 | `banned`    | the client is banned                                                                                                                                                                                                                               |
 | `rewritten` | a DNS rewrite, under the client's name; an alias looked up upstream is recorded when that answer is ready, with the rcode the client got (SERVFAIL for an upstream error)                                                                          |
 | `local`     | a name the device answers itself, private-use names included (§5.5)                                                                                                                                                                                |
-| `cached`    | a cache hit                                                                                                                                                                                                                                        |
+| `cached`    | a cache hit, or an old answer (`by` `stale`, §7.4)                                                                                                                                                                                                 |
 | `forwarded` | an upstream answered, whatever its rcode; recorded by `dns_up` when the answer is ready, with the whole duration                                                                                                                                   |
 | `failed`    | nobody answered (upstream timeout) or the device itself refused or gave up: client over its share, pool full, answer over 4 KB, rewrite loop or bad target, type ANY (NOTIMP), a class other than IN (REFUSED), EDNS version above 0 (BADVERS, 16) |
 
-`"by"` says more about some: `profile` or `closed` (§5.11), `cname`, `rebind` or `no_address` (§5.13). If the answer
+`"by"` says more about some: `profile` or `closed` (§5.11), `cname`, `rebind` or `no_address` (§5.13), and `stale` for an old answer as no upstream answered (§7.4). If the answer
 decided, `"leadsTo"` has the name or address that it leads to. Only these records are longer for it, by
 that text and 3 bytes. The filter `q` looks for it too.
 
@@ -485,6 +488,14 @@ other than QUERY, and sources outside the LAN.
   A banned client's lookups are not "blocked" here, unlike in `/api/stats`. The time is
   measured until the reply is built, before it is sent. Counts are 32-bit (8 days at 1,000 a
   second are 0.7 billion), the sums 64-bit microseconds.
+- **Days:** lookups and blocked ones of each finished local day, 30 shown and 40 kept, 16 bytes each. They are not
+  counted but added up from the hours, in `tick()`: when a day has ended, when the clock is first
+  known, and when today's midnight is another moment than before. So the DNS tasks have no extra work, a day that
+  ended while the board was off is there too, and an update from 1.0.0 starts with the days its hours
+  reach. Each day also says how many of its clock hours are known; fewer than it had (23 to 25) means only partly
+  known. An hour counts as known if the board was on at any time in it, so a gap of up to almost 2 hours isn't noticed
+  (off from 08:07 to 09:57; or an hour of counts lost in a power cut, and then off for 55 min). `/history.bin`
+  has no room for more. Nothing is removed by age: a board that is rarely on keeps its last 40 days, however old.
 - **Today**, since local midnight: lookups and blocked ones per device, and the most blocked
   names. 96 devices are counted, the 32 busiest shown; if more addresses than that turn up in a
   day, a new one replaces the quietest.
@@ -550,11 +561,21 @@ from the time zone rules, so half-hour zones and days of 23 or 25 hours need no 
 | New time zone             | New hours start at the new zone's full hours; old ones keep their start                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Lists older than midnight | After a clock step or a new zone, lists that reach back more than 5 min before today's midnight start again. `since` always says from when they count: midnight, the start, or when they were cleared or the level changed                                                                                                                                                                                                                                                                                                                                                                                          |
 
+The finished days, each time they are added up again:
+
+| Case                                 | What happens                                                                                                                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Same midnight as before              | Replaced only by a sum of more known hours, or of as many with more lookups. So hours that made room, were erased by a wrong clock or got lost in a crash never make a day smaller                      |
+| Another midnight (a new time zone)   | Replaced if the day lies within the last 8 days and the kept hours reach it: each lookup stays in one day. Older days keep the numbers of their time, so the one at the border can be off by some hours |
+| A day begins as time passes          | What is there for its date is erased, as with an hour: a clock that was ahead made it. If the board is off at that midnight, the made-up counts can stay                                                |
+| Clock wrongly behind over a midnight | The price: the real days it goes through are replaced. Mostly by days known only in part, but a clock that is behind for several days makes whole ones with wrong numbers                               |
+| All 40 places taken                  | The oldest day before the last 30 makes room, then one in the future. The 10 spare places cover a clock that is wrong for 10 days                                                                       |
+
 **Privacy.** The lists follow the query log's level (§4.4), under the same lock as the
 counting: `anon` keeps names without devices, `off` keeps neither. Any change of the level
 starts them again (also a looser one, or `since` would be wrong for the part that is new), and
-`POST /api/log/clear` too; erased names are overwritten. They are in RAM only. The hourly
-totals are numbers and stay at every level; blocking doesn't depend on any of this.
+`POST /api/log/clear` too; erased names are overwritten. They are in RAM only. The totals of
+hours and days are numbers and stay at every level; blocking doesn't depend on any of this.
 
 **File** (`/history.bin`, `util::SafeFile`, §8): only the hours, 16 bytes of header (magic
 `ADHT`, version, count, CRC-32) and 38 bytes each, at most 7,920 bytes = 2 flash blocks. The
@@ -567,8 +588,15 @@ then), so about 20,000 a year. LittleFS spreads them over the free blocks, 1,000
 so about 20 erases per block and year of the 100,000 it is rated for. The daily list update
 (~1.9 MB) erases about eight times as much.
 
+The days are in a file of their own (`/days.bin`, magic `ADDT`, the same header, at most 656 bytes), because 1.0.0 drops a
+`/history.bin` with anything else in it. That one is unchanged, so going back to 1.0.0 keeps the 8 days; it ignores
+the new file. It is written in the same save as the hours and after them, only if a finished day has changed:
+about once a day, calculated 700 more erased blocks a year. If it is damaged, the days
+are added up again from the hours. If it only could not be read at boot, it is left alone: each save tries to read
+it again first, and adds what it holds. After 24 failed tries (a day) it is given up and written anew.
+
 **`GET /api/history`** (login, `no-store`): the page asks once a minute. Snapshot (14 KB) and
-answer (reserved at its largest size, 32 KB) are one PSRAM block each for the time of the
+answer (reserved at its largest size, 45 KB) are one PSRAM block each for the time of the
 request. 503 without memory for the tables.
 
 ```json
@@ -576,6 +604,7 @@ request. 503 without memory for the tables.
   "now": 1767139200,
   "you": "192.168.1.23",
   "hours": [[1767135600, 250, 50, 110, 80, 9, 31, 1920]],
+  "days": [[20452, 24310, 5120, 24, 24]],
   "today": {
     "since": 1767119400,
     "names": true,
@@ -596,7 +625,8 @@ request. 503 without memory for the tables.
 ```
 
 An hour is start, lookups, blocked, cached, forwarded, and the summed milliseconds of these
-three; the last one is running. `now` is 0 and `hours` empty until the clock is set. `names`
+three; the last one is running. A day is its number (days since 1970-01-01 by the local calendar), lookups,
+blocked, known hours and hours it had; today isn't in `days`, and a day without a known hour is missing. `now` is 0, `hours` and `days` are empty until the clock is set. `names`
 and `devicesOn` say what the level allows; `mac` is empty until it is known. A
 device that gets another address keeps its counts (§5.9).
 
@@ -658,7 +688,7 @@ ECH or `ipv4hint` addresses that bypass the A-record block.
 
 When the query carried an OPT RR, the reply carries one too: payload size 1232, the
 client's DO bit echoed, and an **Extended DNS Error** option (RFC 8914) with code
-15 "Blocked" (17 "Filtered" for a banned client). Clients that do not understand
+15 "Blocked" (17 "Filtered" for a banned client). Old answers have 3 or 19 (§7.4). Clients that do not understand
 EDE ignore it.
 
 ### 5.3 EDNS0 (RFC 6891)
@@ -825,8 +855,8 @@ that the DNS service wouldn't answer.
   | `rewrite`              | a DNS rewrite (§5.7)                                           | the entry, with `*.`   | yes    |
   | `paused`               | blocking is paused                                             |                        | yes    |
   | `device_pause`         | the list is paused for this device (§5.12), `secondsLeft`      |                        | yes    |
-  | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name in the rule   | yes    |
-  | `block`                | a custom block rule                                            | the name in the rule   | yes    |
+  | `allow`, `allow_until` | a custom allow rule, for good or for `secondsLeft` more (§6.1) | the name or pattern    | yes    |
+  | `block`                | a custom block rule                                            | the name or pattern    | yes    |
   | `blocklist`            | the main list (which of its sources had the name isn't known)  | the listed name/parent | null   |
   | `rebind`               | the answer points into the home (§5.13), `leadsTo`             |                        | null   |
   | `no_address`           | the answer is `0.0.0.0` or `::` (§5.13), `leadsTo`             |                        | null   |
@@ -1324,6 +1354,27 @@ itself (§5.5, §5.10).
   Allowing `x.example.com` exempts that name and its subdomains even if a parent
   is listed. This fixes upstream's limitation that `@@` cannot carve out a
   subdomain.
+- **Patterns** (`blocklist/pattern_set.*`): a custom rule can have `*`, which stands for any characters,
+  dots too, or none. `ads*.example.com`, `*doubleclick*`, `*.xyz`. At most 32 per list, apart from the 1000, and
+  100 characters each, two of them letters or digits. They are lines of the same two files and entries of the same lists.
+  - **Meaning:** the end of a pattern is the end of the name. One that starts with a character may begin
+    at the start of any label, so that it covers what is below it, like every rule. `*.example.com` is therefore
+    no pattern but the domain, and `*.ads*.com` is kept as `ads*.com` (`rules::normaliseRule()`).
+  - **Order:** allowed names, allowed patterns, blocked names, blocked patterns, the main list. So a name on
+    the allow list is the exception to a pattern on the block list.
+  - **Time:** every query that no allow rule decides is compared with them under the matcher's mutex, and whoever
+    asks chooses the name. A plain search took more than 25 ms for 64 patterns in the worst case (measured). So
+    the parts between two stars are found with Knuth-Morris-Pratt: the steps per pattern are at most about
+    twice the length of the name, whatever the pattern. No regular expressions for the same reason.
+  - **No pattern** in profiles, in rules with an end and on the help page. A request there is refused if a pattern blocks the site, or
+    if its fixed end lies below it (`rules::goesOver()`). `*casino*` could fit something below any site, so it stops no
+    request: with `shop.example` allowed, `casino.shop.example` is open too.
+  - **Older firmware:** 1.0.0 leaves the lines out when it reads the files, and its next change of that list
+    removes them. Its settings import refuses a whole file for one rule that is no domain, so a file has
+    patterns under keys of their own (§8.1).
+  - **The page** shows before it saves which of the remembered lookups fit, and warns if they are many. It asks
+    `/api/log` for the part of the pattern with the most letters and digits (at most 800 records) and compares by itself (`starFits()` in `data.js`, the same table
+    of cases as the native test).
 - **Allow rules with an end** (`rules/timed_allow.*`): `POST /api/rules/add` with
   `list=allow` and `s` = 60 to 86400 seconds. At most 32, apart from the 1000; they are in
   `rules.allowUntil` of the stats (`d`, `s` seconds left, `wait`: until the clock is synced),
@@ -1618,7 +1669,8 @@ timeout)`, `close()`, plus `pipelined()`. Implementations:
   (`TlsStream` drives mbedTLS directly on an lwIP socket and keeps the session with
   `mbedtls_ssl_get_session`/`set_session`, because `esp_tls`'s ticket API is not
   compiled into the prebuilt library). A full handshake (ECDHE + certificate chain)
-  measured **~1.5 s** on the DevKitC-1 (9.9.9.9, 2026-10-15); a resumed one skips the
+  measured **~1.5 s** on the DevKitC-1 (9.9.9.9, 2026-10-15), and up to 2.3 s at 160 MHz (`cpu_mhz`), where a
+  query has 3.3 s and a connect 3.8 s (`giveTimeForSlowCpu()`) instead of 2.5 s and 3 s; a resumed one skips the
   ECDHE and certificate cost _(verify on hardware: resumed handshake time)_.
 - **Deadlines:** a query has 2.5 s from `submit()`, but at most 5 s from its arrival
   (`maxAgeMs`), and no connect is started for it once it is 4 s old (`maxConnectAgeMs`).
@@ -1751,12 +1803,14 @@ The dashboard lists `Unknown` upstreams folded away as standby.
   - an intrusive doubly-linked LRU list over the same pool;
   - payloads in a PSRAM slab arena (default 2 MB, 128-byte blocks, chained).
   - 16-bit indices link entries and blocks (up to 65,535 each); default metadata
-    occupies 576 KiB instead of 768 KiB.
+    occupies 608 KiB.
+  - a binary heap of the entries by the time they expire (32 KiB), kept up to date only when an answer
+    is stored or removed, never by a lookup.
   - Everything is allocated once at boot, so the hot path does no `malloc`.
 - **TTL handling:**
   - We store the insertion time and per-record TTL offsets.
   - On a hit, every record's TTL is rewritten as `ttl - age`. An entry expires when
-    its minimum TTL reaches 0.
+    its minimum TTL reaches 0. From then on it is a miss, but stays for a day (below).
   - TTLs are clamped to between `min_ttl` (default 0) and `max_ttl` (default
     86 400 s).
 - **Negative caching** (RFC 2308): NXDOMAIN and NODATA are cached for
@@ -1764,9 +1818,60 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **Never cached:** SERVFAIL, REFUSED, truncated answers, answers from plain
   fallback, and answers to CD=1 (checking disabled) queries: the upstream didn't
   validate those, so they must not reach clients that rely on its validation.
-- Evicts the least-recently-used entry when the pool or arena is full.
+- **Evicts** expired entries first when the pool or arena is full, the one that expired the longest time ago before
+  the others, and only then the least-recently-used fresh one. So an old answer never costs a fresh one its place.
+  At most 8 for one answer (`kMaxEvictions`), as the DNS tasks wait for the lock: one of more than 1 KB may not be stored
+  the first time into a full cache. What was freed for it stays free for the next try, and the old answer stays until then.
 - Holds what the upstreams said, never a decision about it (§5.13), so a changed rule needs no flush.
 - Flushed when upstreams change, and from the dashboard.
+
+**Old answers during an outage** (RFC 8767; setting `stale`, on by default, applied live). If no upstream answers,
+the client gets the last known answer instead of SERVFAIL, up to 24 h after it expired (`maxStaleSec`), with a TTL of
+30 s on every record. `test/test_stale` puts the real parts together and lets providers go away and come back.
+
+- **When:** where SERVFAIL would be sent: after all tries (`Failure::kNoAnswer`), and if there is no room for a lookup.
+  Or at once, during an outage (`OutageGate::onMiss()`). A fresh answer always wins: the cache is looked at first, and
+  `lookupStale()` gives a fresh one if another lookup has brought it meanwhile.
+- **What an outage is** (`upstream::OutageDetector`, fed by the forwarder). The states of §7.2 come too late: 40 s to
+  4 min with the whole chain, in the model of `test/test_stale` with the real times. So, since the last reply of any
+  upstream, a lookup has failed and
+  - connects to two upstreams have failed, a second or more apart (to one, if there is only one), or
+  - two DoT upstreams were silent, and so was the next one that we asked for `example.com`. Silence alone may be the fault
+    of the names: their own servers can be dead. Or
+  - every upstream that a query may use is Down or Probing.
+
+  In the same model this takes 1 to 4.5 s from the first lookup. It ends with the first valid reply. A finished TLS
+  handshake isn't one: a broken provider or a captive portal may take connections and never answer. It also ends 30 s after
+  the last failure: otherwise an outage at night would still decide about the first lookup in the morning.
+  Accepted: if providers take connections and never answer, and there is only a lookup every 12 s or so, each handshake clears
+  the evidence. Then every lookup gets its old answer after all tries (2.5 s), not at once.
+
+  **While plain DNS is in use** failed connects to the encrypted ones say nothing. So it is no outage while a plain upstream
+  works (`plainWorks()`): one has answered since, and not two checks in a row got no reply. Then only plain ones are checked,
+  only while an outage is suspected, and a reply also takes back a Down that dead names caused. Before, one dead name opened the
+  gate again and again. If plain DNS doesn't answer either, encrypted and plain ones are checked in turn. Nothing is asked over
+  plain DNS before lookups use it.
+
+- **The outage doesn't last longer for it.** After a reply at once the same lookup still goes upstream, as it would
+  without old answers: the same slot, the same share of the client (`Pending::answered`), only nothing is sent. Over TCP it
+  doesn't count for its connection, which would read no further; at most 8 of them are on their way, more aren't sent on. So the
+  forwarder sees the same lookups either way. One at a time was wrong: a name whose own server is dead took the
+  only turn again and again, and everybody stayed on old answers. Besides, while lookups come in, the
+  forwarder asks one upstream in turn for `example.com` if no connect has failed for 3 s (`outageCheckMs`), whatever its backoff.
+  The lookup that finds the internet again is answered from memory, the ones after it fresh. In the model the outage ends
+  at most 4 s later than without old answers (a check that has just begun to fail, and the time to the next), mostly earlier.
+- **An upstream that answers was reached**, whatever it says. SERVFAIL and REFUSED go to the client as they are:
+  SERVFAIL is also what a validating resolver says when DNSSEC fails for a name, and an old answer would hide that.
+  RFC 8767 §6 allows both. They don't remove the old answer, so that it is there if the next lookup gets no reply at all.
+  An answer over 4 KB stays SERVFAIL too. NOERROR and NXDOMAIN replace the old answer, also with TTL 0, which isn't stored.
+- **The rules of now decide:** the policy before the cache, and the answer check (§5.13) for every old answer, so a name that
+  was blocked since then, or leads to one, stays blocked. A profile's TTL limit holds.
+- **AD is never set**, as the signatures may have expired since. Answers with and without DO stay apart: a client that asks with
+  DO gets no answer that lacks the signatures. NXDOMAIN and NODATA are used like other answers.
+- **Extended DNS Error** for clients with EDNS: 3 (Stale Answer), or 19 (Stale NXDOMAIN Answer) for an NXDOMAIN (RFC 8914).
+- **Time** is monotonic, so setting the clock changes nothing. A restart empties the cache.
+- **Shown** as `cached` or `rewritten` with `"by":"stale"` in the query log, as `dns.stale` in `/api/stats` (also in
+  `dns.cacheHits`, or in `dns.forwarded` if it was tried first) and as `adblock_dns_stale_total`. `cacheEntries` counts expired answers too.
 
 ---
 
@@ -1775,7 +1880,7 @@ The dashboard lists `Unknown` upstreams folded away as standby.
 - **`config::AppConfig`** (`lib/core/config`, validated field by field with
   `setField()` and as a whole with `validate()`): upstream providers and the custom
   DoT server, DoH and plain fallbacks, padding, AD pass-through, blocked TTL, local
-  answer toggles, the answer checks (`cname`, `rebind`, §5.13), finding names of devices (`find_names`, §5.9), time zone (POSIX TZ, default `UTC0`), log level, and the reboot
+  answer toggles, the answer checks (`cname`, `rebind`, §5.13), finding names of devices (`find_names`, §5.9), old answers during an outage (`stale`, §7.4), time zone (POSIX TZ, default `UTC0`), log level, and the reboot
   schedule (`rb_mode`, `rb_day`, `rb_time`), and the query log's privacy level (`qlog`,
   §4.4), the pause with BOOT and the status light (`btn_pause`, `led`, `led_pin`, §8.6),
   and the fixed CPU speed (`cpu_mhz`: 240 MHz by default, or 160 MHz, applied at restart). The blocklist URL, update time and source (`bl_src`, §6.3) belong to
@@ -1831,7 +1936,11 @@ metadata only and never imported):
   "exported": "2026-11-07 14:02",
   "settings": { "up_pri": "cloudflare", "pad": true, "blk_ttl": 10, "rb_mode": "weekly" },
   "blocklist": { "url": "", "time": "02:00" },
-  "rules": { "block": ["ads.example.com"], "allow": [] },
+  "rules": {
+    "block": ["ads.example.com"],
+    "allow": [],
+    "blockPatterns": ["ads*.example.net"]
+  },
   "bans": ["192.168.1.50"],
   "bansByMac": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "madeFor": "192.168.1.23" }],
   "devices": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50", "name": "Dana's phone", "type": "phone" }],
@@ -1893,6 +2002,10 @@ metadata only and never imported):
   doesn't count. Both lose the timed rewrites that couldn't be read. `format` and `version` are required; a higher
   `version` is refused (newer firmware), unknown keys are skipped and counted, so a
   file from newer firmware with only new keys still imports.
+- **Patterns** (§6.1) are in `rules.blockPatterns` and `rules.allowPatterns`, which 1.0.0 skips. They are there only if there are patterns. Each belongs to
+  its list: a file with the patterns alone is refused, and one with the list alone removes the patterns. A second
+  blocker (§8.7) gets them in the same way; one with 1.0.0 then takes no copy at all and says `newer_main`, as for
+  every key that it doesn't know.
 - **Profiles** (§5.11) are one more list: present, it replaces all of them. Pauses are in no file, and
   a profile that is paused stays so if the file has one of its name, or one with another name and one of its devices. Firmware that doesn't know the
   key skips it. A service that this firmware doesn't know is skipped and counted. The answer names a
@@ -1951,7 +2064,7 @@ other settings are kept.
 ### 8.4 Reset with the BOOT button
 
 One gesture for every way of being locked out: the Wi-Fi details, a static IP, the dashboard
-password and the read-only key go, everything else stays (`portal/reset.*`). There is no second gesture for the
+password, the read-only key and the pause key go, everything else stays (`portal/reset.*`). There is no second gesture for the
 password alone: nobody could see which of the two the board took. "Forget Wi-Fi" on the
 dashboard keeps the password. The board answers DNS until the button is let go, then restarts,
 which also ends every login session and lockout (both are only in RAM). While a new
@@ -1964,7 +2077,7 @@ old password still counts:
 
 1. **Marks**: `reset_begun`, a reset has begun, and for which password (the first 4 bytes of its
    random salt), and `setup_press`, see below. Without the first one nothing happens.
-2. **Read-only key, then password.** The key goes first: whoever has to choose a new password must not
+2. **Read-only key and pause key, then password.** The keys go first: whoever has to choose a new password must not
    leave an old key behind that nobody thinks of. Each is overwritten, then erased: after a failed erase NVS says "missing" until the next
    start, so only a write proves it. If that fails, the marks go too, a line in the log says so,
    and nothing else changes.
@@ -2089,10 +2202,12 @@ circles. Several boards may follow one main board with the same key.
 
 **What is copied** (`follow/copy.cpp`): custom rules, bans, device names, permanent rewrites, profiles,
 the blocklist's address and the settings in `kCopied`: DNS provider, privacy, time zone, scheduled
-reboot, help page, finding names (`find_names`: off is meant for the home, not for one board). **Never:** names that were found, Wi-Fi, passwords, keys, hostname, static IP, log detail, CPU speed (`cpu_mhz`), pauses, rules and
+reboot, help page, old answers (`stale`), finding names (`find_names`: off is meant for the home, not for one board). **Never:** names that were found, Wi-Fi, passwords, keys, hostname, static IP, log detail, CPU speed (`cpu_mhz`), pauses, rules and
 rewrites with an end, help requests, the query log, counts, the follow settings themselves, and an
 uploaded list file (the reply says that there is one, `mainUploaded`). A new settings key must go into
-`kCopied` or `kOwn`: until then `test_follow` fails, and a main board doesn't send it.
+`kCopied` or `kOwn`: until then `test_follow` fails, and a main board doesn't send it. One that is copied and that
+firmware 1.0.0 doesn't know also goes into `kLater`. It is only in a copy while it isn't at its default, or every follower with
+an older firmware would refuse the whole copy (`newer_main`, below), and a copy without it means the default.
 
 **Times are shifted** (`adapt()`), so that the two boards never download, load or restart together: the
 daily list and a scheduled reboot run 90 minutes later than on the main board (150 or 210 if one would
@@ -2233,7 +2348,7 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
     token in an `HttpOnly; SameSite=Strict` cookie (8 slots, least recently used one
     replaced, 30 min idle / 24 h absolute expiry, all revoked on a password change,
     `POST /api/logout` ends one). Every other `/api` route needs that session or Basic
-    Auth (for scripts; two also take the read-only key, below); 401s carry no `WWW-Authenticate`, so browsers never show
+    Auth (for scripts; two also take the read-only key, and `/api/pause` takes the pause key only, below); 401s carry no `WWW-Authenticate`, so browsers never show
     their own login box. Session checks are a 32-byte compare, no PBKDF2.
   - All state-changing endpoints are **POST-only**.
   - The password is stored as a PBKDF2-HMAC-SHA256 hash with a salt in NVS
@@ -2342,7 +2457,7 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
   sniff the dashboard's plain HTTP (accepted above) can read it too: `anon` or `off`
   avoid that.
 - **`GET /api/history`** (§4.5) has today's devices and most blocked names: the same rules as
-  for the query log, whose level and clearing apply to it. Only its hourly totals, numbers
+  for the query log, whose level and clearing apply to it. Only its totals of hours and days, numbers
   without names or devices, are on flash; they are in no export.
 - **`GET /api/why`** (§5.8) shows which rules and bans apply to a name: it needs a login
   (`Access::kRead`), is `no-store` and never logs the name.
@@ -2368,13 +2483,30 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
   - **Only as a header,** never in the address, where it would end up in logs and histories.
   - **Wrong keys** lock the address out like wrong passwords, but without the 1 s delay (nobody can
     guess 160 random bits, and it would only let any LAN host hold up the web task) and in a `LoginGuard` of
-    their own (`keyLogins`): an old key in Home Assistant must not lock the owner out on the same
+    the key itself (`auth::RandomKey::check()`, the whole decision): an old key in Home Assistant must not lock the owner out on the same
     computer, and a right key must not reset the count of wrong passwords. The right key works during a
     lockout, so that a corrected one works at once.
   - **It goes** with "remove", with a new key, with the BOOT reset (§8.4) and with an installation that erases NVS. It stays
     with an update, a changed password and "Forget Wi-Fi". It is in no export. Firmware 0.10.0 ignores it.
   - **Accepted:** it crosses the LAN in clear, like the password. Whoever reads it there learns totals, among them
     how much is looked up at what time, so roughly when somebody is at home.
+- **Pause key** (`auth::PauseKey`, NVS `pause_key`, "ap\_"), for a switch in Home Assistant. Made, stored, shown once, compared,
+  replaced, removed and erased by the same code as the read-only key (`auth::RandomKey`, `POST /api/key/pause/new` and
+  `/remove`), and with a `LoginGuard` of its own, so a good
+  read-only key doesn't reset the count of an old pause key on the same computer.
+  - **What it opens:** `Access::kPauseKey`, which is `/api/pause`: GET says whether blocking is on and how many seconds are
+    left, POST takes `blocking=off` with `minutes` (1 to 1440, the dashboard's limit for a timed pause) or `blocking=on`. Anything
+    else is a 400 (`clients::readPauseRequest()`), so it can't pause without an end.
+  - **Nothing else opens `/api/pause`,** not a session and not Basic Auth: both are added by a browser on its own, and programs
+    can't be asked for `X-Requested-With`. A website doesn't know the key, needs a preflight for the header,
+    which gets no CORS answer, and a foreign `Origin` or `Referer` is refused as well.
+  - **What it does** is the pause of the dashboard (`ClientTable::pause()`): profiles, bedtimes, bans and rewrites go on. It is no
+    login of the owner, and not a change that a follower has to ask for (§8.7): a pause counts for the board that is asked.
+  - **Log:** a line (info) for each pause and each early end made with the key, with the address. Not for a pause that runs out, and
+    not for GET, which comes every 30 seconds.
+  - **Accepted:** whoever has the key, or reads it from the air, can keep ad blocking off for everyone until it is removed
+    or replaced, and for up to 24 hours more: a running pause goes on, as it may be the owner's by then, and is ended on _Home_. Firmware
+    1.0.0 ignores it, and its BOOT reset leaves it in NVS.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of
   fields (`diag::writeHealthJson()`; a native test fails on any other key): an
@@ -2635,7 +2767,7 @@ BOOT button that is a press of it (§8.4).
 | **Wi-Fi drops**                                                  | The Arduino core retries on some disconnect reasons but gives up for good on others (e.g. 210 while a mesh router reboots), so the independent Wi-Fi supervisor retries (even during a blocklist download) (`util::WifiSupervisor`: 10 s, 20 s, then every 30 s, logging the router's reason; a retry waits up to 30 s while the board is associated and waiting for DHCP, which a booting Deco took 25 s to answer) and reboots after 10 min without Wi-Fi (a never-configured device opens the setup portal). At boot, credentials that have joined before (NVS `wifi/joined`) are retried indefinitely (30 s per attempt including DHCP, 5 s doubling to 30 s between attempts) whatever the disconnect reason, since a rebooting mesh router fails handshakes with reasons 15/204 that look like a wrong password; only new credentials open the portal (`util::JoinRetryPolicy`), which says why as far as that is known (§9.1). Each attempt searches all channels for the strongest access point (§9.1) instead of stopping at the first one found: up to about 2 s, by the 120 ms per channel (not measured yet). New details for a known network: hold BOOT for 10 s or the dashboard's Forget Wi-Fi. `dns_io` keeps running (nothing to receive). DoT sessions fail and are lazily reopened. |
 | **One upstream fails**                                           | Health FSM marks it Degraded → Down; the chain moves to the next one; backoff probes bring it back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | **All encrypted upstreams fail** (e.g. port 853 and 443 blocked) | Plain-UDP fallback with a loud log and a warning on the dashboard, or SERVFAIL in strict mode. The cache keeps serving hits either way.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **All upstreams fail** (internet down)                           | Cache hits still served; misses get SERVFAIL after 2.5 s so clients fail fast instead of hanging. Blocked names are still blocked.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| **All upstreams fail** (internet down)                           | Cache hits still served; names asked for before get their last answer for up to a day (§7.4), all others SERVFAIL after 2.5 s so clients fail fast instead of hanging. Blocked names are still blocked.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | **Blocklist download corrupt / truncated / wrong format**        | Validation fails, temp file deleted, old list stays live, result shown on the dashboard, retry hourly (max 6), then next day.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | **Power loss during swap**                                       | Boot-time recovery: valid live file → use it; else valid `.old` → restore it; else start with an empty list (fail open) and schedule an immediate download.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **Flash full or failing** (rules, bans)                          | The change is refused (507 "not saved: storage is full or failing"); the previous list stays in memory and on flash (§8). A rewrite still applies, says it is not saved yet, and is retried every minute. A timed allow rule ends on time whatever flash does (§6.1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -2694,7 +2826,7 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Item                                                                        | Default                                                                                                                                                                                                                              |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Blocklist index (one buffer; up to 2 during swap if free)                   | 1.9 MB at 400k names; cap 900k names (3.9 MB)                                                                                                                                                                                        |
-| Response cache: 32-byte entries, links, and payload arena                   | 576 KiB + 2 MiB                                                                                                                                                                                                                      |
+| Response cache: 32-byte entries, links, and payload arena                   | 608 KiB + 2 MiB                                                                                                                                                                                                                      |
 | Pending-query pool (32 slots × ~5.7 KB: query, rewrite chain, reply buffer) | 0.18 MB                                                                                                                                                                                                                              |
 | DNS rewrite table (64 entries × ~550 B)                                     | 35 KB                                                                                                                                                                                                                                |
 | Profiles (§5.11): 8 profiles, 96 devices                                    | 36 KB; an edit briefly needs 75 KB more, an export up to 96 KB                                                                                                                                                                       |
@@ -2704,11 +2836,11 @@ blocks in one piece each, so watch the largest free block (`heapBlock` in
 | Devices (§5.9): 96 seen, 128 with a name or ban                             | ~47 KB; an edit, import or export briefly another 20 to 60 KB                                                                                                                                                                        |
 | Found names (§5.9): 96 devices, 2 × 8 packets                               | 35 KB; a save briefly another 15 KB                                                                                                                                                                                                  |
 | Query log ring (§4.4), allocated at boot                                    | 256 KB                                                                                                                                                                                                                               |
-| Chart counters (§4.5), allocated at boot                                    | 95 KB: names 77, hours 9, devices 1, file buffer 8; +46 KB during a `GET /api/history`                                                                                                                                               |
+| Chart counters (§4.5), allocated at boot                                    | 96 KB: names 77, hours 9, days 1, devices 1, file buffer 8; +59 KB during a `GET /api/history`                                                                                                                                       |
 | `GET /metrics`, `GET /api/summary` (§4.6), only during the answer           | 12 KB, 1.3 KB                                                                                                                                                                                                                        |
 | Following (§8.7), only while a copy is made or taken over                   | as an export or an import; nothing in between                                                                                                                                                                                        |
 | Settings import buffer (only while an import runs, §8.1)                    | up to 0.64 MB, sized from the request; refused with 507 if it does not fit                                                                                                                                                           |
-| **Free**                                                                    | about 0.8 MB at the largest list, 900k names (3.68 MiB list + 2.56 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two such lists never fit: the update swaps through the file-backed bridge (§6) |
+| **Free**                                                                    | about 0.8 MB at the largest list, 900k names (3.68 MiB list + 2.59 MiB cache + log + counters + pools), before Wi-Fi/lwIP buffers offloaded to PSRAM. Two such lists never fit: the update swaps through the file-backed bridge (§6) |
 
 ### Sockets (lwIP: `CONFIG_LWIP_MAX_SOCKETS = 16`, fixed in the prebuilt libs)
 
@@ -2743,7 +2875,7 @@ nvs,       data, nvs,      0x9000,    0x5000     20 KB   settings, Wi-Fi, ETag
 otadata,   data, ota,      0xe000,    0x2000      8 KB
 app0,      app,  ota_0,    0x10000,   0x400000    4 MB   firmware slot A
 app1,      app,  ota_1,    0x410000,  0x400000    4 MB   firmware slot B
-spiffs,    data, spiffs,   0x810000,  0x7E0000  ~7.9 MB  LittleFS: blocklists, custom rules, rewrites, hourly totals
+spiffs,    data, spiffs,   0x810000,  0x7E0000  ~7.9 MB  LittleFS: blocklists, custom rules, rewrites, totals of hours and days
 coredump,  data, coredump, 0xFF0000,  0x10000    64 KB   crash dumps
 ```
 

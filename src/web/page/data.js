@@ -453,6 +453,25 @@ function days(hi, zone) {
   ];
   return { H, now, L, T: sum(H[6]), D: sum(L.map((a) => a[1])) };
 }
+// The last 30 days, oldest first, today last: [day number, totals]. The blocker adds up the finished ones.
+// null = no data. `part`: the hours of the day that are known, if some are missing.
+function month({ days }, { now, T, H }) {
+  const by = new Map(days.map((d) => [d[0], d]));
+  return Array.from({ length: 30 }, (_, i) => {
+    const n = now.n - 29 + i,
+      [, q, b, had, of] = by.get(n) || [];
+    return [
+      n,
+      i === 29
+        ? T
+        : of
+          ? { ...ZERO, q, b, part: had < of ? `${had} of ${of} hours` : "" }
+          : i === 28 && H[5].some(Boolean)
+            ? sum(H[5]) // just after midnight the blocker hasn't added it up yet
+            : null,
+    ];
+  });
+}
 // Yesterday's blocked lookups up to this minute, or null if too many of those hours are missing.
 function yesterday({ H, now }) {
   const y = H[5].slice(0, now.h + 1);
@@ -558,6 +577,48 @@ function site(v, one) {
     : "";
 }
 
+// A rule with "*" in the form that the blocker keeps (rules::normaliseRule()), or "". "**.a.example" is a name.
+function starred(v) {
+  v = v
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .split(/[/?#\s]/)[0]
+    .replace(/:\d+$/, "")
+    .replace(/\*+/g, "*")
+    .replace(/^\.+|\.+$/g, "");
+  if (v.includes("..")) return "";
+  // What is under a rule is covered anyway.
+  while (/^\*\..*\*/.test(v)) v = v.slice(2);
+  return (
+    site(v) ||
+    (/^[a-z0-9_.*-]{1,100}$/.test(v) &&
+    v.includes("*") &&
+    !/^\*\.[^*]*\./.test(v) &&
+    /[a-z0-9].*[a-z0-9]/.test(v)
+      ? v
+      : "")
+  );
+}
+// Whether a name fits such a rule, as blocklist::Pattern does it.
+function starFits(p, n) {
+  const s = p.split("*"),
+    a = s.shift(),
+    z = s.pop();
+  let at = 0;
+  if (a) {
+    at = ("." + n).indexOf("." + a);
+    if (at < 0) return false;
+    at += a.length;
+  }
+  for (const x of s) {
+    at = n.indexOf(x, at);
+    if (at < 0) return false;
+    at += x.length;
+  }
+  return at + z.length <= n.length && n.endsWith(z);
+}
+
 // ---- the lookups page: newest first, kept while the page is open
 const LG = { rows: [], newest: 0, reset: null, level: "", more: false, key: "", wait: 0 };
 const LOGMAX = 600;
@@ -610,6 +671,7 @@ const OUT = {
   b: ["s-or", "blocking", "Blocked"],
   s: ["s-ye", "go", "Sent on"],
   m: ["s-st", "mem", "From memory"],
+  o: ["s-st", "mem", "Old answer"], // no DNS provider answered
   l: ["s-in", "home", "Answered here"],
   r: ["s-in", "next", "Redirected"],
   p: ["s-in", "pause", "Device paused"],
@@ -635,7 +697,9 @@ function group(rows) {
     const o =
         r.by === "closed"
           ? "c"
-          : (r.by === "profile" && { blocked: "q", rewritten: "e" }[r.outcome]) || KIND[r.outcome] || "f",
+          : r.by === "stale"
+            ? "o"
+            : (r.by === "profile" && { blocked: "q", rewritten: "e" }[r.outcome]) || KIND[r.outcome] || "f",
       id = [r.client, r.name, o === "m" ? "s" : o, Math.floor(r.at / 3e5)].join("|"),
       g = by.get(id);
     if (g) g.x++;
@@ -673,7 +737,12 @@ const ISS = {
         : "Nothing was erased. Unplug the blocker for a few seconds first."),
     "Start empty",
   ],
-  upstream_down: ["The blocker can’t reach its DNS providers.", "Check that your internet works."],
+  upstream_down: [
+    "The blocker can’t reach its DNS providers.",
+    () =>
+      "Check that your internet works." +
+      (S.oldAnswers ? " Meanwhile, names it looked up before get their last known answer." : ""),
+  ],
   rules_off: ["Your own sites are switched off after a failed start.", "They are still stored.", "Try again"],
   blocklist_empty: ["No blocklist loaded.", "Almost nothing is blocked.", "Update now"],
   plain_fallback: [

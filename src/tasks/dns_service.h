@@ -38,6 +38,7 @@
 #include "platform/psram.h"
 #include "platform/rtos.h"
 #include "upstream/forwarder.h"
+#include "upstream/outage_gate.h"
 
 namespace app {
 
@@ -77,6 +78,7 @@ struct DnsStats {
   uint32_t blocked = 0;
   uint32_t local = 0;
   uint32_t cacheHits = 0;
+  uint32_t stale = 0;  // old answers, as no upstream answered (also cacheHits, or forwarded if tried first)
   uint32_t forwarded = 0;
   uint32_t servfail = 0;
   uint32_t errors = 0;       // FORMERR/NOTIMP/REFUSED replies
@@ -121,6 +123,8 @@ class DnsService : private upstream::IForwarderSink {
   size_t peekCache(const dns::Query& q, uint8_t* out, size_t cap);  // 0 = no answer. Web task
   DnsLatency latency() const;                                       // any task
   void flushCache();
+  // Old answers while no upstream can be reached (§7.4). Applies at once. Any task.
+  void setServeStale(bool on) { outage_.setEnabled(on); }
   // Asks dns_up to test every upstream once (results in upstreams().status[i].probe).
   // False if a test is already running. Any task.
   bool startUpstreamTest();
@@ -143,6 +147,7 @@ class DnsService : private upstream::IForwarderSink {
     dns::Query q;                            // what goes upstream (a rewrite's alias target)
     cache::ResponseCache::KeyHash cacheKey;  // computed by the lookup of q
     ClientRef client;
+    bool answered = false;   // the client has an old answer: for the cache and the forwarder only
     bool rewritten = false;  // then clientQ/rewrite hold the client's query and the chain
     dns::Query clientQ;
     dns::RewriteAnswer rewrite;
@@ -186,11 +191,23 @@ class DnsService : private upstream::IForwarderSink {
                       size_t outCap, bool* forwarded = nullptr);
   size_t processRewrite(const dns::Query& q, const ClientRef& client, Work& work, uint8_t* out, size_t outCap,
                         bool* forwarded);
-  // Hands a cache miss to dns_up. `rewriteOf` = the client's query when `q` is a
-  // rewrite's alias target. Returns 0, or a SERVFAIL reply in `out` if the pool is full.
-  size_t forward(const dns::Query& q, cache::ResponseCache::KeyHash cacheKey, const ClientRef& client,
-                 const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite, uint8_t* out, size_t outCap,
-                 bool* forwarded);
+  // A cache miss (OutageGate::onMiss()). `rewriteOf` = the client's query when `q` is a rewrite's alias
+  // target. Returns the length of the reply in `out`, or 0 if dns_up has the query now.
+  size_t notCached(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey,
+                   const ClientRef& client, const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite,
+                   Work& work, uint8_t* out, size_t outCap, bool* forwarded);
+  // Hands it to dns_up. False if the pool is full, or `overShare`: for this client. `answered`: it has
+  // its reply, and counts for the pool and its share like any other.
+  bool forward(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey, const ClientRef& client,
+               const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite, bool answered, bool* forwarded,
+               bool& overShare);
+  // The last answer known for `q`: built, counted (`sentOn`: it is in stats_.forwarded) and logged like
+  // any other, and the policy decides about it as it is now. 0 = there is none. `scratch` and `out` must
+  // not overlap.
+  size_t staleReply(const dns::Query& q, const cache::ResponseCache::KeyHash& cacheKey, ClientRef client,
+                    const dns::Query* rewriteOf, const dns::RewriteAnswer* rewrite, bool sentOn,
+                    uint8_t* scratch, size_t scratchCap, dns::AnswerVerdict& verdict, uint8_t* out,
+                    size_t outCap);
   // The reply instead of an answer that the policy refuses: counters and the reason too.
   size_t refuse(const dns::Query& q, ClientRef& client, const dns::AnswerVerdict& v, uint8_t* out,
                 size_t cap);
@@ -207,6 +224,7 @@ class DnsService : private upstream::IForwarderSink {
   // Pool slots held by TCP queries until their reply is dequeued, including queries
   // from connections that have since closed (dns_tcp task only).
   uint8_t tcpPending_ = 0;
+  uint8_t tcpAnswered_ = 0;  // lookups of TCP clients that have their (old) answer (dns_tcp only)
   clients::InFlightLimiter udpInFlight_;  // pool slots held per UDP client (dns_io only)
   bool createWakePair(int& rxFd, struct sockaddr_in& addr);
   void tcpAccept();
@@ -215,12 +233,13 @@ class DnsService : private upstream::IForwarderSink {
   void tcpClose(uint8_t i);
   bool tcpWrite(uint8_t i, const uint8_t* msg, size_t len);
   void completeSlot(uint16_t idx);  // upstream task: route reply + wake the owner
+  void noteOutage();                // upstream task: after everything that can change it
   void publishSnapshot();
 
   // IForwarderSink (upstream task)
   void onAnswer(uint32_t token, const dns::Query& q, const uint8_t* answer, size_t len,
                 const dns::ResponseInfo& info, bool authenticated) override;
-  void onFailure(uint32_t token, const dns::Query& q) override;
+  void onFailure(uint32_t token, const dns::Query& q, upstream::Failure why) override;
 
   DnsServiceConfig cfg_;
   dns::IQueryPolicy& policy_;
@@ -238,7 +257,9 @@ class DnsService : private upstream::IForwarderSink {
   upstream::Forwarder* forwarder_ = nullptr;
   Pending* pool_ = nullptr;
   platform::LargeBuffer poolMemory_;
-  platform::LargeBuffer replyMemory_;
+  platform::LargeBuffer replyMemory_;  // of every slot, and upScratch_
+  uint8_t* upScratch_ = nullptr;       // cfg_.replyCap bytes, dns_up only
+  upstream::OutageGate outage_;
 
   QueueHandle_t freeQ_ = nullptr;      // indices of free pool slots
   QueueHandle_t upQ_ = nullptr;        // dns_io/dns_tcp -> upstream
@@ -255,9 +276,9 @@ class DnsService : private upstream::IForwarderSink {
   TcpConn tcp_[8];
 
   struct AtomicStats {
-    std::atomic<uint32_t> queries{0}, tcpQueries{0}, blocked{0}, local{0}, cacheHits{0}, forwarded{0},
-        servfail{0}, errors{0}, dropped{0}, rewritten{0}, limited{0}, disguised{0}, rebind{0}, rateLimited{0},
-        sendFailed{0};
+    std::atomic<uint32_t> queries{0}, tcpQueries{0}, blocked{0}, local{0}, cacheHits{0}, stale{0},
+        forwarded{0}, servfail{0}, errors{0}, dropped{0}, rewritten{0}, limited{0}, disguised{0}, rebind{0},
+        rateLimited{0}, sendFailed{0};
   } stats_;
 
   // Written lock-free from dns_io/dns_tcp (answers) and dns_up (upstream).

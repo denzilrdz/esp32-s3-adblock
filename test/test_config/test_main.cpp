@@ -89,7 +89,7 @@ static void test_every_setting_has_a_plain_error_text() {
                         "up_doh",   "up_plain", "up_cip",    "up_cip2",    "up_cname", "up_cdoh",   "pad",
                         "ad",       "blk_ttl",  "ff_canary", "icloud",     "priv_rev", "tz",        "log",
                         "rb_mode",  "rb_day",   "rb_time",   "qlog",       "help",     "btn_pause", "led",
-                        "led_pin",  "cname",    "rebind",    "find_names", "cpu_mhz"};
+                        "led_pin",  "cname",    "rebind",    "find_names", "cpu_mhz",  "stale"};
   const std::string tooLong(200, 'x');  // no setting takes this
   for (const char* k : keys) {
     AppConfig c;
@@ -164,6 +164,13 @@ static void test_round_trip_through_nvs() {
     off.findNames = false;
     return off;
   }()));
+  TEST_ASSERT_TRUE(c.serveStale);
+  config::setField(c, "stale", "0");
+  TEST_ASSERT_FALSE(config::requiresRestart(AppConfig{}, [] {
+    AppConfig off;
+    off.serveStale = false;
+    return off;
+  }()));
   TEST_ASSERT_TRUE(c.checks.cname);    // disguised trackers: on, also after an update from 0.10.0
   TEST_ASSERT_FALSE(c.checks.rebind);  // would stop Plex and home servers with a public name
   config::setField(c, "cname", "0");
@@ -191,6 +198,7 @@ static void test_round_trip_through_nvs() {
     return on;
   }()));
   TEST_ASSERT_FALSE(back.findNames);
+  TEST_ASSERT_FALSE(back.serveStale);
   TEST_ASSERT_FALSE(back.checks.cname);
   TEST_ASSERT_TRUE(back.checks.rebind);
   TEST_ASSERT_EQUAL_STRING("UTC0", back.timezone);

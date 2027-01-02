@@ -137,7 +137,12 @@ def seeds():
         "exported": "2026-12-07 10:00",
         "settings": {},
         "blocklist": {"url": "https://example.com/list.bin", "time": "02:00"},
-        "rules": {"block": ["ads.example.com"], "allow": ["good.example.com"]},
+        "rules": {
+            "block": ["ads.example.com"],
+            "allow": ["good.example.com"],
+            "blockPatterns": ["ads*.example.com"],
+            "allowPatterns": ["*good*"],
+        },
         "bans": ["192.168.1.50"],
         "bansByMac": [
             {
@@ -204,6 +209,7 @@ def seeds():
         "rules": {
             "rewrites": b"\0nas.home 192.168.1.10 1767229200\n*.lab.home fd00::1 0\n"
             b"www.home nas.home 1767229200\n",
+            "patterns": b"\x02ads*.example.com\nx.ads1.example.com\n*doubleclick*\n**.a*b**c\n*.xyz\n",
             "names": b"\x0102:00:00:00:00:01 192.168.1.50 192.168.1.20 - phone Dana's phone\n"
             b"02:00:00:00:00:02 10.0.0.7 10.0.0.7 shared - TV\n- 10.0.0.8 - - tv \n",
             "bans": b"\x05192.168.1.50\n10.0.0.7\n#02:00:00:00:00:01 192.168.1.50 192.168.1.20 -\n"
@@ -269,7 +275,7 @@ def seeds():
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
         sys.exit("usage: make_seeds.py <out-dir>")
     for target, files in seeds().items():
         d = os.path.join(sys.argv[1], target)

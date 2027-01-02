@@ -6,9 +6,42 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-02
+
+Your internet may fail, your sites less often: the blocker now helps out with what it remembers. You can also block by
+pattern, see 30 days, and pause blocking from Home Assistant.
+
+Update from the dashboard (_Settings → Update_). Password, Wi-Fi, settings, rules and devices stay.
+**With two blockers, update both:** an older second one may stop copying until you do.
+
+What is different after the update, without you doing anything:
+
+- **Old answers when no DNS provider answers.** The blocker then gives the last answer it knew, up to a day after it
+  ran out, instead of an error. What you block stays blocked. _Activity_ shows _Old answer_. Switch it off under
+  _Settings → DNS provider → If no provider answers_.
+- **The last 30 days on _Home_:** tap _30 days_ above the columns. Only totals are kept, no names or devices. The first
+  days are there at once. A hatched day is not fully known.
+
 ### Added
 
-- Choose 240 or 160 MHz under _Settings → Technical details_ and see the current CPU speed under _State_.
+- **Patterns:** `*` stands for anything in your allowed and blocked sites, as in `ads*.example.com` or `*.xyz`. Before it
+  saves, the page shows which of the latest lookups fit. Up to 32 to block and 32 to allow; allow is stronger.
+- **Pause blocking from Home Assistant** and similar programs, for up to 24 hours, with a key of its own: _Settings →
+  Access and setup → Pause key_. [How to set it
+  up](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md#4-pause-blocking). It counts only for
+  the blocker that is asked.
+- **CPU speed:** 240 MHz as before, or 160 MHz, under _Settings → Technical details_. Thanks to koralatov (#40).
+
+### For scripts
+
+- `days` in `/api/history`, `/api/pause`, the settings `stale` and `cpu_mhz`, `dns.stale` and `cpuMhz` in `/api/stats`,
+  `"by":"stale"` in `/api/log`, `adblock_dns_stale_total` in `/metrics`.
+
+### Two blockers, or going back to 1.0.0
+
+- A second blocker with 1.0.0 copies nothing while the main one has a pattern or old answers switched off.
+- 1.0.0 ignores patterns, and its next change of the same list removes them. It also ignores the pause key, and holding
+  **BOOT** there doesn't remove it: remove the key before you go back.
 
 ## [1.0.0] - 2027-01-01
 
@@ -1067,7 +1100,8 @@ password setup.
   flash are required), upstream's 40-bit blocklist format, the Japanese README,
   the C3 web-installer binaries and the C3 SuperMini enclosure.
 
-[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.10.0...v1.0.0
 [0.10.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/denzilrdz/esp32-s3-adblock/compare/v0.8.2...v0.9.0

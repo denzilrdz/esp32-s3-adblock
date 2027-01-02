@@ -4,8 +4,10 @@
 #include <unity.h>
 
 #include <cstring>
+#include <string>
 
 #include "clients/inflight_limiter.h"
+#include "clients/pause_api.h"
 #include "clients/pause_timer.h"
 
 using clients::PauseTimer;
@@ -51,6 +53,53 @@ static void test_resume_early_and_pause_again() {
   p.pause(2000, 60);  // a new pause replaces the old one
   TEST_ASSERT_FALSE(p.blockingOn(2000));
   TEST_ASSERT_TRUE(p.blockingOn(62000));
+}
+
+static std::string pauseJson(PauseTimer& p, uint64_t nowMs) {
+  char out[clients::kPauseJsonCap];
+  const size_t n = clients::writePauseJson(p.state(nowMs), out, sizeof(out));
+  TEST_ASSERT_EQUAL_size_t(strlen(out), n);
+  return out;
+}
+
+// The whole answer that the pause key gets: no name, device, address or setting.
+static void test_pause_key_sees_only_whether_blocking_is_on() {
+  PauseTimer p;
+  TEST_ASSERT_EQUAL_STRING("{\"blocking\":true,\"secondsLeft\":0}", pauseJson(p, 0).c_str());
+  p.pause(1000, 1800);
+  TEST_ASSERT_EQUAL_STRING("{\"blocking\":false,\"secondsLeft\":1800}", pauseJson(p, 1000).c_str());
+  TEST_ASSERT_EQUAL_STRING("{\"blocking\":false,\"secondsLeft\":1}", pauseJson(p, 1800999).c_str());
+  TEST_ASSERT_EQUAL_STRING("{\"blocking\":true,\"secondsLeft\":0}", pauseJson(p, 1801000).c_str());
+  p.pause(1000, 0);  // from the dashboard: until it is ended
+  TEST_ASSERT_EQUAL_STRING("{\"blocking\":false,\"secondsLeft\":null}", pauseJson(p, 5000).c_str());
+  p.pause(0, UINT32_MAX);  // the longest answer fits
+  TEST_ASSERT_EQUAL_STRING("{\"blocking\":false,\"secondsLeft\":4294967295}", pauseJson(p, 0).c_str());
+  char tiny[10];
+  TEST_ASSERT_EQUAL_size_t(0, clients::writePauseJson(p.state(0), tiny, sizeof(tiny)));
+}
+
+static void test_pause_key_can_only_ask_for_a_pause_that_ends() {
+  using clients::PauseRequest;
+  const struct {
+    const char* text;
+    uint32_t minutes;
+  } good[] = {{"1", 1}, {"30", 30}, {"0030", 30}, {"1440", 1440}};
+  for (const auto& ok : good) {
+    const PauseRequest r = clients::readPauseRequest("off", ok.text);
+    TEST_ASSERT_EQUAL(PauseRequest::kPause, r.what);
+    TEST_ASSERT_EQUAL_UINT32(ok.minutes, r.minutes);
+  }
+  for (const char* bad : {"", "0", "0000", "1441", "9999", "10000", "4294967297", "-5", "+5", " 5", "5 ",
+                          "5.5", "5m", "0x5", "forever"})
+    TEST_ASSERT_EQUAL(PauseRequest::kBad, clients::readPauseRequest("off", bad).what);
+  TEST_ASSERT_EQUAL(PauseRequest::kResume, clients::readPauseRequest("on", "").what);
+  TEST_ASSERT_EQUAL(PauseRequest::kBad, clients::readPauseRequest("on", "30").what);
+  for (const char* bad : {"", "ON", "OFF", "1", "true", "off ", "offline"}) {
+    TEST_ASSERT_EQUAL(PauseRequest::kBad, clients::readPauseRequest(bad, "30").what);
+    TEST_ASSERT_EQUAL(PauseRequest::kBad, clients::readPauseRequest(bad, "").what);
+  }
+  TEST_ASSERT_EQUAL(PauseRequest::kBad, clients::readPauseRequest(nullptr, "5").what);
+  TEST_ASSERT_EQUAL(PauseRequest::kBad, clients::readPauseRequest("off", nullptr).what);
 }
 
 static void test_long_uptime_has_no_wraparound() {
@@ -115,6 +164,8 @@ int main(int, char**) {
   RUN_TEST(test_pause_until_resumed);
   RUN_TEST(test_resume_early_and_pause_again);
   RUN_TEST(test_long_uptime_has_no_wraparound);
+  RUN_TEST(test_pause_key_sees_only_whether_blocking_is_on);
+  RUN_TEST(test_pause_key_can_only_ask_for_a_pause_that_ends);
   RUN_TEST(test_inflight_limiter_caps_each_client_separately);
   RUN_TEST(test_inflight_limiter_lets_a_lone_busy_client_use_a_free_pool);
   RUN_TEST(test_inflight_limiter_forgets_idle_clients_and_ignores_unknown_releases);

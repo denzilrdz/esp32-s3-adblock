@@ -39,6 +39,13 @@ void writeOpt(uint8_t* p, uint16_t udpSize, uint8_t extRcode, bool dnssecOk, uin
   writeU16Be(p + 9, rdlen);
 }
 
+// kEdeOptLen bytes: an Extended DNS Error without text (RFC 8914).
+void writeEde(uint8_t* p, uint16_t ede) {
+  writeU16Be(p, kOptEde);
+  writeU16Be(p + 2, 2);
+  writeU16Be(p + 4, ede);
+}
+
 }  // namespace
 
 bool readRr(const uint8_t* msg, size_t len, size_t off, Rr& rr) {
@@ -219,9 +226,7 @@ bool ReplyWriter::addOpt(uint16_t udpSize, bool dnssecOk, uint16_t ede) {
   uint8_t* p = buf_ + pos_;
   writeOpt(p, udpSize, static_cast<uint8_t>(rcode_ >> 4), dnssecOk, rdlen);
   if (rdlen) {
-    writeU16Be(p + kOptFixed, kOptEde);
-    writeU16Be(p + kOptFixed + 2, 2);
-    writeU16Be(p + kOptFixed + 4, ede);
+    writeEde(p + kOptFixed, ede);
   }
   pos_ += kOptFixed + rdlen;
   ar_++;
@@ -415,6 +420,10 @@ bool capTtls(uint8_t* msg, size_t len, uint32_t max) {
   return changeTtls(msg, len, [=](uint32_t ttl) { return ttl < max ? ttl : max; });
 }
 
+bool setTtls(uint8_t* msg, size_t len, uint32_t ttl) {
+  return changeTtls(msg, len, [=](uint32_t) { return ttl; });
+}
+
 void writeQuestionName(const Query& q, uint8_t* dst) {
   for (size_t i = 0; i < q.qnameWireLen; i++) {
     const uint8_t c = q.qnameWire[i];
@@ -425,7 +434,8 @@ void writeQuestionName(const Query& q, uint8_t* dst) {
 size_t finalizeForClient(const uint8_t* answer, size_t len, const Query& q, const ClientReplyOptions& opt,
                          uint8_t* out, size_t cap) {
   if (len < kHeaderSize) return 0;
-  const size_t optLen = q.edns.present ? kOptFixed : 0;
+  const uint16_t optData = opt.stale ? kEdeOptLen : 0;
+  const size_t optLen = q.edns.present ? kOptFixed + optData : 0;
   const size_t limit = opt.sizeLimit < cap ? opt.sizeLimit : cap;
   const uint16_t upFlags = readU16Be(answer + 2);
 
@@ -449,7 +459,7 @@ size_t finalizeForClient(const uint8_t* answer, size_t len, const Query& q, cons
 
   uint16_t flags = upFlags & ~(flag::kRd | flag::kCd | flag::kAd | flag::kTc);
   flags |= flag::kRa | (q.flags & (flag::kRd | flag::kCd));
-  if ((upFlags & flag::kAd) && opt.authenticatedUpstream && q.wantsAd()) flags |= flag::kAd;
+  if ((upFlags & flag::kAd) && opt.authenticatedUpstream && !opt.stale && q.wantsAd()) flags |= flag::kAd;
   // The answer's question is the upstream's (lowercase); echo the client's spelling.
   // Only over an uncompressed name of the same length (a pointer there would differ).
   if (q.hasQuestion) {
@@ -463,9 +473,13 @@ size_t finalizeForClient(const uint8_t* answer, size_t len, const Query& q, cons
   writeU16Be(out + 2, flags);
 
   if (q.edns.present) {
-    writeOpt(out + body, kMaxUdpPayload, 0, q.edns.dnssecOk, 0);
+    writeOpt(out + body, kMaxUdpPayload, 0, q.edns.dnssecOk, optData);
     writeU16Be(out + 10, static_cast<uint16_t>(readU16Be(out + 10) + 1));
-    body += kOptFixed;
+    if (opt.stale) {
+      const bool nx = (upFlags & flag::kRcodeMask) == static_cast<uint16_t>(Rcode::kNxDomain);
+      writeEde(out + body + kOptFixed, nx ? kEdeStaleNxDomain : kEdeStale);
+    }
+    body += optLen;
   }
   return body;
 }

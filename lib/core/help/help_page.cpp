@@ -251,7 +251,7 @@ Reply mayAllow(const char* name, const diag::WhyVerdict& v, const rules::RuleLis
                  "Look in Activity for what the device was refused.");
   rules::Rule own;
   if (rules::goesOver(*ownBlocks, name, own))
-    return own.len <= strlen(name)
+    return rules::blocksItself(own, name)
                ? reply(409, "You blocked this yourself. Change it under Blocking.")
                : reply(409,
                        "You blocked something below this site yourself, and a rule for the site would "

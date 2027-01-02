@@ -22,6 +22,7 @@ using namespace testdns;
 using upstream::Forwarder;
 using upstream::HealthState;
 using upstream::IoStatus;
+using upstream::OutageDetector;
 using upstream::TransportKind;
 
 // --- sink -------------------------------------------------------------------------
@@ -39,7 +40,11 @@ class RecordingSink final : public upstream::IForwarderSink {
                 const dns::ResponseInfo&, bool authenticated) override {
     results.push_back({token, true, authenticated, Bytes(answer, answer + len)});
   }
-  void onFailure(uint32_t token, const dns::Query&) override { results.push_back({token, false, false, {}}); }
+  void onFailure(uint32_t token, const dns::Query&, upstream::Failure why) override {
+    results.push_back({token, false, false, {}});
+    lastFailure = why;
+  }
+  upstream::Failure lastFailure = upstream::Failure::kNoAnswer;
   std::vector<Result> results;
 };
 
@@ -590,6 +595,24 @@ static void test_abandoned_doh_request_closes_stream() {
   TEST_ASSERT_EQUAL(2, sink.results.size());
   TEST_ASSERT_TRUE(sink.results[1].ok);
   TEST_ASSERT_EQUAL(2, doh->connects);
+}
+
+// At 160 MHz a full handshake takes up to 2.3 s, and a slow line adds to it.
+static void test_a_slow_cpu_gets_more_time() {
+  for (const bool slow : {false, true}) {
+    setUp();
+    upstream::ForwarderConfig cfg;
+    if (slow) upstream::giveTimeForSlowCpu(cfg);
+    TEST_ASSERT_LESS_THAN(cfg.maxBlockingMs, cfg.connectTimeoutMs);  // or no connect ever starts
+    TEST_ASSERT_LESS_THAN(cfg.maxAgeMs, cfg.totalDeadlineMs);
+    build(cfg);
+    dot1->onConnect = [] { fakeClock.advanceMs(2900); };
+    fwd->submit(1, query("first.example"));
+    fwd->poll(0);
+    TEST_ASSERT_EQUAL(1, sink.results.size());
+    TEST_ASSERT_EQUAL(slow, sink.results[0].ok);
+    TEST_ASSERT_EQUAL(1, dot1->connects);
+  }
 }
 
 static void test_consecutive_slow_doh_queries_do_not_enable_plain_fallback() {
@@ -1343,6 +1366,149 @@ static void test_outage_keeps_probing_often_so_recovery_is_fast() {
   TEST_ASSERT_TRUE(sink.results[0].authenticated);  // encrypted again, not plain
 }
 
+static void test_unreachable_when_every_usable_upstream_is_down() {
+  TEST_ASSERT_FALSE(fwd->unreachable());  // nothing known yet
+  for (FakeTransport* t : {dot1.get(), dot2.get(), doh.get()}) downAll(*t);
+  for (int i = 0; i < 8; i++) {
+    fwd->submit(i, query("a" + std::to_string(i) + ".example"));
+    fwd->poll(0);
+  }
+  TEST_ASSERT_TRUE(fwd->plainFallbackActive());
+  TEST_ASSERT_FALSE(fwd->unreachable());  // plain DNS answers
+  plain->close();
+  takeEverythingDown();
+  TEST_ASSERT_TRUE(fwd->unreachable());
+  TEST_ASSERT_TRUE(sink.lastFailure == upstream::Failure::kNoAnswer);
+  fakeClock.advanceMs(OutageDetector::kEvidenceMs);  // nobody asked, so nobody tried
+  TEST_ASSERT_FALSE(fwd->unreachable());
+  fwd->submit(600, query("still-down.example"));
+  TEST_ASSERT_TRUE(fwd->unreachable());
+  dot1->mode = FakeTransport::Mode::kAnswer;
+  fakeClock.advanceMs(12000);
+  fwd->submit(601, query("back.example"));
+  fwd->poll(0);
+  TEST_ASSERT_TRUE(sink.results.back().ok);
+  TEST_ASSERT_FALSE(fwd->unreachable());
+}
+
+static void test_what_counts_as_an_outage() {
+  OutageDetector d(6);
+  const auto lost = [&](int u, uint64_t at) { d.onConnectFailed(u, at); };
+  // One lost packet: one connect fails, the next one works.
+  lost(0, 1000);
+  d.onLookupFailed();
+  TEST_ASSERT_FALSE(d.outage(1000));
+  d.onHandshake();
+  lost(1, 9000);
+  d.onLookupFailed();
+  TEST_ASSERT_FALSE(d.outage(9000));
+  // One upstream that is gone, however often.
+  for (uint64_t t = 10000; t < 20000; t += 1000) lost(1, t), d.onLookupFailed();
+  TEST_ASSERT_FALSE(d.outage(20000));
+  // Another one too. It stays until something answers: a handshake isn't an answer.
+  lost(2, 20000);
+  TEST_ASSERT_TRUE(d.outage(20000));
+  d.onHandshake();
+  TEST_ASSERT_TRUE(d.outage(20000 + OutageDetector::kEvidenceMs - 1));
+  TEST_ASSERT_FALSE(d.outage(20000 + OutageDetector::kEvidenceMs));
+  d.onReply();
+  TEST_ASSERT_FALSE(d.outage(20000));
+  // All at once, for less than a second; and no lookup that failed.
+  for (int u = 0; u < 6; u++) lost(u, 30000 + 10 * u);
+  d.onLookupFailed();
+  TEST_ASSERT_FALSE(d.outage(30100));
+  d.onReply();
+  lost(0, 40000), lost(1, 42000);
+  TEST_ASSERT_FALSE(d.outage(42000));
+  d.onLookupFailed();
+  TEST_ASSERT_TRUE(d.outage(42000));
+  // What is half a minute old doesn't add to what is new.
+  d.onReply();
+  lost(0, 50000);
+  d.onLookupFailed();
+  lost(1, 50000 + OutageDetector::kEvidenceMs);
+  d.onLookupFailed();
+  TEST_ASSERT_FALSE(d.outage(50000 + OutageDetector::kEvidenceMs));
+}
+
+static void test_silence_is_an_outage_only_with_a_check() {
+  OutageDetector d(6), one(1);
+  d.onSilence(0, 1000);
+  d.onLookupFailed();
+  TEST_ASSERT_FALSE(d.suspected(1000));
+  one.onSilence(0, 1000);
+  one.onLookupFailed();
+  TEST_ASSERT_TRUE(one.suspected(1000));
+  d.onSilence(1, 2500);
+  TEST_ASSERT_TRUE(d.suspected(2500));
+  TEST_ASSERT_FALSE(d.outage(2500));
+  d.onCheckSilent(1, 4000);
+  TEST_ASSERT_TRUE(d.outage(4000));
+  d.onReply();
+  d.onCheckSilent(1, 5000);  // the lookups work again: one lost check is nothing
+  TEST_ASSERT_FALSE(d.outage(5000));
+}
+
+// Everything is connected and silent for one name; our own check tells whose fault it is.
+static void test_a_check_of_our_own_tells_a_dead_name_from_an_outage() {
+  for (const bool outage : {false, true}) {
+    setUp();
+    for (FakeTransport* t : {dot1.get(), dot2.get(), doh.get()})
+      t->responder = [outage](const Bytes& q) {
+        dns::Query p;
+        dns::parseQuery(q.data(), q.size(), p);
+        return outage || std::string(p.qname) != "example.com" ? Bytes{} : FakeTransport::defaultAnswer(q);
+      };
+    fwd->setAllowPlainFallback(false);
+    for (int i = 0; i < 4; i++) {
+      fwd->submit(i, query("dead.example"));
+      for (int k = 0; k < 30; k++) {
+        fwd->poll(0);
+        fakeClock.advanceMs(100);
+        if (!outage) TEST_ASSERT_FALSE(fwd->unreachable());
+      }
+    }
+    TEST_ASSERT_EQUAL(outage, fwd->unreachable());
+    for (const auto& t : {dot1.get(), dot2.get(), doh.get()})
+      TEST_ASSERT_TRUE(fwd->upstreamStatus(0).probe.result == upstream::ProbeResult::kNone &&
+                       t);  // not a test of the dashboard
+    for (const Result& r : sink.results) TEST_ASSERT_FALSE(r.ok);
+  }
+}
+
+static void test_checks_during_an_outage_only_while_somebody_asks() {
+  takeEverythingDown();
+  TEST_ASSERT_TRUE(fwd->unreachable());
+  const auto connects = [] { return dot1->connects + dot2->connects + doh->connects; };
+  const auto idle = [](uint32_t ms) {
+    for (uint32_t t = 0; t < ms; t += 500) {
+      fakeClock.advanceMs(500);
+      fwd->poll(0);
+    }
+  };
+  const int plainBefore = plain->connects;
+  int before = connects();
+  idle(20000);
+  TEST_ASSERT_TRUE(connects() - before >= 5 && connects() - before <= 7);  // every 3 s, in turn
+  TEST_ASSERT_TRUE(dot1->connects && dot2->connects && doh->connects);
+  TEST_ASSERT_TRUE(plain->connects - plainBefore >= 5);  // it is in use: in between
+  idle(20000);
+  before = connects();
+  idle(60000);
+  TEST_ASSERT_EQUAL(before, connects());
+  // And one that works ends it, without a lookup.
+  takeEverythingDown();
+  dot2->mode = FakeTransport::Mode::kAnswer;
+  idle(12000);
+  TEST_ASSERT_FALSE(fwd->unreachable());
+  TEST_ASSERT_TRUE(fwd->upstreamStatus(1).state == upstream::HealthState::kUnknown);
+  const size_t n = sink.results.size();
+  fwd->submit(900, query("back.example"));
+  fwd->poll(0);
+  TEST_ASSERT_EQUAL(n + 1, sink.results.size());
+  TEST_ASSERT_TRUE(sink.results.back().ok);
+}
+
 static void test_recovery_after_outage_resets_the_others_to_unknown() {
   takeEverythingDown();
   for (FakeTransport* t : {dot1.get(), dot2.get(), doh.get(), plain.get()})
@@ -1502,6 +1668,7 @@ static void test_an_answer_too_big_fails_only_that_query_and_blames_nobody() {
   fwd->poll(0);
   TEST_ASSERT_EQUAL(2, sink.results.size());
   for (const Result& r : sink.results) TEST_ASSERT_EQUAL(r.token == 2, r.ok);
+  TEST_ASSERT_TRUE(sink.lastFailure == upstream::Failure::kTooBig);  // an old answer would be wrong
   TEST_ASSERT_EQUAL_UINT32(0, fwd->upstreamStatus(0).stats.failed);
   TEST_ASSERT_EQUAL(0, dot2->sent.size());  // not rerouted: no upstream would do better
   TEST_ASSERT_TRUE(dot1->connected());
@@ -1995,6 +2162,11 @@ int main(int, char**) {
   RUN_TEST(test_deadline_blames_an_upstream_that_had_time_to_answer);
   RUN_TEST(test_failed_doh_does_not_reconnect_for_each_queued_query);
   RUN_TEST(test_outage_keeps_probing_often_so_recovery_is_fast);
+  RUN_TEST(test_unreachable_when_every_usable_upstream_is_down);
+  RUN_TEST(test_what_counts_as_an_outage);
+  RUN_TEST(test_silence_is_an_outage_only_with_a_check);
+  RUN_TEST(test_a_check_of_our_own_tells_a_dead_name_from_an_outage);
+  RUN_TEST(test_checks_during_an_outage_only_while_somebody_asks);
   RUN_TEST(test_recovery_after_outage_resets_the_others_to_unknown);
   RUN_TEST(test_one_dead_provider_still_backs_off_normally);
   RUN_TEST(test_plain_upstream_state_isnt_left_stale_after_encrypted_returns);
@@ -2022,6 +2194,7 @@ int main(int, char**) {
   RUN_TEST(test_no_renewal_without_a_ticket);
   RUN_TEST(test_failed_ticket_renewal_blames_nobody_and_waits);
   RUN_TEST(test_ticket_renewal_never_evicts_an_open_connection);
+  RUN_TEST(test_a_slow_cpu_gets_more_time);
   RUN_TEST(test_ticket_renewal_waits_while_a_query_is_in_flight_elsewhere);
   return UNITY_END();
 }

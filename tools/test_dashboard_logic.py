@@ -3,14 +3,17 @@
 polling: test_dashboard_script.py. How it is built and served: test_web_pages.py.
 """
 
+import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import unittest
 
 from web_page import SCRIPT, PAGE
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 HARNESS = pathlib.Path(__file__).with_name("page_harness.js")
 
 
@@ -100,6 +103,45 @@ class DashboardLogicTest(unittest.TestCase):
         for (const [none, words] of [[503, /short of memory/], [404, /keeps no history/], [500, /charts couldn’t be read/]])
           assert.match(say({now: 0, hours: [], none}), words);
         assert.match(say(null), /Counted since the last start, 25 hours ago\./);
+        """)
+
+    def test_the_30_days(self):
+        self.run_page(r"""
+        const d0 = Math.floor(NOW / 864e5), show = (l, o = {}) => { at('home'); HI = aHist([[0, 40, 10], [1, 20, 5]], {days: l, ...o}); M = days(HI, zoneMs()); return bars() };
+        const day = (back, q, b = 0, had = 24, of = 24) => [d0 - back, q, b, had, of];
+        // Without a finished day there is nothing to choose.
+        assert.ok(!button(show([]), '30 days')); assert.ok(!button(show(undefined), '30 days'));
+        let c = show([day(1, 500, 100)]); assert.match(text(c), /^Last 24 hours/); assert.equal(button(c, '24 hours').at['aria-pressed'], 'true');
+        press(c, '30 days'); assert.equal(st.days, true);
+        // Only a day that is no longer shown: no choice either.
+        assert.ok(!button(show([day(30, 9)]), '30 days')); assert.ok(button(show([day(29, 9)]), '30 days'));
+        // Every number in words; today is in it.
+        const all = Array.from({length: 30}, (_, i) => day(30 - i, 100 + i, 10)); c = show(all);
+        assert.match(text(c), /^Last 30 days/); assert.equal(button(c, '30 days').at['aria-pressed'], 'true');
+        const q = all.slice(1).reduce((s, d) => s + d[1], 60);
+        assert.equal(text(c.querySelector('.big')), f(q) + 'lookups');
+        assert.match(text(c), /Busiest: [^,]+, with 129 lookups\. 305 were blocked in all\./);
+        assert.doesNotMatch(text(c), /a minute|known|Counted since/);
+        assert.equal(c.querySelector('.bars')._c.d.L.length, 30);
+        assert.match(c.querySelector('.bars').at['aria-label'], /^Lookups per day\. Most: [^,]+, 129, 10 blocked\.$/);
+        // A gap and a day known in part look and read unlike a quiet day.
+        c = show(all.filter((_, i) => i !== 9).map((d, i) => i === 19 ? [d[0], 3, 1, 13, 24] : i === 21 ? [d[0], 0, 0, 24, 24] : d));
+        assert.match(text(c), /2 days are not fully known\./); assert.match(text(c), /Not fully known$/);
+        const L = c.querySelector('.bars')._c.d.L; assert.deepEqual(L.map((x, i) => x[2] ? i : 0).filter(Boolean), [8, 19]);
+        st.tbl.b = 1; c = bars(); const rows = inside(c, 'tr').map(text); assert.equal(rows.length, 31); assert.match(rows[0], /^DayLookupsBlocked$/);
+        assert.match(rows[9], /no data$/); assert.match(rows[20], /, only 13 of 24 hours31$/); assert.match(rows[22], /00$/); assert.match(rows[30], /^Today6015$/); st.tbl.b = 0;
+        // A new blocker: the days before it are not called missing in words.
+        c = show([day(2, 30, 3, 9), day(1, 50, 5)]); assert.match(text(c), /Busiest: Today, with 60 lookups.*Counted since .*1 day is not fully known\./);
+        press(c, '24 hours'); assert.match(text(bars()), /^Last 24 hours/);
+        // Just after midnight yesterday comes from its hours.
+        st.days = true; c = show([day(2, 9, 1)], {hours: aHist([[0, 1, 0], [20, 40, 4], [21, 30, 3]]).hours}); let L1 = c.querySelector('.bars')._c.d.L; assert.deepEqual([L1[28][1].q, L1[28][1].b, L1[28][2]], [70, 7, false]);
+        assert.doesNotMatch(text(c), /not fully known\./);
+        // The busiest day can be one that is known in part: its column is hatched all the same.
+        c = show([day(2, 900, 90, 22), day(1, 50, 5)]); const e0 = c.querySelector('.bars'); C.days(e0)(e0._c.d); assert.deepEqual(inside(e0, 'i').map(x => x.className).filter(x => /^at/.test(x)), ['at hatch']);
+        // The pointer.
+        c = show([day(2, 1200, 100, 9), day(1, 50, 5)]); const e = c.querySelector('.bars'); const up = C.days(e); up(e._c.d);
+        const at1 = i => { e.onpointermove({clientX: (i + 0.5) * 100 / 30}); return text(e.querySelector('.bub')) };
+        assert.match(at1(0), /no data$/); assert.match(at1(27), /1.2k asked in 9 of 24 hours$/); assert.match(at1(28), /50 asked, 5 blocked$/); assert.equal(at1(29), 'Today  60 asked, 15 blocked');
         """)
 
     def test_shares_are_never_zero_for_something(self):
@@ -240,6 +282,91 @@ class DashboardLogicTest(unittest.TestCase):
         assert.match(await site1('block', 'ok'), /not blocked now. Blocking is off right now/);
         GET['/api/why'] = () => 503; assert.match(await site1('block', 'ok'), /^shop.example is added\.$/);
         assert.equal(odd({text: 'shop.example is allowed for 1 h'}), '');
+        """)
+
+    def test_patterns_mean_the_same_as_on_the_blocker(self):
+        # The tables of the native test, so that both sides answer the same questions.
+        c = (ROOT / "test/test_patterns/test_main.cpp").read_text(encoding="utf-8")
+        names = re.findall(r'^ +\{"([^"\\]*)", "([^"]*)"\},', c, re.M)
+        fit = re.findall(r'^ +\{"([^"]*)", "([^"]*)", (true|false)\},', c, re.M)
+        self.assertGreater(len(names), 25)
+        self.assertGreater(len(fit), 25)
+        # A path is cut off here, as of every pasted address.
+        names = [
+            (a, "ads*.com" if a == "ads*.com/x" else "" if b == "-" else b)
+            for a, b in names
+        ]
+        demo = (ROOT / "installer/demo/api.js").read_text(encoding="utf-8")
+        demo_fits = re.search(
+            r"const fits = (\(p, name\) => \{.*?\n  \});\n", demo, re.S
+        ).group(1)
+        self.run_page(
+            f"const names = {json.dumps(names)}, fit = {json.dumps(fit)}, demo = {demo_fits};"
+            r"""
+        for (const [typed, want] of names) assert.equal(site(typed) || starred(typed), want, typed);
+        for (const [p, n, yes] of fit) for (const ask of [starFits, demo]) assert.equal(ask(p, n), yes === 'true', p + ' ' + n);
+        """
+        )
+
+    def test_a_pattern_is_shown_before_it_is_saved(self):
+        self.run_page(r"""
+        const rec = (...n) => n.map((name, i) => ({name, seq: 99 - i, ageMs: i, client: '', outcome: 'cached', qtype: 1, ms: 1}));
+        const shops = Array.from({length: 30}, (_, i) => `shop${i}.example`);
+        const some = (names, o = {}) => ({level: 'full', available: true, newest: 99, reset: 1, more: false, records: rec(...names), ...o});
+        const open = async (typed, list, found, all = shops) => {
+          at('blocking'); app = document.querySelector('#app'); app.replaceChildren(); draw();
+          const asked = []; GET['/api/log'] = p => { asked.push(p); return p.includes('q=') ? typeof found === 'function' ? found(p) : found : typeof found === 'number' ? found : found.level === 'off' ? found : some(all) };
+          const F = document.querySelector('form'); F.elements.nr.value = typed;
+          await F.onsubmit({preventDefault() {}, currentTarget: F, submitter: inside(F, 'button').find(b => b.at.value === list)});
+          return [dialog(), F, asked];
+        };
+        let [D, F, asked] = await open(' ADS*.Example.com', 'block', some(['ads1.example.com', 'x.ads2.example.com', 'ads1.example.com', 'bads.example.com']));
+        assert.deepEqual(SENT, []);  // nothing is saved yet
+        assert.match(asked[1], /q=.example.com/);
+        assert.match(text(D), /^Block everything that fits ads\*\.example\.com\?Fits 2 names that your devices asked for: ads1\.example\.com, x\.ads2\.example\.com\. What you allow stays allowed\./);
+        await press(D, 'Block'); await flush();
+        assert.deepEqual(SENT, [['/api/rules/add', {list: 'block', d: 'ads*.example.com'}]]);
+        assert.match(text(inside(F, '.msg')), /^ads\*\.example\.com is added\.$/);
+        D.remove();
+        // Too much: said, and the way out is the filled button.
+        [D] = await open('*.example', 'block', some(shops, {more: true}));
+        assert.match(text(D), /Fits at least 30 names .* and 25 more\. That is a lot: 30 of the latest 30 names, so sites may stop working\./);
+        assert.match(button(D, 'Cancel').at.class, /main/); assert.doesNotMatch(button(D, 'Block').at.class || '', /main/); D.remove();
+        [D] = await open('*ads*', 'allow', some([]));
+        assert.match(text(D), /None of the lookups remembered here fits it\. Such a short part is in many names, so ads and trackers may come back\./); D.remove();
+        // Nothing to look at.
+        [D] = await open('ads*', 'block', some([], {level: 'off'})); assert.match(text(D), /Lookups aren’t remembered here/); D.remove();
+        [D] = await open('ads*', 'block', 503); assert.match(text(D), /can’t be read now/); D.remove();
+        // No pattern.
+        [D, F] = await open('*', 'block', 503); assert.equal(dialog(), null); assert.match(text(inside(F, '.msg')), /at least two letters or digits/);
+        assert.deepEqual(SENT, []);
+        // One that fits comes after hundreds that only have a piece of it. The piece isn't ".com".
+        [D, F, asked] = await open('ads*.com', 'block', p => p.includes('before=') ? some(['ads1.foo.com']) : some(['loads.net'], {more: true}));
+        assert.match(asked[1], /q=ads$/); assert.match(asked[2], /before=99/); assert.equal(asked.length, 3);
+        assert.match(text(D), /Fits 1 name that your devices asked for: ads1\.foo\.com\./); D.remove();
+        [D, F, asked] = await open('ads*.com', 'block', some(['loads.net'], {more: true}));
+        assert.match(text(D), /None of the latest lookups fits it/); assert.equal(asked.length, 9); D.remove();
+        // Nothing known, and a short part: a warning all the same.
+        for (const p of ['*.com', '*e*a*', '*.info']) { [D] = await open(p, 'block', some([], {level: 'off'})); assert.match(text(D), /short part is in many names/); D.remove() }
+        // A later page fails: what was found before still counts.
+        [D] = await open('ads*.com', 'block', p => p.includes('before=') ? 503 : some(['ads1.foo.com'], {more: true}));
+        assert.match(text(D), /Fits at least 1 name that your devices asked for: ads1\.foo\.com\./); D.remove();
+        // There already: said at the field, without a question.
+        at('blocking'); app.replaceChildren(); S.rules = {block: ['ads*'], allow: [], allowUntil: []}; draw();
+        F = document.querySelector('form'); F.elements.nr.value = 'ads*'; await addSite(F, 'block');
+        assert.equal(dialog(), null); assert.match(text(inside(F, '.msg')), /ads\* is already blocked/); assert.deepEqual(SENT, []);
+        // On another page by the time of the answer: no question there.
+        GET['/api/log'] = () => { st.v = 'home'; return some([]) }; F.elements.nr.value = 'pix*'; await addSite(F, 'block');
+        assert.equal(dialog(), null); assert.deepEqual(SENT, []);
+        for (const [v, want] of [['*.example.123', ''], ['*..b*x', ''], ['ads..*', ''], ['ads*.com:443', 'ads*.com']]) assert.equal(site(v) || starred(v), want, v);
+        """)
+
+    def test_the_reason_names_a_pattern(self):
+        self.run_page(r"""
+        at('activity'); const say = (by, rule) => text(h('p', {}, because({data: {by, rule, outcome: 'blocked'}, r: {n: 'ads1.example.com', o: 'b'}})));
+        assert.equal(say('block', 'ads*'), 'You block ads*, and this name fits.');
+        assert.equal(say('allow', '*ads1*'), 'You always allow *ads1*, and this name fits.');
+        assert.equal(say('block', 'example.com'), 'You block example.com, which covers every name under it.');
         """)
 
     def test_block_and_allow_clicked_together_send_one(self):
@@ -616,6 +743,23 @@ class DashboardLogicTest(unittest.TestCase):
         show1({find_names: false}); GET['/api/config'] = () => aConfig({find_names: true}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {find_names: 1}]]); assert.match(said(), /Names appear little by little/); assert.doesNotMatch(said(), /Undo/);
         // The others keep their Undo, which switches them on again.
         show1({cname: true, rebind: false}); GET['/api/config'] = () => aConfig({cname: false}); tap('Block disguised trackers'); await flush(); assert.match(said(), /^Switched offUndo$/); await press(document.querySelector('.toast') && document.querySelectorAll('.toast').find(e => text(e)), 'Undo'); await flush(); assert.deepEqual(SENT.map(x => x[1]), [{cname: 0}, {cname: 1}]); assert.doesNotMatch(said(), /Undo/);
+        """)
+
+    def test_old_answers_while_no_provider_answers(self):
+        self.run_page(self.BOX + r"""
+        assert.ok(COPIED.test('stale')); const N = 'If no provider answers', row2 = () => inside(cardOf('DNS provider'), 'li').find(x => text(x).startsWith(N));
+        // Older firmware doesn't know it.
+        show1(); assert.ok(!row2());
+        show1({stale: true}); assert.match(text(row2()), /last known answer, up to a day after it ran out/); GET['/api/config'] = () => aConfig({stale: false}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {stale: 0}]]); assert.match(said(), /Switched off.*Undo/); assert.equal(CF.stale, false);
+        show1({stale: false}); GET['/api/config'] = () => aConfig({stale: true}); tap(N); await flush(); assert.deepEqual(SENT, [['/api/config', {stale: 1}]]); assert.match(said(), /Old answers help out/);
+        // The list says what it was, and doesn't mix it with the fresh answers for the same name.
+        const line = (seq, o) => ({seq, at: NOW, name: 'shop.example', client: '', outcome: 'cached', ms: 1, ...o}), g = group([line(3, {outcome: 'forwarded'}), line(2, {by: 'stale'}), line(1, {})]);
+        assert.deepEqual(g.map(x => [x.o, x.x]), [['s', 2], ['o', 1]]); assert.equal(OUT.o[2], 'Old answer'); assert.equal(group([line(1, {outcome: 'rewritten', by: 'stale'})])[0].o, 'o');
+        const w1 = y => { at('activity'); WY = {id: 'x', r: {n: 'shop.example', ip: '192.168.1.20', o: 'o', t: NOW, ms: 1, x: 1, by: 'stale'}, data: y}; return [text(why(WY)), inside(whyActs(WY), 'button').map(text)] };
+        let t = w1({outcome: 'forwarded', by: 'none'}); assert.match(t[0], /No DNS provider answered then, so the blocker gave the last answer it knew\./); assert.doesNotMatch(t[0], /would|Now:|Not on any list/); assert.deepEqual(t[1], ['Block this name']);
+        t = w1({outcome: 'blocked', by: 'block', rule: 'shop.example'}); assert.match(t[0], /last answer it knew\. Now: You block shop\.example\. It would be blocked now\./);
+        // The warning promises it only while it is on, whatever there was before.
+        S = aStats(); S.dns.stale = 3; assert.doesNotMatch(ISS.upstream_down[1](), /last known/); S.oldAnswers = true; S.dns.stale = 0; assert.match(ISS.upstream_down[1](), /names it looked up before get their last known answer/);
         """)
 
     def test_a_device_without_an_address_goes_by_its_hardware_address(self):
@@ -1247,8 +1391,27 @@ class DashboardLogicTest(unittest.TestCase):
         await press(dialog(), 'Remove key'); await flush(); assert.deepEqual(SENT, [['/api/key/remove', {}]]); assert.ok(!document.querySelectorAll('dialog').some(d => d.open)); assert.match(text(row1()), /Create/);
         show1(C); tap('Manage the read-only key'); press(dialog(), 'Remove'); GET['/api/config'] = () => aConfig(C); reply = () => [507, 'not removed: storage is full or failing; the key still works']; await press(dialog(), 'Remove key'); await flush(); assert.match(said(), /the key still works/); assert.equal(CF.key, true);
         // Who changes the password because somebody knows it has to know that the key stays.
-        for (const key of [true, false]) { show1({key, key_used: -1}); password('pw'); assert.equal(/read-only key.*replace it too/i.test(text(dialog())), key) }
+        for (const key of [true, false]) { show1({key, key_used: -1}); password('pw'); assert.equal(/keys for other programs.*replace it too/i.test(text(dialog())), key) }
         show1({}); assert.ok(!row1());
+        """)
+
+    def test_the_pause_key_is_a_key_of_its_own(self):
+        self.run_page(self.KEY + r"""
+        const P = 'ap_0123456789abcdef0123456789abcdef01234567', N = {key: false, key_used: -1, pause_key: false, pause_key_used: -1}, row2 = () => inside(cardOf('Access and setup'), 'li').find(x => /^Pause key/.test(text(x)));
+        show1(N); assert.match(text(row2()), /Pauses blocking from Home Assistant/); tap('Create a pause key'); let D = dialog();
+        assert.match(text(D), /24 hours at most.*see and change nothing else.*Bedtimes and limits of profiles stay on/); assert.doesNotMatch(text(D), /this blocker only/); assert.deepEqual(SENT, []);
+        reply = () => [200, JSON.stringify({key: P})]; GET['/api/config'] = () => aConfig({...N, pause_key: true}); press(D, 'Create key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/new', {}]]);
+        D = dialog(); assert.equal(text(inside(D, 'textarea')[0]), P); assert.match(text(D), /Your pause key.*only now.*pauses blocking/); assert.ok(!kept().includes(P)); assert.equal(CF.key, false); assert.match(text(row1()), /Create/);
+        document.execCommand = () => true; press(D, 'Copy'); press(D, 'Done'); assert.ok(!D.open); D.remove(); assert.ok(!text(document.body).includes(P)); assert.match(text(row2()), /Not used since the last start/);
+        // Replaced and removed without touching the other one.
+        const C = {...N, key: true, pause_key: true, pause_key_used: 61}; GET['/api/config'] = () => aConfig(C); show1(C); assert.match(text(row2()), /Last used 1 minute ago/); tap('Manage the pause key'); assert.match(text(dialog()), /stays.*password.*10 seconds/s);
+        press(dialog(), 'Replace'); assert.match(text(dialog()), /can’t pause blocking any more until they have the new one/); reply = () => [200, JSON.stringify({key: P})]; await press(dialog(), 'Replace key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/new', {replace: 1}]]); dialog().close();
+        show1(C); tap('Manage the pause key'); press(dialog(), 'Replace'); assert.match(text(dialog()), /Replace the key\?.*new one\. A running pause goes on/); for (const d of document.querySelectorAll('dialog')) d.remove();
+        show1(C); tap('Manage the pause key'); press(dialog(), 'Remove'); assert.match(text(dialog()), /running pause goes on/); GET['/api/config'] = () => aConfig({...C, pause_key: false}); reply = () => [200, 'key removed']; await press(dialog(), 'Remove key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/remove', {}]]); assert.match(text(row2()), /Create/); assert.match(text(row1()), /Manage/);
+        // With two blockers it is said that a pause counts for one.
+        show1(N, {follow: 'main'}); tap('Create a pause key'); assert.match(text(dialog()), /counts for this blocker only.*key of its own/); dialog().close();
+        for (const [o, said1] of [[{pause_key: true}, true], [{key: true, pause_key: true}, true], [{}, false]]) { show1({...N, ...o}); password('pw'); assert.equal(/Keys for other programs stay valid.*replace it too/.test(text(dialog())), said1); dialog().close() }
+        show1({key: true, key_used: -1}); assert.ok(!row2()); // firmware without it
         """)
 
     def test_disguised_trackers_and_names_that_point_home(self):
@@ -1386,7 +1549,7 @@ class DashboardLogicTest(unittest.TestCase):
         fol('settings'); for (const c of ['Privacy', 'Protection', 'DNS provider', 'Technical details']) assert.match(text(c === 'Technical details' ? inside(page(), 'details').at(-1) : cardOf(c)), COPY, c);
         const open = inside(page(), 'select,button,input').filter(x => !x.disabled && !x.closest('fieldset[disabled]')).map(x => x.dataset.k).filter(Boolean);
         // Every setting of the first list comes from there; the others are this blocker's own.
-        for (const k of ['lvoff', 'lvfull', 'pvquad9', 'sup_sec', 'gup_plain', 'gcname', 'grebind', 'gfind_names', 'ghelp', 'tz', 'srb_mode', 'gff_canary', 'gicloud', 'gpriv_rev', 'sblk_ttl', 'gup_doh', 'gup_cdoh', 'gpad', 'gad', 're']) assert.ok(!open.includes(k), k + ' is open');
+        for (const k of ['lvoff', 'lvfull', 'pvquad9', 'sup_sec', 'gup_plain', 'gstale', 'gcname', 'grebind', 'gfind_names', 'ghelp', 'tz', 'srb_mode', 'gff_canary', 'gicloud', 'gpriv_rev', 'sblk_ttl', 'gup_doh', 'gup_cdoh', 'gpad', 'gad', 're']) assert.ok(!open.includes(k), k + ' is open');
         for (const k of ['cl2', 'cn', 'gbtn_pause', 'sled', 'sled_pin', 'slog', 'scpu_mhz', 'fl', 'wf', 'ad', 'hn', 'bk', 'rs', 'pw', 'lo', 'ui', 'uf', 'uc', 'fn1', 'fs1'].filter(k => !['ui', 'uc'].includes(k))) assert.ok(open.includes(k), k + ' is locked');
         assert.match(text(cardOf('Care')), /Restore.*main blocker/);
         put1('settings', 'none', {}); assert.ok(button(page(), 'Find names of devices')); assert.doesNotMatch(text(page()), COPY); assert.equal(inside(page(), 'fieldset').length, 0);

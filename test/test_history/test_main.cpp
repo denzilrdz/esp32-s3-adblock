@@ -21,6 +21,8 @@
 #include "fakes/fake_clock.h"
 #include "fakes/mem_file_system.h"
 #include "top_names_tests.h"
+#include "util/bytes.h"
+#include "util/crc32.h"
 #include "util/json.h"
 
 using diag::History;
@@ -157,13 +159,16 @@ void test_outcomes_and_answer_times() {
        {QueryOutcome::kBanned, QueryOutcome::kLocal, QueryOutcome::kRewritten, QueryOutcome::kFailed})
     b.ask(1, o, 7000);
   b.h.record(ip(127, 0, 0, 1), "own.example", 11, QueryOutcome::kForwarded, 5);  // the board's own
+  // An old answer after 2.5 s of failed tries counts, but not its time.
+  b.h.record(ip(192, 168, 1, 9), "old.example", 11, QueryOutcome::kCached, 2500000,
+             diag::QueryReason::kStale);
   const HistorySnapshot& s = b.shot();
   TEST_ASSERT_EQUAL_UINT(1, s.hours);
   TEST_ASSERT_EQUAL_UINT32(local(2026, 12, 31, 10), s.hour[0].start);  // UTC+05:30: not a UTC hour
   const diag::HourTotals& t = s.hour[0].t;
-  TEST_ASSERT_EQUAL_UINT32(16, t.n);
+  TEST_ASSERT_EQUAL_UINT32(17, t.n);
   TEST_ASSERT_EQUAL_UINT32(5, t.b);
-  TEST_ASSERT_EQUAL_UINT32(4, t.m);
+  TEST_ASSERT_EQUAL_UINT32(5, t.m);
   TEST_ASSERT_EQUAL_UINT32(3, t.f);
   TEST_ASSERT_TRUE(t.bUs == 450 && t.mUs == 480 && t.fUs == 60000);
 }
@@ -541,6 +546,330 @@ void test_time_zone_changed_in_the_settings() {
   }
 }
 
+// ---- finished days ----
+
+using diag::DayTotals;
+
+std::vector<DayTotals> finished(Board& b) {
+  const HistorySnapshot& s = b.shot();
+  for (size_t i = 1; i < s.days; i++) TEST_ASSERT_TRUE(s.day[i].date > s.day[i - 1].date);
+  return {s.day, s.day + s.days};
+}
+
+uint16_t date(int y, int mo, int d) {
+  return static_cast<uint16_t>(local(y, mo, d, 0, 0, 0, 0) / 86400);
+}
+
+void expectDay(const DayTotals& d, uint16_t day, uint32_t n, int hours, int of) {
+  TEST_ASSERT_EQUAL_UINT(day, d.date);
+  TEST_ASSERT_EQUAL_UINT32(n, d.n);
+  TEST_ASSERT_EQUAL_INT(hours, d.hours);
+  TEST_ASSERT_EQUAL_INT(of, d.of);
+}
+
+// `perHour` lookups in each of `hours` hours, the clock at a full hour.
+void live(Board& b, uint32_t hours, uint32_t perHour) {
+  for (uint32_t i = 0; i < hours; i++) {
+    b.ask(perHour);
+    run(b, kHour, 60);
+  }
+}
+
+void test_days_are_added_up_when_they_end() {
+  Board b;
+  setClock(local(2026, 12, 20, 10));
+  b.h.tick();
+  b.block("a.example", kPhone, 5);
+  live(b, 13, 2);
+  TEST_ASSERT_EQUAL_UINT(0, finished(b).size());  // 23:00: the day isn't over
+  live(b, 1, 2);
+  auto d = finished(b);
+  TEST_ASSERT_EQUAL_UINT(1, d.size());
+  expectDay(d[0], date(2026, 12, 20), 33, 14, 24);  // only known from 10:00 on
+  TEST_ASSERT_EQUAL_UINT32(5, d[0].b);
+  live(b, 24, 0);
+  d = finished(b);
+  TEST_ASSERT_EQUAL_UINT(2, d.size());
+  expectDay(d[1], date(2026, 12, 21), 0, 24, 24);  // quiet, and known to be
+}
+
+void test_the_last_30_finished_days_are_shown() {
+  Board b;
+  setClock(local(2026, 11, 1, 0));
+  b.h.tick();
+  for (uint32_t day = 0; day < 75; day++) {  // longer than there are places
+    live(b, 24, day + 1);
+    const auto d = finished(b);
+    TEST_ASSERT_EQUAL_UINT(std::min<size_t>(day + 1, History::kDays), d.size());
+    for (const DayTotals& x : d) {
+      const uint32_t which = x.date - date(2026, 11, 1);
+      expectDay(x, x.date, 24 * (which + 1), 24, 24);
+    }
+    TEST_ASSERT_EQUAL_UINT(date(2026, 11, 1) + day, d.back().date);
+  }
+}
+
+void test_finished_days_of_23_and_25_hours() {
+  struct Case {
+    int32_t (*rule)(int64_t);
+    uint32_t from, hours;
+  };
+  for (const Case& c :
+       {Case{berlin, 1774738800, 23}, Case{berlin, 1792879200, 25}, Case{cairo, 1776981600, 23},
+        Case{lastHourTwice, 1776981600 - 24 * kHour, 25}, Case{azores, 1792886400, 25}}) {
+    setUp();
+    Board b;
+    fakeClock.setOffsetRule(c.rule);
+    setClock(c.from - 2 * kHour);
+    b.h.tick();
+    live(b, 2 + c.hours + 24, 1);
+    const auto d = finished(b);
+    TEST_ASSERT_EQUAL_UINT(3, d.size());
+    TEST_ASSERT_EQUAL_UINT32(2, d[0].n);
+    TEST_ASSERT_EQUAL_UINT32(c.from, d[1].start);
+    expectDay(d[1], d[0].date + 1, c.hours, static_cast<int>(c.hours), static_cast<int>(c.hours));
+    expectDay(d[2], d[0].date + 2, 24, 24, 24);
+  }
+  // Half an hour back: 24.5 hours, and hours that overlap. Nothing is missing.
+  setUp();
+  Board b;
+  fakeClock.setOffsetRule(lordHowe);
+  setClock(1775314800 - 2 * kHour);  // midnight
+  b.h.tick();
+  for (int i = 0; i < 49; i++) {
+    b.ask(1);
+    run(b, 1800, 10);
+  }
+  const auto d = finished(b);
+  TEST_ASSERT_EQUAL_UINT(1, d.size());
+  expectDay(d[0], d[0].date, 49, 24, 24);
+}
+
+// Each lookup stays in one day, for as far back as the hours go.
+void test_days_follow_a_new_time_zone() {
+  for (const int32_t zone : {5 * 3600 + 45 * 60, -9 * 3600 - 1800, 13 * 3600}) {
+    setUp();
+    Board b;
+    fakeClock.setUtcOffset(0);
+    setClock(local(2026, 12, 20, 23, 0, 0, 0));
+    b.h.tick();
+    live(b, 4 * 24, 1);
+    const int64_t now = fakeClock.unixTime();
+    const auto before = finished(b);
+    TEST_ASSERT_EQUAL_UINT(4, before.size());
+    fakeClock.setUtcOffset(zone);
+    b.h.tick();
+    std::map<uint16_t, uint32_t> want;
+    for (const auto& e : b.hours())
+      if (e.second) want[static_cast<uint16_t>((e.first + zone) / 86400)] += e.second;
+    want.erase(static_cast<uint16_t>((now + zone) / 86400));
+    const auto d = finished(b);
+    TEST_ASSERT_EQUAL_UINT(want.size(), d.size());
+    for (const DayTotals& x : d) TEST_ASSERT_EQUAL_UINT32(want.at(x.date), x.n);
+    // And back.
+    fakeClock.setUtcOffset(0);
+    b.h.tick();
+    const auto after = finished(b);
+    TEST_ASSERT_EQUAL_UINT(before.size(), after.size());
+    for (size_t i = 0; i < after.size(); i++)
+      expectDay(after[i], before[i].date, before[i].n, before[i].hours, before[i].of);
+  }
+}
+
+// Older days can't be counted again: they keep their numbers.
+void test_old_days_stay_in_a_new_time_zone() {
+  Board b;
+  fakeClock.setUtcOffset(0);
+  setClock(local(2026, 12, 1, 0, 0, 0, 0));
+  b.h.tick();
+  live(b, 20 * 24, 1);
+  fakeClock.setUtcOffset(13 * 3600);
+  b.h.tick();
+  const auto d = finished(b);
+  TEST_ASSERT_EQUAL_UINT(20, d.size());
+  for (const DayTotals& x : d) TEST_ASSERT_EQUAL_UINT32(24, x.n);
+}
+
+void test_a_wrong_clock_does_not_lose_days() {
+  for (const int64_t error : {int64_t{400} * 86400, int64_t{-400} * 86400, int64_t{15} * 86400}) {
+    setUp();
+    Board b;
+    setClock(local(2026, 10, 1, 0));
+    b.h.tick();
+    live(b, 50 * 24, 1);
+    const auto before = finished(b);
+    TEST_ASSERT_EQUAL_UINT(History::kDays, before.size());
+    fakeClock.setUnix(fakeClock.unixTime() + error);
+    b.h.tick();
+    live(b, 3 * 24, 7);
+    fakeClock.setUnix(fakeClock.unixTime() - error - 3 * 86400);
+    b.h.tick();
+    const auto after = finished(b);
+    TEST_ASSERT_EQUAL_UINT(before.size(), after.size());
+    for (size_t i = 0; i < after.size(); i++) expectDay(after[i], before[i].date, 24, 24, 24);
+    // The days it made up are not there when they come.
+    for (int i = 0; i < 25; i++) live(b, 24, 2);
+    for (const DayTotals& x : finished(b))
+      TEST_ASSERT_EQUAL_UINT32(x.date > before.back().date ? 48 : 24, x.n);
+  }
+}
+
+// Ahead by a few hours, over midnight and back: the day is not over, and is counted to its end.
+void test_a_day_that_ended_too_early() {
+  Board b;
+  setClock(local(2026, 12, 20, 0));
+  b.h.tick();
+  live(b, 20, 1);
+  fakeClock.setUnix(fakeClock.unixTime() + 6 * kHour);
+  b.h.tick();
+  expectDay(finished(b).at(0), date(2026, 12, 20), 20, 21, 24);  // 20:00 had begun
+  fakeClock.setUnix(fakeClock.unixTime() - 6 * kHour);
+  b.h.tick();
+  TEST_ASSERT_EQUAL_UINT(0, finished(b).size());
+  live(b, 4, 1);
+  expectDay(finished(b).at(0), date(2026, 12, 20), 24, 24, 24);
+}
+
+// The clock is put back a few seconds over midnight, so the day ends twice: the second sum has as
+// many hours and more lookups.
+void test_a_day_that_ends_twice() {
+  Board b;
+  const uint32_t midnight = local(2026, 12, 21, 0);
+  setClock(midnight - 24 * kHour);
+  b.h.tick();
+  live(b, 24, 1);
+  expectDay(finished(b).at(0), date(2026, 12, 20), 24, 24, 24);
+  fakeClock.setUnix(midnight - 10);
+  b.h.tick();
+  b.ask(5);
+  run(b, 20);
+  expectDay(finished(b).at(0), date(2026, 12, 20), 29, 24, 24);
+}
+
+// All places are taken and no day is older than the 30 shown: what a clock that was ahead made goes.
+void test_made_up_days_make_room_first() {
+  Board b;
+  const uint32_t start = local(2026, 10, 1, 0);
+  setClock(start);
+  b.h.tick();
+  live(b, 25 * 24, 1);
+  fakeClock.setUnix(start + (25 + 400) * 86400);
+  b.h.tick();
+  live(b, 15 * 24, 7);
+  fakeClock.setUnix(start + 25 * 86400);
+  b.h.tick();
+  live(b, 5 * 24, 1);
+  const auto d = finished(b);
+  TEST_ASSERT_EQUAL_UINT(30, d.size());
+  for (size_t i = 0; i < 30; i++) expectDay(d[i], static_cast<uint16_t>(date(2026, 10, 1) + i), 24, 24, 24);
+}
+
+// A clock that is behind sees real days in the future: the oldest day goes before them.
+void test_the_oldest_day_makes_room_before_later_ones() {
+  Board b;
+  const uint32_t start = local(2026, 10, 1, 0);
+  setClock(start);
+  b.h.tick();
+  live(b, 31 * 24, 1);
+  fakeClock.setUnix(start + 33 * 86400);  // off: one day with an hour, one without
+  b.h.tick();
+  live(b, 9 * 24, 1);  // all 40 places are taken
+  const int64_t now = fakeClock.unixTime();
+  fakeClock.setUnix(start + 32 * 86400 + 12 * kHour);
+  b.h.tick();
+  live(b, 3, 1);
+  fakeClock.setUnix(start + 33 * 86400 + 10 * kHour);
+  b.h.tick();
+  fakeClock.setUnix(now);
+  b.h.tick();
+  const auto d = finished(b);
+  TEST_ASSERT_EQUAL_UINT(30, d.size());
+  for (const DayTotals& x : d)
+    if (x.date != date(2026, 10, 1) + 31 && x.date != date(2026, 10, 1) + 32)
+      expectDay(x, x.date, 24, 24, 24);
+  TEST_ASSERT_EQUAL_UINT(date(2026, 10, 1) + 12, d[0].date);
+}
+
+// A made-up day is gone from flash too once the real one begins, also if tick() sees that before the
+// counters do: a clock that was put forward by a second.
+void test_a_made_up_day_is_erased_when_it_begins() {
+  for (const bool early : {false, true}) {
+    setUp();
+    Board b;
+    const uint32_t noon = local(2026, 12, 20, 12);
+    setClock(noon + 24 * kHour);
+    b.h.tick();
+    live(b, 14, 100);  // the 21st is over, by a clock that is a day ahead
+    fakeClock.setUnix(noon);
+    b.h.tick();
+    run(b, 12 * kHour - 2);
+    TEST_ASSERT_EQUAL_UINT(0, finished(b).size());
+    const uint32_t before = b.h.dayChanges();
+    if (early) {
+      fakeClock.setUnix(noon + 12 * kHour);
+      b.h.tick();
+    } else {
+      run(b, 2);
+    }
+    TEST_ASSERT_EQUAL_UINT32(before + 2, b.h.dayChanges());  // the 20th is new, the 21st gone
+  }
+}
+
+// The days change while the web task copies them: it starts again.
+void test_a_reader_starts_again_when_a_day_ends() {
+  HookLock lock;
+  std::vector<uint64_t> mem((History::bytes() + 7) / 8);
+  History h(mem.data(), lock, fakeClock, QueryLogLevel::kFull, 1);
+  setClock(local(2026, 12, 20, 10));
+  h.tick();
+  Board other;  // a file with one day of another date
+  other.h.tick();
+  live(other, 14, 1);
+  std::vector<uint8_t> file(History::kDayFileBytes);
+  const size_t len = other.h.saveDays(file.data());
+  std::unique_ptr<HistorySnapshot> s(new HistorySnapshot);
+  lock.then = [](int) {};  // counts them
+  lock.unlocks = 0;
+  TEST_ASSERT_TRUE(h.snapshot(*s));
+  const int locks = lock.unlocks;
+  TEST_ASSERT_EQUAL_UINT(0, s->days);
+  lock.unlocks = 0;
+  lock.then = [&](int n) {
+    if (n == locks - 1) TEST_ASSERT_TRUE(h.restoreDays(file.data(), len));  // after they were copied
+  };
+  TEST_ASSERT_TRUE(h.snapshot(*s));
+  TEST_ASSERT_EQUAL_UINT(1, s->days);
+}
+
+void test_days_without_a_clock_come_later() {
+  Board b;
+  live(b, 30, 1);
+  TEST_ASSERT_EQUAL_UINT(0, finished(b).size());
+  setClock(local(2026, 12, 21, 6));
+  b.h.tick();
+  const auto d = finished(b);
+  TEST_ASSERT_EQUAL_UINT(1, d.size());
+  expectDay(d[0], date(2026, 12, 20), 24, 24, 24);
+}
+
+void test_full_counters_stay_full() {
+  // 24 hours of the largest count there is, as a file says it.
+  std::vector<uint8_t> f(History::kFileBytes);
+  Board a;
+  setClock(local(2026, 12, 20, 0));
+  a.h.tick();
+  live(a, 24, 1);
+  const size_t len = a.h.save(f.data());
+  for (size_t at = History::kHeaderBytes; at < len; at += History::kHourBytes) memset(&f[at + 4], 0xFF, 34);
+  util::writeU32Le(&f[12], util::crc32Update(util::crc32(f.data(), 12), &f[History::kHeaderBytes],
+                                             len - History::kHeaderBytes));
+  Board b;
+  TEST_ASSERT_TRUE(b.h.restore(f.data(), len));
+  b.h.tick();
+  expectDay(finished(b).at(0), date(2026, 12, 20), UINT32_MAX, 24, 24);
+  TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, finished(b)[0].b);
+}
+
 // ---- other tasks in between ----
 
 // The lists are cleared while the web task copies them: it starts again, or the answer would
@@ -825,6 +1154,9 @@ void test_no_memory() {
   diag::HourTotals totals;
   TEST_ASSERT_FALSE(h.today(totals));
   TEST_ASSERT_EQUAL_UINT(0, h.save(buf));
+  TEST_ASSERT_EQUAL_UINT(0, h.saveDays(buf));
+  TEST_ASSERT_EQUAL_UINT32(0, h.dayChanges());
+  TEST_ASSERT_FALSE(h.restoreDays(buf, sizeof(buf)));
   TEST_ASSERT_FALSE(h.restore(buf, sizeof(buf)));
 }
 
@@ -1009,6 +1341,355 @@ void test_damaged_files_are_dropped() {
   expectSave(HistoryFile::Save::kSaved, d.file.saveNow());
 }
 
+const char* const kDayPath = "/days.bin";
+
+// One night without power: the days survive, and the one it cut is known to be incomplete.
+void test_days_survive_a_restart_with_a_gap() {
+  Disk::fs() = MemFileSystem();
+  {
+    Board b;
+    Disk d(b);
+    d.file.load();
+    setClock(local(2026, 12, 1, 0));
+    b.h.tick();
+    live(b, 19 * 24 + 20, 3);
+    expectSave(HistoryFile::Save::kSaved, d.file.saveNow());
+    TEST_ASSERT_LESS_OR_EQUAL(4096, Disk::fs().get(kDayPath)->size());
+  }
+  fakeClock.setSynced(false);
+  fakeClock.advanceSeconds(3 * 86400);  // off from the 20th, 20:00 to the 23rd, 20:00
+  Board b;
+  Disk d(b);
+  expectLoad(HistoryFile::Load::kLoaded, d.file.load());
+  TEST_ASSERT_EQUAL_UINT(0, finished(b).size());  // what day is it?
+  fakeClock.setSynced(true);
+  b.h.tick();
+  auto days = finished(b);
+  TEST_ASSERT_EQUAL_UINT(20, days.size());  // the 21st and the 22nd are missing, not zero
+  expectDay(days[0], date(2026, 12, 1), 72, 24, 24);
+  expectDay(days[19], date(2026, 12, 20), 60, 21, 24);
+  live(b, 4, 3);
+  days = finished(b);
+  TEST_ASSERT_EQUAL_UINT(21, days.size());
+  expectDay(days[20], date(2026, 12, 23), 12, 4, 24);
+}
+
+// Version 1.0.0 only writes the file of hours: its 8 days become days, the first of them in part.
+void test_update_from_1_0_0_and_back() {
+  Disk::fs() = MemFileSystem();
+  {
+    Board b;
+    Disk d(b);
+    d.file.load();
+    setClock(local(2026, 12, 1, 0));
+    b.h.tick();
+    live(b, 15 * 24 + 10, 3);
+    d.file.saveNow();
+  }
+  TEST_ASSERT_TRUE(Disk::fs().remove(kDayPath));
+  const std::vector<uint8_t> old = *Disk::fs().get(kPath);
+  Board b;
+  Disk d(b);
+  expectLoad(HistoryFile::Load::kLoaded, d.file.load());
+  b.h.tick();
+  const auto days = finished(b);
+  TEST_ASSERT_EQUAL_UINT(9, days.size());
+  for (size_t i = 1; i < 9; i++) expectDay(days[i], static_cast<uint16_t>(date(2026, 12, 7) + i), 72, 24, 24);
+  TEST_ASSERT_EQUAL_UINT(date(2026, 12, 7), days[0].date);
+  TEST_ASSERT_TRUE(days[0].hours < 24 && days[0].n == 3u * days[0].hours);
+  TEST_ASSERT_EQUAL_UINT(History::kHours, b.hours().size());
+  // Saved without a new lookup, and the file of hours is left as 1.0.0 wrote it.
+  expectSave(HistoryFile::Save::kSaved, d.file.saveNow());
+  TEST_ASSERT_NOT_NULL(Disk::fs().get(kDayPath));
+  TEST_ASSERT_TRUE(old == *Disk::fs().get(kPath));
+  // What 1.0.0 checks of the file we write: magic, version 1, and a length that fits the count.
+  b.ask(1);
+  expectSave(HistoryFile::Save::kSaved, d.file.saveNow());
+  const std::vector<uint8_t> f = *Disk::fs().get(kPath);
+  TEST_ASSERT_EQUAL_MEMORY("ADHT\1\0\0\0", f.data(), 8);
+  TEST_ASSERT_EQUAL_UINT(16 + 38 * util::readU32Le(&f[8]), f.size());
+}
+
+// Writes, not changed content: they are what wears the flash.
+void test_days_are_written_once_a_day() {
+  Disk::fs() = MemFileSystem();
+  int hours = 0, days = 0;
+  Board b;
+  Disk d(b);
+  d.file.load();
+  // Each save creates the .new file, seen here as the file that is there while something is written.
+  Disk::fs().onWrite = [&] {
+    days += Disk::fs().get("/days.bin.new") != nullptr;
+    hours += Disk::fs().get("/history.bin.new") != nullptr;
+  };
+  setClock(local(2026, 12, 1, 0));
+  b.h.tick();
+  for (int i = 0; i < 20 * 24; i++) {
+    live(b, 1, 1);
+    d.file.tick();
+  }
+  TEST_ASSERT_GREATER_THAN(470, hours);
+  TEST_ASSERT_EQUAL_INT(20, days);
+  // Restarts in a row add none.
+  for (int i = 0; i < 5; i++) {
+    b.ask(1);
+    d.file.saveNow();
+    Board again;
+    Disk e(again);
+    expectLoad(HistoryFile::Load::kLoaded, e.file.load());
+    again.h.tick();
+    again.ask(1);
+    e.file.saveNow();
+  }
+  TEST_ASSERT_EQUAL_INT(20, days);
+}
+
+// Only the days can't be written: the hours are saved, and the days are tried again.
+void test_a_failed_write_of_the_days() {
+  Disk::fs() = MemFileSystem();
+  Board b;
+  Disk d(b);
+  d.file.load();
+  setClock(local(2026, 12, 1, 0));
+  b.h.tick();
+  live(b, 24, 1);
+  Disk::fs().corruptWritePath = "/days.bin.new";
+  expectSave(HistoryFile::Save::kFailed, d.file.saveNow());
+  TEST_ASSERT_NOT_NULL(Disk::fs().get(kPath));
+  TEST_ASSERT_NULL(Disk::fs().get(kDayPath));
+  Disk::fs().corruptWritePath.clear();
+  expectSave(HistoryFile::Save::kSaved, d.file.saveNow());  // without a new lookup
+  TEST_ASSERT_NOT_NULL(Disk::fs().get(kDayPath));
+  expectSave(HistoryFile::Save::kNothing, d.file.saveNow());
+}
+
+// The days can't be read at boot: they are left alone, and come back with the first read that works.
+void test_days_that_could_not_be_read_are_not_lost() {
+  for (const bool opens : {false, true}) {
+    setUp();
+    Disk::fs() = MemFileSystem();
+    {
+      Board b;
+      Disk d(b);
+      d.file.load();
+      setClock(local(2026, 12, 1, 0));
+      b.h.tick();
+      live(b, 25 * 24, 1);
+      d.file.saveNow();
+    }
+    const std::vector<uint8_t> good = *Disk::fs().get(kDayPath);
+    if (opens) {
+      Disk::fs().shortReadPath = kDayPath;
+      Disk::fs().shortReadAt = 40;
+    } else {
+      Disk::fs().failReadPath = kDayPath;
+    }
+    Board b;
+    Disk d(b);
+    expectLoad(HistoryFile::Load::kDropped, d.file.load());
+    b.h.tick();
+    TEST_ASSERT_LESS_THAN(10, finished(b).size());  // what the hours give
+    live(b, 24, 1);
+    expectSave(HistoryFile::Save::kFailed, d.file.saveNow());
+    TEST_ASSERT_TRUE(good == *Disk::fs().get(kDayPath));
+    Disk::fs().shortReadPath.clear();
+    Disk::fs().failReadPath.clear();
+    b.ask(1);
+    expectSave(HistoryFile::Save::kSaved, d.file.saveNow());
+    const auto all = finished(b);
+    TEST_ASSERT_EQUAL_UINT(26, all.size());
+    for (size_t i = 0; i < 26; i++)
+      expectDay(all[i], static_cast<uint16_t>(date(2026, 12, 1) + i), 24, 24, 24);
+    Board after;
+    Disk e(after);
+    expectLoad(HistoryFile::Load::kLoaded, e.file.load());
+    after.h.tick();
+    TEST_ASSERT_EQUAL_UINT(26, finished(after).size());
+  }
+}
+
+// It can never be read: after a day of tries it is given up, or no new day would be kept any more.
+void test_days_that_can_never_be_read_are_given_up() {
+  Disk::fs() = MemFileSystem();
+  Board b;
+  {
+    Board old;
+    Disk d(old);
+    d.file.load();
+    setClock(local(2026, 12, 1, 0));
+    old.h.tick();
+    live(old, 48, 1);
+    d.file.saveNow();
+  }
+  const std::vector<uint8_t> good = *Disk::fs().get(kDayPath);
+  Disk::fs().failReadPath = kDayPath;
+  Disk d(b);
+  d.file.load();
+  b.h.tick();
+  for (int i = 1; i < 24; i++) {
+    live(b, 1, 1);
+    expectSave(HistoryFile::Save::kFailed, d.file.saveNow());
+    TEST_ASSERT_TRUE(good == *Disk::fs().get(kDayPath));
+  }
+  live(b, 1, 1);
+  expectSave(HistoryFile::Save::kSaved, d.file.saveNow());
+  Disk::fs().failReadPath.clear();
+  Board after;
+  Disk e(after);
+  expectLoad(HistoryFile::Load::kLoaded, e.file.load());
+  after.h.tick();
+  TEST_ASSERT_EQUAL_UINT(3, finished(after).size());
+}
+
+// Read late, after the time zone has changed: a day added up in the new zone stays as it is.
+void test_days_read_late_do_not_replace_those_of_a_new_zone() {
+  Disk::fs() = MemFileSystem();
+  {
+    Board b;
+    Disk d(b);
+    d.file.load();
+    setClock(local(2026, 12, 1, 0));
+    b.h.tick();
+    for (int i = 0; i < 20 * 24; i++) live(b, 1, 1 + i % 7);
+    d.file.saveNow();
+  }
+  Disk::fs().failReadPath = kDayPath;
+  fakeClock.setUtcOffset(0);
+  Board b;
+  Disk d(b);
+  d.file.load();
+  b.h.tick();
+  const auto before = finished(b);
+  TEST_ASSERT_GREATER_THAN(5, before.size());
+  Disk::fs().failReadPath.clear();
+  b.ask(1);
+  d.file.saveNow();
+  const auto all = finished(b);
+  TEST_ASSERT_GREATER_THAN(before.size(), all.size());
+  for (const auto& x : before) {
+    const auto at = std::find_if(all.begin(), all.end(), [&x](const auto& y) { return y.date == x.date; });
+    TEST_ASSERT_TRUE(at != all.end());
+    TEST_ASSERT_EQUAL_UINT32(x.start, at->start);
+    TEST_ASSERT_EQUAL_UINT32(x.n, at->n);
+  }
+}
+
+// The hours are lost, then the time zone changes: nobody knows better, so the days stay.
+void test_a_new_time_zone_after_the_hours_were_lost() {
+  Disk::fs() = MemFileSystem();
+  {
+    Board b;
+    Disk d(b);
+    d.file.load();
+    setClock(local(2026, 12, 1, 0));
+    b.h.tick();
+    live(b, 30 * 24, 1);
+    d.file.saveNow();
+  }
+  TEST_ASSERT_TRUE(Disk::fs().remove(kPath));
+  Board b;
+  Disk d(b);
+  d.file.load();
+  b.h.tick();
+  TEST_ASSERT_EQUAL_UINT(30, finished(b).size());
+  fakeClock.setUtcOffset(0);
+  b.h.tick();
+  // Yesterday may go (a new zone moves an hour by about a day), and today can be what was yesterday.
+  TEST_ASSERT_GREATER_OR_EQUAL(28, finished(b).size());
+}
+
+// The hours can be older than the days after a crash: a day never gets smaller by it.
+void test_days_do_not_shrink_after_a_crash() {
+  Disk::fs() = MemFileSystem();
+  std::vector<uint8_t> hours;
+  {
+    Board b;
+    Disk d(b);
+    d.file.load();
+    setClock(local(2026, 12, 1, 0));
+    b.h.tick();
+    live(b, 23, 1);
+    b.ask(1);
+    d.file.saveNow();
+    hours = *Disk::fs().get(kPath);
+    live(b, 1, 50);
+    d.file.saveNow();
+  }
+  Disk::fs().put(kPath, hours);
+  Board b;
+  Disk d(b);
+  d.file.load();
+  b.h.tick();
+  expectDay(finished(b).at(0), date(2026, 12, 1), 74, 24, 24);
+}
+
+void test_damaged_day_files_are_dropped() {
+  Disk::fs() = MemFileSystem();
+  {
+    Board b;
+    Disk d(b);
+    d.file.load();
+    setClock(local(2026, 12, 1, 0));
+    b.h.tick();
+    live(b, 12 * 24, 1);
+    d.file.saveNow();
+  }
+  const std::vector<uint8_t> good = *Disk::fs().get(kDayPath), hours = *Disk::fs().get(kPath);
+  std::vector<std::vector<uint8_t>> bad;
+  for (size_t i = 0; i < good.size(); i++) {
+    bad.push_back(good);
+    bad.back()[i] ^= 1u << (i % 8);
+  }
+  for (const size_t n : {size_t{0}, size_t{1}, size_t{15}, size_t{16}, good.size() - 1})
+    bad.emplace_back(good.begin(), good.begin() + static_cast<long>(n));
+  bad.push_back(good);
+  bad.back().push_back(0);
+  bad.push_back(hours);
+  bad.emplace_back(20000, 0xFF);
+  for (const auto& f : bad) {
+    Disk::fs().put(kDayPath, f);
+    Board b;
+    Disk d(b);
+    expectLoad(HistoryFile::Load::kDropped, d.file.load());
+    b.h.tick();
+    TEST_ASSERT_EQUAL_UINT(History::kHours, b.hours().size());  // the hours are still good
+    const size_t left = finished(b).size();
+    TEST_ASSERT_TRUE(left == 8 || left == 9);  // as far as the hours reach
+    expectSave(HistoryFile::Save::kSaved, d.file.saveNow());
+    TEST_ASSERT_TRUE(f != *Disk::fs().get(kDayPath));
+  }
+  // The other way round: the days don't need the hours.
+  Disk::fs().put(kDayPath, good);
+  Disk::fs().put(kPath, {1, 2, 3});
+  Board b;
+  Disk d(b);
+  expectLoad(HistoryFile::Load::kDropped, d.file.load());
+  b.h.tick();
+  TEST_ASSERT_EQUAL_UINT(12, finished(b).size());
+}
+
+void test_days_stay_at_every_level_and_hold_no_names() {
+  Disk::fs() = MemFileSystem();
+  Board b;
+  Disk d(b);
+  d.file.load();
+  setClock(local(2026, 12, 1, 0));
+  b.h.tick();
+  b.block("secret.example", kTv, 3);
+  live(b, 24, 1);
+  b.h.clearLists();
+  for (const QueryLogLevel l : {QueryLogLevel::kAnon, QueryLogLevel::kOff, QueryLogLevel::kFull}) {
+    b.h.setLevel(l);
+    TEST_ASSERT_EQUAL_UINT32(27, finished(b).at(0).n);
+  }
+  d.file.saveNow();
+  const auto* f = Disk::fs().get(kDayPath);
+  TEST_ASSERT_EQUAL_UINT(32, f->size());  // one day: 16 bytes after the header
+  const std::string text(f->begin(), f->end());
+  TEST_ASSERT_TRUE(text.find("secret") == std::string::npos);
+  TEST_ASSERT_TRUE(text.find(std::string(reinterpret_cast<const char*>(&kTv), 4)) == std::string::npos);
+}
+
 // ---- a device with a new address ----
 
 void test_counts_follow_a_new_address() {
@@ -1091,7 +1772,7 @@ void test_json() {
   const std::string t = std::to_string(ten), now = std::to_string(ten + 100);
   const std::string want =
       "{\"now\":" + now + ",\"you\":\"192.168.1.31\",\"hours\":[[" + t +
-      ",7,4,1,2,1,1,41]],\"today\":{\"since\":" + now +
+      ",7,4,1,2,1,1,41]],\"days\":[],\"today\":{\"since\":" + now +
       ",\"names\":true,\"devicesOn\":true,\"devices\":["
       "{\"ip\":\"192.168.1.31\",\"mac\":\"\",\"n\":4,\"b\":1,\"name\":\"\",\"type\":\"\"},"
       "{\"ip\":\"192.168.1.20\",\"mac\":\"aa:bb:cc:dd:ee:0f\",\"n\":3,\"b\":3,"
@@ -1100,6 +1781,13 @@ void test_json() {
       "\"name\":\"Dana's \\\"phone\\\"\"},"
       "{\"d\":\"we\\\"ird\\\\.example\",\"n\":1,\"ip\":\"192.168.1.31\",\"name\":\"\"}]}}";
   TEST_ASSERT_EQUAL_STRING(want.c_str(), out.text.c_str());
+
+  // A day later: the day it was, known from 10:00 on.
+  run(b, 86400, 60);
+  out = TextBuffer{};
+  diag::writeHistoryJson(out, b.shot(), kTv, describe);
+  TEST_ASSERT_TRUE(out.text.find("]],\"days\":[[" + std::to_string(date(2026, 12, 31)) +
+                                 ",7,4,14,24]],\"today\":{") != std::string::npos);
 
   b.h.setLevel(QueryLogLevel::kAnon);
   b.block("ads.example");
@@ -1118,7 +1806,8 @@ void test_json() {
   fakeClock.setSynced(false);
   diag::writeHistoryJson(out, unset.shot(), 0, describe);
   TEST_ASSERT_EQUAL_STRING(
-      "{\"now\":0,\"you\":\"\",\"hours\":[],\"today\":{\"since\":0,\"names\":true,\"devicesOn\":true,"
+      "{\"now\":0,\"you\":\"\",\"hours\":[],\"days\":[],\"today\":{\"since\":0,\"names\":true,\"devicesOn\":"
+      "true,"
       "\"devices\":[],\"top\":[]}}",
       out.text.c_str());
 }
@@ -1129,6 +1818,7 @@ void test_json_is_bounded() {
   s->now = s->since = UINT32_MAX;
   s->level = QueryLogLevel::kFull;
   s->hours = History::kHours;
+  s->days = History::kDays;
   s->devices = History::kDevicesShown;
   s->top = History::kTopShown;
   for (size_t i = 0; i < s->hours; i++) {
@@ -1137,6 +1827,7 @@ void test_json_is_bounded() {
     t.bUs = t.mUs = t.fUs = UINT64_MAX - 500;
     s->hour[i] = {UINT32_MAX, t};
   }
+  for (size_t i = 0; i < s->days; i++) s->day[i] = {UINT16_MAX, 24, 25, 0, UINT32_MAX, UINT32_MAX};
   for (size_t i = 0; i < s->devices; i++) s->device[i] = {ip(255, 255, 255, 255), UINT32_MAX, UINT32_MAX};
   for (size_t i = 0; i < s->top; i++) {
     s->name[i].count = UINT32_MAX;
@@ -1216,6 +1907,20 @@ int main(int, char**) {
   RUN_TEST(test_a_reader_starts_again_when_the_lists_change);
   RUN_TEST(test_a_new_hour_while_early_hours_are_placed);
   RUN_TEST(test_time_zone_changed_in_the_settings);
+  RUN_TEST(test_days_are_added_up_when_they_end);
+  RUN_TEST(test_the_last_30_finished_days_are_shown);
+  RUN_TEST(test_finished_days_of_23_and_25_hours);
+  RUN_TEST(test_days_follow_a_new_time_zone);
+  RUN_TEST(test_old_days_stay_in_a_new_time_zone);
+  RUN_TEST(test_a_wrong_clock_does_not_lose_days);
+  RUN_TEST(test_a_day_that_ended_too_early);
+  RUN_TEST(test_a_day_that_ends_twice);
+  RUN_TEST(test_made_up_days_make_room_first);
+  RUN_TEST(test_the_oldest_day_makes_room_before_later_ones);
+  RUN_TEST(test_a_made_up_day_is_erased_when_it_begins);
+  RUN_TEST(test_a_reader_starts_again_when_a_day_ends);
+  RUN_TEST(test_days_without_a_clock_come_later);
+  RUN_TEST(test_full_counters_stay_full);
   RUN_TEST(test_no_overflow_at_1000_a_second_for_8_days);
   RUN_TEST(test_devices_and_names_of_today);
   RUN_TEST(test_midnight_starts_the_lists_again);
@@ -1229,6 +1934,17 @@ int main(int, char**) {
   RUN_TEST(test_at_most_one_write_an_hour);
   RUN_TEST(test_nothing_saved_without_a_clock);
   RUN_TEST(test_damaged_files_are_dropped);
+  RUN_TEST(test_days_survive_a_restart_with_a_gap);
+  RUN_TEST(test_update_from_1_0_0_and_back);
+  RUN_TEST(test_days_are_written_once_a_day);
+  RUN_TEST(test_a_failed_write_of_the_days);
+  RUN_TEST(test_days_that_could_not_be_read_are_not_lost);
+  RUN_TEST(test_days_that_can_never_be_read_are_given_up);
+  RUN_TEST(test_days_read_late_do_not_replace_those_of_a_new_zone);
+  RUN_TEST(test_a_new_time_zone_after_the_hours_were_lost);
+  RUN_TEST(test_days_do_not_shrink_after_a_crash);
+  RUN_TEST(test_damaged_day_files_are_dropped);
+  RUN_TEST(test_days_stay_at_every_level_and_hold_no_names);
   RUN_TEST(test_counts_follow_a_new_address);
   RUN_TEST(test_json);
   RUN_TEST(test_json_is_bounded);
