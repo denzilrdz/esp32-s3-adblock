@@ -29,6 +29,18 @@ class PauseTimer {
     return static_cast<uint32_t>((resumeAtMs_ - nowMs) / 1000);
   }
 
+  // All of one moment. Seconds are rounded up, so a timed pause never has 0 left.
+  struct State {
+    bool blocking;
+    bool timed;  // a pause that ends by itself
+    uint32_t secondsLeft;
+  };
+  State state(uint64_t nowMs) {
+    if (blockingOn(nowMs)) return {true, false, 0};
+    if (!resumeAtMs_) return {false, false, 0};
+    return {false, true, static_cast<uint32_t>((resumeAtMs_ - nowMs + 999) / 1000)};
+  }
+
  private:
   bool paused_ = false;
   uint64_t resumeAtMs_ = 0;

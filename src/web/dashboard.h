@@ -7,6 +7,7 @@
 //    session (or Basic Auth, for scripts). No WWW-Authenticate challenge, so browsers
 //    never pop up their own login box.
 //  - /metrics and /api/summary (totals only) also open with the read-only key, which opens nothing else
+//  - /api/pause opens with the pause key only, which opens nothing else
 //  - every change is POST and also needs: X-Requested-With: adblock and a same-origin
 //    Origin/Referer (CSRF). While the setup code is required, the data reads and
 //    /api/password work, nothing else.
@@ -21,7 +22,7 @@
 #include "app/profiles.h"
 #include "app/rewrites.h"
 #include "auth/auth.h"
-#include "auth/read_key.h"
+#include "auth/random_key.h"
 #include "clients/device_finder.h"
 #include "config/backup.h"
 #include "config/config.h"
@@ -95,7 +96,8 @@ struct DashboardContext {
   auth::LoginGuard* logins = nullptr;
   auth::SessionStore* sessions = nullptr;
   auth::ReadKey* readKey = nullptr;
-  auth::LoginGuard* keyLogins = nullptr;  // for wrong read-only keys
+  auth::PauseKey* pauseKey = nullptr;
+  auth::LoginGuard* keyLogins = nullptr;  // for wrong keys of these two
   hal::IRandom* random = nullptr;
   const diag::RestartInfo* restart = nullptr;  // read once at boot
   config::AppConfig* config = nullptr;
@@ -145,10 +147,11 @@ class Dashboard {
  private:
   // kRead: logged in, any method, also during setup (GET /api/stats, /api/config).
   // kReadKey: the same, or the read-only key. Only for answers without devices, names and settings.
+  // kPauseKey: the pause key and nothing else. A login doesn't count: a browser adds that by itself.
   // kAuth / kAuthDuringSetup: logged in, POST + CSRF checks; only the latter during setup.
   // kHelp: the help page (lib/core/help), while the owner has it on; without a login, from this
   // network only. kHelpPost: the same with the POST + CSRF checks.
-  enum class Access { kPublic, kRead, kReadKey, kAuth, kAuthDuringSetup, kHelp, kHelpPost };
+  enum class Access { kPublic, kRead, kReadKey, kPauseKey, kAuth, kAuthDuringSetup, kHelp, kHelpPost };
   struct Check {
     bool ok;
     int code;
@@ -159,7 +162,7 @@ class Dashboard {
   Check check(Access access);
   Check postChecks();                                            // POST, CSRF header, Origin/Referer
   Check verifyPassword(const String& user, const String& pass);  // lockout + PBKDF2
-  Check verifyReadKey(const char* key);
+  Check verifyKey(auth::RandomKey& key, const char* given, const char* name);
   bool hasSession();
   bool guard(Access access);   // sends the error response itself
   bool reply(const Check& c);  // false: sent c's error response (with Retry-After on 429)
@@ -199,10 +202,14 @@ class Dashboard {
   void handleStatsSettings();
   void handleHealth();
   diag::HealthInput healthInput();
-  void handleMetrics();    // dashboard_metrics.cpp
-  void handleSummary();    // dashboard_metrics.cpp
-  void handleKeyNew();     // dashboard_metrics.cpp
-  void handleKeyRemove();  // dashboard_metrics.cpp
+  void handleMetrics();  // dashboard_metrics.cpp
+  void handleSummary();  // dashboard_metrics.cpp
+  // dashboard_keys.cpp: the read-only key, or with `pause` the pause key
+  auth::RandomKey& keyFor(bool pause);
+  void handleKeyNew(bool pause);
+  void handleKeyRemove(bool pause);
+  void handlePauseState();
+  void handlePauseSet();
   void sendTotals(const platform::LargeBuffer& text, size_t len, const char* type);
   void handleGetConfig();
   void handleSetConfig();

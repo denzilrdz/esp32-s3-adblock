@@ -32,8 +32,9 @@ Known, documented limits (see [docs/ARCHITECTURE.md §9](docs/ARCHITECTURE.md)):
 - The Wi-Fi setup access point is open during provisioning.
 - The health endpoint (`/api/health`, for uptime monitors) is visible to everyone on
   the LAN: firmware version, build commit and coarse health. Every other `/api` route with data
-  needs the login, with two exceptions, both off by default: a read-only key opens
-  `/api/summary` and `/metrics` (totals only), and a second blocker gets an encrypted copy of the
+  needs the login, with three exceptions, all off by default: a read-only key opens
+  `/api/summary` and `/metrics` (totals only), a pause key opens `/api/pause` (pause ad blocking for up to 24 hours, end
+  that, and see whether it is on), and a second blocker gets an encrypted copy of the
   settings, rules, devices and profiles with its pairing key. The help page (`/help`), if switched on, works
   without a login.
 - Blocklists are integrity-checked (CRC) and fetched over verified HTTPS only; they are

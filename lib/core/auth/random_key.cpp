@@ -1,4 +1,4 @@
-#include "auth/read_key.h"
+#include "auth/random_key.h"
 
 #include <cstdio>
 #include <cstring>
@@ -10,23 +10,26 @@ namespace auth {
 namespace {
 
 void hashOf(const char* key, uint8_t (&out)[util::kSha256Size]) {
-  util::sha256(reinterpret_cast<const uint8_t*>(key), ReadKey::kLength, out);
+  util::sha256(reinterpret_cast<const uint8_t*>(key), RandomKey::kLength, out);
 }
 
 }  // namespace
 
-ReadKey::ReadKey(hal::IKeyValueStore& kv, const hal::IClock& clock) : kv_(kv), clock_(clock) {
+RandomKey::RandomKey(hal::IKeyValueStore& kv, const hal::IClock& clock, const char* storeKey,
+                     const char* prefix)
+    : kv_(kv), clock_(clock), storeKey_(storeKey), prefix_(prefix) {
   size_t len = 0;
-  exists_ = kv_.getBlob(kStoreKey, hash_, sizeof(hash_), len) && len == sizeof(hash_);
+  exists_ = kv_.getBlob(storeKey_, hash_, sizeof(hash_), len) && len == sizeof(hash_);
 }
 
-bool ReadKey::make(hal::IRandom& random, char (&out)[kLength + 1]) {
-  char key[kLength + 1] = "ab_";
+bool RandomKey::make(hal::IRandom& random, char (&out)[kLength + 1]) {
+  char key[kLength + 1];
+  snprintf(key, sizeof(key), "%s", prefix_);
   for (size_t at = 3; at < kLength; at += 8)
     snprintf(key + at, 9, "%08lx", static_cast<unsigned long>(random.next32()));
   uint8_t h[util::kSha256Size];
   hashOf(key, h);
-  if (!kv_.setBlob(kStoreKey, h, sizeof(h))) return false;
+  if (!kv_.setBlob(storeKey_, h, sizeof(h))) return false;
   memcpy(hash_, h, sizeof(h));
   exists_ = true;
   used_ = false;
@@ -34,13 +37,13 @@ bool ReadKey::make(hal::IRandom& random, char (&out)[kLength + 1]) {
   return true;
 }
 
-bool ReadKey::remove() {
-  if (!eraseStored(kv_)) return false;
+bool RandomKey::remove() {
+  if (!eraseStored(kv_, storeKey_)) return false;
   exists_ = used_ = false;
   return true;
 }
 
-bool ReadKey::verify(const char* key) {
+bool RandomKey::verify(const char* key) {
   if (!exists_ || !key || strlen(key) != kLength) return false;
   uint8_t h[util::kSha256Size];
   hashOf(key, h);
@@ -50,20 +53,20 @@ bool ReadKey::verify(const char* key) {
   return true;
 }
 
-int32_t ReadKey::usedSecondsAgo() const {
+int32_t RandomKey::usedSecondsAgo() const {
   if (!used_) return -1;
   const uint64_t s = (clock_.monotonicMs() - usedMs_) / 1000;
   return s > INT32_MAX ? INT32_MAX : static_cast<int32_t>(s);
 }
 
-bool ReadKey::eraseStored(hal::IKeyValueStore& kv) {
+bool RandomKey::eraseStored(hal::IKeyValueStore& kv, const char* storeKey) {
   uint8_t old[util::kSha256Size];
   size_t len = 0;
-  if (!kv.getBlob(kStoreKey, old, sizeof(old), len)) return true;
+  if (!kv.getBlob(storeKey, old, sizeof(old), len)) return true;
   // Overwritten first, as in PasswordStore::eraseStored(): only a write proves that the flash follows.
   const uint8_t none = 0;
-  if (!kv.setBlob(kStoreKey, &none, sizeof(none))) return false;
-  kv.erase(kStoreKey);
+  if (!kv.setBlob(storeKey, &none, sizeof(none))) return false;
+  kv.erase(storeKey);
   return true;
 }
 

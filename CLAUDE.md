@@ -255,8 +255,8 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
   `OTA_PASS` is real (10+ chars).
 - **Dashboard login:** every `/api` route needs the session cookie from `POST /api/login`,
   or Basic Auth, except `GET /api/health` (fixed fields, `diag::writeHealthJson()`), login and
-  logout. Two keys open nothing else, both off by default: the read-only key `/api/summary` and
-  `/metrics`, the pairing key `/api/follow/pull`. `/` (the page shell), its script, its font and `/help` (off
+  logout. Three keys open nothing else, all off by default: the read-only key `/api/summary` and
+  `/metrics`, the pause key `/api/pause`, the pairing key `/api/follow/pull`. `/` (the page shell), its script, its font and `/help` (off
   by default) are public. `RouteAccessTest` lists every route. Never send
   `WWW-Authenticate` (the browser pop-up would cover the page's login form).
 - **No namespace `setup`:** Arduino.h declares `void setup()`, so code that includes it can't use
@@ -264,6 +264,8 @@ esp32s3 firmware build. No hook runs prettier or shfmt: run them yourself.
 - **Read-only key** (`Access::kReadKey`): opens `GET /metrics` and `GET /api/summary`, never another
   route, and those never hold a device, name, address or setting (ARCHITECTURE.md §4.6). A changed
   metric or field needs `test/test_metrics/*.inc` and docs/HOME_ASSISTANT.md changed too.
+- **Pause key** (`Access::kPauseKey`): opens `/api/pause` and nothing else, and nothing else opens that, not even a
+  login (ARCHITECTURE.md §9). What it may ask for is in `lib/core/clients/pause_api.h`.
 - **`WebServer::header()` and `arg()` return a `String` by value:** keep it in a variable before you
   hold a `const char*` into it. The compiler doesn't warn.
 - **Restarts:** call `platform::restart("why")` (`src/platform/restart_info.h`), never

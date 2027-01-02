@@ -7,7 +7,7 @@
 #include <string>
 
 #include "auth/auth.h"
-#include "auth/read_key.h"
+#include "auth/random_key.h"
 #include "fakes/fake_clock.h"
 #include "fakes/fake_random.h"
 #include "fakes/mem_kv_store.h"
@@ -488,6 +488,57 @@ static void test_read_key_survives_a_password_change_and_is_no_password() {
   TEST_ASSERT_FALSE(k.verify("another good one"));
 }
 
+// The same protections as the read-only key: both are auth::RandomKey.
+static void test_pause_key_is_random_hashed_and_removable() {
+  auth::PauseKey k(kv, fakeClock);
+  TEST_ASSERT_FALSE(k.exists());
+  TEST_ASSERT_FALSE(k.verify("ap_0000000000000000000000000000000000000000"));
+  for (uint32_t v : {0x01234567u, 0x89abcdefu, 0u, 0xffffffffu, 0xau}) fakeRandom.push(v);
+  Key key;
+  TEST_ASSERT_TRUE(k.make(fakeRandom, key));
+  TEST_ASSERT_EQUAL_STRING("ap_0123456789abcdef00000000ffffffff0000000a", key);
+  uint8_t raw[64];
+  size_t len = 0;
+  TEST_ASSERT_TRUE(kv.getBlob(auth::PauseKey::kStoreKey, raw, sizeof(raw), len));
+  TEST_ASSERT_EQUAL_size_t(util::kSha256Size, len);
+  TEST_ASSERT_TRUE(std::string(reinterpret_cast<char*>(raw), len).find("0123") == std::string::npos);
+  TEST_ASSERT_TRUE(auth::PauseKey(kv, fakeClock).verify(key));  // after a restart
+  std::string wrong = key;
+  wrong.back() = 'b';
+  TEST_ASSERT_FALSE(k.verify(wrong.c_str()));
+  kv.failWrites = true;
+  TEST_ASSERT_FALSE(k.remove());
+  TEST_ASSERT_TRUE(k.verify(key));
+  kv.failWrites = false;
+  TEST_ASSERT_TRUE(k.remove());
+  TEST_ASSERT_FALSE(k.verify(key));
+  TEST_ASSERT_FALSE(auth::PauseKey(kv, fakeClock).exists());
+}
+
+// Each key opens only its own routes, and making or removing one leaves the other alone.
+static void test_the_two_keys_never_stand_in_for_each_other() {
+  auth::PasswordStore s(kv, fakeRandom, "admin", "initial-secret-123");
+  auth::ReadKey read(kv, fakeClock);
+  auth::PauseKey pause(kv, fakeClock);
+  Key r, p;
+  TEST_ASSERT_TRUE(read.make(fakeRandom, r));
+  TEST_ASSERT_FALSE(auth::PauseKey(kv, fakeClock).exists());
+  TEST_ASSERT_TRUE(pause.make(fakeRandom, p));
+  TEST_ASSERT_FALSE(read.verify(p));
+  TEST_ASSERT_FALSE(pause.verify(r));
+  // Nor with the other one's prefix.
+  TEST_ASSERT_FALSE(pause.verify(("ap_" + std::string(r + 3)).c_str()));
+  TEST_ASSERT_FALSE(read.verify(("ab_" + std::string(p + 3)).c_str()));
+  TEST_ASSERT_EQUAL_INT32(-1, read.usedSecondsAgo());
+  TEST_ASSERT_FALSE(s.verify("admin", p));
+  TEST_ASSERT_FALSE(pause.verify("initial-secret-123"));
+  TEST_ASSERT_TRUE(read.remove());
+  TEST_ASSERT_TRUE(auth::PauseKey(kv, fakeClock).verify(p));
+  TEST_ASSERT_TRUE(read.make(fakeRandom, r));
+  TEST_ASSERT_TRUE(pause.remove());
+  TEST_ASSERT_TRUE(auth::ReadKey(kv, fakeClock).verify(r));
+}
+
 static void test_bearer_header() {
   TEST_ASSERT_EQUAL_STRING("abc", auth::bearerKey("Bearer abc"));
   TEST_ASSERT_EQUAL_STRING("abc", auth::bearerKey("bearer  abc"));
@@ -526,6 +577,8 @@ int main(int, char**) {
   RUN_TEST(test_read_key_replace_and_remove);
   RUN_TEST(test_read_key_says_when_it_was_used);
   RUN_TEST(test_read_key_survives_a_password_change_and_is_no_password);
+  RUN_TEST(test_pause_key_is_random_hashed_and_removable);
+  RUN_TEST(test_the_two_keys_never_stand_in_for_each_other);
   RUN_TEST(test_bearer_header);
   return UNITY_END();
 }

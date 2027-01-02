@@ -56,7 +56,7 @@ def parse_yaml(text: str):
                 value, at = block(at, indent + 2)
                 out.append(value)
                 continue
-            key, value = re.fullmatch(r"([\w%]+):(?: (.*))?", text).groups()
+            key, value = re.fullmatch(r"([\w%-]+):(?: (.*))?", text).groups()
             assert key not in out, f"twice: {key}"
             at += 1
             if value is None:
@@ -113,10 +113,16 @@ class MetricsTest(unittest.TestCase):
 
     def test_expressions_use_metrics_that_exist(self):
         names = set(re.findall(r"^# TYPE (\w+)", answer("metrics.inc"), re.M))
-        used = set(re.findall(r"\badblock_[a-z_]+\w", GUIDE)) - {"adblock_key"}
+        used = set(re.findall(r"\badblock_[a-z_]+\w", GUIDE)) - {
+            "adblock_key",
+            "adblock_pause_key",
+        }
         ids = set(re.findall(r"unique_id: (\w+)", GUIDE))
         self.assertGreater(len(used & names), 4)
-        self.assertEqual(used - ids - names, set())
+        commands = set(
+            parse_yaml(example("configuration.yaml, commands"))["rest_command"]
+        )
+        self.assertEqual(used - ids - names - commands, set())
 
 
 class GuideTest(unittest.TestCase):
@@ -142,6 +148,44 @@ class GuideTest(unittest.TestCase):
             for field in ("today", "answerMs", "blocklist.updated", "tempC"):
                 if f"value_json.{field}" in e["value_template"]:
                     self.assertIn(f"value_json.{field}", e["availability"])
+
+    def test_pausing(self):
+        """The switch and the commands ask for what readPauseRequest() takes (test_clients), and read
+        what writePauseJson() writes."""
+        secret = "!secret adblock_pause_key"
+        key = parse_yaml(example("secrets.yaml, pause"))["adblock_pause_key"]
+        self.assertRegex(key, r"^Bearer ap_[0-9a-f]{40}$")
+        form, url = "application/x-www-form-urlencoded", "http://192.168.1.2/api/pause"
+
+        (switch,) = parse_yaml(example("configuration.yaml, switch"))["switch"]
+        self.assertEqual((switch["platform"], switch["resource"]), ("rest", url))
+        # Without this type the board doesn't look for fields in the body.
+        self.assertEqual(
+            switch["headers"], {"Authorization": secret, "Content-Type": form}
+        )
+        self.assertEqual(switch["body_on"], "blocking=on")
+        self.assertEqual(switch["body_off"], "blocking=off&minutes=30")
+        self.assertEqual(switch["is_on_template"], "{{ value_json.blocking }}")
+        self.assertGreaterEqual(switch["scan_interval"], 15)
+
+        rest = parse_yaml(example("configuration.yaml, commands"))["rest_command"]
+        payloads = {
+            "adblock_pause": "blocking=off&minutes={{ minutes | int }}",
+            "adblock_resume": "blocking=on",
+        }
+        self.assertEqual({k: v["payload"] for k, v in rest.items()}, payloads)
+        for command in rest.values():
+            self.assertEqual(command["method"], "post")
+            self.assertEqual(command["url"], url)
+            self.assertEqual(command["headers"], {"Authorization": secret})
+            self.assertEqual(command["content_type"], form)
+        (action,) = parse_yaml(example("action"))
+        self.assertEqual(action["action"], "rest_command.adblock_pause")
+        self.assertEqual(action["data"], {"minutes": 10})
+
+        api = (ROOT / "lib/core/clients/pause_api.cpp").read_text(encoding="utf-8")
+        self.assertIn('{\\"blocking\\":%s,\\"secondsLeft\\":%s}', api)
+        self.assertIn('`{"blocking":false,"secondsLeft":1790}`', GUIDE)
 
     def test_prometheus(self):
         (job,) = parse_yaml(example("prometheus.yml"))["scrape_configs"]
@@ -171,11 +215,12 @@ class GuideTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("\n### Health check for monitoring\n", readme)
         self.assertIn(f"README.md#{README_ANCHOR}", GUIDE)
-        header = (ROOT / "lib/core/auth/read_key.h").read_text(encoding="utf-8")
+        header = (ROOT / "lib/core/auth/random_key.h").read_text(encoding="utf-8")
         self.assertIn("kLength = 3 + 40;", header)
         server = (ROOT / "src/web/dashboard.cpp").read_text(encoding="utf-8")
         for text in (
             "login required",
+            "pause key required",
             "wrong key",
             "too many wrong keys",
             "unknown Host header",
