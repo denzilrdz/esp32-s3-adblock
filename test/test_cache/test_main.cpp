@@ -3,7 +3,9 @@
 
 #include <unity.h>
 
+#include <algorithm>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "cache/response_cache.h"
@@ -98,7 +100,6 @@ static void test_entry_expires_exactly_at_ttl() {
   TEST_ASSERT_TRUE(c->lookup(q, out, sizeof(out)) > 0);
   fakeClock.advanceMs(1);
   TEST_ASSERT_EQUAL(0, c->lookup(q, out, sizeof(out)));
-  TEST_ASSERT_EQUAL(0, c->stats().entries);
 }
 
 static void test_ttl_is_clamped_to_configured_bounds() {
@@ -407,7 +408,7 @@ static void test_checking_disabled_answers_are_not_cached() {
 
 static void test_compact_pool_size_and_index_limits() {
   const cache::CacheConfig defaults;
-  TEST_ASSERT_EQUAL_UINT32(2686976, cache::ResponseCache::requiredBytes(defaults));
+  TEST_ASSERT_EQUAL_UINT32(2719744, cache::ResponseCache::requiredBytes(defaults));
   cache::CacheConfig cfg;
   cfg.maxEntries = 65535;
   cfg.arenaBytes = 65535 * cache::ResponseCache::kBlockSize;
@@ -443,8 +444,183 @@ static void test_unrepresentable_cache_is_disabled() {
   TEST_ASSERT_EQUAL_UINT32(0, c->stats().freeBlocks);
 }
 
+// --- old answers (RFC 8767) ------------------------------------------------------------
+
+static bool isStale;
+static size_t old(const dns::Query& q) {
+  return c->lookupStale(q, out, sizeof(out), isStale);
+}
+
+static void test_an_expired_answer_stays_for_a_day() {
+  const dns::Query q = query("example.com");
+  put(q, answerA("example.com", 300));
+  fakeClock.advanceSeconds(300);
+  TEST_ASSERT_EQUAL(0, c->lookup(q, out, sizeof(out)));  // never a hit
+  TEST_ASSERT_EQUAL(0, c->peek(q, out, sizeof(out)));
+  TEST_ASSERT_TRUE(old(q) > 0);
+  TEST_ASSERT_TRUE(isStale);
+  TEST_ASSERT_EQUAL_UINT32(30, firstAnswerTtl(q.qnameWireLen));
+  fakeClock.advanceMs(86400 * 1000ull - 1);
+  TEST_ASSERT_TRUE(old(q) > 0);
+  TEST_ASSERT_EQUAL_UINT32(30, firstAnswerTtl(q.qnameWireLen));
+  fakeClock.advanceMs(1);
+  TEST_ASSERT_EQUAL(0, old(q));
+  TEST_ASSERT_FALSE(isStale);
+  TEST_ASSERT_EQUAL(0, old(query("other.example")));
+  TEST_ASSERT_EQUAL(0, old(dns::Query{}));
+}
+
+static void test_a_fresh_answer_is_not_called_old() {
+  const dns::Query q = query("example.com");
+  put(q, answerA("example.com", 300));
+  fakeClock.advanceSeconds(100);
+  const auto before = c->stats();
+  TEST_ASSERT_TRUE(old(q) > 0);
+  TEST_ASSERT_FALSE(isStale);
+  TEST_ASSERT_EQUAL_UINT32(200, firstAnswerTtl(q.qnameWireLen));
+  TEST_ASSERT_EQUAL(before.hits, c->stats().hits);
+  TEST_ASSERT_EQUAL(before.misses, c->stats().misses);
+}
+
+static void test_the_wall_clock_does_not_matter() {
+  const dns::Query q = query("example.com");
+  put(q, answerA("example.com", 300));
+  fakeClock.advanceSeconds(301);
+  for (const int64_t unix_ : {0ll, 4102444800ll, 1000ll}) {  // NTP sets it, far ahead and back again
+    fakeClock.setUnix(unix_);
+    TEST_ASSERT_TRUE(old(q) > 0 && isStale);
+  }
+}
+
+static void test_old_negative_answers() {
+  const dns::Query nx = query("nx.example"), nodata = query("v4only.example", dns::kTypeAaaa);
+  put(nx, ResponseBuilder(1, "nx.example", dns::kTypeA, 0x8183).authoritySoa(3600, 600).build());
+  put(nodata, ResponseBuilder(1, "v4only.example", dns::kTypeAaaa).authoritySoa(900, 60).build());
+  fakeClock.advanceSeconds(700);
+  TEST_ASSERT_TRUE(old(nx) > 0 && isStale);
+  dns::ResponseInfo info;
+  TEST_ASSERT_TRUE(dns::inspectResponse(out, old(nx), info));
+  TEST_ASSERT_EQUAL(3, info.rcode);
+  TEST_ASSERT_EQUAL_UINT32(30, info.negativeTtl);  // the SOA's too: what clients go by
+  TEST_ASSERT_TRUE(old(nodata) > 0 && isStale);
+}
+
+static void test_old_answers_with_and_without_dnssec_stay_apart() {
+  const dns::Query plain = query("example.com"), signed_ = query("example.com", dns::kTypeA, true);
+  put(plain, answerA("example.com", 60));
+  fakeClock.advanceSeconds(61);
+  TEST_ASSERT_TRUE(old(plain) > 0);
+  TEST_ASSERT_EQUAL(0, old(signed_));  // has to know that the signatures are missing
+}
+
+static void test_what_holds_now_replaces_an_old_answer_an_error_does_not() {
+  const dns::Query q = query("example.com");
+  const auto expired = [&] {
+    TEST_ASSERT_TRUE(put(q, answerA("example.com", 60)));
+    fakeClock.advanceSeconds(61);
+    TEST_ASSERT_TRUE(old(q) > 0);
+  };
+  expired();
+  for (const uint16_t flags : {0x8182, 0x8185, 0x8380}) {  // SERVFAIL, REFUSED, truncated
+    TEST_ASSERT_FALSE(put(q, ResponseBuilder(1, "example.com", dns::kTypeA, flags).build()));
+    TEST_ASSERT_TRUE(old(q) > 0);
+  }
+  TEST_ASSERT_FALSE(put(q, answerA("other.example", 60)));  // not an answer to this
+  TEST_ASSERT_TRUE(old(q) > 0);
+  TEST_ASSERT_FALSE(put(q, answerA("example.com", 0)));  // not to be kept, but the old one is wrong now
+  TEST_ASSERT_EQUAL(0, old(q));
+  expired();
+  TEST_ASSERT_FALSE(
+      put(q, ResponseBuilder(1, "example.com", dns::kTypeA, 0x8183).authoritySoa(0, 0).build()));
+  TEST_ASSERT_EQUAL(0, old(q));
+  TEST_ASSERT_EQUAL(0, c->stats().entries);
+}
+
+static void test_expired_answers_go_first() {
+  cache::CacheConfig cfg;
+  cfg.maxEntries = 4;
+  cfg.arenaBytes = 8192;
+  makeCache(cfg);
+  put(query("fresh.example"), answerA("fresh.example", 5000));  // used the longest time ago
+  put(query("late.example"), answerA("late.example", 200));
+  put(query("early.example"), answerA("early.example", 100));
+  put(query("fresh2.example"), answerA("fresh2.example", 6000));
+  fakeClock.advanceSeconds(300);
+  put(query("n1.example"), answerA("n1.example", 5000));
+  TEST_ASSERT_EQUAL(0, old(query("early.example")));  // expired the longest time ago
+  TEST_ASSERT_TRUE(old(query("late.example")) > 0);
+  put(query("n2.example"), answerA("n2.example", 5000));
+  TEST_ASSERT_EQUAL(0, old(query("late.example")));
+  TEST_ASSERT_TRUE(c->peek(query("fresh.example"), out, sizeof(out)) > 0);
+  put(query("n3.example"), answerA("n3.example", 5000));  // only fresh ones left: the least used
+  TEST_ASSERT_EQUAL(0, c->peek(query("fresh.example"), out, sizeof(out)));
+  TEST_ASSERT_TRUE(c->peek(query("fresh2.example"), out, sizeof(out)) > 0);
+}
+
+// Against a plain model: whatever happens, no fresh answer goes while an expired one is left.
+static void test_no_fresh_answer_goes_before_an_expired_one() {
+  cache::CacheConfig cfg;
+  cfg.maxEntries = 40;
+  cfg.arenaBytes = 64 * 1024;
+  makeCache(cfg);
+  struct Known {
+    std::string name;
+    uint64_t expires;
+  };
+  std::vector<Known> model;
+  uint32_t seed = 12345;
+  const auto rnd = [&](uint32_t n) { return (seed = seed * 1103515245u + 12345u) / 65536u % n; };
+  for (int i = 0; i < 4000; i++) {
+    fakeClock.advanceSeconds(rnd(20));
+    const uint64_t now = fakeClock.monotonicMs();
+    const std::string name = "n" + std::to_string(rnd(90)) + ".example";
+    const uint32_t ttl = 1 + rnd(900);
+    const auto was = std::find_if(model.begin(), model.end(), [&](const Known& k) { return k.name == name; });
+    if (was != model.end()) {
+      model.erase(was);
+    } else if (model.size() == cfg.maxEntries) {
+      const auto first = std::min_element(
+          model.begin(), model.end(), [](const Known& a, const Known& b) { return a.expires < b.expires; });
+      if (first->expires <= now) {
+        // Equal times: either may go. Look which.
+        const uint64_t t = first->expires;
+        TEST_ASSERT_TRUE(put(query(name), answerA(name, ttl)));
+        const auto gone = std::find_if(model.begin(), model.end(), [&](const Known& k) {
+          return k.expires == t && old(query(k.name)) == 0;
+        });
+        TEST_ASSERT_TRUE(gone != model.end());
+        model.erase(gone);
+      } else {
+        TEST_ASSERT_TRUE(put(query(name), answerA(name, ttl)));
+        const auto gone =
+            std::find_if(model.begin(), model.end(), [&](const Known& k) { return old(query(k.name)) == 0; });
+        TEST_ASSERT_TRUE(gone != model.end());
+        model.erase(gone);
+      }
+      model.push_back({name, now + ttl * 1000ull});
+      continue;
+    }
+    TEST_ASSERT_TRUE(put(query(name), answerA(name, ttl)));
+    model.push_back({name, now + ttl * 1000ull});
+    TEST_ASSERT_EQUAL(model.size(), c->stats().entries);
+    if (i % 50 == 0)
+      for (const Known& k : model) {
+        TEST_ASSERT_TRUE(old(query(k.name)) > 0);
+        TEST_ASSERT_EQUAL(k.expires <= now, isStale);
+      }
+  }
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_an_expired_answer_stays_for_a_day);
+  RUN_TEST(test_a_fresh_answer_is_not_called_old);
+  RUN_TEST(test_the_wall_clock_does_not_matter);
+  RUN_TEST(test_old_negative_answers);
+  RUN_TEST(test_old_answers_with_and_without_dnssec_stay_apart);
+  RUN_TEST(test_what_holds_now_replaces_an_old_answer_an_error_does_not);
+  RUN_TEST(test_expired_answers_go_first);
+  RUN_TEST(test_no_fresh_answer_goes_before_an_expired_one);
   RUN_TEST(test_compact_pool_size_and_index_limits);
   RUN_TEST(test_unrepresentable_cache_is_disabled);
   RUN_TEST(test_checking_disabled_answers_are_not_cached);

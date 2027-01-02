@@ -1,6 +1,10 @@
 #pragma once
 // TTL-respecting LRU cache of upstream DNS answers.
 //
+// An expired answer is never a hit, but it stays for maxStaleSec more: lookupStale() gives it out
+// while no upstream can be reached (RFC 8767, ARCHITECTURE.md §7.4). Expired answers never cost a
+// fresh one its place: they are always evicted first, the longest expired one before the others.
+//
 // All memory comes from one caller-provided region (PSRAM on the device), carved into
 // an entry pool, hash buckets and a slab of fixed-size payload blocks. Nothing is
 // allocated after construction, so the DNS hot path never calls malloc.
@@ -22,6 +26,7 @@ struct CacheConfig {
   uint32_t maxTtl = 86400;
   uint32_t maxNegativeTtl = 10800;  // RFC 2308 suggests <= 3 h
   uint32_t noSoaNegativeTtl = 30;   // NXDOMAIN/NODATA without an SOA
+  uint32_t maxStaleSec = 86400;     // how long an expired answer stays usable for lookupStale()
   size_t maxPayload = 4096;         // larger answers are not cached
 };
 
@@ -30,13 +35,14 @@ struct CacheStats {
   uint64_t misses = 0;
   uint64_t inserts = 0;
   uint64_t evictions = 0;
-  uint32_t entries = 0;
+  uint32_t entries = 0;  // expired ones too
   uint32_t freeBlocks = 0;
 };
 
 class ResponseCache {
  public:
   static constexpr size_t kBlockSize = 128;
+  static constexpr uint32_t kStaleTtl = 30;  // of every record in an old answer (RFC 8767 §4)
 
   // Bytes of memory the constructor needs (8-byte aligned region), or zero if the
   // entry or payload block count exceeds 65,535. Such a cache is disabled.
@@ -60,17 +66,25 @@ class ResponseCache {
 
   // Stores an upstream answer for `q`. `answer` must already have its OPT stripped and
   // `info` must come from dns::inspectResponse on it. Returns false if the answer is
-  // not cacheable (SERVFAIL, TC, TTL 0, too big) or memory could not be freed.
+  // not cacheable (SERVFAIL, TC, TTL 0, too big) or memory could not be freed. An answer that
+  // can't be stored but says what holds now (TTL 0, too big) still removes the older one for `q`;
+  // an error (SERVFAIL, REFUSED) leaves it (RFC 8767 §4).
   bool insert(const dns::Query& q, const uint8_t* answer, size_t len, const dns::ResponseInfo& info,
               const KeyHash* key = nullptr);
 
   // On a hit, copies the answer into `out` with every TTL reduced by its age and
-  // returns its length. Returns 0 on a miss (expired entries are dropped).
+  // returns its length. Returns 0 on a miss; an expired entry is one.
   // If supplied, key receives the hash for this lookup (even on a miss).
   size_t lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyHash* key = nullptr);
 
   // The same without a trace: it counts nothing, drops nothing and leaves the order as it is.
   size_t peek(const dns::Query& q, uint8_t* out, size_t cap) const;
+
+  // Only for when no upstream answers: the last answer known for `q`, without a trace like peek().
+  // `stale`: it has expired (by maxStaleSec at most), and all its TTLs are kStaleTtl. Otherwise another
+  // lookup has renewed it meanwhile, and it is an ordinary fresh one.
+  size_t lookupStale(const dns::Query& q, uint8_t* out, size_t cap, bool& stale,
+                     const KeyHash* key = nullptr) const;
 
   void clear();
   CacheStats stats() const;
@@ -81,14 +95,17 @@ class ResponseCache {
 
   struct Entry {
     uint64_t insertedMs;
-    uint64_t expiresMs;
+    uint32_t ttlSec;
     uint32_t hash;
     Index bucketNext;  // also the free-list link
     Index lruPrev;
     Index lruNext;
     Index firstBlock;
+    Index heapPos;
     uint16_t len;
     uint8_t dnssecOk;
+
+    uint64_t expiresMs() const { return insertedMs + static_cast<uint64_t>(ttlSec) * 1000; }
   };
 
   static_assert(sizeof(Entry) == 32, "cache entries must stay compact");
@@ -104,7 +121,12 @@ class ResponseCache {
   void remove(uint32_t idx);
   void lruUnlink(uint32_t idx);
   void lruPushFront(uint32_t idx);
-  bool evictOne();
+  // expiry_ is a binary heap of entry numbers, the one that expires (or expired) first on top.
+  void heapPut(uint32_t pos, Index idx);
+  void heapSift(uint32_t pos, Index idx);  // puts idx at pos, or up or down from there
+  void heapRemove(uint32_t pos);
+  bool evictOne(uint64_t now);
+  size_t copyFresh(const Entry& e, uint64_t now, uint8_t* out) const;
   uint32_t ttlFor(const dns::ResponseInfo& info, bool& cacheable) const;
 
   CacheConfig cfg_;
@@ -112,6 +134,7 @@ class ResponseCache {
   Entry* entries_;
   Index* buckets_;
   Index* blockNext_;
+  Index* expiry_;
   uint8_t* blocks_;
   uint32_t bucketCount_;
   uint32_t blockCount_;

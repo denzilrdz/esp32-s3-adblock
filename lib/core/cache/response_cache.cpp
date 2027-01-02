@@ -36,7 +36,7 @@ size_t ResponseCache::requiredBytes(const CacheConfig& cfg) {
   if (!supported(cfg)) return 0;
   const size_t blocks = cfg.arenaBytes / kBlockSize;
   return alignUp(sizeof(Entry) * cfg.maxEntries) + alignUp(sizeof(Index) * bucketCountFor(cfg.maxEntries)) +
-         alignUp(sizeof(Index) * blocks) + blocks * kBlockSize;
+         alignUp(sizeof(Index) * blocks) + alignUp(sizeof(Index) * cfg.maxEntries) + blocks * kBlockSize;
 }
 
 ResponseCache::ResponseCache(const CacheConfig& cfg, void* memory, const hal::IClock& clock)
@@ -47,7 +47,7 @@ ResponseCache::ResponseCache(const CacheConfig& cfg, void* memory, const hal::IC
     cfg_.maxEntries = 0;
     bucketCount_ = blockCount_ = 0;
     entries_ = nullptr;
-    buckets_ = blockNext_ = nullptr;
+    buckets_ = blockNext_ = expiry_ = nullptr;
     blocks_ = nullptr;
     return;
   }
@@ -60,6 +60,8 @@ ResponseCache::ResponseCache(const CacheConfig& cfg, void* memory, const hal::IC
   p += alignUp(sizeof(Index) * bucketCount_);
   blockNext_ = reinterpret_cast<Index*>(p);
   p += alignUp(sizeof(Index) * blockCount_);
+  expiry_ = reinterpret_cast<Index*>(p);
+  p += alignUp(sizeof(Index) * cfg.maxEntries);
   blocks_ = p;
   clear();
 }
@@ -147,6 +149,37 @@ void ResponseCache::lruPushFront(uint32_t idx) {
   if (lruTail_ == kNone) lruTail_ = idx;
 }
 
+void ResponseCache::heapPut(uint32_t pos, Index idx) {
+  expiry_[pos] = idx;
+  entries_[idx].heapPos = static_cast<Index>(pos);
+}
+
+void ResponseCache::heapSift(uint32_t pos, Index idx) {
+  const uint64_t key = entries_[idx].expiresMs();
+  while (pos > 0) {
+    const uint32_t parent = (pos - 1) / 2;
+    if (entries_[expiry_[parent]].expiresMs() <= key) break;
+    heapPut(pos, expiry_[parent]);
+    pos = parent;
+  }
+  while (true) {
+    uint32_t child = 2 * pos + 1;
+    if (child >= stats_.entries) break;
+    if (child + 1 < stats_.entries &&
+        entries_[expiry_[child + 1]].expiresMs() < entries_[expiry_[child]].expiresMs())
+      child++;
+    if (entries_[expiry_[child]].expiresMs() >= key) break;
+    heapPut(pos, expiry_[child]);
+    pos = child;
+  }
+  heapPut(pos, idx);
+}
+
+// The last one takes the free place. Called with stats_.entries already without the removed one.
+void ResponseCache::heapRemove(uint32_t pos) {
+  if (pos != stats_.entries) heapSift(pos, expiry_[stats_.entries]);
+}
+
 void ResponseCache::remove(uint32_t idx) {
   Entry& e = entries_[idx];
   // Unlink from its bucket chain.
@@ -163,15 +196,17 @@ void ResponseCache::remove(uint32_t idx) {
     stats_.freeBlocks++;
     b = next;
   }
+  stats_.entries--;
+  heapRemove(e.heapPos);
   e = Entry{};
   e.bucketNext = freeEntry_;
   freeEntry_ = idx;
-  stats_.entries--;
 }
 
-bool ResponseCache::evictOne() {
-  if (lruTail_ == kNone) return false;
-  remove(lruTail_);
+bool ResponseCache::evictOne(uint64_t now) {
+  if (stats_.entries == 0) return false;
+  const Index first = expiry_[0];
+  remove(now >= entries_[first].expiresMs() ? first : lruTail_);
   stats_.evictions++;
   return true;
 }
@@ -198,8 +233,7 @@ uint32_t ResponseCache::ttlFor(const dns::ResponseInfo& info, bool& cacheable) c
 
 bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t len,
                            const dns::ResponseInfo& info, const KeyHash* key) {
-  if (!q.hasQuestion || len < dns::kHeaderSize || len > cfg_.maxPayload || len > UINT16_MAX || info.hasOpt)
-    return false;
+  if (!q.hasQuestion || !bucketCount_ || len < dns::kHeaderSize || info.hasOpt) return false;
   // CD=1 (checking disabled): the upstream didn't validate, so this may be data a
   // validating resolver refuses. Never serve it to other clients (RFC 6840 §5.9).
   if (q.cd()) return false;
@@ -208,15 +242,19 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
   if (!dns::responseMatches(answer, len, util::readU16Be(answer), q)) return false;
   bool cacheable;
   const uint32_t ttl = ttlFor(info, cacheable);
-  if (!cacheable) return false;
-  const uint32_t need = blocksFor(len);
-  if (need > blockCount_ || cfg_.maxEntries == 0) return false;
+  const bool holdsNow =
+      !(info.flags & dns::flag::kTc) && (info.rcode == static_cast<uint16_t>(dns::Rcode::kNoError) ||
+                                         info.rcode == static_cast<uint16_t>(dns::Rcode::kNxDomain));
+  if (!holdsNow) return false;
 
   const uint32_t hash = key && key->valid_ ? key->value_ : keyHash(q);
   const uint32_t existing = find(q, hash);
   if (existing != kNone) remove(existing);
+  const uint32_t need = blocksFor(len);
+  if (!cacheable || len > cfg_.maxPayload || len > UINT16_MAX || need > blockCount_) return false;
+  const uint64_t now = clock_.monotonicMs();
   while (freeEntry_ == kNone || stats_.freeBlocks < need)
-    if (!evictOne()) return false;
+    if (!evictOne(now)) return false;
 
   const uint32_t idx = freeEntry_;
   Entry& e = entries_[idx];
@@ -240,9 +278,8 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
     prev = b;
   }
 
-  const uint64_t now = clock_.monotonicMs();
   e.insertedMs = now;
-  e.expiresMs = now + static_cast<uint64_t>(ttl) * 1000;
+  e.ttlSec = ttl;
   e.hash = hash;
   e.firstBlock = first;
   e.len = static_cast<uint16_t>(len);
@@ -252,6 +289,7 @@ bool ResponseCache::insert(const dns::Query& q, const uint8_t* answer, size_t le
   e.lruPrev = e.lruNext = kNone;
   lruPushFront(idx);
   stats_.entries++;
+  heapSift(stats_.entries - 1, static_cast<Index>(idx));
   stats_.inserts++;
   return true;
 }
@@ -263,6 +301,15 @@ void ResponseCache::copyOut(const Entry& e, uint8_t* out) const {
     memcpy(out + copied, blocks_ + static_cast<size_t>(b) * kBlockSize, chunk);
     copied += chunk;
   }
+}
+
+// 0 if it has expired.
+size_t ResponseCache::copyFresh(const Entry& e, uint64_t now, uint8_t* out) const {
+  if (now >= e.expiresMs()) return 0;
+  copyOut(e, out);
+  const uint32_t age = static_cast<uint32_t>((now - e.insertedMs) / 1000);
+  // Ageing cannot fail for answers that passed inspectResponse.
+  return !age || dns::ageTtls(out, e.len, age) ? e.len : 0;
 }
 
 size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyHash* key) {
@@ -278,18 +325,10 @@ size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyH
     stats_.misses++;
     return 0;
   }
-  Entry& e = entries_[idx];
-  const uint64_t now = clock_.monotonicMs();
-  if (now >= e.expiresMs || e.len > cap) {
-    if (now >= e.expiresMs) remove(idx);
-    stats_.misses++;
-    return 0;
-  }
-  copyOut(e, out);
-  const uint32_t age = static_cast<uint32_t>((now - e.insertedMs) / 1000);
-  if (age && !dns::ageTtls(out, e.len, age)) {
-    remove(idx);  // cannot happen for answers that passed inspectResponse
-    stats_.misses++;
+  const Entry& e = entries_[idx];
+  const size_t n = e.len <= cap ? copyFresh(e, clock_.monotonicMs(), out) : 0;
+  if (!n) {
+    stats_.misses++;  // an expired one stays for lookupStale(), and is the first to be evicted
     return 0;
   }
   // The most recently used entry is already at the front. Avoid touching the
@@ -299,7 +338,7 @@ size_t ResponseCache::lookup(const dns::Query& q, uint8_t* out, size_t cap, KeyH
     lruPushFront(idx);
   }
   stats_.hits++;
-  return e.len;
+  return n;
 }
 
 size_t ResponseCache::peek(const dns::Query& q, uint8_t* out, size_t cap) const {
@@ -307,10 +346,23 @@ size_t ResponseCache::peek(const dns::Query& q, uint8_t* out, size_t cap) const 
   const uint32_t idx = find(q, keyHash(q));
   if (idx == kNone) return 0;
   const Entry& e = entries_[idx];
+  return e.len <= cap ? copyFresh(e, clock_.monotonicMs(), out) : 0;
+}
+
+size_t ResponseCache::lookupStale(const dns::Query& q, uint8_t* out, size_t cap, bool& stale,
+                                  const KeyHash* key) const {
+  stale = false;
+  if (!q.hasQuestion || !bucketCount_) return 0;
+  const uint32_t idx = find(q, key && key->valid_ ? key->value_ : keyHash(q));
+  if (idx == kNone || entries_[idx].len > cap) return 0;
+  const Entry& e = entries_[idx];
   const uint64_t now = clock_.monotonicMs();
-  if (now >= e.expiresMs || e.len > cap) return 0;
+  if (now < e.expiresMs()) return copyFresh(e, now, out);
+  if (now - e.expiresMs() >= static_cast<uint64_t>(cfg_.maxStaleSec) * 1000) return 0;
   copyOut(e, out);
-  return dns::ageTtls(out, e.len, static_cast<uint32_t>((now - e.insertedMs) / 1000)) ? e.len : 0;
+  if (!dns::setTtls(out, e.len, kStaleTtl)) return 0;
+  stale = true;
+  return e.len;
 }
 
 }  // namespace cache

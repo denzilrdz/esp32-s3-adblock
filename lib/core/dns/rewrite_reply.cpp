@@ -184,7 +184,7 @@ bool rewriteTargetQuery(const Query& q, const RewriteAnswer& rw, Query& out) {
 }
 
 size_t buildRewriteReply(const Query& q, const RewriteAnswer& rw, const uint8_t* target, size_t targetLen,
-                         size_t sizeLimit, uint8_t* out, size_t cap) {
+                         size_t sizeLimit, uint8_t* out, size_t cap, bool stale) {
   if (!q.hasQuestion || rw.end == RewriteAnswer::End::kLoop) return servfail(q, out, cap);
 
   // The upstream/cached answer for the last hop.
@@ -280,6 +280,7 @@ size_t buildRewriteReply(const Query& q, const RewriteAnswer& rw, const uint8_t*
   ClientReplyOptions co;
   co.authenticatedUpstream = false;  // synthesized: never AD
   co.sizeLimit = sizeLimit;
+  co.stale = stale;
   const size_t n = finalizeForClient(out, len, q, co, out, cap);
   return n ? n : servfail(q, out, cap);
 }

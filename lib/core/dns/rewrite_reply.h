@@ -61,8 +61,8 @@ bool rewriteTargetQuery(const Query& q, const RewriteAnswer& rw, Query& out);
 // rewriteTargetQuery() for a kForward rewrite, or null to answer with the chain alone.
 // Builds SERVFAIL for kLoop, a malformed target, a target rcode other than NOERROR /
 // NXDOMAIN, or records that don't fit `cap`. Returns the length (0 only if `cap` can't
-// hold even the error reply). `target` and `out` must not overlap.
+// hold even the error reply). `target` and `out` must not overlap. `stale`: as in ClientReplyOptions.
 size_t buildRewriteReply(const Query& q, const RewriteAnswer& rw, const uint8_t* target, size_t targetLen,
-                         size_t sizeLimit, uint8_t* out, size_t cap);
+                         size_t sizeLimit, uint8_t* out, size_t cap, bool stale = false);
 
 }  // namespace dns
