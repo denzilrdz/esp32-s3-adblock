@@ -49,8 +49,11 @@ network as hostile.
       `RouteAccessTest` (`tools/test_web_pages.py`), which fails for an unlisted one or another
       level. Never send `WWW-Authenticate` (it pops up the browser's login box over the page's own).
 - [ ] `Access::kReadKey` stays with `GET /metrics` and `GET /api/summary`: totals only, no device, name,
-      address or setting (ARCHITECTURE.md §4.6, §9). Wrong keys go through `verifyReadKey()`, never through the
-      password's `LoginGuard`; the key is never logged, exported or taken from the address.
+      address or setting (ARCHITECTURE.md §4.6, §9). Wrong keys go through `verifyKey()`, never through the
+      password's `LoginGuard`; a key is never logged, exported or taken from the address.
+- [ ] `Access::kPauseKey` stays with `/api/pause`, which takes no cookie and no password (so no website can use a
+      browser for it). The key can start a pause that ends, end one and see the state: no profile, ban, name or
+      setting. Each change is logged, and the BOOT reset removes the key.
 - [ ] The help page (`Access::kHelp`, `kHelpPost`; ARCHITECTURE.md §5.12) is the one place where
       something changes without a login. A new step there: only for the address that asks, bounded per
       device and in total, nothing that waits pushed out, no flash write, no name in a log line, the

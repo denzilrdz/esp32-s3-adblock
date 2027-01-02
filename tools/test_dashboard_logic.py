@@ -1335,8 +1335,26 @@ class DashboardLogicTest(unittest.TestCase):
         await press(dialog(), 'Remove key'); await flush(); assert.deepEqual(SENT, [['/api/key/remove', {}]]); assert.ok(!document.querySelectorAll('dialog').some(d => d.open)); assert.match(text(row1()), /Create/);
         show1(C); tap('Manage the read-only key'); press(dialog(), 'Remove'); GET['/api/config'] = () => aConfig(C); reply = () => [507, 'not removed: storage is full or failing; the key still works']; await press(dialog(), 'Remove key'); await flush(); assert.match(said(), /the key still works/); assert.equal(CF.key, true);
         // Who changes the password because somebody knows it has to know that the key stays.
-        for (const key of [true, false]) { show1({key, key_used: -1}); password('pw'); assert.equal(/read-only key.*replace it too/i.test(text(dialog())), key) }
+        for (const key of [true, false]) { show1({key, key_used: -1}); password('pw'); assert.equal(/keys for other programs.*replace it too/i.test(text(dialog())), key) }
         show1({}); assert.ok(!row1());
+        """)
+
+    def test_the_pause_key_is_a_key_of_its_own(self):
+        self.run_page(self.KEY + r"""
+        const P = 'ap_0123456789abcdef0123456789abcdef01234567', N = {key: false, key_used: -1, pause_key: false, pause_key_used: -1}, row2 = () => inside(cardOf('Access and setup'), 'li').find(x => /^Pause key/.test(text(x)));
+        show1(N); assert.match(text(row2()), /Pauses blocking from Home Assistant/); tap('Create a pause key'); let D = dialog();
+        assert.match(text(D), /24 hours at most.*see and change nothing else.*Bedtimes and limits of profiles stay on/); assert.doesNotMatch(text(D), /this blocker only/); assert.deepEqual(SENT, []);
+        reply = () => [200, JSON.stringify({key: P})]; GET['/api/config'] = () => aConfig({...N, pause_key: true}); press(D, 'Create key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/new', {}]]);
+        D = dialog(); assert.equal(text(inside(D, 'textarea')[0]), P); assert.match(text(D), /Your pause key.*only now.*pauses blocking/); assert.ok(!kept().includes(P)); assert.equal(CF.key, false); assert.match(text(row1()), /Create/);
+        document.execCommand = () => true; press(D, 'Copy'); press(D, 'Done'); assert.ok(!D.open); D.remove(); assert.ok(!text(document.body).includes(P)); assert.match(text(row2()), /Not used since the last start/);
+        // Replaced and removed without touching the other one.
+        const C = {...N, key: true, pause_key: true, pause_key_used: 61}; GET['/api/config'] = () => aConfig(C); show1(C); assert.match(text(row2()), /Last used 1 minute ago/); tap('Manage the pause key'); assert.match(text(dialog()), /stays.*password.*10 seconds/s);
+        press(dialog(), 'Replace'); assert.match(text(dialog()), /can’t pause blocking any more until they have the new one/); reply = () => [200, JSON.stringify({key: P})]; await press(dialog(), 'Replace key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/new', {replace: 1}]]); dialog().close();
+        show1(C); tap('Manage the pause key'); press(dialog(), 'Remove'); assert.match(text(dialog()), /running pause goes on/); GET['/api/config'] = () => aConfig({...C, pause_key: false}); reply = () => [200, 'key removed']; await press(dialog(), 'Remove key'); await flush(); assert.deepEqual(SENT, [['/api/key/pause/remove', {}]]); assert.match(text(row2()), /Create/); assert.match(text(row1()), /Manage/);
+        // With two blockers it is said that a pause counts for one.
+        show1(N, {follow: 'main'}); tap('Create a pause key'); assert.match(text(dialog()), /counts for this blocker only.*key of its own/); dialog().close();
+        for (const [o, said1] of [[{pause_key: true}, true], [{key: true, pause_key: true}, true], [{}, false]]) { show1({...N, ...o}); password('pw'); assert.equal(/Keys for other programs stay valid.*replace it too/.test(text(dialog())), said1); dialog().close() }
+        show1({key: true, key_used: -1}); assert.ok(!row2()); // firmware without it
         """)
 
     def test_disguised_trackers_and_names_that_point_home(self):

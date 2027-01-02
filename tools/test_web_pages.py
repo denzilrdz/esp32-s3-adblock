@@ -1666,6 +1666,9 @@ class RouteAccessTest(unittest.TestCase):
         # Totals: with a login or the read-only key. No other route may ever be here.
         "GET /metrics": "kReadKey",
         "GET /api/summary": "kReadKey",
+        # With the pause key alone, not even with a login. No other route may ever be here.
+        "GET /api/pause": "kPauseKey",
+        "POST /api/pause": "kPauseKey",
         # Another blocker: a sealed request instead of a login (lib/core/follow).
         "POST /api/follow/pull": "kPublic, from this page",
         # Reading, with a login.
@@ -1685,6 +1688,8 @@ class RouteAccessTest(unittest.TestCase):
         "POST /api/config": "kAuth",
         "POST /api/key/new": "kAuth",
         "POST /api/key/remove": "kAuth",
+        "POST /api/key/pause/new": "kAuth",
+        "POST /api/key/pause/remove": "kAuth",
         "POST /api/rules/add": "kAuth",
         "POST /api/rules/remove": "kAuth",
         "POST /api/rules/load": "kAuth",
@@ -1812,6 +1817,9 @@ class RouteAccessTest(unittest.TestCase):
         "POST /api/password",
         "POST /api/key/new",
         "POST /api/key/remove",
+        "POST /api/key/pause/new",
+        "POST /api/key/pause/remove",
+        "POST /api/pause",
         "POST /api/rules/load",
         "POST /api/help/answer",  # "always" goes through addAllowRule(), see below
         "POST /api/help/clear",
@@ -1842,7 +1850,11 @@ class RouteAccessTest(unittest.TestCase):
     )
 
     def test_a_follower_changes_nothing_that_is_copied(self):
-        changing = {k for k, v in self.ACCESS.items() if v.startswith("kAuth")}
+        changing = {
+            k
+            for k, v in self.ACCESS.items()
+            if v.startswith("kAuth") or (v == "kPauseKey" and k.startswith("POST"))
+        }
         self.assertEqual(changing, self.LOCKED.keys() | self.FREE)
         self.assertFalse(self.LOCKED.keys() & self.FREE)
         names = dict(
@@ -1944,17 +1956,21 @@ class RouteAccessTest(unittest.TestCase):
 
     def test_read_only_key(self):
         """It is looked at in one place, for one kind of route, before anything a login opens."""
-        self.assertEqual(self.src.count("bearerKey("), 1)
-        self.assertEqual(self.src.count("verifyReadKey(key)"), 1)
-        self.assertEqual(self.src.count("readKey->verify("), 1)
+        self.assertEqual(self.src.count("bearerKey("), 2)  # and for the pause key
+        self.assertEqual(self.src.count("verifyKey(*ctx_.readKey"), 1)
+        self.assertNotRegex(self.src, r"(->|\.)verify\((?!user)")
+        self.assertEqual(self.src.count(".check(given"), 1)
         body = self.src[self.src.index("Dashboard::check(Access access) {") :]
         body = body[: body.index("\n}\n")]
+        body = body[: body.index("if (access == Access::kPauseKey) {")] + (
+            body[body.index("if (access == Access::kReadKey) {") :]
+        )
         steps = (
             "hostAllowed(",
             "if (access == Access::kReadKey) {",
             'const String header = s.header("Authorization");',  # header() returns a copy
             "bearerKey(header.c_str())",
-            "if (key) return verifyReadKey(key);",
+            'if (key) return verifyKey(*ctx_.readKey, key, "read-only");',
             "} else if (access != Access::kRead) {",
             "postChecks();",
             "!hasSession()",
@@ -1963,30 +1979,125 @@ class RouteAccessTest(unittest.TestCase):
         at = [body.find(x) for x in steps]
         self.assertNotIn(-1, at)
         self.assertEqual(at, sorted(at))
-        wrong = self.src[self.src.index("Dashboard::verifyReadKey(") :]
-        wrong = wrong[: wrong.index("\n}\n")]
-        self.assertNotIn("logins->", wrong.replace("keyLogins->", ""))
-        for part in ("keyLogins->allowed(", "keyLogins->onFailure("):
-            self.assertIn(part, wrong)
-        self.assertNotIn(
-            "delay(", wrong
-        )  # any LAN host could hold up the dashboard with it
+        # What opens is decided in auth::RandomKey::check() (test_auth). Here only: its answer is passed
+        # on, without a delay (any LAN host could hold up the dashboard with it), and what was sent
+        # isn't logged.
+        wrong = self.src[self.src.index("Dashboard::verifyKey(") :]
+        wrong = " ".join(wrong[wrong.index("{") + 1 : wrong.index("\n}\n")].split())
+        self.assertEqual(
+            wrong,
+            "const IPAddress from = ctx_.server->client().remoteIP(); uint32_t retryAfter = 0; "
+            "switch (key.check(given, static_cast<uint32_t>(from), retryAfter)) { "
+            'case auth::KeyCheck::kOpen: return {true, 200, ""}; '
+            "case auth::KeyCheck::kLocked: "
+            'return {false, 429, "too many wrong keys; try again later", retryAfter}; '
+            "case auth::KeyCheck::kWrong: break; } "
+            'ctx_.log->log(LogLevel::kWarn, kTag, "wrong %s key from %s", name, '
+            'from.toString().c_str()); return {false, 401, "wrong key"};',
+        )
+        key = (ROOT / "lib/core/auth/random_key.cpp").read_text(encoding="utf-8")
+        self.assertEqual(key.count("util::constantTimeEqual(h, hash_, sizeof(h))"), 1)
+        self.assertNotIn("memcmp", key)
+
+    def test_each_key_is_made_and_removed_by_its_own_routes(self):
+        """A mix-up would say "removed" while the key goes on working."""
+        routes = re.findall(
+            r'"(/api/key/[\w/]+)", HTTP_POST, \[this\]\(\) \{ (\w+\(\w*\));', self.src
+        )
+        self.assertEqual(
+            dict(routes),
+            {
+                "/api/key/new": "handleKeyNew(false)",
+                "/api/key/remove": "handleKeyRemove(false)",
+                "/api/key/pause/new": "handleKeyNew(true)",
+                "/api/key/pause/remove": "handleKeyRemove(true)",
+            },
+        )
+        self.assertRegex(
+            self.src,
+            r"Dashboard::keyFor\(bool pause\) \{\s+if \(pause\) return \*ctx_\.pauseKey;"
+            r"\s+return \*ctx_\.readKey;\s+\}",
+        )
+        self.assertIn(
+            "auth::RandomKey& own = keyFor(pause); "
+            'if (own.exists() && ctx_.server->arg("replace") != "1") { sendText(409, '
+            '"there is a key already; a new one replaces it"); return; }',
+            " ".join(self.handler("handleKeyNew").split()),
+        )
+        self.assertIn("if (!keyFor(pause).remove()) {", self.handler("handleKeyRemove"))
+
+    def test_pause_key(self):
+        """Its routes open with the key in the header and nothing else: a cookie or a password is what
+        a browser adds to the requests of any website."""
+        self.assertEqual(self.src.count("kPauseKey"), 3)  # check() and two handlers
+        self.assertEqual(self.src.count("verifyKey(*ctx_.pauseKey"), 1)
+        body = self.src[self.src.index("Dashboard::check(Access access) {") :]
+        body = body[: body.index("\n}\n")]
+        at = body.index("if (access == Access::kPauseKey) {")
+        self.assertLess(body.index("hostAllowed("), at)
+        self.assertLess(at, body.index("hasSession()"))
+        self.assertLess(at, body.index("follow->changed()"))
+        block = body[at : body.index("\n  }\n", at)]
+        for never in ("hasSession", "parseBasicAuth", "verifyPassword", "owner_"):
+            self.assertNotIn(never, block)
+        # The block always ends the check, so the key never gets on to what a login opens.
+        last = block.strip().splitlines()[-1].strip()
+        self.assertEqual(
+            last,
+            'return key ? verifyKey(*ctx_.pauseKey, key, "pause") : '
+            'Check{false, 401, "pause key required"};',
+        )
+        self.assertLess(block.index("auth::originAllowed("), block.index("bearerKey("))
+        # No site may read an answer or get leave to send the header.
+        for f in sorted((ROOT / "src").rglob("*.cpp")):
+            self.assertNotRegex(
+                f.read_text(encoding="utf-8"), r"Access-Control|enableCORS"
+            )
+
+    def test_what_the_pause_key_can_do(self):
+        """The pause of the dashboard and its end: no profile, ban, device or setting, and a line in the
+        log for each. What it may ask for and what it sees: test_clients."""
+        state = " ".join(self.handler("handlePauseState").split())
+        self.assertEqual(
+            re.findall(r"ctx_\.(?!server)(\w+->\w+)", state), ["clients->pauseState"]
+        )
+        change = " ".join(self.handler("handlePauseSet").split())
+        self.assertEqual(
+            re.findall(r"ctx_\.(?!server)(\w+->\w+)", change),
+            ["clients->resume", "log->log", "clients->pause", "log->log"],
+        )
+        self.assertEqual(change.count("hal::LogLevel::kInfo"), 2)
+        self.assertIn(
+            "case clients::PauseRequest::kBad: sendText(400, clients::kPauseUsage); return;",
+            change,
+        )
+        self.assertIn("ctx_.clients->pause(r.minutes * 60);", change)  # never 0
+        self.assertNotIn("Authorization", state + change)
+        api = (ROOT / "lib/core/clients/pause_api.h").read_text(encoding="utf-8")
+        self.assertIn("kMaxPauseKeyMinutes = 24 * 60;", api)
+        self.assertIn("secs > 86400", self.handler("handlePause"))
 
     def test_the_key_leaves_the_board_once(self):
         """In the answer to the request that made it: not in the settings file, a log line or stats."""
-        uses = re.findall(r"\breadKey->(\w+)", self.src)
-        self.assertEqual(
-            sorted(uses),
-            ["exists", "exists", "make", "remove", "usedSecondsAgo", "verify"],
-        )
-        for path in ("lib/core/config/backup.cpp", "lib/core/config/config.cpp"):
+        for key in ("readKey", "pauseKey"):
+            uses = re.findall(rf"\b{key}->(\w+)", self.src)
+            self.assertEqual(sorted(uses), ["exists", "usedSecondsAgo"])
+            # And in check(), and where one is made or removed.
+            self.assertEqual(self.src.count(f"*ctx_.{key}"), 2)
+        self.assertEqual(self.src.count("keyFor(pause)"), 2)
+        for path in (
+            "lib/core/config/backup.cpp",
+            "lib/core/config/config.cpp",
+            "lib/core/follow/copy.cpp",
+        ):
             text = (ROOT / path).read_text(encoding="utf-8")
-            self.assertNotRegex(text, r"read_key|ReadKey")
-        made = self.src[self.src.index("void Dashboard::handleKeyNew()") :]
-        made = made[: made.index("\n}\n")]
+            self.assertNotRegex(text, r"(read|pause)_key|(Read|Pause)Key")
+        made = self.handler("handleKeyNew")
         self.assertEqual(
             re.findall(r"log->log\([^;]*;", made),
-            ['log->log(hal::LogLevel::kInfo, "web", "read-only key made");'],
+            [
+                'log->log(hal::LogLevel::kInfo, "web", pause ? "pause key made" : "read-only key made");'
+            ],
         )
         self.assertLess(made.index('"no-store"'), made.index("send(200"))
 
@@ -2003,9 +2114,6 @@ class RouteAccessTest(unittest.TestCase):
                 "health",
                 "history",
                 "version",
-                "readKey",
-                "random",
-                "log",
                 "server",
             },
         )

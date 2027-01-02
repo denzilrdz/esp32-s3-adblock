@@ -1,7 +1,7 @@
 #include "portal/reset.h"
 
 #include "auth/auth.h"
-#include "auth/read_key.h"
+#include "auth/random_key.h"
 #include "config/static_ip.h"
 #include "portal/saved_wifi.h"
 
@@ -15,15 +15,16 @@ ResetResult carryOut(hal::IKeyValueStore& kv, hal::IKeyValueStore& wifi, bool pa
   bool before = false;  // needed already: an earlier reset whose setup isn't finished
   kv.getBool(kPress, before);
   const bool marked = before || kv.setBool(kPress, true);
-  // The read-only key before the password: a setup network that opens has no old key behind it.
-  const bool keyGone = auth::ReadKey::eraseStored(kv);
-  if (!passwordGone && (!keyGone || !auth::PasswordStore::eraseStored(kv))) {
+  // The keys for other programs before the password: a setup network that opens has none of them behind it.
+  const bool readGone = auth::ReadKey::eraseStored(kv), pauseGone = auth::PauseKey::eraseStored(kv);
+  const bool keysGone = readGone && pauseGone;
+  if (!passwordGone && (!keysGone || !auth::PasswordStore::eraseStored(kv))) {
     kv.erase(kMark);
     if (!before) kv.erase(kPress);
     return ResetResult::kFailed;
   }
   const bool dhcp = config::useDhcp(kv);
-  if (!forgetWifi(wifi) || !dhcp || !marked || !keyGone) return ResetResult::kUnfinished;
+  if (!forgetWifi(wifi) || !dhcp || !marked || !keysGone) return ResetResult::kUnfinished;
   kv.erase(kMark);
   return ResetResult::kDone;
 }

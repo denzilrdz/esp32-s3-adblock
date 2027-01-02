@@ -128,7 +128,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
                                   this one's rules and settings (§8.7)
   auth/       auth.{h,cpp}        password hashing, setup code, lockout, Host/Origin,
                                   login sessions
-              read_key.{h,cpp}    the read-only key for /metrics and /api/summary (§9)
+              random_key.{h,cpp}  keys for other programs: read-only key, pause key (§9)
   diag/       hung_start.h        one restart without the custom rules (§4.3)
               restart.{h,cpp}     restart cause names, crash-record summary and
                                   backtrace text (filled by platform/restart_info)
@@ -149,6 +149,7 @@ lib/core/                     portable C++17, unit-tested natively (pio test -e 
               found_devices.*     the table of them and its file; device_finder.* when to
                                   listen, ask and save; packet_queue.h packets from lwIP
               pause_timer.h       pause blocking for N s or until resumed (64-bit ms)
+              pause_api.{h,cpp}   what the pause key can ask for and sees (§9)
   help/       help_desk.{h,cpp}   pauses and requests of the help page; help_page.* its rules,
                                   words and JSON; help_service.* the two together with devices,
                                   profiles and rules; list_pause.h for the DNS path (§5.12)
@@ -196,7 +197,8 @@ src/                          ESP32 only (Arduino core 3.3.12 / ESP-IDF 5.5)
               dashboard_why.cpp   GET /api/why
               dashboard_check.cpp POST /api/check/start, GET /api/check
               dashboard_history.cpp  GET /api/history
-              dashboard_metrics.cpp  GET /metrics, GET /api/summary, the read-only key
+              dashboard_metrics.cpp  GET /metrics, GET /api/summary
+              dashboard_keys.cpp  the read-only key and the pause key, /api/pause (§9)
               dashboard_follow.cpp  /api/follow and what is copied (§8.7)
               page/               dashboard page, its script and font (design rules: skill
                                   web-ui); the build joins and gzips them
@@ -1982,7 +1984,7 @@ other settings are kept.
 ### 8.4 Reset with the BOOT button
 
 One gesture for every way of being locked out: the Wi-Fi details, a static IP, the dashboard
-password and the read-only key go, everything else stays (`portal/reset.*`). There is no second gesture for the
+password, the read-only key and the pause key go, everything else stays (`portal/reset.*`). There is no second gesture for the
 password alone: nobody could see which of the two the board took. "Forget Wi-Fi" on the
 dashboard keeps the password. The board answers DNS until the button is let go, then restarts,
 which also ends every login session and lockout (both are only in RAM). While a new
@@ -1995,7 +1997,7 @@ old password still counts:
 
 1. **Marks**: `reset_begun`, a reset has begun, and for which password (the first 4 bytes of its
    random salt), and `setup_press`, see below. Without the first one nothing happens.
-2. **Read-only key, then password.** The key goes first: whoever has to choose a new password must not
+2. **Read-only key and pause key, then password.** The keys go first: whoever has to choose a new password must not
    leave an old key behind that nobody thinks of. Each is overwritten, then erased: after a failed erase NVS says "missing" until the next
    start, so only a write proves it. If that fails, the marks go too, a line in the log says so,
    and nothing else changes.
@@ -2264,7 +2266,7 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
     token in an `HttpOnly; SameSite=Strict` cookie (8 slots, least recently used one
     replaced, 30 min idle / 24 h absolute expiry, all revoked on a password change,
     `POST /api/logout` ends one). Every other `/api` route needs that session or Basic
-    Auth (for scripts; two also take the read-only key, below); 401s carry no `WWW-Authenticate`, so browsers never show
+    Auth (for scripts; two also take the read-only key, and `/api/pause` takes the pause key only, below); 401s carry no `WWW-Authenticate`, so browsers never show
     their own login box. Session checks are a 32-byte compare, no PBKDF2.
   - All state-changing endpoints are **POST-only**.
   - The password is stored as a PBKDF2-HMAC-SHA256 hash with a salt in NVS
@@ -2399,13 +2401,30 @@ cuts; `tools/follow_board.py` runs one against a real board, in both roles.
   - **Only as a header,** never in the address, where it would end up in logs and histories.
   - **Wrong keys** lock the address out like wrong passwords, but without the 1 s delay (nobody can
     guess 160 random bits, and it would only let any LAN host hold up the web task) and in a `LoginGuard` of
-    their own (`keyLogins`): an old key in Home Assistant must not lock the owner out on the same
+    the key itself (`auth::RandomKey::check()`, the whole decision): an old key in Home Assistant must not lock the owner out on the same
     computer, and a right key must not reset the count of wrong passwords. The right key works during a
     lockout, so that a corrected one works at once.
   - **It goes** with "remove", with a new key, with the BOOT reset (§8.4) and with an installation that erases NVS. It stays
     with an update, a changed password and "Forget Wi-Fi". It is in no export. Firmware 0.10.0 ignores it.
   - **Accepted:** it crosses the LAN in clear, like the password. Whoever reads it there learns totals, among them
     how much is looked up at what time, so roughly when somebody is at home.
+- **Pause key** (`auth::PauseKey`, NVS `pause_key`, "ap\_"), for a switch in Home Assistant. Made, stored, shown once, compared,
+  replaced, removed and erased by the same code as the read-only key (`auth::RandomKey`, `POST /api/key/pause/new` and
+  `/remove`), and with a `LoginGuard` of its own, so a good
+  read-only key doesn't reset the count of an old pause key on the same computer.
+  - **What it opens:** `Access::kPauseKey`, which is `/api/pause`: GET says whether blocking is on and how many seconds are
+    left, POST takes `blocking=off` with `minutes` (1 to 1440, the dashboard's limit for a timed pause) or `blocking=on`. Anything
+    else is a 400 (`clients::readPauseRequest()`), so it can't pause without an end.
+  - **Nothing else opens `/api/pause`,** not a session and not Basic Auth: both are added by a browser on its own, and programs
+    can't be asked for `X-Requested-With`. A website doesn't know the key, needs a preflight for the header,
+    which gets no CORS answer, and a foreign `Origin` or `Referer` is refused as well.
+  - **What it does** is the pause of the dashboard (`ClientTable::pause()`): profiles, bedtimes, bans and rewrites go on. It is no
+    login of the owner, and not a change that a follower has to ask for (§8.7): a pause counts for the board that is asked.
+  - **Log:** a line (info) for each pause and each early end made with the key, with the address. Not for a pause that runs out, and
+    not for GET, which comes every 30 seconds.
+  - **Accepted:** whoever has the key, or reads it from the air, can keep ad blocking off for everyone until it is removed
+    or replaced, and for up to 24 hours more: a running pause goes on, as it may be the owner's by then, and is ended on _Home_. Firmware
+    1.0.0 ignores it, and its BOOT reset leaves it in NVS.
 - **Health endpoint** (`GET /api/health`) is the one data route without a login, for
   uptime monitors that shouldn't hold the admin password. It returns a fixed set of
   fields (`diag::writeHealthJson()`; a native test fails on any other key): an

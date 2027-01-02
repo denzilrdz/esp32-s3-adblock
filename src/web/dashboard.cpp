@@ -308,22 +308,19 @@ Dashboard::Check Dashboard::verifyPassword(const String& user, const String& pas
   return {true, 200, ""};
 }
 
-// Wrong keys have a lockout of their own, with the same limits: a program that goes on
-// with an old key would otherwise lock out the owner at that computer. No delay as for a wrong
-// password: 160 random bits can't be found by trying, and it would only hold up the web task. For the
-// same reason the right key works during a lockout, so that a new one in Home Assistant needn't wait.
-Dashboard::Check Dashboard::verifyReadKey(const char* key) {
-  WebServer& s = *ctx_.server;
-  const uint32_t client = static_cast<uint32_t>(s.client().remoteIP());
-  if (ctx_.readKey->verify(key)) {
-    ctx_.keyLogins->onSuccess(client);
-    return {true, 200, ""};
+// Decided in auth::RandomKey::check(). Wrong keys have a lockout of their own, with the same limits: a
+// program that goes on with an old key would otherwise lock out the owner at that computer. No delay as for
+// a wrong password: 160 random bits can't be found by trying, and it would only hold up the web task. For
+// the same reason the right key works during a lockout, so that a new one in Home Assistant needn't wait.
+Dashboard::Check Dashboard::verifyKey(auth::RandomKey& key, const char* given, const char* name) {
+  const IPAddress from = ctx_.server->client().remoteIP();
+  uint32_t retryAfter = 0;
+  switch (key.check(given, static_cast<uint32_t>(from), retryAfter)) {
+    case auth::KeyCheck::kOpen: return {true, 200, ""};
+    case auth::KeyCheck::kLocked: return {false, 429, "too many wrong keys; try again later", retryAfter};
+    case auth::KeyCheck::kWrong: break;
   }
-  if (!ctx_.keyLogins->allowed(client))
-    return {false, 429, "too many wrong keys; try again later", ctx_.keyLogins->retryAfterSeconds(client)};
-  ctx_.keyLogins->onFailure(client);
-  ctx_.log->log(LogLevel::kWarn, kTag, "wrong read-only key from %s",
-                s.client().remoteIP().toString().c_str());
+  ctx_.log->log(LogLevel::kWarn, kTag, "wrong %s key from %s", name, from.toString().c_str());
   return {false, 401, "wrong key"};
 }
 
@@ -351,12 +348,22 @@ Dashboard::Check Dashboard::check(Access access) {
       return {false, 403, "only for devices in this network"};
     return access == Access::kHelpPost ? postChecks() : Check{true, 200, ""};
   }
+  // The same for the pause key. Nothing else opens its routes: no cookie and no password, which a browser
+  // adds to requests of other sites by itself. So they need no X-Requested-With, only a last look at Origin.
+  if (access == Access::kPauseKey) {
+    if (!auth::originAllowed(s.header("Origin").c_str(), s.header("Referer").c_str(),
+                             WiFi.localIP().toString().c_str(), ctx_.hostname))
+      return {false, 403, "cross-site request refused"};
+    const String header = s.header("Authorization");  // a copy: the key below points into it
+    const char* key = auth::bearerKey(header.c_str());
+    return key ? verifyKey(*ctx_.pauseKey, key, "pause") : Check{false, 401, "pause key required"};
+  }
   // The key never gets past this line: what it opens is decided by the route alone, and it doesn't count
   // as a login of the owner (owner_).
   if (access == Access::kReadKey) {
     const String header = s.header("Authorization");  // a copy: the key below points into it
     const char* key = auth::bearerKey(header.c_str());
-    if (key) return verifyReadKey(key);
+    if (key) return verifyKey(*ctx_.readKey, key, "read-only");
   } else if (access != Access::kRead) {
     const Check c = postChecks();
     if (!c.ok) return c;
@@ -422,11 +429,15 @@ void Dashboard::begin() {
   });
   route("/api/stats", HTTP_GET, [this]() { handleStats(); });
   route("/api/stats/settings", HTTP_GET, [this]() { handleStatsSettings(); });
-  route("/api/health", HTTP_ANY, [this]() { handleHealth(); });    // public, GET only
-  route("/metrics", HTTP_GET, [this]() { handleMetrics(); });      // these two also with the
-  route("/api/summary", HTTP_GET, [this]() { handleSummary(); });  // read-only key
-  route("/api/key/new", HTTP_POST, [this]() { handleKeyNew(); });
-  route("/api/key/remove", HTTP_POST, [this]() { handleKeyRemove(); });
+  route("/api/health", HTTP_ANY, [this]() { handleHealth(); });     // public, GET only
+  route("/metrics", HTTP_GET, [this]() { handleMetrics(); });       // these two also with the
+  route("/api/summary", HTTP_GET, [this]() { handleSummary(); });   // read-only key
+  route("/api/pause", HTTP_GET, [this]() { handlePauseState(); });  // these two only with the
+  route("/api/pause", HTTP_POST, [this]() { handlePauseSet(); });   // pause key
+  route("/api/key/new", HTTP_POST, [this]() { handleKeyNew(false); });
+  route("/api/key/remove", HTTP_POST, [this]() { handleKeyRemove(false); });
+  route("/api/key/pause/new", HTTP_POST, [this]() { handleKeyNew(true); });
+  route("/api/key/pause/remove", HTTP_POST, [this]() { handleKeyRemove(true); });
   route("/api/config", HTTP_GET, [this]() { handleGetConfig(); });
   route("/api/config", HTTP_POST, [this]() { handleSetConfig(); });
   route("/api/login", HTTP_POST, [this]() { handleLogin(); });
@@ -817,8 +828,11 @@ void Dashboard::handleGetConfig() {
     << ",\"help\":" << b(c.helpPage) << ",\"btn_pause\":" << b(c.buttonPause)
     << ",\"led\":" << q(diag::lightModeName(c.light)) << ",\"led_pin\":" << c.lightPin
     << ",\"rb_time\":" << q(rbTime) << ",\"qlog\":" << q(diag::queryLogLevelName(c.queryLog));
-  // The read-only key: whether there is one, and how many seconds ago it was used (-1: not since the start).
-  j << ",\"key\":" << b(ctx_.readKey->exists()) << ",\"key_used\":" << ctx_.readKey->usedSecondsAgo() << "}";
+  // The keys for programs: whether there is one, and how many seconds ago it was used (-1: not since the
+  // start).
+  j << ",\"key\":" << b(ctx_.readKey->exists()) << ",\"key_used\":" << ctx_.readKey->usedSecondsAgo();
+  j << ",\"pause_key\":" << b(ctx_.pauseKey->exists())
+    << ",\"pause_key_used\":" << ctx_.pauseKey->usedSecondsAgo() << "}";
   if (!j.ok()) {
     sendText(503, "not enough memory for dashboard JSON");
     return;

@@ -106,7 +106,7 @@ auth::PasswordStore* gPasswords = nullptr;
 auth::LoginGuard gLogins(gClock);
 auth::SessionStore gSessions(gClock, gRandom);
 auth::ReadKey* gReadKey = nullptr;
-auth::LoginGuard gKeyLogins(gClock);
+auth::PauseKey* gPauseKey = nullptr;
 web::Dashboard* gDashboard = nullptr;
 diag::RestartInfo gRestart;
 web::HealthSources gHealth;  // GET /api/health extras (dashboard.h)
@@ -880,6 +880,7 @@ void setup() {
   bootloader_random_enable();
   gPasswords = new auth::PasswordStore(gKv, gRandom, WEB_USER, WEB_PASS);
   gReadKey = new auth::ReadKey(gKv, gClock);
+  gPauseKey = new auth::PauseKey(gKv, gClock);
   createQueryLog();  // its reset marker must differ from the last boot's
   gHistory = new app::HistoryManager(gFs, gClock, gLog, gConfig.queryLog, gRandom.next32());
   bootloader_random_disable();
@@ -963,7 +964,7 @@ void setup() {
   ctx.logins = &gLogins;
   ctx.sessions = &gSessions;
   ctx.readKey = gReadKey;
-  ctx.keyLogins = &gKeyLogins;
+  ctx.pauseKey = gPauseKey;
   ctx.random = &gRandom;
   ctx.restart = &gRestart;
   ctx.alive = []() { gLiveness.beat(gWebAlive); };

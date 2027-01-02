@@ -1259,7 +1259,8 @@
       }
       if (path === "/api/profiles") return json(profilesAnswer(now));
       if (path === "/api/help") return json(helpAnswer(now));
-      if (path === "/api/config") return json({ ...st.cfg, key: !!st.key, key_used: -1 });
+      if (path === "/api/config")
+        return json({ ...st.cfg, key: !!st.key, key_used: -1, pause_key: !!st.pauseKey, pause_key_used: -1 });
       if (path === "/api/follow") return json(pairing(now));
       if (path === "/api/settings/export") {
         const { hostname, ...settings } = st.cfg;
@@ -1613,18 +1614,26 @@
         code = 400;
         msg = "demo: firmware installs are off here. Get the real thing from the installer page.";
         break;
-      // The keys are invented: the first one is that of docs/HOME_ASSISTANT.md.
+      // The keys are invented: the first two are those of docs/HOME_ASSISTANT.md.
       case "/api/key/new":
-        if (st.key && a.get("replace") !== "1") {
+      case "/api/key/pause/new": {
+        const pause = path === "/api/key/pause/new",
+          own = pause ? "pauseKey" : "key";
+        if (st[own] && a.get("replace") !== "1") {
           code = 409;
           msg = "there is a key already; a new one replaces it";
           break;
         }
-        st.key = true;
-        msg = JSON.stringify({ key: "ab_0123456789abcdef0123456789abcdef01234567" });
+        st[own] = true;
+        msg = JSON.stringify({ key: (pause ? "ap_" : "ab_") + "0123456789abcdef0123456789abcdef01234567" });
         break;
+      }
       case "/api/key/remove":
         st.key = false;
+        msg = "key removed";
+        break;
+      case "/api/key/pause/remove":
+        st.pauseKey = false;
         msg = "key removed";
         break;
       case "/api/follow/key":

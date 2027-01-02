@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format follows
   same field for allowed and blocked sites. Before it saves, the page shows which of the latest lookups fit.
   Up to 32 per list. A site that you allow stays allowed. They are in backups and copied to a second blocker: update that one too, or it stops copying. Version 1.0.0 doesn't know them:
   it ignores them, and its next change of the same list removes them.
+- **Pause blocking from Home Assistant:** a second key, the pause key, can pause blocking for 1 minute to 24 hours, turn it on
+  again and see whether it is on (`/api/pause`), nothing else. Off until you make one under _Settings → Access and setup_. [The
+  guide](https://github.com/denzilrdz/esp32-s3-adblock/blob/main/docs/HOME_ASSISTANT.md#4-pause-blocking) has a switch to
+  copy. With two blockers, a pause counts only for the one that is asked. Version 1.0.0 ignores the key, and there holding **BOOT** doesn't remove
+  it: if you go back, remove the key first.
 - Choose 240 or 160 MHz under _Settings → Technical details_ and see the current CPU speed under _State_.
 
 ## [1.0.0] - 2027-01-01

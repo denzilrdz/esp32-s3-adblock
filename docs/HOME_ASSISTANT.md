@@ -4,8 +4,9 @@ The blocker can show its numbers in [Home Assistant](https://www.home-assistant.
 [Prometheus](https://prometheus.io/): how much was blocked today, whether lookups go out encrypted, whether
 something is wrong.
 
-**Reading only.** You can't pause blocking or change anything from there; that needs the dashboard. The
-numbers are totals for the whole home: no devices, no names of websites, no addresses.
+The numbers are totals for the whole home: no devices, no names of websites, no addresses. They need a **read-only
+key**, which can't change anything. If you also want to [pause blocking from there](#4-pause-blocking), make a second key, the
+**pause key**. Both are off until you make them.
 
 ## 1. Make a read-only key
 
@@ -170,12 +171,117 @@ sum(increase(adblock_dns_blocked_total[1h])) / sum(increase(adblock_dns_queries_
 - A value that isn't known, such as the answer time without any lookups, is left out.
 - Each metric has a line that explains it: `curl -H "Authorization: Bearer ab_..." http://192.168.1.2/metrics`.
 
+## 4. Pause blocking
+
+Make the key under _Settings → Access and setup → Pause key_. It starts with `ap_` and is shown only once, like the other one.
+
+- The key can do three things: pause blocking for 1 minute to 24 hours, turn it on again, and ask whether it is on. It opens
+  only `/api/pause`. The read-only key doesn't open that, and the pause key doesn't show the numbers.
+- **A pause always ends by itself.** A new one replaces the one before, also one from the dashboard.
+- It is the same pause as on the dashboard: ads come back for every device. Bedtimes, limits of profiles, devices you
+  paused and redirects stay as they are.
+- Each pause made with the key, and each early end, is a line in the log on the serial port, with the address it came from. A
+  pause that runs out isn't.
+- Replacing, changing the password and **BOOT** work as for the read-only key. Whoever gets hold of the key can switch ad
+  blocking off again and again until you remove or replace the key, but nothing else. **A pause that is running then still goes on:** end
+  it on _Home_.
+
+Put it into `secrets.yaml`, with the word `Bearer` before it:
+
+<!-- file: secrets.yaml, pause -->
+
+```yaml
+adblock_pause_key: "Bearer ap_0123456789abcdef0123456789abcdef01234567"
+```
+
+### A switch
+
+Add this to `configuration.yaml` with your blocker's address, then restart Home Assistant. Turning the switch off pauses
+blocking for 30 minutes; after that it goes back on by itself.
+
+<!-- file: configuration.yaml, switch -->
+
+```yaml
+switch:
+  - platform: rest
+    name: "Ad blocking"
+    unique_id: adblock_switch
+    icon: mdi:shield
+    resource: http://192.168.1.2/api/pause
+    scan_interval: 30
+    headers:
+      Authorization: !secret adblock_pause_key
+      Content-Type: application/x-www-form-urlencoded
+    body_on: "blocking=on"
+    body_off: "blocking=off&minutes=30"
+    is_on_template: "{{ value_json.blocking }}"
+```
+
+Home Assistant asks every 30 seconds, so a pause from the dashboard, or the end of one, shows up a little later. If you
+already have a `switch:` in the file, add only the lines below it. The switch is missing if the key was wrong when Home Assistant
+started: correct it and restart.
+
+### A pause of any length
+
+For automations, scripts and buttons, with the number of minutes you want:
+
+<!-- file: configuration.yaml, commands -->
+
+```yaml
+rest_command:
+  adblock_pause:
+    url: http://192.168.1.2/api/pause
+    method: post
+    headers:
+      Authorization: !secret adblock_pause_key
+    content_type: application/x-www-form-urlencoded
+    payload: "blocking=off&minutes={{ minutes | int }}"
+  adblock_resume:
+    url: http://192.168.1.2/api/pause
+    method: post
+    headers:
+      Authorization: !secret adblock_pause_key
+    content_type: application/x-www-form-urlencoded
+    payload: "blocking=on"
+```
+
+In an automation or a script:
+
+<!-- file: action -->
+
+```yaml
+- action: rest_command.adblock_pause
+  data:
+    minutes: 10
+```
+
+### With two blockers
+
+**A pause counts only for the blocker that is asked.** It isn't copied to the other one, and your devices may use either, so ads
+can stay blocked. To pause both, make a pause key on each, and add a second switch or command with the other address and key.
+
+### For other programs
+
+| Request                                               | Answer                                                                                                                                                  |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/pause`                                      | `{"blocking":false,"secondsLeft":1790}`. `secondsLeft` is 0 while blocking is on, and `null` for a pause from the dashboard that lasts until you end it |
+| `POST /api/pause` with `blocking=off` and `minutes=5` | Pauses, 1 to 1440 minutes                                                                                                                               |
+| `POST /api/pause` with `blocking=on`                  | Blocks again                                                                                                                                            |
+
+```bash
+curl -H "Authorization: Bearer ap_..." -d "blocking=off&minutes=5" http://192.168.1.2/api/pause
+```
+
+Always send the key in the header. In the address it isn't accepted.
+
 ## If it doesn't work
 
-| Answer                    | What to do                                                                                                                                                 |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `401 login required`      | The key didn't arrive. The header is `Authorization: Bearer ab_...`                                                                                        |
-| `401 wrong key`           | The key was replaced or removed, or isn't complete                                                                                                         |
-| `429 too many wrong keys` | After 5 wrong ones an address has to wait, 30 seconds at first and up to 5 minutes. The right key works at once, and you can still log in to the dashboard |
-| `403 unknown Host header` | Use the blocker's IP address or `s3adblock.local`, not a name of your own such as `blocker.lan`, and no proxy in between                                   |
-| No answer                 | The address is wrong or has changed, or the program is in another network than the blocker                                                                 |
+| Answer                    | What to do                                                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401 login required`      | The key didn't arrive. The header is `Authorization: Bearer ab_...`                                                                                                 |
+| `401 pause key required`  | The same for `/api/pause`. The dashboard password doesn't open it                                                                                                   |
+| `400 send blocking=off…`  | The request isn't exactly one of those [above](#for-other-programs), or the `Content-Type` is missing                                                               |
+| `401 wrong key`           | The key was replaced or removed, isn't complete, or is the other one of the two                                                                                     |
+| `429 too many wrong keys` | After 5 wrong ones in a row an address has to wait, 30 seconds at first and up to 5 minutes. The right key works at once, and you can still log in to the dashboard |
+| `403 unknown Host header` | Use the blocker's IP address or `s3adblock.local`, not a name of your own such as `blocker.lan`, and no proxy in between                                            |
+| No answer                 | The address is wrong or has changed, or the program is in another network than the blocker                                                                          |

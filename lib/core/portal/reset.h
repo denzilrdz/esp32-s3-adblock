@@ -1,12 +1,13 @@
 #pragma once
 // Getting back in with the BOOT button (ARCHITECTURE.md §8): one reset for the Wi-Fi details,
-// a static IP, the dashboard password and the read-only key. Everything else stays. Only a hold of the button
-// may call resetAccess().
+// a static IP, the dashboard password and the keys for other programs. Everything else stays. Only a hold of
+// the button may call resetAccess().
 //
 // Written so that a power cut after any write is harmless:
 //  1. Two marks: a reset has begun, and for which password; and the setup that follows needs a
 //     press of the button (needsPress()).
-//  2. The read-only key and then the password go. From here on nobody gets in; if one of them can't be
+//  2. The read-only key, the pause key and then the password go. From here on nobody gets in; if one of them
+//  can't be
 //     erased, nothing else changes.
 //  3. The address and the Wi-Fi details go; without them the setup network opens.
 //  4. The first mark goes. Until then every start does steps 2 to 4 again, before Wi-Fi.
@@ -24,7 +25,7 @@ namespace portal {
 enum class ResetResult : uint8_t {
   kNone,        // nothing to finish
   kDone,        // Wi-Fi, address and password are gone
-  kFailed,      // the key or the password can't be erased: nothing after it was changed
+  kFailed,      // a key or the password can't be erased: nothing after it was changed
   kUnfinished,  // the password is gone, the rest not yet: the next start tries again
 };
 

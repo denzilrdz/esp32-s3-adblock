@@ -37,7 +37,7 @@ test/
                                  between NVS writes
   test_config/test_main.cpp      settings validation, NVS round trip, upstream chain
   test_auth/test_main.cpp        password hashing, setup code, lockout, Host/Origin, sessions,
-                                 the read-only key
+                                 the read-only key and the pause key
   test_diag/test_main.cpp        restart cause names, crash summary, backtrace text,
                                  software watchdog (LivenessMonitor), OTA rollback verdict,
                                  a start that hangs before Wi-Fi
